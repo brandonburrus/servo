@@ -149,6 +149,13 @@ impl Shadow {
     ) -> Result<Vec<Option<Vec<ChangeCause>>>, Refusal> {
         let mut rows = self.rows()?;
         rows.reverse();
+        // The first row since the owner's latest message can stay when the ones after it
+        // were dropped. What it changed may have been changed again by those, so only the
+        // rows after the last gap can tell.
+        let gap = rows
+            .windows(2)
+            .rposition(|pair| pair[1].seq != pair[0].seq + 1);
+        rows.drain(..gap.map_or(0, |at| at + 1));
         let whole = rows.first().is_none_or(|row| row.seq == 1);
         let _guard = self.guard();
         let mut found: HashMap<String, Vec<ChangeCause>> = HashMap::new();

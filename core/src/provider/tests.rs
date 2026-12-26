@@ -205,6 +205,33 @@ fn a_model_switch_resolves_a_keychain_backed_provider() {
     assert_eq!(choice.model, "qwen3");
 }
 
+#[test]
+fn a_switch_to_a_decision_model_is_refused_by_what_it_is() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let user = dir.path().join("config.json");
+    std::fs::write(
+        &user,
+        r#"{"model": {"default": "main/big"}, "providers": {
+            "main": {"base_url": "http://127.0.0.1:1/v1", "api_key_env": "K"},
+            "jev": {"base_url": "http://127.0.0.1:1/v1", "api_key_env": "K",
+                    "api": "systemone"}}}"#,
+    )
+    .expect("write");
+    let sources = Sources::new(dir.path().to_owned())
+        .with_user_config(user)
+        .with_env("K", "sk-test");
+    let config = load(&sources, None).expect("loads");
+    let providers = ConfiguredProviders::new(config, sources.env, None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
+    let refused = providers.resolve("jev/jev-1.13").err().expect("refused");
+    assert!(
+        refused
+            .to_string()
+            .contains("jev/jev-1.13 is a decision model"),
+        "{refused}"
+    );
+}
+
 /// The levels come from config, so a switch reports them whichever factory
 /// serves the endpoint's api.
 #[test]
@@ -567,6 +594,30 @@ fn a_factory_error_does_not_carry_the_credentials_it_was_handed() {
         "{said}"
     );
     assert!(!said.contains("Bearer [redacted]"), "{said}");
+}
+
+/// The OpenCode subscription refuses a request that does not name its conversation.
+#[test]
+fn a_provider_that_asks_which_conversation_it_is_gets_told() {
+    let mut endpoint = crate::config::Endpoint {
+        api: "messages".to_owned(),
+        base_url: "https://opencode.ai/inference/go/anthropic/v1".to_owned(),
+        extra_body: serde_json::Map::new(),
+        headers: BTreeMap::new(),
+        key: KeySource::Unneeded,
+    };
+    let key = SecretValue::new("k");
+    let sent = |endpoint: &crate::config::Endpoint| {
+        let wire = crate::provider::wire_endpoint(endpoint, &key, "ses_1");
+        wire.headers.get("x-opencode-session").cloned()
+    };
+    assert_eq!(sent(&endpoint).as_deref(), Some("ses_1"));
+    let own = ("x-opencode-session".to_owned(), "mine".to_owned());
+    endpoint.headers.extend([own]);
+    assert_eq!(sent(&endpoint).as_deref(), Some("mine"));
+    endpoint.headers.clear();
+    endpoint.base_url = "https://opencode.ai/inference/anthropic/v1".to_owned();
+    assert_eq!(sent(&endpoint), None);
 }
 
 #[test]
@@ -1398,4 +1449,58 @@ fn what_the_endpoint_lists_reaches_the_model_and_the_checks_of_its_config() {
             .any(|error| error.to_string() == refused),
         "the diagnosis refuses what a load does"
     );
+}
+
+/// A config whose one provider is `entry`, called `p`, on `model`.
+fn on_a_preset(entry: &str, model: &str) -> ConfiguredProviders {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    let text = format!(r#"{{"model": {{"default": "p/{model}"}}, "providers": {{"p": {entry}}}}}"#);
+    std::fs::write(&path, text).expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("K", "k");
+    let config = load(&sources, None).expect("loads");
+    ConfiguredProviders::new(config, sources.env, None).with_factories([
+        Arc::new(super::ChatCompletionsFactory) as Arc<dyn ProviderFactory>,
+        Arc::new(super::ResponsesFactory),
+    ])
+}
+
+#[test]
+fn a_setting_the_preferred_api_lacks_names_the_api_that_takes_it() {
+    let url = r#""base_url": "https://api.openai.com/v1", "api_key_env": "K""#;
+    let seeded = r#""models": {"gpt-6.2-sol": {"request": {"seed": 7}}}"#;
+    for setting in [r#""extra_body": {"seed": 7}"#, seeded] {
+        let refused = |entry: String| {
+            on_a_preset(&entry, "gpt-6.2-sol")
+                .lazy_primary()
+                .err()
+                .map(|error| error.to_string())
+        };
+        let error = refused(format!("{{{url}, {setting}}}")).expect("responses has no seed");
+        assert!(error.contains("seed"), "{error}");
+        assert!(
+            error.contains(r#"set providers.p.api to "chat_completions""#),
+            "{error}"
+        );
+        let stated = refused(format!(r#"{{{url}, "api": "responses", {setting}}}"#));
+        assert!(!stated.expect("still refused").contains("chat_completions"));
+        let back = refused(format!(
+            r#"{{{url}, "api": "chat_completions", {setting}}}"#
+        ));
+        assert_eq!(back, None);
+    }
+}
+
+#[test]
+fn a_server_that_needs_no_key_is_sent_none() {
+    let providers = on_a_preset(r#"{"preset": "ollama"}"#, "qwen3.8:32b");
+    let key = super::resolve_key(&providers.config.endpoint, &BTreeMap::new(), None);
+    assert_eq!(key.expect("nothing to read").expose_secret(), "");
+    assert!(super::bearer("").expect("no header").is_empty());
+    let sent = super::bearer("sk-1").expect("a header");
+    assert_eq!(sent["authorization"], "Bearer sk-1");
+    let error = super::bearer("sk\n1").expect_err("not a header value");
+    assert!(!error.to_string().contains("sk"), "{error}");
 }

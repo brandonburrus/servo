@@ -23,6 +23,7 @@ use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
 use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
+use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
 use crate::spend::SpendCap;
@@ -576,6 +577,9 @@ impl Registry {
         for provider in &mut self.contributions.providers {
             provider.priority = priority.get();
         }
+        for provider in &mut self.contributions.decision_providers {
+            provider.priority = priority.get();
+        }
         for executor in &mut self.contributions.executors {
             executor.priority = priority.get();
         }
@@ -806,6 +810,36 @@ impl Registry {
         ));
     }
 
+    /// Install a decision API selected by `providers.*.api`: one for models that
+    /// answer questions with probabilities and hold no conversation.
+    pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>) {
+        self.contributions.decision_providers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            factory,
+        ));
+    }
+
+    /// Install the reviewer that decides commands in the permission mode `auto`.
+    /// One can be enabled at a time.
+    pub fn reviewer(&mut self, reviewer: Arc<dyn Reviewer>) {
+        self.contributions.reviewers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            reviewer,
+        ));
+    }
+
+    /// Say that this plugin knows whether a change to the project could be taken
+    /// back. An edit runs without a review only when every check agrees.
+    pub fn undo_check(&mut self, check: Arc<dyn UndoCheck>) {
+        self.contributions.undo_checks.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            check,
+        ));
+    }
+
     /// Install a context policy.
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.contributions
@@ -888,6 +922,9 @@ pub struct Contributions {
     redactors: Vec<RegisteredRedactor>,
     executors: Vec<RegisteredExecutor>,
     providers: Vec<RegisteredProvider>,
+    decision_providers: Vec<RegisteredDecisionProvider>,
+    reviewers: Vec<RegisteredReviewer>,
+    undo_checks: Vec<RegisteredUndoCheck>,
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
     dictations: Vec<RegisteredDictation>,
@@ -912,6 +949,9 @@ impl Contributions {
             redactors,
             executors,
             providers,
+            decision_providers,
+            reviewers,
+            undo_checks,
             context_policies,
             statuses,
             dictations,
@@ -931,6 +971,9 @@ impl Contributions {
         self.redactors.extend(redactors);
         self.executors.extend(executors);
         self.providers.extend(providers);
+        self.decision_providers.extend(decision_providers);
+        self.reviewers.extend(reviewers);
+        self.undo_checks.extend(undo_checks);
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
         self.dictations.extend(dictations);
@@ -1040,6 +1083,24 @@ impl Contributions {
     #[must_use]
     pub fn providers(&self) -> &[RegisteredProvider] {
         &self.providers
+    }
+
+    /// Every decision API a plugin registered.
+    #[must_use]
+    pub fn decision_providers(&self) -> &[RegisteredDecisionProvider] {
+        &self.decision_providers
+    }
+
+    /// Every permission reviewer a plugin registered.
+    #[must_use]
+    pub fn reviewers(&self) -> &[RegisteredReviewer] {
+        &self.reviewers
+    }
+
+    /// Every check of whether a change could be taken back.
+    #[must_use]
+    pub fn undo_checks(&self) -> &[RegisteredUndoCheck] {
+        &self.undo_checks
     }
 
     /// Every context policy a plugin registered.
@@ -1269,6 +1330,12 @@ pub type RegisteredRedactor = Registered<dyn Redactor>;
 pub type RegisteredExecutor = Registered<dyn ExecutorFactory>;
 /// A provider factory and the plugin that registered it.
 pub type RegisteredProvider = Registered<dyn ProviderFactory>;
+/// A decision API and the plugin that registered it.
+pub type RegisteredDecisionProvider = Registered<dyn DecisionFactory>;
+/// A [`Reviewer`] and the plugin that registered it.
+pub type RegisteredReviewer = Registered<dyn Reviewer>;
+/// An [`UndoCheck`] and the plugin that registered it.
+pub type RegisteredUndoCheck = Registered<dyn UndoCheck>;
 /// A context policy and the plugin that registered it.
 pub type RegisteredContextPolicy = Registered<dyn ContextPolicy>;
 /// An external command and the plugin that registered it.

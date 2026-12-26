@@ -19,6 +19,7 @@
 mod apply;
 mod diagnose;
 mod edit;
+mod entries;
 mod error;
 mod extract;
 mod facts;
@@ -31,6 +32,7 @@ mod model;
 mod models_dev;
 mod narrow;
 mod permissions;
+mod presets;
 mod request;
 mod resolved;
 mod schema;
@@ -52,9 +54,10 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
-    FileRule, HostPort, NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource,
-    PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort,
-    SubmitWhileRunning, SystemRole, TranscriptVerbosity, redacted_url,
+    FileRule, HostPort, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
+    PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
+    ReasoningEffort, ReviewContext, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
+    redacted_url,
 };
 
 use crate::trust::{
@@ -79,9 +82,11 @@ pub use listings::{ModelListing, ModelListings};
 pub use loaded::LoadedConfig;
 pub use model::ResolvedModel;
 pub use models_dev::{
-    DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog, ModelFacts,
-    URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
+    CatalogProvider, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog,
+    ModelFacts, URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
+pub(crate) use presets::by_glob;
+pub use presets::{PRESETS, Preset};
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use resolved::{LayerRule, ResolvedSetting, resolved_value};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
@@ -97,6 +102,7 @@ pub(crate) const NEW_CONFIG_FILE: &str =
     "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
 
 pub use edit::*;
+pub use entries::{NewProvider, add_provider, check_provider_name, remove_provider};
 pub use load::*;
 use narrow::*;
 pub use types::*;
@@ -106,6 +112,8 @@ mod capability_tests;
 
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod reviewer_tests;
 
 #[cfg(test)]
 mod tests;

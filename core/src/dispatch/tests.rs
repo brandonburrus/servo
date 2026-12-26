@@ -2751,6 +2751,7 @@ fn model_host(
         live: Arc::new(AtomicBool::new(true)),
         emitter: Emitter::new(Arc::new(log.clone())),
         redaction,
+        permissions: None,
     }
 }
 
@@ -2903,6 +2904,7 @@ async fn a_question_refuses_a_failed_log_before_registering() {
         live: Arc::new(AtomicBool::new(true)),
         emitter: fail,
         redaction: None,
+        permissions: None,
     };
     assert!(
         host.ask_question(&QuestionRequest::new("anyone?"))

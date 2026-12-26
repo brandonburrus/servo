@@ -1116,8 +1116,14 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("model.default", json!("p/m"), Project, NextSession),
         ("model.summarizer", json!("p/m"), Project, Reload),
         ("model.decision", json!("p/m"), Project, Reload),
+        ("model.permissions", json!("p/m"), UserOnly("model.permissions"), Reload),
         ("providers", json!({}), Project, Reload),
         ("providers.any", json!({}), Project, Reload),
+        ("providers.any.preset", json!("x"), UserOnly("providers.any.preset"), Reload),
+        ("providers.any.api_by_model", json!({}), UserOnly("providers.any.api_by_model"), Reload),
+        ("providers.any.api_by_model.any", json!("x"), UserOnly("providers.any.api_by_model"), Reload),
+        ("providers.any.base_url_by_api", json!({}), UserOnly("providers.any.base_url_by_api"), Reload),
+        ("providers.any.base_url_by_api.any", json!("x"), UserOnly("providers.any.base_url_by_api"), Reload),
         ("providers.any.api", json!("x"), UserOnly("providers.any.api"), Reload),
         ("providers.any.base_url", json!("x"), UserOnly("providers.any.base_url"), Reload),
         ("providers.any.api_key_env", json!("x"), UserOnly("providers.any.api_key_env"), Reload),
@@ -1153,6 +1159,9 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.editing_mode", json!("x"), UserOnly("tui.editing_mode"), NextSession),
         ("tui.diff_tint", json!(false), UserOnly("tui.diff_tint"), NextSession),
         ("tui.notifications", json!({}), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.method", json!("x"), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.on", json!([]), UserOnly("tui.notifications"), NextSession),
+        ("tui.notifications.min_work_s", json!(1), UserOnly("tui.notifications"), NextSession),
         ("tui.notifications.detached", json!("x"), UserOnly("tui.notifications"), NextSession),
         ("tui.disabled", json!(true), UserOnly("tui.disabled"), NextSession),
         ("tui.hook_timeout_s", json!(1), UserOnly("tui.hook_timeout_s"), Reload),
@@ -1174,6 +1183,10 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("permissions.files.any.read", json!("allow"), Narrow("{}"), Reload),
         ("permissions.files.any.write", json!("allow"), Narrow("{}"), Reload),
         ("permissions.read_only_commands", json!(true), Narrow(r#"{"permissions":{"read_only_commands":false}}"#), Reload),
+        ("permissions.auto", json!({}), Project, Reload),
+        ("permissions.auto.context", json!("minimal"), UserOnly("permissions.auto.context"), Reload),
+        ("permissions.auto.allow", json!([]), UserOnly("permissions.auto.allow"), Reload),
+        ("permissions.auto.flag", json!(["x"]), Project, Reload),
         ("permissions.approval", json!({}), UserOnly("permissions.approval"), Reload),
         ("permissions.approval.headless", json!("x"), UserOnly("permissions.approval"), Reload),
         ("permissions.approval.roots", json!([]), UserOnly("permissions.approval"), Reload),
@@ -1239,6 +1252,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         keys.push((key, value, UserOnly("providers.any.models.any.request"), Reload));
     }
     for (key, value) in [
+        ("providers.any.models.any.flag_above", json!(0.2)),
         ("providers.any.models.any.default_reasoning_effort", json!("x")),
         ("providers.any.models.any.context_window", json!(1)),
     ] {

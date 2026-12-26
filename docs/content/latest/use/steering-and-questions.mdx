@@ -82,7 +82,7 @@ when Servo could not start or quit because you declined to trust the project, th
 line is in your input history the next time.
 
 The same goes for a line you send while a slash command runs: keep typing, and it
-goes out when the command has done its work. Behind `/new` or `/resume`, it goes to
+goes out when the command has done its work. Behind `/new`, or `/sessions` with a title, it goes to
 the session that opens.
 
 ## Ask a side question
@@ -116,12 +116,35 @@ again.
 Long command output, reasoning, and replies are folded. Press `Ctrl+O` to open
 or close the newest one in view.
 
+## Know when Servo needs you
+
+Start a long task, switch to another window, and Servo tells you when to come back: when a
+question or a command waits for your answer, when a turn fails, and when work that took at
+least 30 seconds is done. If agents work for you, you hear once, after the last one.
+
+Ghostty, kitty, WezTerm, and iTerm2 show a notification with the session's title. Any other
+terminal rings its bell, and so does tmux. Nothing is sent while the terminal is in front.
+
+To be told only when something waits for you or went wrong, leave `finished` out:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "notifications": { "on": ["needs_you", "error"] }
+  }
+}
+```
+
+If nothing appears, check that your system allows notifications from the terminal, or set
+`"method": "bell"`. The [reference](/reference/configuration/config-json/#notifications) lists
+every setting.
+
 ## Use slash commands
 
 Lines that start with `/` control the terminal interface instead of reaching the
 model. Common ones include:
 
-- `/new` or `/resume` to change sessions.
+- `/new` or `/sessions` to change sessions.
 - `/detach` to leave the session running and close the terminal interface.
 - `/btw` to ask a side question.
 - `/model` and `/effort` to change the model or reasoning effort between turns.
@@ -130,7 +153,7 @@ model. Common ones include:
 - `/sandbox` to see what confines the session's commands.
 - `/theme` and `/keybinds` to change colors or keys.
 - `/system-prompt` to see the prompt the model reads.
-- `/inspect` to see the session's stored messages and the records behind them.
+- `/inspect` to look through everything that happened in the session, with its cost and time.
 - `/help` to list every command.
 
 The [slash commands reference](/reference/slash-commands/) covers every built-in
@@ -150,9 +173,10 @@ runs. Pick an answer with the arrow keys and press `Enter`:
 limit does not run while the question is up. You can even close the terminal, and the
 question [waits until you are back](/docs/use/detach/#do-not-wait-for-an-answer).
 
-Nothing asks until you set it up. Press `Ctrl+P` to switch the session to
-`manual`, which asks about every command that does more than read, or list the
-commands you care about in your config. See
+Nothing asks until you set it up. Press `Ctrl+P` until the status row says
+`Manual permissions` to be asked about every command that does more than read. In
+`auto`, a model reviews those commands and you are asked about the risky ones it
+cannot settle. You can also list the commands you care about in your config. See
 [Ask before a command runs](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
 
 ## Approve a refused command
@@ -206,7 +230,9 @@ while keeping your draft, chosen options, and context.
 - Type `/btw` to ask something that should stay out of the conversation.
 - Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command
   needs your permission or a rerun.
-- Press `Ctrl+P` to have Servo ask before commands run, and again to stop.
+- Press `Ctrl+P` to change whether commands run at once, are reviewed by a model, or
+  wait for your answer.
+- Look away while Servo works: it tells you when it needs you or is done.
 - Use `Tab` to add optional context to a choice question.
 - Slash commands such as `/model` and `/sandbox` change the session itself.
 

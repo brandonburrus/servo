@@ -296,6 +296,9 @@ impl Registry {
     pub fn change_source(&mut self, source: Arc<dyn ChangeSource>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
+    pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>);
+    pub fn reviewer(&mut self, reviewer: Arc<dyn Reviewer>);
+    pub fn undo_check(&mut self, check: Arc<dyn UndoCheck>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf);
     pub fn warning(&mut self, message: impl Into<String>, hint: impl Into<String>);
@@ -352,6 +355,11 @@ The host resolves config and credentials into `ProviderEndpoint` (`api`,
 `Provider` for that endpoint and model. A configured `providers.<name>.api` that
 no enabled factory registers fails after startup registration with a hint naming
 the registered ids. See [Providers](/reference/plugin-sdk/providers/).
+
+`decision_provider`, `reviewer`, and `undo_check` serve the `auto` permission mode. A
+decision API shares the `api` ids with provider factories. Startup fails when two
+plugins register a reviewer. See
+[Command review](/reference/plugin-sdk/command-review/).
 
 A context policy registers an id and returns the messages for a
 `SessionSnapshot`:

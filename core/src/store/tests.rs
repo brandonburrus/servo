@@ -8,6 +8,7 @@ use crate::events::DiscardEvents;
 use crate::title::TITLE_CHARS;
 
 mod deleting;
+mod ending;
 mod unsaved;
 
 fn store() -> (tempfile::TempDir, SessionStore) {
@@ -182,6 +183,7 @@ fn user_at(seq: u64, at: &str, text: &str) -> Event {
         seq,
         at,
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -1391,7 +1393,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     let (id, dir) = leftover(&store);
     append(
             &dir,
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":9,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":10,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
         );
 
     let check = |error: &StoreError| {
@@ -1399,7 +1401,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
             matches!(
                 error,
                 StoreError::NewerLog {
-                    schema_version: 9,
+                    schema_version: 10,
                     written_by: Some(by),
                 } if by == "9.9.9"
             ),
@@ -1408,7 +1410,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 8"), "{text}");
+        assert!(text.contains("version 9"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -1428,7 +1430,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     write_meta(&cached_dir, &cached_meta).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":9,\"servo_version\":\"9.9.9\"}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":10,\"servo_version\":\"9.9.9\"}\n",
         )
         .expect("newer cached log");
     let listed = store.list(None).expect("list with cache");
@@ -2850,6 +2852,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::UserMessage {
+                typed: None,
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
                 steered: false,
@@ -3587,6 +3590,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         7,
         6,
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg_7"),
             content: vec![ContentPart::Text {
                 text: "first thing said".to_owned(),
@@ -4079,6 +4083,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     let queued = CommittedPayload::MessageQueued {
+        typed: None,
         queue_id: servo_agent_sdk::QueueId::new("queue_1"),
         text: "first".to_owned(),
         attachments: Vec::new(),

@@ -23,6 +23,7 @@ jiff.workspace = true
 jsonc-parser.workspace = true
 pulldown-cmark.workspace = true
 ratatui.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 syntect.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time", "sync", "signal", "process", "io-util"] }

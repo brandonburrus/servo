@@ -105,7 +105,7 @@ A point accepts only the outcomes it allows; an unsupported outcome is a fault.
 
 `SessionCtx` gives `session()`, the handle a command in the same session gets
 when the host has one. From a hook, `spawn`, `start_child`, `context`,
-`context_text`, `edit_context`, and `ask_summarizer` work. The handle is
+`context_text`, `edit_context`, `log_warning`, and `ask_summarizer` work. The handle is
 `Arc<dyn SessionOps>`, which has no `ask` or other driving call.
 
 It also gives `warn(message, hint)`, which commits a `session.warning` event whose

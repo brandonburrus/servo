@@ -51,7 +51,8 @@ use crate::permissions::Permissions;
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
-    BlobStore, Ids, LastReply, Session, SessionSettings, check_attachments, keep_attachments,
+    BlobStore, Ids, LastReply, OffersAsked, Providers, Session, SessionSettings, check_attachments,
+    keep_attachments,
 };
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
@@ -86,6 +87,10 @@ enum Call {
     /// Rebuild config, plugins, and wiring; refused while a turn runs.
     Reload {
         reply: oneshot::Sender<Result<servo_agent_sdk::ReloadReport>>,
+    },
+    /// Say what the models it could switch to depend on.
+    Offers {
+        reply: oneshot::Sender<Result<(Arc<dyn Providers>, OffersAsked)>>,
     },
     /// Change the reasoning effort the next turns ask for.
     SetReasoning {
@@ -904,6 +909,10 @@ impl SessionOps for Driven {
         self.hosted.edit_context(edit).await
     }
 
+    async fn log_warning(&self, code: &str, warning: &servo_agent_sdk::Warning) -> Result<()> {
+        self.hosted.log_warning(code, warning).await
+    }
+
     // The same hosted handle: a name is a record in the log, not a call the turn
     // that is running has to answer.
     async fn rename(&self, title: &str) -> Result<()> {
@@ -1019,6 +1028,8 @@ impl SessionDriver for Driven {
             .hosted
             .sandbox()
             .is_some_and(|posture| posture.sandboxed);
+        // Whoever tells a connected surface about the session takes the answer at once or
+        // not at all, so nothing here may wait.
         Ok(self.permissions.report(sandboxed))
     }
 
@@ -1026,7 +1037,8 @@ impl SessionDriver for Driven {
     // reached back for its own session is refused, as it is for a send.
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         reached_itself(&self.hosted.id())?;
-        self.permissions.choose(mode)
+        let permissions = Arc::clone(&self.permissions);
+        off_the_runtime(move || permissions.choose(mode)).await
     }
 
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
@@ -1175,6 +1187,17 @@ impl SessionDriver for Driven {
         answer.await.map_err(|_| gone(&"the session"))?
     }
 
+    async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+        reached_itself(&self.hosted.id())?;
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::Offers { reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        let (providers, asked) = answer.await.map_err(|_| gone(&"the session"))??;
+        // Asked here and not by the session, which can go on meanwhile.
+        providers.offers(OffersAsked { refresh, ..asked }).await
+    }
+
     async fn reload(&self) -> Result<servo_agent_sdk::ReloadReport> {
         reached_itself(&self.hosted.id())?;
         if self.idle.busy() > 0 {
@@ -1234,6 +1257,15 @@ impl SessionDriver for Driven {
     // From the events already committed and what the session published, not from
     // the mailbox: the session belongs to the turn that is running, and a copy is
     // owed to a person who asked while it ran.
+}
+
+/// Do `work` where it may block: getting a reviewer ready can wait for the keychain.
+async fn off_the_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| Error::Other(format!("the permissions could not be changed: {error}")))?
 }
 
 /// The model a message's files are checked against, and where they are stored, for the
@@ -2661,9 +2693,10 @@ fn serve_while_running(
             cancel.cancel();
             Some(call)
         }
-        call @ (Call::SetModel { .. } | Call::SetReasoning { .. } | Call::Pause { .. }) => {
-            Some(call)
-        }
+        call @ (Call::SetModel { .. }
+        | Call::SetReasoning { .. }
+        | Call::Offers { .. }
+        | Call::Pause { .. }) => Some(call),
         Call::Shut { reply, .. } => {
             let _ = reply.send(false);
             None
@@ -3021,6 +3054,10 @@ async fn serve(
         }
         Call::Reload { reply } => {
             let _ = reply.send(session.reload().await);
+            Served::Continue
+        }
+        Call::Offers { reply } => {
+            let _ = reply.send(session.offers_asked());
             Served::Continue
         }
         Call::SetReasoning { effort, reply } => {

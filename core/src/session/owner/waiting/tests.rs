@@ -68,6 +68,10 @@ impl Desk {
         });
     }
 
+    fn previews(&self, count: usize) {
+        self.there.send_modify(|now| now.previews = count);
+    }
+
     fn arriving(&self, count: usize) {
         self.there.send_modify(|now| now.arriving = count);
     }
@@ -261,6 +265,35 @@ async fn whoever_is_connecting_as_the_time_is_up_is_waited_for() {
             assert_eq!(ended(asked).await, (Became::Refused, 11));
         }
     }
+}
+
+/// Somebody reads it there, but the time goes on as if they did not.
+#[tokio::test(start_paused = true)]
+async fn a_question_in_a_preview_does_not_run_out_of_time() {
+    for kind in KINDS {
+        let desk = Desk::new(TEN);
+        let asked = kind.asks(&desk);
+        waits(&asked, 9 * MINUTE, "its time is not up").await;
+        desk.previews(1);
+        waits(&asked, 5 * MINUTE, "it is on a screen").await;
+        desk.previews(0);
+        assert_eq!(ended(asked).await, (Became::Refused, 14));
+
+        let desk = Desk::new(TEN);
+        let asked = kind.asks(&desk);
+        desk.previews(1);
+        waits(&asked, MINUTE, "it is on a screen").await;
+        desk.previews(0);
+        assert_eq!(ended(asked).await, (Became::Refused, 10));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_preview_does_not_keep_open_what_is_refused_at_once() {
+    let desk = Desk::new(OnAskDetached::Refuse);
+    desk.previews(1);
+    let asked = Kind::Permission.asks(&desk);
+    assert_eq!(ended(asked).await, (Became::Refused, 0));
 }
 
 /// The person can change it while the session runs.

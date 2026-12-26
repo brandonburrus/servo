@@ -105,8 +105,13 @@ async fn a_reload_that_changes_the_settings_reopens_the_shadow_by_them() {
         .await;
 
     let rows = project.rows();
-    assert_eq!(rows.len(), 1, "the new cap held");
-    assert_eq!(rows[0].label, "three");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["three", "one"],
+        "the new cap held, beside the first point since the message"
+    );
     assert_eq!(rows[0].files, 1, "the new pattern kept app.db out");
 }
 
@@ -442,10 +447,17 @@ async fn the_settings_a_session_was_registered_with_shape_its_checkpoints() {
         })
         .await;
     project.call("two", "y", |p| p.write("b", "2")).await;
+    project.call("three", "z", |p| p.write("c", "3")).await;
 
     let rows = project.rows();
-    assert_eq!(rows.len(), 1, "the history is capped");
-    assert_eq!(rows[0].files, 1, "the excluded file is not in the row");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["three", "one"],
+        "the history is capped, beside the first point since the message"
+    );
+    assert_eq!(rows[1].files, 1, "the excluded file is not in the row");
 }
 
 #[test]
@@ -496,4 +508,138 @@ async fn a_checkout_that_cannot_be_kept_is_named_by_the_first_command() {
     project.turn("write it").await;
     project.call("Write it", "x", |p| p.write("a", "1")).await;
     assert_eq!(project.warnings().len(), 1);
+}
+
+#[tokio::test]
+async fn a_long_run_can_be_taken_back_to_the_owners_latest_message() {
+    let project = Project::shaped(Shape {
+        max_history: 2,
+        ..Shape::default()
+    });
+    project.turn("first").await;
+    project.call("Edit a", "x", |p| p.write("a", "1")).await;
+    project.write("mine.txt", "by hand");
+    project.turn("second").await;
+    for n in 2..=6 {
+        project
+            .call("Edit a", "x", |p| p.write("a", &n.to_string()))
+            .await;
+    }
+
+    let rows = project.rows();
+    assert_eq!(rows.len(), 3);
+    project.shadow().undo(&rows[2]).expect("undoes");
+
+    assert_eq!(project.read("a").as_deref(), Some("1"));
+    assert_eq!(project.read("mine.txt").as_deref(), Some("by hand"));
+}
+
+#[tokio::test]
+async fn a_message_steered_into_a_turn_moves_the_point_that_is_kept() {
+    let project = Project::shaped(Shape {
+        max_history: 1,
+        ..Shape::default()
+    });
+    project.turn("go").await;
+    project.call("Edit a", "x", |p| p.write("a", "1")).await;
+    project.say("and then b").await;
+    for n in 2..=4 {
+        project
+            .call("Edit a", "x", |p| p.write("a", &n.to_string()))
+            .await;
+    }
+
+    let rows = project.rows();
+    assert_eq!(rows.len(), 2);
+    project.shadow().undo(&rows[1]).expect("undoes");
+    assert_eq!(project.read("a").as_deref(), Some("1"));
+}
+
+/// Whether the change a call is about to make to `files` could be taken back, asked
+/// where the host asks it: after the hooks before the call.
+async fn undoable(project: &Project, files: &[&str]) -> bool {
+    let paths: Vec<_> = files.iter().map(|file| project.root.join(file)).collect();
+    project.before("looking").await;
+    Undoable.can_undo(&paths, &project.ctx()).await
+}
+
+#[tokio::test]
+async fn a_change_can_be_taken_back_where_a_checkpoint_holds_the_files() {
+    let project = Project::new();
+    project.write(".gitignore", "*.log\nbuild/\nkept\n");
+    project.write("src/a.rs", "a");
+    project.write("logs/x.log", "x");
+    project.write("logs/y.txt", "y");
+    project.write("kept", "tracked and ignored");
+    crate::git::testing::run(&project.root, &["add", "-f", "kept"]);
+    std::fs::create_dir_all(project.root.join("lib/.git")).expect("mkdir");
+    project.write("lib/z.rs", "z");
+    std::os::unix::fs::symlink("src", project.root.join("link")).expect("link");
+    project.turn("go").await;
+
+    for held in [
+        &["src/a.rs"][..],
+        &["src", "new.rs"],
+        &["deep/er/new.rs"],
+        &["logs/y.txt"],
+        // Git takes no path beyond a link, so it is asked about where that leads.
+        &["link/a.rs"],
+        &["link"],
+        &["a [b]*?.rs"],
+    ] {
+        assert!(undoable(&project, held).await, "{held:?}");
+    }
+    for skipped in [
+        &["src/a.rs", "logs/x.log"][..],
+        &["new.log"],
+        &["build"],
+        &["build/out"],
+        // It holds a file that is skipped.
+        &["logs"],
+        &["kept"],
+        &["lib/z.rs"],
+        &["lib"],
+        &[".git/config"],
+        &["src/.GIT/x"],
+        &["."],
+        &["../elsewhere"],
+    ] {
+        assert!(!undoable(&project, skipped).await, "{skipped:?}");
+    }
+}
+
+#[tokio::test]
+async fn what_changed_after_the_checkpoint_cannot_be_taken_back() {
+    let project = Project::new();
+    project.write("a", "1");
+    project.turn("go").await;
+    assert!(undoable(&project, &["a"]).await);
+    project.write("a", "somebody else, a moment ago");
+    let ctx = project.ctx();
+    assert!(!Undoable.can_undo(&[project.root.join("a")], &ctx).await);
+}
+
+#[tokio::test]
+async fn nothing_can_be_taken_back_without_a_checkpoint_before_the_call() {
+    let project = Project::new();
+    let ctx = project.ctx();
+    let paths = [project.root.join("README")];
+    assert!(!Undoable.can_undo(&paths, &ctx).await, "none was taken");
+
+    project.turn("go").await;
+    assert!(undoable(&project, &["README"]).await);
+    let index = project.plugin_dir().join("index");
+    std::fs::remove_file(&index).expect("the index");
+    std::fs::create_dir(&index).expect("mkdir");
+    assert!(
+        !undoable(&project, &["README"]).await,
+        "the last one failed"
+    );
+
+    let child = Project::shaped(Shape {
+        handle: false,
+        ..Shape::default()
+    });
+    child.turn("go").await;
+    assert!(!undoable(&child, &["README"]).await);
 }

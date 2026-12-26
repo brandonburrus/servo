@@ -49,6 +49,10 @@ Other platforms have no sandbox. To let a run do only what you allow, add
 `--permissions manual`. Commands that only read still run, as do your `allow`
 entries, and anything else is refused.
 
+`--permissions auto` sits between the two: a
+[model reviews](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) what no
+entry decides, and refuses what looks risky.
+
 Add or forbid a command for one run without touching your config. A `deny` from your
 config or the project still wins over `--allow`:
 

@@ -15,12 +15,12 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ChangeViews, ClientKind,
-    CloseAside, Complete, Data, DeliveryKind, DropQueued, ForAgent, Hello, History, INVALID_PARAMS,
-    INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place,
-    ReadChangeViews, ReadChanges, ReadData, ReadDetail, ReadFileChanges, Reload, RunShell,
-    RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome,
-    StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD,
-    Welcome,
+    CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage, ForAgent, Hello, History,
+    INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL,
+    Phase, Place, ReadChangeViews, ReadChanges, ReadData, ReadDetail, ReadFileChanges, ReadModels,
+    Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted,
+    SlashEnded, SlashOutcome, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
+    TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
@@ -449,6 +449,8 @@ struct Served {
     arriving: Option<Counted>,
     /// Held by a client that is a person's screen.
     screen: Option<Screen>,
+    /// Held by a client that only looks.
+    preview: Option<Counted>,
     /// What the session's commands have of its environment, when it is a surface.
     lends: Option<Presence>,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
@@ -506,6 +508,7 @@ impl Served {
             greeting: Greeting::Awaited,
             arriving: Some(arriving),
             screen: None,
+            preview: None,
             lends: None,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
@@ -892,11 +895,12 @@ impl Served {
                 self.run(id, params, |sent: SendInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let input = files
+                    let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
                         .with_front(sent.front)
                         .with_from(sent.from);
+                    input.typed = sent.typed;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
@@ -908,10 +912,11 @@ impl Served {
                 self.run(id, params, |sent: SteerInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let input = files
+                    let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
                         .with_from(sent.from);
+                    input.typed = sent.typed;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1036,6 +1041,12 @@ impl Served {
                     blocking(move || link.detail(asked)).await?
                 })
             }
+            FindInPage::METHOD => {
+                let link = Arc::clone(&self.link);
+                self.run(id, params, |asked: FindInPage| async move {
+                    blocking(move || link.find(&asked)).await?
+                })
+            }
             CloseAside::METHOD => {
                 let link = Arc::clone(&self.link);
                 self.run(id, params, |asked: CloseAside| async move {
@@ -1054,6 +1065,9 @@ impl Served {
             }),
             ReadFileChanges::METHOD => self.run(id, params, |asked: ReadFileChanges| async move {
                 session.file_changes(&asked.set, 0).await
+            }),
+            ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
+                session.models(asked.refresh).await
             }),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             Leave::METHOD => {
@@ -1142,6 +1156,9 @@ impl Served {
             self.screen = Some(self.shared.register.shows_surface());
             self.lends = (self.shared.attached.get().zip(hello.env.clone()))
                 .map(|(attached, env)| attached.attach(env));
+        }
+        if greeting == Greeting::Given && hello.client == ClientKind::Preview {
+            self.preview = Some(self.shared.register.previews());
         }
         // After that, so that it is counted as one or the other all the time.
         self.arriving = None;

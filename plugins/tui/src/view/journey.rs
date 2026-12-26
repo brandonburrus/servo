@@ -52,6 +52,7 @@ fn delta(app: &mut App, reasoning: Option<&str>, text: Option<&str>, call: Optio
 
 fn said(n: usize, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from(format!("u{n}")),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -95,6 +96,7 @@ fn ran(app: &mut App, id: &str, command: &str, exit: i32, lines: usize) {
             command: command.to_owned(),
             timeout_s: 60,
             shell: None,
+            allowed: None,
         },
     );
     let output: String = (1..=lines)
@@ -143,6 +145,7 @@ fn history() -> Vec<Event> {
                 command: command.clone(),
                 timeout_s: 60,
                 shell: None,
+                allowed: None,
             }));
             let lines = if call == 2 { 30 } else { 2 };
             let output: String = (1..=lines)

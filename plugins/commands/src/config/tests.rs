@@ -2,8 +2,8 @@ use std::sync::Mutex;
 
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, ListFilter, ResumeOpts, SessionSurfaces, Sessions,
-    ThemeAdmin, ThemeList,
+    ConfigAdmin, CreateOpts, EndReason, ListFilter, PriceTable, ResumeOpts, SessionSurfaces,
+    Sessions, ThemeAdmin, ThemeList,
 };
 
 use super::*;
@@ -13,17 +13,17 @@ use crate::testing::{Fake, Said, does_its_work, named};
 /// A manager over a user config: it lists `entries`, answers a `get` with
 /// `value`, answers every write with `change` under the key it was given, or
 /// refuses every config call with `refusal`; either way it remembers the call.
-struct ConfigManager {
+pub(crate) struct ConfigManager {
     entries: Vec<ConfigEntry>,
-    value: Option<serde_json::Value>,
+    pub(crate) value: Option<serde_json::Value>,
     change: ConfigChange,
-    refusal: Option<String>,
+    pub(crate) refusal: Option<String>,
     calls: Mutex<Vec<ConfigCall>>,
 }
 
 /// One config call a manager was asked to make, with what it was handed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum ConfigCall {
+pub(crate) enum ConfigCall {
     List,
     Get(String),
     /// A write made for the running session, which is what `/config` must make:
@@ -38,7 +38,7 @@ enum ConfigCall {
 impl ConfigManager {
     /// A user config that sets nothing, where a write changes the file and
     /// applies after `/reload`.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             entries: Vec::new(),
             value: None,
@@ -48,7 +48,7 @@ impl ConfigManager {
         }
     }
 
-    fn calls(&self) -> Vec<ConfigCall> {
+    pub(crate) fn calls(&self) -> Vec<ConfigCall> {
         self.calls
             .lock()
             .expect("the record is not poisoned")
@@ -182,7 +182,7 @@ async fn config_lists_each_key_the_user_config_sets_with_its_value() {
         ..ConfigManager::new()
     });
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -211,7 +211,7 @@ async fn config_ls_and_list_list_the_same_keys_as_a_bare_config() {
         ..ConfigManager::new()
     });
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     for args in ["", "ls", "  list  "] {
@@ -239,7 +239,7 @@ async fn config_list_surfaces_a_user_config_that_cannot_be_read() {
         refusal: Some("the user config is not valid JSON".to_owned()),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     let error = config
@@ -261,7 +261,7 @@ async fn config_list_surfaces_a_user_config_that_cannot_be_read() {
 #[tokio::test]
 async fn config_list_of_a_user_config_that_sets_nothing_says_so() {
     let surface = Said::config(Arc::new(ConfigManager::new()));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -283,7 +283,7 @@ async fn config_list_keeps_a_pipe_in_a_value_inside_its_cell() {
         entries: vec![entry("tui.separator", serde_json::json!("a|b"))],
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -326,7 +326,7 @@ async fn config_get_says_a_string_value_without_its_quotes() {
         ..ConfigManager::new()
     });
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -352,7 +352,7 @@ async fn config_get_says_any_other_value_as_compact_json() {
         value: Some(serde_json::json!({"strip": ["A", "B"], "on": true})),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -371,7 +371,7 @@ async fn config_get_says_any_other_value_as_compact_json() {
 #[tokio::test]
 async fn config_get_of_a_key_the_user_config_does_not_set_says_so() {
     let surface = Said::config(Arc::new(ConfigManager::new()));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -393,7 +393,7 @@ async fn config_get_surfaces_the_managers_refusal() {
         refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     let error = config
@@ -416,7 +416,7 @@ async fn config_get_surfaces_the_managers_refusal() {
 async fn config_set_hands_the_manager_the_key_and_the_rest_of_the_line() {
     let manager = Arc::new(ConfigManager::new());
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -439,7 +439,7 @@ async fn config_set_hands_the_manager_the_key_and_the_rest_of_the_line() {
 async fn config_set_trims_the_value_but_keeps_the_spaces_inside_it() {
     let manager = Arc::new(ConfigManager::new());
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -466,7 +466,7 @@ async fn config_set_trims_the_value_but_keeps_the_spaces_inside_it() {
 #[tokio::test]
 async fn a_set_that_applies_after_reload_says_to_run_reload() {
     let surface = Said::config(Arc::new(ConfigManager::new()));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -495,7 +495,7 @@ async fn a_set_that_applies_to_the_next_session_says_how_to_open_one() {
         change: written(ConfigApply::NextSession),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -522,7 +522,7 @@ async fn a_set_that_applies_after_a_restart_says_to_restart() {
         change: written(ConfigApply::Restart),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -550,7 +550,7 @@ async fn a_set_that_changed_nothing_says_the_file_was_already_up_to_date() {
         change: written(ConfigApply::Reload).with_changed(false),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -572,7 +572,7 @@ async fn a_set_with_no_reported_path_says_none_was_reported() {
         change: written(ConfigApply::Reload).with_config_path(None),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -595,7 +595,7 @@ async fn config_set_surfaces_a_value_the_manager_refuses() {
         refusal: Some("`sandbox.mode` must be a string; the file was not changed".to_owned()),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     let error = config
@@ -618,7 +618,7 @@ async fn config_set_surfaces_a_value_the_manager_refuses() {
 async fn config_unset_removes_the_key_and_says_when_that_applies() {
     let manager = Arc::new(ConfigManager::new());
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -650,7 +650,7 @@ async fn config_unset_of_a_key_that_was_not_set_says_so() {
         change: written(ConfigApply::NextSession).with_changed(false),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -672,7 +672,7 @@ async fn config_unset_surfaces_a_removal_the_manager_refuses() {
         refusal: Some("`nope.key` is not a config key this build reads".to_owned()),
         ..ConfigManager::new()
     }));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     let error = config
@@ -695,7 +695,7 @@ async fn config_unset_surfaces_a_removal_the_manager_refuses() {
 async fn config_set_writes_while_a_turn_is_running() {
     let manager = Arc::new(ConfigManager::new());
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     config
@@ -723,7 +723,7 @@ async fn config_set_writes_while_a_turn_is_running() {
 async fn config_refuses_a_line_it_cannot_read_with_its_usage() {
     let manager = Arc::new(ConfigManager::new());
     let surface = Said::config(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let config = named(&commands, "config").expect("`/config` is a command");
 
     for args in [
@@ -796,7 +796,7 @@ async fn a_value_read_or_already_as_asked_is_work_done() {
 /// What the manager refuses is an error, and nothing was done before it.
 #[tokio::test]
 async fn a_value_the_manager_refuses_is_not_work_done() {
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "config").expect("a command");
     for args in ["get model.default", "set a b", "unset a"] {
         let surface = Said::config(Arc::new(ConfigManager {

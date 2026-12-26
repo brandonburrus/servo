@@ -422,6 +422,11 @@ impl Project {
         input
     }
 
+    /// The hooks before a call, and nothing after them.
+    pub(crate) async fn before(&self, description: &str) {
+        self.interrupted_call(description, |_| {}).await;
+    }
+
     /// One bash call: the hooks before it, `change` as the command's effect on
     /// the checkout, and the hooks after it. Returns the call's id.
     pub(crate) async fn call(

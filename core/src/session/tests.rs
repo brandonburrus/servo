@@ -7820,6 +7820,7 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
             command: "delegate it".to_owned(),
             timeout_s: 30,
             shell: None,
+            allowed: None,
         },
         CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),
@@ -7906,6 +7907,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         1,
         "2026-12-09T10:00:00.000Z",
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
@@ -10214,6 +10216,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         slash_commands: Vec::new(),
         approval: None,
         permissions: None,
+        review: None,
         warnings: Vec::new(),
         ignored: Vec::new(),
         on_commit: None,

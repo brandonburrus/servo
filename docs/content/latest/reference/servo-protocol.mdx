@@ -168,12 +168,13 @@ reached, or if its `--permissions` is looser than the session's mode.
 
 | Result field | Meaning |
 |---|---|
-| `mode` | `all` or `manual`. |
+| `mode` | `all`, `auto`, or `manual`. |
 | `entries` | The entries in force, each `{pattern, verdict, source?}`. `pattern` is `{kind, pattern, access?}` and `verdict` is `allow`, `ask`, or `deny`. |
 | `answers` | The patterns allowed for the session. |
 | `read_only_commands` | Whether the built-in read-only command list is on. |
 | `read_only` | Whether the session may write nothing to its project, which then holds for the run too. Absent when it may. |
 | `checkout` | The directory that relative file entries are read against. |
+| `review` | Who reviews commands in `auto` mode, with the policy and context level. Absent in any other mode. |
 
 ## Session connection
 
@@ -186,7 +187,7 @@ $SERVO_HOME/run/servo-<uid>/<ulid>-<number>.sock
 ```
 
 The [host file](/reference/session-files/#host-files) of the session names the path, which
-falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `1`, and a
+falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `2`, and a
 host and a client work together when they speak the same one. Their Servo versions may differ.
 
 ### Who may connect
@@ -215,7 +216,7 @@ the sandbox is off.
 A session that opens in a terminal starts like this:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"version":"0.12.0","client":"surface"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":2,"version":"0.12.0","client":"surface"}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"limit":400}}
 ```
 
@@ -227,7 +228,7 @@ A session that opens in a terminal starts like this:
 | `open` | `limit?` (400, at most 4,000) or `after?`, a `seq` | `page` {`events`, `more`}, `live`, `waiting`, `queue`, `unsent?`, `position`. Events follow from there. |
 | `history` | `before`, a `seq`, and `limit?` | `events`, `more` |
 | `place` | `from?`, the session that the next message was typed in, when this one took its place | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}: whether the session goes on in a worktree of its own. Asked before the first message. |
-| `send` | `text`; `attachments?`, the ids of uploaded files; `expand?`, the byte ranges of `text` that name a file or a skill; `front?`, to go ahead of the messages that wait; `from?`, where the text came from when it is not the sender's own | `turn_id`. The message is in the log before the answer. |
+| `send` | `text`; `attachments?`, the ids of uploaded files; `expand?`, the byte ranges of `text` that name a file or a skill; `front?`, to go ahead of the messages that wait; `typed?`, the line the person typed when a command made `text` differ from it; `from?`, where the text came from when it is not the sender's own | `turn_id`. The message is in the log before the answer. |
 | `steer` | As `send`, without `front` | `delivery` (`steered` or `queued`), `turn_id` |
 | `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}], `expand?`. The message is then the client's. |
 | `queue.drop` | `queue_id` | `{}`. Also for a message that was not sent before the session was opened again. |
@@ -236,12 +237,13 @@ A session that opens in a terminal starts like this:
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name` |
 | `interrupt` | `jobs?`, to stop every background job too | `{}` |
 | `shell` | `command` | `shell_id` |
-| `set` | One of `model` (`provider/model`), `effort` (`null` for the model's default), `name`, `mode` (`all` or `manual`) | `{}` |
+| `set` | One of `model` (`provider/model`), `effort` (`null` for the model's default), `name`, `mode` (`all`, `auto`, or `manual`) | `{}` |
 | `reload` | None | What changed |
 | `answer` | `approval_id` and `decision`, `question_id` and `reply`, or `permission_id` and `answer` | `{}`. The first answer counts, and a later one is refused. |
 | `slash.run` | `name`, `args` | `outcome` (`done` or `cancelled`) and `done?`, once the command has ended. `done` is `true` when the command said that it did what was asked. |
 | `slash.cancel` | None | `{}` |
-| `page.detail` | `page_id`, `row` | `text` |
+| `page.detail` | `page_id`, `row`, and for a page of type `browser` `sheet?` (`details`, `records`, `request`, or `request_body`) | `text`, or `parts` for a `browser` page |
+| `page.find` | `page_id`, `text`. Only for a page of type `browser`. | `rows`, the places of the rows that contain the text |
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` {`seq`, `verified`, `body?`, `reason?`, `hint?`} |
 | `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch` |

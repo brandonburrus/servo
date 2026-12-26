@@ -65,7 +65,7 @@ impl GenerateContent {
             secrets: EndpointSecrets::derive(
                 Some(&endpoint.base_url),
                 Some(&api_key),
-                endpoint.headers.values().map(String::as_str),
+                servo_agent_sdk::secret_header_values(&endpoint.headers),
                 &endpoint.extra_body,
             ),
             api_key,

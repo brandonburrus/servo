@@ -26,6 +26,14 @@ pub(crate) fn millis_of(ts: &str) -> Option<u64> {
     u64::try_from(instant.as_millisecond()).ok()
 }
 
+/// The instant a log timestamp names, as a clock here shows it: `18:22:26`.
+#[must_use]
+pub(crate) fn local_clock(ts: &str) -> Option<String> {
+    let instant: jiff::Timestamp = ts.parse().ok()?;
+    let zoned = instant.to_zoned_datetime(jiff::tz::TimeZone::system());
+    Some(format!("{}", zoned.strftime("%H:%M:%S")))
+}
+
 /// Now, in milliseconds since the Unix epoch.
 #[must_use]
 pub(crate) fn now_ms() -> u64 {

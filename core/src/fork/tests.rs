@@ -23,6 +23,7 @@ fn log(shape: &str) -> Vec<Event> {
         .map(|(index, kind)| {
             let payload = match kind {
                 'u' | 'w' => CommittedPayload::UserMessage {
+                    typed: None,
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: vec![ContentPart::Text {
                         text: "hello".to_owned(),
@@ -31,6 +32,7 @@ fn log(shape: &str) -> Vec<Event> {
                     queue_id: (kind == 'w').then(|| waits(&shape[..index])),
                 },
                 'q' => CommittedPayload::MessageQueued {
+                    typed: None,
                     queue_id: waits(&shape[..=index]),
                     text: "hello".to_owned(),
                     attachments: Vec::new(),
@@ -296,6 +298,7 @@ fn blob(name: &str) -> BlobRef {
 
 fn user(content: Vec<ContentPart>) -> EventPayload {
     EventPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_1"),
         content,
         steered: false,
@@ -361,6 +364,7 @@ fn a_message_from_elsewhere_cites_every_file_attached_to_it() {
 #[test]
 fn a_queued_message_cites_every_file_attached_to_it() {
     let queued = |attachments| EventPayload::MessageQueued {
+        typed: None,
         queue_id: "queue_1".into(),
         text: "look".to_owned(),
         attachments,
@@ -412,6 +416,7 @@ fn numbered(payloads: Vec<CommittedPayload>) -> Vec<Event> {
 
 fn asked() -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
             text: "hello".to_owned(),
@@ -423,6 +428,7 @@ fn asked() -> CommittedPayload {
 
 fn steered() -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_steered"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),
@@ -494,6 +500,7 @@ fn running(call: &str) -> CommittedPayload {
         command: "true".to_owned(),
         timeout_s: 120,
         shell: None,
+        allowed: None,
     }
 }
 

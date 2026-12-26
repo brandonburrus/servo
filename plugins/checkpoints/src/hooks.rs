@@ -15,7 +15,7 @@ use servo_agent_sdk::{
     BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
-    TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    TurnStartHook, TurnStartInput, UndoCheck, UserMessageAnswer, UserMessageHook, UserMessageInput,
     UserMessagePatch,
 };
 use tokio::sync::watch;
@@ -81,11 +81,16 @@ struct State {
     /// Whether a turn runs. The message that opens one comes before its start, and a
     /// message steered into it comes after.
     running: bool,
+    /// The owner has spoken since the last call ran.
+    spoke: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
     /// Keeping the files as they are at an end of the turn. Its first command waits for
     /// the start to be kept, and its first request does not.
     keeping: Option<tokio::task::JoinHandle<()>>,
+    /// The snapshot before the latest call was taken, so the shadow holds how things
+    /// stood then.
+    current: bool,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
 }
@@ -221,6 +226,24 @@ impl Shared {
                 None
             }
         }
+    }
+}
+
+/// Whether what a call is about to change could be taken back with `/undo`.
+pub(crate) struct Undoable;
+
+#[async_trait]
+impl UndoCheck for Undoable {
+    async fn can_undo(&self, paths: &[PathBuf], ctx: &SessionCtx) -> bool {
+        let shadow = ctx.with_state(|state: &mut State| match &state.shadow {
+            Slot::On(shadow, _) if state.current => Some(Arc::clone(shadow)),
+            _ => None,
+        });
+        let Some(shadow) = shadow else {
+            return false;
+        };
+        let paths = paths.to_vec();
+        matches!(blocking(move || shadow.holds(&paths)).await, Some(Ok(true)))
     }
 }
 
@@ -378,6 +401,7 @@ impl UserMessageHook for Prompt {
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
         let mut text = input.input;
         ctx.with_state(|state: &mut State| {
+            state.spoke = true;
             // Only the message that opened the turn: a line steered in after it is
             // not what the turn was asked.
             if state.running {
@@ -432,22 +456,38 @@ impl ToolBeforeHook for Before {
         let call = input.call;
         let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
-        ctx.with_state(|state: &mut State| state.calls.insert(id, label));
+        ctx.with_state(|state: &mut State| {
+            state.current = false;
+            state.calls.insert(id, label);
+        });
         started(ctx).await;
         if let Some(shadow) = self.0.shadow(ctx).await {
-            let prompt = ctx.with_state(|state: &mut State| state.prompt.clone());
+            let (prompt, spoke) = ctx.with_state(|state: &mut State| {
+                (state.prompt.clone(), std::mem::take(&mut state.spoke))
+            });
             // The first snapshot of a session is its baseline, and a later one is a
             // row only when something moved the tree since the last call.
-            self.0
+            let done = self
+                .0
                 .work(
                     ctx,
                     shadow,
                     "looking for changes since the last call",
                     move |shadow| {
-                        shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())
+                        shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())?;
+                        // After it, so what the owner had changed themselves is not
+                        // part of what taking the run back would undo.
+                        if spoke {
+                            shadow.mark_message()?;
+                        }
+                        Ok(())
                     },
                 )
                 .await;
+            ctx.with_state(|state: &mut State| {
+                state.current = done.is_some();
+                state.spoke |= done.is_none() && spoke;
+            });
         }
         Ok(ToolBeforeAnswer::unchanged())
     }

@@ -1038,7 +1038,7 @@ fn a_model_switch_resolves_against_the_environment_startup_read() {
         .expect("the key came from the environment startup read");
     assert_eq!(choice.model, "gpt-5-mini");
     assert_eq!(choice.provider, "openai");
-    assert_eq!(choice.api, servo_agent_core::DEFAULT_API);
+    assert_eq!(choice.api, "responses");
 }
 
 /// A build with no encoder for the api the endpoint names says so and lists
@@ -1053,9 +1053,14 @@ fn an_api_this_build_has_no_provider_for_is_refused_by_name() {
     prepared.config.endpoint.api = "house".to_owned();
     let fail = prepared.provider().err().expect("no encoder for it");
     assert_eq!(fail.to_string(), "this build has no provider for house");
+    // The api of decision models holds no conversation, so it is not offered here.
+    let talking: Vec<&str> = servo_agent_core::AVAILABLE_APIS
+        .iter()
+        .copied()
+        .filter(|api| *api != servo_agent_core::SYSTEMONE_API)
+        .collect();
     assert!(
-        fail.message()
-            .contains(&servo_agent_core::AVAILABLE_APIS.join(", ")),
+        fail.message().contains(&talking.join(", ")),
         "{}",
         fail.message()
     );

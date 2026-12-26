@@ -23,7 +23,7 @@ mod undo;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Extra, Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{Extra, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
 
 use hooks::Shared;
 pub use settings::ID;
@@ -49,6 +49,9 @@ use undo::Undo;
 /// too short for on a large one.
 const HOOK_TIMEOUT_S: u64 = 30;
 
+/// How much can be taken back is the owner's to say, not a repository's.
+const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only("max_history")];
+
 /// The plugin handle for the composition root.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
@@ -67,6 +70,7 @@ impl Plugin for Checkpoints {
             "Checkpoints: a shadow git repository of each tool call's changes, for /undo and /diff",
         )
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
+        .with_narrow(NARROW_RULES)
         // The other files here say whose history it was, and that it is gone.
         .with_extras(&[Extra::new("checkpoints", &["repo", "index"])])
     }
@@ -77,6 +81,7 @@ impl Plugin for Checkpoints {
         for hook in hooks::all(&shared) {
             registry.register(hook);
         }
+        registry.undo_check(Arc::new(hooks::Undoable));
         registry.slash_command(Arc::new(Undo));
         registry.change_source(Arc::new(changes::Turns));
         Ok(())

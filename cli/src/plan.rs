@@ -26,8 +26,8 @@ use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
-    CliRefresher, Installed, effective_approval, effective_hook_timeouts, held::RunApproval,
-    ignored_effort_warnings, store_prompt, validate_reasoning,
+    CliRefresher, Installed, config_warnings, effective_approval, effective_hook_timeouts,
+    held::RunApproval, store_prompt, validate_reasoning,
 };
 use crate::child::HeadlessPolicy;
 
@@ -338,7 +338,7 @@ impl SessionPlan {
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
         // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared.providers();
+        let providers = prepared.providers().for_session(open.meta().id.as_str());
         let redaction = providers.redaction();
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
@@ -365,7 +365,7 @@ impl SessionPlan {
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
         warnings.extend(app::budget_warning(&prompt));
-        warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+        warnings.extend(config_warnings(&prepared.config));
         store_prompt(&open, prompt.text())?;
         let provider = prepared.lazy_provider(&providers)?;
         if let Some(effort) = &effort {
@@ -636,7 +636,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         permissions,
         read_only,
     } = input;
-    let providers = prepared.providers();
+    let providers = prepared.providers().for_session(open.meta().id.as_str());
     let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
@@ -670,7 +670,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
     warnings.extend(app::budget_warning(&prompt));
-    warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+    warnings.extend(config_warnings(&prepared.config));
     let provider = prepared
         .lazy_provider(&providers)
         .map_err(|fail| Error::Other(fail.message()))?;

@@ -58,6 +58,8 @@ pub(crate) enum Context {
     Agents,
     /// The changed files `/diff` opens.
     Diff,
+    /// The list of sessions `/sessions` opens, with a line to search in.
+    Sessions,
 }
 
 impl Context {
@@ -74,6 +76,7 @@ impl Context {
             Self::ForceStop => "force_stop",
             Self::Agents => "agents",
             Self::Diff => "diff",
+            Self::Sessions => "sessions",
         }
     }
 
@@ -89,6 +92,7 @@ impl Context {
             Self::ForceStop,
             Self::Agents,
             Self::Diff,
+            Self::Sessions,
         ]
         .into_iter()
         .find(|context| context.id() == id)
@@ -111,11 +115,16 @@ impl Context {
 
     /// Whether a plain character can be bound here. Everywhere the person types or
     /// answers a line, a letter is text: only a box with nothing to type into can
-    /// give one a meaning.
+    /// give one a meaning, and the list of sessions while nothing is searched in it.
     pub(crate) fn binds_characters(self) -> bool {
         matches!(
             self,
-            Self::Picker | Self::Aside | Self::ForceStop | Self::Agents | Self::Diff
+            Self::Picker
+                | Self::Aside
+                | Self::ForceStop
+                | Self::Agents
+                | Self::Diff
+                | Self::Sessions
         )
     }
 }
@@ -176,6 +185,7 @@ actions! {
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
     CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
     Dictate, Prompt, "dictate", "Dictate", ["ctrl+t"], false;
+    Sessions, Prompt, "sessions", "Sessions", ["ctrl+g"], false;
     AnswerAgent, Prompt, "answer_agent", "Answer an agent", ["ctrl+y"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
@@ -235,6 +245,15 @@ actions! {
     DiffFind, Diff, "find", "Find", ["/"], false;
     DiffRefresh, Diff, "refresh", "Show the files as they are now", ["ctrl+r"], false;
     DiffClose, Diff, "close", "Close", ["esc", "ctrl+c"], true;
+    SessionsPrevious, Sessions, "previous", "Previous session", ["up", "k"], false;
+    SessionsNext, Sessions, "next", "Next session", ["down", "j"], false;
+    SessionsOpen, Sessions, "open", "Open session", ["enter"], true;
+    SessionsSearch, Sessions, "search", "Search", ["/"], false;
+    SessionsPreview, Sessions, "preview", "Preview session", ["right"], false;
+    SessionsScope, Sessions, "scope", "This project or all", ["tab"], false;
+    SessionsStop, Sessions, "stop", "Stop session", ["ctrl+x"], false;
+    SessionsMore, Sessions, "more", "More actions", ["ctrl+k"], false;
+    SessionsClose, Sessions, "close", "Close", ["esc", "ctrl+c"], true;
 }
 
 impl KeyAction {
@@ -786,6 +805,12 @@ impl Keymap {
     /// what is looked for, and that is read before this.
     pub(crate) fn diff(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Diff], Key::of(event), false)
+    }
+
+    /// What a key does to the list of sessions: exactly the key, since what is held
+    /// with a letter or an arrow makes it another one. `Esc` goes back however it is held.
+    pub(crate) fn sessions(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.exact_or_bare(Context::Sessions, event, &[KeyCode::Esc])
     }
 
     /// The key a hint names for closing the floated answer: the first of the keys

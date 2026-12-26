@@ -7,12 +7,61 @@
   files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
   [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
   prompt of its turn again: the start of the turn used to clear it.
+- `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
+  model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
+  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
+  now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
+  `tool.started` records as `allowed`.
+- The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
+  and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
+  ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
+- The owner approved how the [sessions screen](tech/sessions-screen.md) is built: a lighter layout, a `SessionLibrary` for
+  surfaces, and `ended.json` and `seen` in a session's folder, so that finished work stays listed after its process is gone.
+  The list and switching are built (`S581`, `S582`). `tui.start` moved to the part that starts sessions (`S584`).
+  The list has the keyboard when it opens, and `/` begins a search.
+- `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
+  answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
+- The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
+  secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
+- Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
+  start and with `/provider add`, `servo provider add|ls|show|rm`, `/provider`, and a `/model` picker over every
+  configured provider. The owner approved the picker as a mock, and decided that an entry with a built-in
+  provider's URL and no `api` gets that provider's [defaults](tech/provider-setup.md#defaults-by-provider), which settles
+  the open questions of `S798`.
+- xAI's URL in the approved presets was wrong, and is `https://api.x.ai/v1`. Z.ai's two plans are two choices, and so are OpenCode's
+  (`opencode-go`), which the first try with real providers asked for.
+- The lists of `/model` and of provider setup open with the keyboard on the list, and `/` starts a search
+  ([provider setup](tech/provider-setup.md#choosing-a-model)). The owner asked for it after trying them, as in the sessions list.
+- What `F103` was to do for the reviewer of [auto mode](tech/auto-permissions.md#systemone) is a feature of its own (`F179`).
+  Decision models are left out of `/model`, also where `api_by_model` puts one behind a gateway.
+- [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
+  that the session needs them, failed, or is done, with its own notification or the bell. The
+  [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.
+- A command refused by a first flag of `auto` adds nothing to the terminal's transcript
+  ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
+  model and found the line to be noise. They also approved that `servo permissions check` answers `review`.
+- A second `Ctrl+C` always [leaves the opening](tech/surfaces.md#terminal-opening), and a trust check that failed is
+  handed to the session's process instead of being made again there, which ran into its 10 second limit.
 - Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
   agent only when it starts with that mention and names no other agent, and the main session handles the rest.
   Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.
 
 ## 2026-12-25
 
+- The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
+  [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
+  names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and
+  `servo permissions check` answers `review`. The `typesafe` preset waits for `F103`, and a backup reviewer for
+  `F127`. The event schema is version 9, and the [session protocol](tech/protocols.md#session-connection) is 2, because `auto` is a new
+  value of a field.
+- The first restore point since the owner's latest message is kept beside the `checkpoints.max_history` newest,
+  and only the owner's config may set that number (part of `S561`,
+  [ADR-0064](adr/0064-auto-refuses-first.md)). A project file that sets it is now refused
+  ([checkpoints](tech/plugin-system.md#checkpoints-plugin)).
 - Drafted [GitHub references](tech/github.md) (`F95`, [ADR-0099](adr/0099-github-references-resolve-through-gh.md)). The owner approved a removable
   `github` plugin, active only in a trusted project, whose references
   the session resolves when the turn starts, as it reads `@` files, through the owner's `gh` login into a bounded `<github-reference>` block treated as data, with a cached completion list that ranks open issues and PRs

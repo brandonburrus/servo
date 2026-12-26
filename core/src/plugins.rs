@@ -266,6 +266,7 @@ impl PluginSet {
         check_redactors(&contributions)?;
         check_dictations(&contributions)?;
         check_providers(&contributions)?;
+        check_reviewers(&contributions)?;
         check_context_policies(&contributions)?;
         check_statuses(&contributions)?;
         check_external_commands(&contributions, program, runnable)?;
@@ -456,12 +457,9 @@ impl PluginSet {
         executor: &str,
     ) -> std::result::Result<(), PluginError> {
         for (name, api) in providers {
-            if self.provider(api).is_none() {
-                let known: Vec<&str> = self
-                    .contributions
-                    .providers()
-                    .iter()
-                    .map(|registered| registered.item().api())
+            if !provider_apis(&self.contributions).any(|(known, _)| known == api) {
+                let known: Vec<&str> = provider_apis(&self.contributions)
+                    .map(|(api, _)| api)
                     .collect();
                 let hint = if known.is_empty() {
                     "no provider plugins are enabled".to_owned()
@@ -630,27 +628,51 @@ fn check_executors(contributions: &Contributions) -> std::result::Result<(), Plu
     Ok(())
 }
 
+/// Every provider api the plugins serve and the plugin that does, those for models
+/// that only answer questions included.
+fn provider_apis(contributions: &Contributions) -> impl Iterator<Item = (&str, &str)> {
+    let ordinary = contributions
+        .providers()
+        .iter()
+        .map(|registered| (registered.item().api(), registered.plugin()));
+    let deciding = contributions
+        .decision_providers()
+        .iter()
+        .map(|registered| (registered.item().api(), registered.plugin()));
+    ordinary.chain(deciding)
+}
+
+/// Commands are reviewed once, so two reviewers would leave open which one it is.
+fn check_reviewers(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let [first, second, ..] = contributions.reviewers() else {
+        return Ok(());
+    };
+    Err(PluginError::new(
+        format!(
+            "the {} and {} plugins both register a reviewer",
+            first.plugin(),
+            second.plugin()
+        ),
+        "only one plugin can review commands; disable the other",
+    ))
+}
+
 fn check_providers(contributions: &Contributions) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
-    for registered in contributions.providers() {
-        let api = registered.item().api();
+    for (api, plugin) in provider_apis(contributions) {
         if api.is_empty() {
             return Err(PluginError::new(
-                format!(
-                    "the {} plugin registered a provider with an empty api",
-                    registered.plugin()
-                ),
+                format!("the {plugin} plugin registered a provider with an empty api"),
                 "an api id must be a non-empty string",
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(id, _)| *id == api) {
-            let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
-                format!("the {first} and {second} plugins both register provider api {api}"),
+                format!("the {first} and {plugin} plugins both register provider api {api}"),
                 "only one provider factory can serve an api id; rename or disable one",
             ));
         }
-        seen.push((api, registered.plugin()));
+        seen.push((api, plugin));
     }
     Ok(())
 }
@@ -2595,6 +2617,7 @@ impl Plugin for CorePlugin {
         registry.provider(std::sync::Arc::new(crate::provider::ResponsesFactory));
         registry.provider(std::sync::Arc::new(crate::provider::GenerateContentFactory));
         registry.provider(std::sync::Arc::new(crate::provider::InteractionsFactory));
+        registry.decision_provider(std::sync::Arc::new(crate::provider::SystemOneFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
@@ -2797,7 +2820,9 @@ pub async fn diagnose_plugins(
     if let Err(error) = check_redactors(&contributions) {
         diagnosis.errors.push(error);
     }
-    if let Err(error) = check_providers(&contributions) {
+    if let Err(error) =
+        check_providers(&contributions).and_then(|()| check_reviewers(&contributions))
+    {
         diagnosis.errors.push(error);
     }
     if let Err(error) = check_context_policies(&contributions) {

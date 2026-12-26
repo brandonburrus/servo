@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{
-    LoadedConfig, ProjectConfigPolicy, PromptSetup, Sources, TrustStore, config_key_text,
+    LoadedConfig, PRESETS, ProjectConfigPolicy, PromptSetup, Sources, TrustStore, config_key_text,
     plugin_config, read_user_config,
 };
 use servo_agent_sdk::HostContext;
@@ -26,6 +26,11 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
         Value::Session => sessions(typed),
         Value::Model => Some(words(read.setup()?.runtime.named_models())),
         Value::Provider => Some(words(read.setup()?.runtime.named_providers())),
+        Value::Preset => described(
+            PRESETS
+                .iter()
+                .map(|preset| (preset.name.to_owned(), preset.title.to_owned())),
+        ),
         Value::Effort => read.efforts(),
         Value::Agent => described(read.plugin("agents", servo_agent_plugin_agents::definitions)?),
         Value::Skill => described(read.plugin(

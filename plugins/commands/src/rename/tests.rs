@@ -1,3 +1,5 @@
+use servo_agent_sdk::PriceTable;
+
 use super::*;
 use crate::builtins;
 use crate::testing::{Fake, Manager, Said, does_its_work, named};
@@ -6,7 +8,7 @@ use crate::testing::{Fake, Manager, Said, does_its_work, named};
 #[tokio::test]
 async fn a_session_is_renamed_with_the_words_after_the_command() {
     let surface = Said::over(Arc::new(Manager::opening(&[])));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "rename").expect("`/rename` is a command");
     let session = Fake::ready();
 
@@ -27,7 +29,7 @@ async fn a_session_is_renamed_with_the_words_after_the_command() {
 #[tokio::test]
 async fn a_session_is_renamed_while_a_turn_is_running() {
     let surface = Said::over(Arc::new(Manager::opening(&[])));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "rename").expect("`/rename` is a command");
     let session = Fake::mid_turn();
 
@@ -43,7 +45,7 @@ async fn a_session_is_renamed_while_a_turn_is_running() {
 #[tokio::test]
 async fn rename_with_no_name_says_how_it_is_used() {
     let surface = Said::over(Arc::new(Manager::opening(&[])));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "rename").expect("`/rename` is a command");
     let session = Fake::ready();
 
@@ -65,7 +67,7 @@ async fn rename_with_no_name_says_how_it_is_used() {
 #[tokio::test]
 async fn a_name_the_session_refuses_is_reported_with_its_reason() {
     let surface = Said::over(Arc::new(Manager::opening(&[])));
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "rename").expect("`/rename` is a command");
 
     command

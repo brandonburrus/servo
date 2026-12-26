@@ -139,7 +139,8 @@ async fn a_turn_with_more_commands_than_the_history_holds_is_whole() {
         project.call(name, "x", |p| p.write(name, "1\n")).await;
     }
     project.end_turn().await;
-    assert_eq!(project.rows().len(), 2);
+    // The two newest, and the first one since the owner's message.
+    assert_eq!(project.rows().len(), 3);
     let set = set(&project, ChangeView::Turn).await;
     assert_eq!(set.files.len(), 4);
 

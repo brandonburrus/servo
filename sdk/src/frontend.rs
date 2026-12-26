@@ -17,12 +17,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::attachment::Attachment;
+use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
 use crate::dictation::Dictation;
+use crate::library::SessionLibrary;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
+use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::storage::StorageAdmin;
@@ -152,6 +155,11 @@ pub struct FrontendStart {
     pub attachments: Vec<Attachment>,
     /// A line about this start that stays on screen for as long as the surface is open.
     pub notice: Option<String>,
+    /// Whether to let the person choose among the sessions of
+    /// [`FrontendHost::library`] rather than open one. Until they have, there is no session,
+    /// and leaving opens none. A host sets it only when it has a library, and with nothing
+    /// that is about one session.
+    pub sessions: bool,
 }
 
 impl FrontendStart {
@@ -166,6 +174,7 @@ impl FrontendStart {
         with_theme => theme: Theme,
         with_attachments => attachments: Vec<Attachment>,
         with_notice => notice: Option<String>,
+        with_sessions => sessions: bool,
     );
 }
 
@@ -517,7 +526,9 @@ pub struct FrontendHost {
     config: Option<Arc<dyn ConfigAdmin>>,
     plugins: Option<Arc<dyn PluginAdmin>>,
     worktrees: Option<Arc<dyn WorktreeAdmin>>,
+    library: Option<Arc<dyn SessionLibrary>>,
     storage: Option<Arc<dyn StorageAdmin>>,
+    providers: Option<Arc<dyn ProviderAdmin>>,
 }
 
 impl fmt::Debug for FrontendHost {
@@ -528,7 +539,9 @@ impl fmt::Debug for FrontendHost {
             .field("config", &self.config.is_some())
             .field("plugins", &self.plugins.is_some())
             .field("worktrees", &self.worktrees.is_some())
+            .field("library", &self.library.is_some())
             .field("storage", &self.storage.is_some())
+            .field("providers", &self.providers.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -544,7 +557,9 @@ impl FrontendHost {
             config: None,
             plugins: None,
             worktrees: None,
+            library: None,
             storage: None,
+            providers: None,
         }
     }
 
@@ -569,6 +584,19 @@ impl FrontendHost {
         self
     }
 
+    /// Add what sets providers up.
+    #[must_use]
+    pub fn with_providers(mut self, providers: Arc<dyn ProviderAdmin>) -> Self {
+        self.providers = Some(providers);
+        self
+    }
+
+    /// What sets providers up, when the host can.
+    #[must_use]
+    pub fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.providers.clone()
+    }
+
     /// Add plugin administration.
     #[must_use]
     pub fn with_plugins(mut self, plugins: Arc<dyn PluginAdmin>) -> Self {
@@ -580,6 +608,13 @@ impl FrontendHost {
     #[must_use]
     pub fn with_worktrees(mut self, worktrees: Arc<dyn WorktreeAdmin>) -> Self {
         self.worktrees = Some(worktrees);
+        self
+    }
+
+    /// Add the list of every session there is, whichever process has it.
+    #[must_use]
+    pub fn with_library(mut self, library: Arc<dyn SessionLibrary>) -> Self {
+        self.library = Some(library);
         self
     }
 
@@ -624,6 +659,12 @@ impl FrontendHost {
     #[must_use]
     pub fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.worktrees.clone()
+    }
+
+    /// Every session there is, when this host opens each in a process of its own.
+    #[must_use]
+    pub fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
+        self.library.clone()
     }
 
     /// What shows and trims the space that stored sessions take, when this host has it.
@@ -696,7 +737,7 @@ pub trait Frontend: Send + Sync + 'static {
 /// it reaches the model.
 ///
 /// A frontend builds none of its own; a command builds one with [`Page::text`],
-/// [`Page::parts`], or [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// [`Page::parts`], [`Page::table`], or [`Page::browser`]. The struct is `#[non_exhaustive]` so that a field added later does
 /// not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -723,6 +764,18 @@ impl Page {
         Self {
             title: title.into(),
             content: PageContent::Parts(parts),
+        }
+    }
+
+    /// A page to look through `browser` in, whose rows `source` answers for.
+    #[must_use]
+    pub fn browser(title: impl Into<String>, browser: Browser, source: impl BrowserSource) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Browser {
+                browser,
+                sheets: BrowserSheets::new(source),
+            },
         }
     }
 
@@ -761,9 +814,17 @@ pub enum PageContent {
         /// One line each, in the order given.
         rows: Vec<PageRow>,
     },
+    /// Rows to look through in several views, with what is behind the chosen one beside
+    /// them.
+    Browser {
+        browser: Browser,
+        /// What is behind the rows.
+        sheets: BrowserSheets,
+    },
 }
 
-/// One part of a page of [`PageContent::Parts`].
+/// One part of a page of [`PageContent::Parts`], or of what is behind a row of a
+/// [`PageContent::Browser`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -781,6 +842,123 @@ pub enum PagePart {
     Note { text: String },
     /// A line across the page.
     Rule,
+    /// What the parts after it are about.
+    Heading {
+        text: String,
+        /// What is said beside it, dimmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default = "prose")]
+        tone: Role,
+    },
+    /// One thing and what it is, its name in a column of its own.
+    Field {
+        name: String,
+        value: String,
+        #[serde(default = "prose")]
+        tone: Role,
+    },
+    /// A command line, drawn as one the agent runs.
+    Command { text: String },
+    /// What a command printed, dimmed so that it stands apart from what is said of it.
+    Output { text: String },
+    /// How much of a whole something is, or when it was.
+    Bar {
+        name: String,
+        /// The filled stretches, each where it begins and how long it is, in thousandths
+        /// of the width.
+        fill: Vec<(u16, u16)>,
+        value: String,
+        tone: Role,
+    },
+    /// Words that lead to another row of the browser, to another sheet of this one, or to
+    /// a sheet of another row.
+    Link {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sheet: Option<Sheet>,
+    },
+    /// One record of the log, for a surface to lay out or to show as it is stored.
+    Record {
+        seq: u64,
+        /// Its type, such as `tool.finished`.
+        kind: String,
+        /// When it was written, as a clock shows it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        clock: String,
+        /// The line the log holds for it, or nothing when it holds none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        json: Option<String>,
+    },
+    /// Parts under a line of their own, which the person opens and closes.
+    Fold {
+        name: String,
+        /// The start of what is inside, for while it is closed.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        preview: String,
+        /// What is said at the right of the line, such as a size.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        size: String,
+        /// Whether it is new, which is said beside its size.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new: bool,
+        /// Whether it starts open.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
+        parts: Vec<PagePart>,
+    },
+}
+
+fn prose() -> Role {
+    Role::Prose
+}
+
+impl PagePart {
+    /// Text with no marker.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            marker: None,
+        }
+    }
+
+    #[must_use]
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note { text: text.into() }
+    }
+
+    /// A heading that says nothing by its tone. A surface draws it apart from the text under
+    /// it.
+    #[must_use]
+    pub fn heading(text: impl Into<String>) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: None,
+            tone: Role::Prose,
+        }
+    }
+
+    /// A heading that says `note` beside it, in `tone`.
+    #[must_use]
+    pub fn heading_with(text: impl Into<String>, note: impl Into<String>, tone: Role) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: Some(note.into()),
+            tone,
+        }
+    }
+
+    #[must_use]
+    pub fn field(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::Field {
+            name: name.into(),
+            value: value.into(),
+            tone: Role::Prose,
+        }
+    }
 }
 
 /// What opening a [`PageRow`] shows, as text drawn exactly as given.
@@ -1313,6 +1491,33 @@ pub trait FrontendServices: Send + Sync {
     ) -> Result<Option<usize>> {
         let _ = (start, preview);
         self.pick(title, items).await
+    }
+
+    /// Let the person choose a model and its effort from `offers`, or back out.
+    ///
+    /// The surface draws the list and searches it, and may ask the session it shows for
+    /// newer offers meanwhile. It changes nothing itself: what was chosen is the
+    /// command's to apply. The default refuses, for a surface that draws no list.
+    async fn pick_model(&self, offers: crate::ModelOffers) -> Result<Option<crate::ModelPick>> {
+        let _ = offers;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a list of models".to_owned(),
+        ))
+    }
+
+    /// What sets providers up, when this surface's host can. The default is a host that
+    /// cannot.
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        None
+    }
+
+    /// Lead the person through setting a provider up: which one, its key, and a model of
+    /// it. Nothing is written when they back out, which is `None`.
+    ///
+    /// The session that is open knows the provider once it has reloaded. The default
+    /// refuses, for a surface that has nowhere to type a key unseen.
+    async fn set_up_provider(&self) -> Result<Option<crate::ProviderSetUp>> {
+        Err(crate::providers::no_setup())
     }
 
     /// The theme the surface is drawn in now, which a command that offers a

@@ -69,9 +69,10 @@ pub use message::{
     WireRequest, outside_words,
 };
 pub use permission::{
-    AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID, PermissionAccess,
-    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, PermissionPattern, PermissionVerdict,
+    Allowance, AllowedBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID,
+    PermissionAccess, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
+    PermissionKind, PermissionMode, PermissionPattern, PermissionVerdict, ReviewAnswer,
+    ReviewContext, ReviewResult,
 };
 pub use pick::PickItem;
 pub use plugin_host::{

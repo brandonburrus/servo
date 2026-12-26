@@ -17,20 +17,20 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
+    Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
+    CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
+    ModelReply, ModelRequest, MsgId, OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport,
+    PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort, ReasoningField,
+    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind, StoppedBy,
+    ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
+    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+};
+use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
-    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
+    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
     ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
     ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput,
-};
-use servo_agent_sdk::{
-    AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
-    EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId,
-    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition,
-    Transcript, TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
-    Withdrawal,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -42,6 +42,8 @@ mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
+mod review;
+pub(crate) use review::KEPT_DIR;
 mod run;
 pub(crate) mod thinking;
 mod turn_state;
@@ -59,6 +61,7 @@ use permission::{Asked, Permitted, Settled, Subject};
 pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub(crate) use review::Reviews;
 pub(crate) use run::RunAtWork;
 pub use run::{AnswerCheck, HeldRun};
 use thinking::{Recipient, ThinkingMemory};
@@ -81,7 +84,9 @@ use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::names::{self, Elsewhere, FirstNames, Names};
 use crate::outside;
-use crate::permissions::{InShell, Permissions, Remembered, Surroundings, hardened_git_env};
+use crate::permissions::{
+    History, InShell, Permissions, Remembered, Surroundings, hardened_git_env,
+};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
 use crate::provider::{signs_text, takes_cache_key, thinking_rule};
@@ -295,6 +300,15 @@ pub trait Providers: Send + Sync + fmt::Debug {
         Ok((provider, choice, reasoning, values))
     }
 
+    /// The models a session could switch to, as `asked` says it stands. A host that
+    /// has none to offer refuses.
+    fn offers(&self, asked: OffersAsked) -> futures::future::BoxFuture<'_, Result<ModelOffers>> {
+        let _ = asked;
+        Box::pin(std::future::ready(Err(Error::Invalid(
+            "this host has no models to offer".to_owned(),
+        ))))
+    }
+
     /// The provider the summarizer role asks: `model.summarizer`, which is the
     /// default model when none is set.
     ///
@@ -311,6 +325,19 @@ pub trait Providers: Send + Sync + fmt::Debug {
     fn summarizer_window(&self) -> Option<u64> {
         None
     }
+}
+
+/// What the models a session is offered depend on.
+#[derive(Clone, Debug, Default)]
+pub struct OffersAsked {
+    /// The model it asks now, as `provider/model`.
+    pub current: String,
+    /// The effort level last chosen for each model, by the same name.
+    pub efforts: BTreeMap<String, ReasoningEffort>,
+    /// About how many tokens its conversation holds.
+    pub conversation_tokens: u64,
+    /// Whether to ask every provider for its list again.
+    pub refresh: bool,
 }
 
 /// Everything a refresh rebuilt, ready for the session to install.
@@ -345,6 +372,9 @@ pub struct SessionRefresh {
     /// The rules the reloaded config sets. `None` for a session that follows its
     /// parent's.
     pub permissions: Option<crate::config::PermissionsConfig>,
+    /// Where the reviewer of the permission mode `auto` comes from. `None` for a session
+    /// that follows its parent's.
+    pub review: Option<crate::review::ReviewSource>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<Warning>,
@@ -764,6 +794,8 @@ pub(crate) enum TurnOrigin {
         names: Names,
         /// Where it came from, when these are not the owner's words.
         from: Option<String>,
+        /// What they typed, when the message holds more than that.
+        typed: Option<Box<str>>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -812,6 +844,8 @@ pub struct Session {
     permissions: Arc<Permissions>,
     /// What the log this session was opened from says the owner chose for it.
     remembered: Remembered,
+    /// The events of that log which reviews go by, until permissions are set.
+    past: Vec<servo_agent_sdk::Event>,
     /// Timeout clocks of the model calls currently running, shared with the
     /// dispatcher so a question can pause one.
     call_clocks: Arc<CallClocks>,
@@ -1017,6 +1051,7 @@ impl Session {
             hooks: chain_for(&settings, emitter.clone()),
             approvals: Arc::default(),
             permissions: Arc::default(),
+            past: Vec::new(),
             remembered: Remembered::default(),
             call_clocks: Arc::default(),
             owner_questions: false,
@@ -1192,6 +1227,12 @@ impl Session {
         session.remembered = Remembered::from_events(&log.events);
         session.left = Left::by(&log.events);
         session.set_permissions(Arc::default());
+        session.past = log
+            .events
+            .iter()
+            .filter(|event| History::reads(&event.payload))
+            .cloned()
+            .collect();
         session.publish_aside();
         session
     }
@@ -1514,6 +1555,44 @@ impl Session {
             effort_changed,
             withdrawn,
         }))
+    }
+
+    /// Who offers this session other models, and what that depends on.
+    pub(crate) fn offers_asked(&self) -> Result<(Arc<dyn Providers>, OffersAsked)> {
+        let providers = self.settings.providers.clone().ok_or_else(|| {
+            Error::Other("this session cannot change model: it was started without one".to_owned())
+        })?;
+        let current = format!("{}/{}", self.settings.provider, self.settings.model);
+        let mut efforts = self.reasoning.by_name();
+        if let Some(effort) = &self.settings.reasoning_effort {
+            efforts.insert(current.clone(), effort.clone());
+        }
+        let snapshot = self.context_snapshot();
+        // What a reply counted stands until an edit changes what is sent. After one, and
+        // before the first reply, the size is worked out from what would be sent.
+        let counted = self
+            .last_usage
+            .filter(|_| snapshot.edits.len() <= self.measured_edits);
+        let conversation_tokens = counted.map_or_else(
+            || {
+                let bytes: usize = self
+                    .context_policy
+                    .view(&snapshot)
+                    .iter()
+                    .filter_map(|message| serde_json::to_string(message).ok())
+                    .map(|message| message.len())
+                    .sum();
+                estimate_tokens(bytes) + self.prompt.total_tokens()
+            },
+            |usage| usage.input_tokens,
+        );
+        let asked = OffersAsked {
+            current,
+            efforts,
+            conversation_tokens,
+            refresh: false,
+        };
+        Ok((providers, asked))
     }
 
     /// The reasoning effort the next turn will ask for, and the levels the
@@ -2030,6 +2109,7 @@ impl Session {
             self.redaction.clone(),
         );
         permissions.ask_at(self.desk());
+        self.follow_history(&permissions, true);
         permissions.restore(self.remembered.clone());
         let workspace = &self.shell.settings().workspace_root;
         permissions.work_in(permission::checkout_of(workspace, workspace));
@@ -2040,8 +2120,15 @@ impl Session {
     /// Decide this session's commands by what the session that started it has,
     /// answers included. Nothing its own log says is taken up.
     pub fn inherit_permissions(&mut self, permissions: Arc<Permissions>) {
+        self.follow_history(&permissions, false);
         self.permissions = permissions;
         self.install_checkpoint();
+    }
+
+    /// Tell `permissions` what this session does and did, for its reviews.
+    fn follow_history(&mut self, permissions: &Permissions, owners: bool) {
+        let past = std::mem::take(&mut self.past);
+        permissions.follow(&self.settings.session_id, &self.emitter, &past, owners);
     }
 
     pub(crate) fn permissions(&self) -> Arc<Permissions> {
@@ -2078,6 +2165,12 @@ impl Session {
             seat: self.place.seat.clone(),
             hooks: self.hooks.clone(),
             read_only: self.place.read_only,
+            reviews: Reviews {
+                session: self.settings.session_id.clone(),
+                tree: self.place.tree.clone(),
+                posture: self.shell.posture(),
+                session_dir: self.settings.session_dir.clone(),
+            },
         }
     }
 
@@ -2383,6 +2476,9 @@ impl Session {
         if let Some(permissions) = &refresh.permissions {
             self.permissions.configure(permissions);
         }
+        if let Some(review) = refresh.review {
+            self.permissions.review_with(review);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
@@ -2655,6 +2751,7 @@ impl Session {
             refused: None,
             names: Names::default(),
             from: None,
+            typed: None,
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -2680,6 +2777,7 @@ impl Session {
             queue_id: message.queue_id,
             refused,
             from: message.input.from,
+            typed: message.input.typed.map(Into::into),
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -3349,6 +3447,8 @@ impl Session {
     /// only which of the two it was: the model reads both the same way. What comes
     /// back is the text as it was recorded, after redaction.
     ///
+    /// `typed` is what the person typed, which is recorded when it is not the text.
+    ///
     /// `attachments` are the stored files that came with it. They go first, ahead
     /// of the text, which is how the model reads them and how an endpoint expects
     /// them; redaction is a text pass and never reads them.
@@ -3357,11 +3457,13 @@ impl Session {
         &mut self,
         mut text: String,
         attachments: Vec<ContentPart>,
+        typed: Option<String>,
         steered: bool,
         sent: Option<Moment>,
         queue_id: Option<QueueId>,
         mut from: Option<String>,
     ) -> String {
+        let typed = typed.map(|typed| self.redaction.redact_text(&typed));
         // An agent's messages belong to the work of the session the owner opened, which
         // hears of the ones that are the owner's where they are sent.
         if let Some(sent) = sent
@@ -3376,6 +3478,7 @@ impl Session {
                 pass.name(from);
             }
         }
+        let typed = typed.filter(|typed| *typed != text);
         let msg_id = MsgId::from(self.mint("msg"));
         let payload = match from {
             Some(from) => CommittedPayload::OutsideMessage {
@@ -3391,6 +3494,7 @@ impl Session {
                 CommittedPayload::UserMessage {
                     msg_id,
                     content,
+                    typed,
                     steered,
                     queue_id,
                 }
@@ -3610,7 +3714,15 @@ impl Session {
                 queue_id,
                 ..
             } = message;
-            self.record_user_message(text, files, true, sent, queue_id, input.from);
+            self.record_user_message(
+                text,
+                files,
+                Some(input.text),
+                true,
+                sent,
+                queue_id,
+                input.from,
+            );
             self.warn_unread(warning);
             delivered = true;
         }
@@ -3720,7 +3832,7 @@ impl Session {
         if matches!(origin, TurnOrigin::Mail) {
             self.deliver_mail(false).await;
         } else {
-            self.record_input(text, attachments, origin);
+            self.record_input(text, input, attachments, origin);
         }
         self.warn_unread(unread);
 
@@ -3862,12 +3974,19 @@ impl Session {
     }
 
     /// Commit the message that opens a turn.
-    fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
+    fn record_input(
+        &mut self,
+        text: String,
+        input: &str,
+        attachments: Vec<ContentPart>,
+        origin: TurnOrigin,
+    ) {
         match origin {
             TurnOrigin::User {
                 sent,
                 queue_id,
                 from,
+                typed,
                 ..
             } => {
                 // A session with no message from a person yet starts its title
@@ -3880,7 +3999,15 @@ impl Session {
                 };
                 let entries = self.transcript.entries();
                 let first = from.is_none() && !entries.iter().any(|entry| written(&entry.message));
-                let text = self.record_user_message(text, attachments, false, sent, queue_id, from);
+                let text = self.record_user_message(
+                    text,
+                    attachments,
+                    Some(typed.map_or_else(|| input.to_owned(), Into::into)),
+                    false,
+                    sent,
+                    queue_id,
+                    from,
+                );
                 if first {
                     self.title_from(&text);
                 } else {
@@ -4229,13 +4356,13 @@ impl Session {
         let state = args.shell.as_deref().map(|name| self.shells.state(name));
         // After the hooks, because one of them may have rewritten the command, and
         // before anything of it starts.
-        let permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
+        let mut permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
             Settled::Runs(permitted) => permitted,
             Settled::Refused(refusal) => return self.refuse(call_id, refusal),
             // Answered as interrupted, the way a call the loop skipped is.
             Settled::Cancelled => return None,
         };
-        if !self.start_tool(&call_id, &args, cancel) {
+        if !self.start_tool(&call_id, &args, permitted.allowed.take(), cancel) {
             return None;
         }
 
@@ -4246,6 +4373,7 @@ impl Session {
             approved,
             commands,
             hardened_git,
+            allowed: _,
         } = permitted;
         let policy = self.permissions.policy();
         let files = permission::file_access(&policy, &approved);
@@ -4357,7 +4485,11 @@ impl Session {
         let answers = self.permissions.follow_answers();
         let examined = gate.examine(&args.command, around.clone(), cancel).await;
         let Some(examined) = examined else {
-            return Settled::Runs(Permitted::default());
+            let policy = self.permissions.policy();
+            return Settled::Runs(Permitted {
+                allowed: Some(policy.allowance(AllowedBy::Mode)),
+                ..Permitted::default()
+            });
         };
         gate.settle(
             Asked {
@@ -4503,7 +4635,13 @@ impl Session {
     }
 
     /// Commit `tool.started`, answering whether the command may run.
-    fn start_tool(&self, call_id: &CallId, args: &BashArgs, cancel: &CancellationToken) -> bool {
+    fn start_tool(
+        &self,
+        call_id: &CallId,
+        args: &BashArgs,
+        mut allowed: Option<Allowance>,
+        cancel: &CancellationToken,
+    ) -> bool {
         // The hooks and the shell see the executable arguments; only the
         // recorded copy goes through redaction, so a command that needs a
         // credential can still use it while the log keeps the scrubbed text.
@@ -4511,6 +4649,9 @@ impl Session {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut recorded.description);
             pass.text(&mut recorded.command);
+            if let Some(entry) = allowed.as_mut().and_then(|allowed| allowed.entry.as_mut()) {
+                pass.text(entry);
+            }
         }
 
         // A turn can be interrupted while a hook has the call, and the shell runs
@@ -4527,6 +4668,7 @@ impl Session {
             command: recorded.command,
             timeout_s: self.shell.applied_timeout_s(args.timeout),
             shell: args.shell.clone(),
+            allowed,
         });
         // No command runs without its start in the log: the turn stops here and
         // recovery closes the call the next time the session is opened.

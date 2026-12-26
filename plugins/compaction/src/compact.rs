@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ContextEdit, HookOutcome, HookPayload, HookPoint, MsgId, ReplyEnd, SessionOps,
-    SummarizerRequest,
+    COMPACTION_PURPOSE, ContextEdit, HookOutcome, HookPayload, HookPoint, MsgId, ReplyEnd,
+    SessionOps, SummarizerRequest,
 };
 use tokio::time::Instant;
 
@@ -312,7 +312,7 @@ async fn ask(
     deadline: Option<Instant>,
 ) -> Result<String, String> {
     let asking = session.ask_summarizer(SummarizerRequest::new(
-        "compaction",
+        COMPACTION_PURPOSE,
         job.instructions,
         job.input.as_str(),
     ));
