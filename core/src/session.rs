@@ -63,7 +63,7 @@ use reasoning::ReasoningMemory;
 pub(crate) use review::Reviews;
 pub(crate) use run::RunAtWork;
 pub use run::{AnswerCheck, HeldRun};
-use thinking::{Recipient, ThinkingMemory};
+use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::TurnState;
 
@@ -891,6 +891,10 @@ pub struct Session {
     reasoning: ReasoningMemory,
     /// The replies whose thinking can be sent back.
     thinking: Arc<Mutex<ThinkingMemory>>,
+    /// The replies with thinking a model switch was sending, when its preview
+    /// kept all of them and the first request to the new model still has to
+    /// check after hooks and redaction.
+    thinking_switch: Mutex<Option<BTreeSet<Sha256Hex>>>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
@@ -1072,6 +1076,7 @@ impl Session {
             selector: None,
             reasoning: ReasoningMemory::new(),
             thinking: Arc::default(),
+            thinking_switch: Mutex::default(),
             ids: Ids::new(),
             turn: TurnState::new(),
             run: None,
@@ -1146,6 +1151,35 @@ impl Session {
         let mut transcript = Transcript::from_events_ref(log.events.iter());
         let recorded = transcript.session().cloned();
         let (model, provider_name) = restated_choice(recorded.as_ref(), &settings);
+        // The target the stored conversation last asked, when this resume
+        // changes it, and the dialect and encoder version its last request used.
+        let previous = (model.is_some() || provider_name.is_some())
+            .then(|| {
+                let info = recorded.as_ref()?;
+                let (encoder_version, dialect) = log
+                    .events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match &event.payload {
+                        EventPayload::ModelRequest {
+                            api,
+                            provider,
+                            model,
+                            encoder_version,
+                            dialect,
+                            ..
+                        } if api == &info.api
+                            && provider == &info.provider
+                            && model == &info.model =>
+                        {
+                            Some((*encoder_version, *dialect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or((provider.encoder_version(), settings.reasoning.dialect));
+                Some((info.clone(), encoder_version, dialect))
+            })
+            .flatten();
         // This resume's own switch is a model change too, and its record is not
         // in `log`.
         let measured = (model.is_none() && provider_name.is_none())
@@ -1229,6 +1263,38 @@ impl Session {
             .cloned()
             .collect();
         session.publish_aside();
+        if let Some((old, encoder_version, dialect)) = previous {
+            let old_request = session.preview_request(dialect);
+            let new_request = session.preview_request(session.settings.reasoning.dialect);
+            let new_encoder_version = session.provider.encoder_version();
+            let switch = session.switch_thinking(
+                &old_request,
+                &Recipient {
+                    api: &old.api,
+                    provider: &old.provider,
+                    model: &old.model,
+                    encoder_version,
+                },
+                &new_request,
+                &Recipient {
+                    api: &session.settings.api,
+                    provider: &session.settings.provider,
+                    model: &session.settings.model,
+                    encoder_version: new_encoder_version,
+                },
+            );
+            match switch {
+                Some(Switch::LeavesOut) => session
+                    .warn_thinking_left_out(&session.settings.provider, &session.settings.model),
+                Some(Switch::Pending(old)) => {
+                    *session
+                        .thinking_switch
+                        .lock()
+                        .expect("no holder of the thinking switch panics") = Some(old);
+                }
+                _ => {}
+            }
+        }
         session
     }
 
@@ -1382,6 +1448,87 @@ impl Session {
         }
     }
 
+    /// The request this session would build now for a model with `dialect`,
+    /// before hooks and without a live round.
+    ///
+    /// A model switch compares what goes back under the old target with what
+    /// goes back under the new one using this, so the notice does not depend on
+    /// building or encoding a request the person never sends.
+    fn preview_request(&self, dialect: servo_agent_sdk::Dialect) -> ModelRequest {
+        let snapshot = self.context_snapshot();
+        let mut request = ModelRequest::new(
+            self.prompt.text().to_owned(),
+            self.context_policy.view(&snapshot),
+            self.request_tools(),
+            serde_json::Map::new(),
+            self.effective_effort().cloned(),
+            false,
+            Media::default(),
+        );
+        request.dialect = dialect;
+        if let Some(pass) = self.redaction.pass() {
+            pass.request(&mut request);
+        }
+        request
+    }
+
+    /// What a switch from the current target to `to` does to earlier thinking.
+    fn switch_thinking(
+        &self,
+        old_request: &ModelRequest,
+        old: &Recipient<'_>,
+        new_request: &ModelRequest,
+        new: &Recipient<'_>,
+    ) -> Option<Switch> {
+        self.thinking
+            .lock()
+            .expect("no holder of the memory panics")
+            .switch(old_request, old, new_request, new)
+            .ok()
+    }
+
+    /// Say once that earlier thinking is not being sent to the model now asked.
+    fn warn_thinking_left_out(&self, provider: &str, model: &str) {
+        self.emitter.commit(CommittedPayload::Warning {
+            code: THINKING_WARNING.to_owned(),
+            message: self.redaction.redact_text(&format!(
+                "earlier thinking in this conversation is not being sent to provider {provider} \
+                 model {model}; it stays in the log and is sent again if you switch back"
+            )),
+            hint: Some(
+                "switch back to the model that wrote it to send that thinking again".to_owned(),
+            ),
+        });
+    }
+
+    /// Check the first request to a model reached by a switch whose preview kept
+    /// all earlier thinking: a hook or redaction may have left some out after all.
+    pub(super) fn check_thinking_switch(&self, request: &ModelRequest) {
+        let Some(old) = self
+            .thinking_switch
+            .lock()
+            .expect("no holder of the thinking switch panics")
+            .take()
+        else {
+            return;
+        };
+        let to = Recipient {
+            api: &self.settings.api,
+            provider: &self.settings.provider,
+            model: &self.settings.model,
+            encoder_version: self.provider.encoder_version(),
+        };
+        let kept = self
+            .thinking
+            .lock()
+            .expect("no holder of the memory panics")
+            .keeps(request, &to, &old)
+            .unwrap_or(false);
+        if !kept {
+            self.warn_thinking_left_out(&self.settings.provider, &self.settings.model);
+        }
+    }
+
     /// Switch the model, and the provider that serves it, for the next turn.
     ///
     /// The switch is a committed `model.changed`, so a reader of the log can tell
@@ -1458,6 +1605,27 @@ impl Session {
             effort_changed,
             withdrawn,
         } = prepared;
+        // What went back to the old model, compared with what the new one takes
+        // before hooks and redaction. A switch whose preview keeps all of it is
+        // checked again on the first request, after both have run.
+        let old_request = self.preview_request(self.settings.reasoning.dialect);
+        let new_request = self.preview_request(reasoning.dialect);
+        let switch = self.switch_thinking(
+            &old_request,
+            &Recipient {
+                api: &self.settings.api,
+                provider: &self.settings.provider,
+                model: &self.settings.model,
+                encoder_version: self.provider.encoder_version(),
+            },
+            &new_request,
+            &Recipient {
+                api: &choice.api,
+                provider: &choice.provider,
+                model: &choice.model,
+                encoder_version: provider.encoder_version(),
+            },
+        );
         self.redaction.add_seeds(redaction);
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
@@ -1476,6 +1644,9 @@ impl Session {
                     self.emitter.commit(CommittedPayload::ReasoningChanged {
                         reasoning_effort: retained.clone(),
                     });
+                }
+                if started && matches!(switch, Some(Switch::LeavesOut)) {
+                    self.warn_thinking_left_out(&choice.provider, &choice.model);
                 }
                 if let Some(error) = self.emitter.failure() {
                     return Err(store_error(error));
@@ -1499,6 +1670,13 @@ impl Session {
             // record waiting to be written says the model it was switched to.
             self.identity.seal(self.identity_records());
         }
+        *self
+            .thinking_switch
+            .lock()
+            .expect("no holder of the thinking switch panics") = match switch {
+            Some(Switch::Pending(old)) if started => Some(old),
+            _ => None,
+        };
         if let Some(selector) = &self.selector {
             selector.set(self.model_selector());
         }
@@ -5369,6 +5547,9 @@ const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";
+
+/// The `session.warning` code for earlier thinking a model switch left out.
+const THINKING_WARNING: &str = "thinking_omitted";
 
 /// The `session.warning` code for a reasoning level nothing lists, or one the
 /// endpoint rejected.
