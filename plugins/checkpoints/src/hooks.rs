@@ -6,9 +6,9 @@
 //! frontend drives (a child, which the call that started it already covers) takes
 //! none.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
@@ -18,6 +18,7 @@ use servo_agent_sdk::{
     TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
     UserMessagePatch,
 };
+use tokio::sync::watch;
 
 use crate::git::Refusal;
 use crate::settings::Settings;
@@ -82,9 +83,9 @@ struct State {
     running: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
-    /// Keeping the files as they were when the turn started, which its first command
-    /// waits for and its first request does not.
-    starting: Option<tokio::task::JoinHandle<()>>,
+    /// Keeping the files as they are at an end of the turn. Its first command waits for
+    /// the start to be kept, and its first request does not.
+    keeping: Option<tokio::task::JoinHandle<()>>,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
 }
@@ -133,6 +134,13 @@ impl Shared {
     /// drives, a directory that is not a git checkout (one warning, once), or
     /// a git that would not run (the same).
     async fn shadow(&self, ctx: &SessionCtx) -> Option<Arc<Shadow>> {
+        self.open(ctx, true).await
+    }
+
+    /// [`shadow`](Self::shadow), which says why there is none only when it is `asked` for.
+    /// A turn that runs no command has nothing to undo, so it leaves saying that to the
+    /// first one that does.
+    async fn open(&self, ctx: &SessionCtx, asked: bool) -> Option<Arc<Shadow>> {
         // A child session has no handle on itself. The call that started it is a
         // call of its parent's, and the snapshot after that call holds whatever
         // the child changed.
@@ -164,6 +172,7 @@ impl Shared {
                     Some(shadow),
                 )
             }
+            _ if !asked => return None,
             Some(Ok(None)) => {
                 ctx.warn(
                     &format!(
@@ -227,13 +236,59 @@ pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     ]
 }
 
+/// The sessions, by the plugin's directory in each, whose last turn is over and its end
+/// not kept yet. Whoever reads or moves the files of that turn waits for it.
+static ENDING: LazyLock<watch::Sender<HashSet<PathBuf>>> = LazyLock::new(watch::Sender::default);
+
+/// One entry of [`ENDING`], which goes however the work ends.
+struct Ending(PathBuf);
+
+impl Ending {
+    fn of(dir: PathBuf) -> Self {
+        ENDING.send_modify(|ending| {
+            ending.insert(dir.clone());
+        });
+        Self(dir)
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        ENDING.send_modify(|ending| {
+            ending.remove(&self.0);
+        });
+    }
+}
+
+/// Wait until the end of the last turn is kept, for the session whose plugin directory is
+/// `dir`.
+pub(crate) async fn ended(dir: &Path) {
+    let _ = ENDING
+        .subscribe()
+        .wait_for(|ending| !ending.contains(dir))
+        .await;
+}
+
 /// Wait until the files are kept as they were when the turn started. A command would
 /// change them under it.
 pub(crate) async fn started(ctx: &SessionCtx) {
-    let starting = ctx.with_state(|state: &mut State| state.starting.take());
-    if let Some(starting) = starting {
-        let _ = starting.await;
+    let keeping = ctx.with_state(|state: &mut State| state.keeping.take());
+    if let Some(keeping) = keeping {
+        let _ = keeping.await;
     }
+}
+
+/// Do `work` once what is being kept already is, without holding up the turn.
+fn keep(ctx: &SessionCtx, work: impl Future<Output = ()> + Send + 'static) {
+    ctx.with_state(|state: &mut State| {
+        let before = state.keeping.take();
+        state.keeping = Some(tokio::spawn(async move {
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            work.await;
+        }));
+    });
 }
 
 /// A new turn forgets the last one's calls, and keeps the files as they are.
@@ -251,24 +306,22 @@ impl TurnStartHook for Reset {
             state.calls.clear();
             state.prompt.clone().filter(|_| !state.outside)
         });
-        started(ctx).await;
-        // A command says that there is no checkout. A turn may run none.
         if !checkout_root(ctx.cwd()).join(".git").exists() {
             return Ok(TurnStartAnswer::Continue);
         }
         // The first one reads every file of the checkout, so the model is asked meanwhile.
-        if let Some(shadow) = self.0.shadow(ctx).await {
-            // One line about a comparison, which reads without it.
-            let _ = shadow.asked(prompt.as_deref());
+        if let Some(shadow) = self.0.open(ctx, false).await {
             let (shared, own) = (Arc::clone(&self.0), ctx.clone());
-            let starting = tokio::spawn(async move {
+            keep(ctx, async move {
                 shared
-                    .work(&own, shadow, "recording the start of a turn", |shadow| {
-                        shadow.turn_started()
-                    })
+                    .work(
+                        &own,
+                        shadow,
+                        "recording the start of a turn",
+                        move |shadow| shadow.turn_started(prompt.as_deref()),
+                    )
                     .await;
             });
-            ctx.with_state(|state: &mut State| state.starting = Some(starting));
         }
         Ok(TurnStartAnswer::Continue)
     }
@@ -280,18 +333,27 @@ struct TurnEnd(Arc<Shared>);
 #[async_trait]
 impl TurnEndHook for TurnEnd {
     async fn call(&self, _input: TurnEndInput, ctx: &SessionCtx) -> Result<TurnEndAnswer> {
-        started(ctx).await;
         // One that was stopped before it started has no start to compare its end with.
-        let kept = ctx.with_state(|state: &mut State| {
+        let shadow = ctx.with_state(|state: &mut State| {
             state.prompt = None;
-            std::mem::take(&mut state.running) && matches!(state.shadow, Slot::On(..))
+            match (std::mem::take(&mut state.running), &state.shadow) {
+                (true, Slot::On(shadow, _)) => Some(Arc::clone(shadow)),
+                _ => None,
+            }
         });
-        if kept && let Some(shadow) = self.0.shadow(ctx).await {
-            self.0
-                .work(ctx, shadow, "recording the end of a turn", |shadow| {
-                    shadow.turn_ended()
-                })
-                .await;
+        // The session is not idle before this returns, and a person who undoes the turn
+        // the moment it ends would be told that it still runs.
+        if let (Some(shadow), Some(dir)) = (shadow, ctx.plugin_dir()) {
+            let ending = Ending::of(dir);
+            let (shared, own) = (Arc::clone(&self.0), ctx.clone());
+            keep(ctx, async move {
+                shared
+                    .work(&own, shadow, "recording the end of a turn", |shadow| {
+                        shadow.turn_ended()
+                    })
+                    .await;
+                drop(ending);
+            });
         }
         Ok(TurnEndAnswer::Continue)
     }
@@ -430,6 +492,7 @@ impl SessionEndHook for End {
         if ctx.session().is_none() {
             return Ok(SessionEndAnswer::Continue);
         }
+        started(ctx).await;
         let Some(dir) = ctx.plugin_dir() else {
             return Ok(SessionEndAnswer::Continue);
         };

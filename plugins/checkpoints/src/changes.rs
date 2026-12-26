@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 
 use crate::ID;
 use crate::git::Refusal;
-use crate::hooks::{LABEL_CHARS, checkout_root};
+use crate::hooks::{LABEL_CHARS, checkout_root, ended};
 use crate::shadow::{Compared, Shadow, Since, history_was_removed};
 
 /// What both views hold beside the commands' work.
@@ -42,6 +42,7 @@ async fn on_shadow<T: Send + 'static>(
             "this session keeps no checkpoints".to_owned(),
         ));
     };
+    ended(&dir).await;
     tokio::task::spawn_blocking(move || {
         if !dir.join("repo/HEAD").is_file() {
             return Ok(None);

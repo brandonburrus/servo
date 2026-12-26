@@ -48,9 +48,12 @@ fn refused(problem: Problem<Refusal>) -> Refusal {
 }
 
 impl Shadow {
-    /// Keep the files as they are at the start of a turn.
-    pub(crate) fn turn_started(&self) -> Result<(), Refusal> {
+    /// Keep the files as they are at the start of a turn, with what it was asked. `None`
+    /// when nobody here asked it anything.
+    pub(crate) fn turn_started(&self, prompt: Option<&str>) -> Result<(), Refusal> {
         let _guard = self.guard();
+        // One line about a comparison, which reads without it.
+        let _ = self.asked(prompt);
         self.sync_rules()?;
         let tree = self.capture()?;
         let commit = self.commit(&tree, None, "turn\n", unix_now())?;
@@ -81,8 +84,7 @@ impl Shadow {
         self.update_refs(&format!("update {TURN_END_REF} {commit}\n"))
     }
 
-    /// Say what the turn that started last was asked, or that nobody asked it anything.
-    pub(crate) fn asked(&self, prompt: Option<&str>) -> Result<(), Refusal> {
+    fn asked(&self, prompt: Option<&str>) -> Result<(), Refusal> {
         let file = self.plugin_dir.join(PROMPT);
         let kept = match prompt {
             Some(prompt) => fs::write(&file, prompt),

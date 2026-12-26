@@ -374,12 +374,12 @@ impl Project {
         said
     }
 
-    /// Wait until the files are kept as they were when the turn started.
+    /// Wait until the files are kept as they were when the turn started or ended.
     pub(crate) async fn settled(&self) {
         hooks::started(&self.ctx()).await;
     }
 
-    /// End the turn the way the loop does.
+    /// End the turn the way the loop does, and wait until its end is kept.
     pub(crate) async fn end_turn(&self) {
         let ctx = self.ctx();
         for hook in self.at(HookPoint::TurnEnd) {
@@ -391,6 +391,7 @@ impl Project {
                 .await
                 .expect("hook");
         }
+        self.settled().await;
     }
 
     /// A user message the loop commits: the opening one, or one steered in.
