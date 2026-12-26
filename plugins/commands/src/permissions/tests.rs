@@ -1,7 +1,7 @@
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
     ApprovalPolicy, Capabilities, Escalation, Event, PermissionEntry, PermissionVerdict,
-    ProjectMode, SessionDriver, SessionSnapshot, Transcript,
+    PolicyEntry, PriceTable, ProjectMode, ReviewedLine, SessionDriver, SessionSnapshot, Transcript,
 };
 
 use super::*;
@@ -16,7 +16,7 @@ fn fold(events: Vec<Event>) -> SessionSnapshot {
 /// with the hint. A report is printed, and what it did is a feedback message.
 async fn ran(session: &Arc<FakeSession>, args: &str) -> (String, Vec<(String, String)>) {
     let surface = Said::new();
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "permissions").expect("a command");
     command
         .run(args, &surface, session.clone())
@@ -179,16 +179,16 @@ async fn a_mode_can_be_set_while_a_turn_runs() {
 }
 
 #[tokio::test]
-async fn auto_is_refused_like_any_word_that_is_not_a_mode() {
+async fn a_word_that_is_not_a_mode_is_refused() {
     let session = plain();
-    let (said, warned) = ran(&session, "auto").await;
+    let (said, warned) = ran(&session, "strict").await;
     assert_eq!(said, "");
     assert_eq!(warned.len(), 1);
     assert!(
-        warned[0].0.contains("/permissions does not take auto"),
+        warned[0].0.contains("/permissions does not take strict"),
         "{warned:?}"
     );
-    assert!(warned[0].1.contains("/permissions manual"), "{warned:?}");
+    assert!(warned[0].1.contains("all, auto, or manual"), "{warned:?}");
     assert_eq!(
         session.permissions().await.expect("a report").mode,
         PermissionMode::All
@@ -202,7 +202,7 @@ async fn did_its_work(session: &Arc<FakeSession>, args: &str) -> bool {
 
 #[tokio::test]
 async fn a_change_it_made_is_work_done() {
-    for args in ["manual", "all", "forget npm ci", "forget --all"] {
+    for args in ["manual", "auto", "all", "forget npm ci", "forget --all"] {
         let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
         assert!(did_its_work(&session, args).await, "/permissions {args}");
     }
@@ -212,7 +212,7 @@ async fn a_change_it_made_is_work_done() {
 /// nothing.
 #[tokio::test]
 async fn a_change_it_did_not_make_is_not_work_done() {
-    for args in ["auto", "revoke", "sideways", "forget", "forget cargo build"] {
+    for args in ["revoke", "sideways", "forget", "forget cargo build"] {
         let session = Arc::new(FakeSession::new(fold).with_permissions(full()));
         assert!(!did_its_work(&session, args).await, "/permissions {args}");
     }
@@ -344,6 +344,7 @@ fn help_names_each_spelling() {
         [
             ("ls".to_owned(), vec!["list".to_owned()]),
             ("all".to_owned(), vec![]),
+            ("auto".to_owned(), vec![]),
             ("manual".to_owned(), vec![]),
             (
                 "forget".to_owned(),
@@ -441,4 +442,94 @@ fn reruns_with_nothing_granted_says_so() {
         said.contains("| Granted this session | nothing |"),
         "{said}"
     );
+}
+
+fn reviewer() -> ReviewerReport {
+    let mut reviewer = ReviewerReport::default();
+    reviewer.model = "jev/jev-1.13".to_owned();
+    reviewer.chosen_by = "model.permissions".to_owned();
+    reviewer.flag_above = Some("0.22".to_owned());
+    reviewer.allow = vec![PolicyEntry::new(
+        "Running | tests",
+        Some("/me.json".to_owned()),
+    )];
+    reviewer.flag = vec![PolicyEntry::new(
+        "Migrations",
+        Some("/work/.servo.json".to_owned()),
+    )];
+    let score = |id: &str, probability| ReviewAnswer::new(id, false, Some(probability));
+    reviewer.reviews = vec![
+        ReviewedLine::new(
+            "npm ci",
+            ReviewResult::Allow,
+            None,
+            vec![
+                score("a", 0.01),
+                score("b", 0.2),
+                score("c", 0.1),
+                score("d", 0.05),
+            ],
+        ),
+        ReviewedLine::new(
+            "git push -f",
+            ReviewResult::Flag,
+            Some("it rewrites history".to_owned()),
+            vec![
+                ReviewAnswer::new("harm.rewrites_history", true, None),
+                ReviewAnswer::new("harm.publishes", false, None),
+            ],
+        ),
+        ReviewedLine::new(
+            "rm local.db",
+            ReviewResult::Flag,
+            Some("It cannot be undone.".to_owned()),
+            vec![ReviewAnswer::new("harm.destroys_data", true, None)],
+        ),
+        ReviewedLine::new(
+            "make",
+            ReviewResult::Failed,
+            Some("there was no answer within 30 s".to_owned()),
+            Vec::new(),
+        ),
+    ];
+    reviewer
+}
+
+#[tokio::test]
+async fn it_shows_who_reviews_commands_and_what_came_of_it() {
+    let mut report = PermissionReport::default();
+    report.mode = PermissionMode::Auto;
+    report.reviewer = Some(reviewer());
+    let session = Arc::new(FakeSession::new(fold).with_permissions(report.clone()));
+    let (said, _) = ran(&session, "").await;
+    for line in [
+        "| Mode | `auto`, the default |",
+        "| Model | `jev/jev-1.13`, from `model.permissions` |",
+        "| Sees | `commands`: the command, what you typed, facts about the project, and the \
+         earlier commands |",
+        "| Flags at | `0.22` and above, an estimate that has not been measured |",
+        "| Fine | Running \\| tests | /me.json |",
+        "| Careful | Migrations | /work/.servo.json |",
+        "| `npm ci` | ran | `b` 0.20, `c` 0.10, `d` 0.05 |",
+        "| `git push -f` | flagged | it rewrites history. Yes to `harm.rewrites_history` |",
+        "| `rm local.db` | flagged | It cannot be undone. Yes to `harm.destroys_data` |",
+        "| `make` | no answer | there was no answer within 30 s |",
+    ] {
+        assert!(said.contains(line), "{line}:\n{said}");
+    }
+
+    let mut other = ReviewerReport::default();
+    other.context = ReviewContext::Scripts;
+    other.problem = Some("$K is not set".to_owned());
+    report.reviewer = Some(other);
+    let session = Arc::new(FakeSession::new(fold).with_permissions(report));
+    let (said, _) = ran(&session, "").await;
+    assert!(said.contains("| Problem | $K is not set |"), "{said}");
+    assert!(
+        said.contains("try to talk the reviewer into a yes"),
+        "{said}"
+    );
+    for absent in ["Flags at", "Your policy", "Latest reviews"] {
+        assert!(!said.contains(absent), "{absent}:\n{said}");
+    }
 }

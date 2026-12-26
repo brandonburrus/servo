@@ -75,6 +75,10 @@ pub const DROPPED_FILE: &str = "dropped";
 pub const REAPED_FILE: &str = "reaped";
 /// Marks a session of a run that is not saved, and names the run's top session.
 pub const UNSAVED_FILE: &str = "unsaved";
+/// How the last work in a session ended, when no surface showed the session.
+pub const ENDED_FILE: &str = "ended.json";
+/// When the owner last saw a session.
+pub const SEEN_FILE: &str = "seen";
 
 /// What was trimmed from a session, and whether the person keeps it.
 pub const STORAGE_FILE: &str = "storage.json";
@@ -121,6 +125,8 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     REAPED_FILE,
     "reaped.tmp",
     UNSAVED_FILE,
+    ENDED_FILE,
+    SEEN_FILE,
     STORAGE_FILE,
 ];
 

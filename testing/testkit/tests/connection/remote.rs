@@ -1202,7 +1202,7 @@ impl Mute {
                 let method = call["method"].as_str().unwrap().to_owned();
                 let answer = match method.as_str() {
                     "hello" => serde_json::json!({
-                        "protocol": 1, "version": "1.2.3", "session_id": "sess_mute",
+                        "protocol": 2, "version": "1.2.3", "session_id": "sess_mute",
                         "running": {"turn": false, "queued": 0, "jobs": 0},
                     }),
                     "open" => serde_json::to_value(&moment).unwrap(),

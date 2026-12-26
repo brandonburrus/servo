@@ -109,7 +109,7 @@ approved path, and the call's token all belong to one command.
 - **A rule sees the command as written.** A rule for `git push` works the same in every shell, and `~`
   in a rule stays the owner's home.
 - **The question to the owner** gives the shell's name, its folder, and the names of the variables it
-  changed. The `auto` reviewer is to get the same (planned, `F124`).
+  changed. The `auto` reviewer gets the names too.
 
 ## Records
 

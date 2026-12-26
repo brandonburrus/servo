@@ -36,8 +36,9 @@ Picking a row does not restore anything yet. Servo asks **Restore the files to
 before this change?** in a list that starts on **Keep**. Pick **Restore** to go
 ahead. **Keep** and `Esc` change nothing.
 
-The list holds at most `checkpoints.max_history` rows, 50 by default. Older ones
-have been dropped and cannot be restored. When Servo removed a session's older
+The list holds at most `checkpoints.max_history` rows, 50 by default, and the
+first one after your latest message. Older ones have been dropped and cannot be
+restored. When Servo removed a session's older
 points [to free disk space](/reference/commands/storage/), the title of the list
 says so.
 
@@ -58,7 +59,9 @@ recorded and never touched, in either direction, so an ignored file the model
 deleted cannot be brought back. Files matching
 [`checkpoints.exclude`](/reference/built-in-plugins/checkpoints/) are treated
 the same way, and so is a file that started being ignored after the restore
-point you pick was recorded. Nested repositories and submodules are left as they
+point you pick was recorded. A file larger than
+[`checkpoints.max_file_size`](/reference/built-in-plugins/checkpoints/#large-files)
+is left as it is, and the report names it if the restore point has it. Nested repositories and submodules are left as they
 are.
 
 If you changed files by hand or with a `!` command, or a background job did,
@@ -117,7 +120,7 @@ before that undo. The same applies to the changes Servo saved first.
   failed (the `plugin.error` event says why). The note that tells the model what
   an undo moved is delivered by a hook, so `/undo` refuses while any checkpoint
   hook is off, even though other hooks and plugins stay active. Nothing is
-  changed. Resume the session with `/resume`, or start a new one, to switch
+  changed. Resume the session with `/sessions`, or start a new one, to switch
   every hook back on;
 - the session has no restore points yet, because no tool call has changed a file
   in it, or because it is not in a git checkout, where checkpoints are off, or
@@ -151,5 +154,6 @@ and the report says so.
 
 - [Checkpoints](/docs/use/checkpoints/) explains the idea and its limits.
 - [Checkpoints plugin](/reference/built-in-plugins/checkpoints/)
+- [`/diff`](/reference/slash-commands/diff/) shows what changed before you undo it.
 - [Slash commands](/reference/slash-commands/)
 - [`/fork`](/reference/slash-commands/fork/)

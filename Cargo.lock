@@ -3778,6 +3778,7 @@ dependencies = [
  "servo-agent-plugin-hooks",
  "servo-agent-plugin-jobs",
  "servo-agent-plugin-mcp",
+ "servo-agent-plugin-reviewer",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
  "servo-agent-plugin-skills",
@@ -4031,6 +4032,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-reviewer"
+version = "0.14.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "servo-agent-sdk",
+ "tokio",
+]
+
+[[package]]
 name = "servo-agent-plugin-sandbox"
 version = "0.14.0"
 dependencies = [
@@ -4163,10 +4174,12 @@ dependencies = [
  "crossterm",
  "futures",
  "insta",
+ "jiff",
  "jsonc-parser",
  "nix 0.32.0",
  "pulldown-cmark",
  "ratatui",
+ "serde",
  "serde_json",
  "servo-agent-sdk",
  "syntect",

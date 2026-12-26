@@ -8,15 +8,15 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalRecord, ApprovalReport, CommandDoc, Error,
     FrontendServices, NetworkGrant, NoticeKind, PermissionAccess, PermissionMode,
-    PermissionModeSource, PermissionPattern, PermissionReport, Result, SessionHandle, SlashCommand,
-    Warning,
+    PermissionModeSource, PermissionPattern, PermissionReport, Result, ReviewAnswer, ReviewContext,
+    ReviewResult, ReviewerReport, SessionHandle, SlashCommand, Warning,
 };
 
 use crate::text::{cell, first_word, plain};
 
 /// Every form the command takes, for whoever typed another.
-const FORMS: &str = "use /permissions to see them, /permissions all or /permissions manual to set the \
-                     mode, or /permissions forget <glob> or --all to take an answer back";
+const FORMS: &str = "use /permissions to see them, /permissions all, auto, or manual to set the mode, \
+                      or /permissions forget <glob> or --all to take an answer back";
 
 pub(super) struct Permissions;
 
@@ -37,7 +37,7 @@ impl SlashCommand for Permissions {
     fn details(&self) -> &str {
         "Shows what decides a command before it runs, or changes the mode.\n\n\
          - With no argument, `ls`, or `list`, the mode and every entry with its source, what you allowed for this session, the read-only list, whether the sandbox holds the file rules too, and what the sandbox's own questions granted\n\
-         - `all` and `manual` set the mode for this session, and a resume keeps it\n\
+         - `all`, `auto`, and `manual` set the mode for this session, and a resume keeps it\n\
          - `forget` drops one answer you gave for this session, spelled as it is listed, or all of them with `--all`; `rm`, `remove`, and `delete` do the same\n\
          - A change applies from the next command, so it works while a turn is running"
     }
@@ -49,6 +49,12 @@ impl SlashCommand for Permissions {
                 .with_details("With no argument, `/permissions` does the same."),
             CommandDoc::new("all", "Run every command no entry stops")
                 .with_details("Sets the mode for this session, which a resume keeps."),
+            CommandDoc::new("auto", "Have a model review a command no entry decides").with_details(
+                "The reviewer is the model your config names in `model.permissions`, or your \
+                 decision or default model. A command it flags is refused first, and you are \
+                 asked when the agent tries again. Sets the mode for this session, which a \
+                 resume keeps.",
+            ),
             CommandDoc::new("manual", "Ask before a command no entry allows")
                 .with_details("Sets the mode for this session, which a resume keeps."),
             CommandDoc::new("forget", "Take back what you allowed for this session")
@@ -103,6 +109,7 @@ async fn choose(
         .map_err(|error| refused("the permission mode could not be changed", &error))?;
     let what = match mode {
         PermissionMode::All => "a command runs unless an entry stops it",
+        PermissionMode::Auto => "a model reviews a command no entry decides",
         _ => "a command no entry allows is asked about",
     };
     let mut said = format!(
@@ -223,6 +230,9 @@ fn report_markdown(report: &PermissionReport) -> String {
             "checked only where a command names a path; no sandbox holds them"
         },
     );
+    if let Some(reviewer) = &report.reviewer {
+        text.push_str(&reviewer_markdown(reviewer));
+    }
     // Before what the owner set, which is what a short terminal has to keep in view.
     if !report.read_only_commands.is_empty() {
         let commands: Vec<String> = report
@@ -232,7 +242,7 @@ fn report_markdown(report: &PermissionReport) -> String {
             .collect();
         let _ = writeln!(
             text,
-            "\n**Read-only commands**, which run without a question in `manual`\n\n{}",
+            "\n**Read-only commands**, which run without a question or a review\n\n{}",
             commands.join(", ")
         );
     }
@@ -258,6 +268,110 @@ fn report_markdown(report: &PermissionReport) -> String {
         }
     }
     text
+}
+
+/// Who reviews commands, by what rules, and what came of it lately.
+fn reviewer_markdown(reviewer: &ReviewerReport) -> String {
+    let mut text = String::from("\n**Reviewer**\n\n| | |\n| - | - |\n");
+    let mut row = |name: &str, value: &str| {
+        let _ = writeln!(text, "| {name} | {value} |");
+    };
+    row(
+        "Model",
+        &format!(
+            "`{}`, from `{}`",
+            cell(&reviewer.model),
+            cell(&reviewer.chosen_by)
+        ),
+    );
+    if let Some(problem) = &reviewer.problem {
+        row("Problem", &cell(&plain(problem)));
+    }
+    let sees = match reviewer.context {
+        ReviewContext::Minimal => "the command, what you typed, and facts about the project",
+        ReviewContext::Scripts => {
+            "that, the earlier commands, and the scripts a command runs. Text in a file can \
+             try to talk the reviewer into a yes"
+        }
+        _ => "the command, what you typed, facts about the project, and the earlier commands",
+    };
+    row("Sees", &format!("`{}`: {sees}", reviewer.context.as_str()));
+    if let Some(cutoff) = &reviewer.flag_above {
+        let from = if reviewer.flag_above_set {
+            "from your config"
+        } else {
+            "an estimate that has not been measured"
+        };
+        row("Flags at", &format!("`{cutoff}` and above, {from}"));
+    }
+    let policies = [("Fine", &reviewer.allow), ("Careful", &reviewer.flag)];
+    if policies.iter().any(|(_, entries)| !entries.is_empty()) {
+        text.push_str("\n**Your policy**\n\n| | Entry | Source |\n| - | - | - |\n");
+        for (name, entry) in policies
+            .iter()
+            .flat_map(|(name, entries)| entries.iter().map(move |entry| (name, entry)))
+        {
+            let source = entry.source.as_deref().map(cell).unwrap_or_default();
+            let said = cell(&plain(&entry.text));
+            let _ = writeln!(text, "| {name} | {said} | {source} |");
+        }
+    }
+    if !reviewer.reviews.is_empty() {
+        text.push_str("\n**Latest reviews**\n\n| Command | Result | Why |\n| - | - | - |\n");
+        for review in &reviewer.reviews {
+            let line = cell(&plain(&review.line));
+            let result = match review.result {
+                ReviewResult::Allow => "ran",
+                ReviewResult::Flag => "flagged",
+                _ => "no answer",
+            };
+            let mut why = review
+                .reason
+                .as_deref()
+                .map(|reason| cell(&plain(reason)))
+                .unwrap_or_default();
+            let said = answers(&review.answers);
+            if !said.is_empty() {
+                // A model often ends its reason as a sentence already.
+                let gap = match why.chars().last() {
+                    None => "",
+                    Some('.' | '!' | '?') => " ",
+                    Some(_) => ". ",
+                };
+                let _ = write!(why, "{gap}{said}");
+            }
+            let _ = writeln!(text, "| `{line}` | {result} | {why} |");
+        }
+    }
+    text
+}
+
+/// The questions a review answered with yes, or for a decision model the highest
+/// probabilities, which is what a cutoff is chosen by.
+fn answers(answers: &[ReviewAnswer]) -> String {
+    const SHOWN: usize = 3;
+    let mut scored: Vec<_> = answers
+        .iter()
+        .filter_map(|answer| Some((answer, answer.probability?)))
+        .collect();
+    scored.sort_by(|(_, one), (_, other)| other.total_cmp(one));
+    if !scored.is_empty() {
+        let scored = scored.iter().take(SHOWN);
+        let shown: Vec<_> = scored
+            .map(|(answer, probability)| format!("`{}` {probability:.2}", cell(&answer.id)))
+            .collect();
+        return shown.join(", ");
+    }
+    let yes: Vec<_> = answers
+        .iter()
+        .filter(|answer| answer.yes)
+        .map(|answer| format!("`{}`", cell(&answer.id)))
+        .collect();
+    if yes.is_empty() {
+        String::new()
+    } else {
+        format!("Yes to {}", yes.join(", "))
+    }
 }
 
 /// A pattern as `/permissions forget` takes it, with how a file is used before it.

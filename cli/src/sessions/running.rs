@@ -118,7 +118,7 @@ pub(crate) fn others(hosts: &[HostRecord], shown: &SessionId) -> Option<String> 
         1 => ", 1 needs you".to_owned(),
         count => format!(", {count} need you"),
     };
-    Some(format!("{running}{waiting}: servo session ls --running"))
+    Some(format!("{running}{waiting}: /sessions"))
 }
 
 /// What a running session does, as `--json` has it.

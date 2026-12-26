@@ -25,6 +25,7 @@ fn finished(turn: &str, reason: TurnReason) -> CommittedPayload {
 
 fn user(msg_id: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: "run it".to_owned(),
@@ -85,6 +86,7 @@ fn tool_started(call_id: &str) -> CommittedPayload {
         command: "ls".to_owned(),
         timeout_s: 30,
         shell: None,
+        allowed: None,
     }
 }
 

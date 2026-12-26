@@ -27,6 +27,7 @@ use tokio::sync::oneshot;
 use crate::attached_env::AttachedEnv;
 use crate::attention::Attention;
 use crate::child::ChildHost;
+use crate::storage::Room;
 use accounts::Accounts;
 pub(crate) use accounts::{Bill, History};
 
@@ -53,6 +54,8 @@ struct State {
     reader: Option<Arc<dyn ChildHost>>,
     /// Where all of them reach the owner.
     attention: Attention,
+    /// What all of them together may store.
+    room: Option<Arc<Room>>,
     /// The surfaces that all of their commands reach the owner at.
     attached: AttachedEnv,
 }
@@ -69,6 +72,7 @@ impl Default for State {
             accounts: Accounts::default(),
             reader: None,
             attention: Attention::default(),
+            room: None,
             attached: AttachedEnv::default(),
         }
     }
@@ -156,6 +160,23 @@ impl Tree {
     /// What the commands of all of them have of the surfaces that are attached.
     pub(crate) fn attached_env(&self) -> AttachedEnv {
         self.state().attached.clone()
+    }
+
+    /// Hold what all of them together store to what `room` answers.
+    pub fn set_room(&self, room: Room) {
+        self.state().room = Some(Arc::new(room));
+    }
+
+    /// Count what `session` stores too.
+    pub fn stores(&self, session: &SessionId) {
+        if let Some(room) = self.room() {
+            room.joined(session);
+        }
+    }
+
+    /// What all of them together may store, when their host limits that.
+    pub(crate) fn room(&self) -> Option<Arc<Room>> {
+        self.state().room.clone()
     }
 
     /// How many agents are working and how many wait to start.
@@ -262,6 +283,12 @@ impl Tree {
             tree: self,
             session,
         }
+    }
+
+    /// Count what a review of one of `session`'s commands used. It is not one of the
+    /// session's requests.
+    pub(crate) fn reviewed(&self, session: &SessionId, bill: Bill) {
+        self.state().accounts.reviewed(session, bill);
     }
 
     /// Count a request made beside `session`'s conversation, such as a compaction

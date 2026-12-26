@@ -84,6 +84,16 @@ fn the_build_links_the_voice_plugin() {
 }
 
 /// The side-question plugin is linked like the other shipped plugins, so
+/// Permission mode `auto` needs the reviewer in every build.
+#[test]
+fn the_build_links_the_reviewer_plugin() {
+    assert!(
+        ids().contains(&servo_agent_plugin_reviewer::ID),
+        "{:?}",
+        ids()
+    );
+}
+
 /// `/btw` exists in every build and `servo plugin` can switch it off.
 #[test]
 fn the_build_links_the_btw_plugin() {
@@ -106,7 +116,7 @@ fn the_build_links_the_commands_plugin_after_the_terminal() {
 /// What the terminal registers is its own, and so is what needs its microphone. Every other
 /// command in the build is for the session.
 #[test]
-fn only_the_terminals_own_commands_are_for_the_surface() {
+fn only_what_needs_the_terminal_is_for_the_surface() {
     let tui = surface("tui", &loaded(&PluginSettings::default())).expect("the surface starts");
     let named = |for_surface: bool| -> Vec<&str> {
         tui.commands
@@ -120,20 +130,23 @@ fn only_the_terminals_own_commands_are_for_the_surface() {
         [
             "voice",
             "new",
-            "resume",
+            "sessions",
             "copy",
             "theme",
+            "diff",
             "keybinds",
             "changelog",
             "help",
             "detach",
-            "quit"
+            "quit",
+            // These two draw what only the terminal can.
+            "model",
+            "provider"
         ]
     );
     for name in [
         "fork",
         "rename",
-        "model",
         "effort",
         "reload",
         "config",
@@ -276,6 +289,7 @@ fn the_table_says_which_column_is_empty() {
             "ADORNMENTS",
             "STATUSES",
             "DICTATION",
+            "CHANGES",
             "FRONTENDS",
             "STORES",
             "REDACTORS",

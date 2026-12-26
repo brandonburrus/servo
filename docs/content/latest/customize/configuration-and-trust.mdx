@@ -87,9 +87,10 @@ A project `.servo.json` can set:
   your deny or `read_deny` entries, or add an environment variable your
   `env_allow` does not cover. Its deny rules are added to yours.
 - `permissions`, only to restrict. A project can add `ask` and `deny` entries for
-  commands and files, choose the `manual` mode, and turn the read-only list off.
-  Its entries are added to yours and never replace one. An `allow` entry or a
-  looser mode is refused, and `permissions.approval` stays yours. See
+  commands and files, choose the `manual` mode, add `auto.flag` entries, and turn the
+  read-only list off.
+  Its entries are added to yours and never replace one. An `allow` entry, a
+  looser mode, or `auto` is refused, and `permissions.approval` stays yours. See
   [Sandbox and Permissions](/docs/use/sandbox-and-permissions/#let-a-project-add-restrictions).
 - `budgeting`, only to tighten limits. A project can add a limit you left
   unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise
@@ -106,8 +107,8 @@ that covers everything but `extra_body`, including `base_url`, `api_key_env`,
 `api_key_secret`, `api`, `headers`, `pricing`, and `caching`. It also covers
 `telemetry`, `logging`, `experimental`, `trust.*`, `permissions.approval.*`,
 `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`,
-`tui.submit_while_running`, `tui.editing_mode`, `tui.notifications`, the
-`disabled` and `hook_timeout_s` keys on plugins and hooks, and `theme`, so a
+`tui.submit_while_running`, `tui.editing_mode`, `tui.diff_tint`,
+`tui.notifications`, the `disabled` and `hook_timeout_s` keys on plugins and hooks, and `theme`, so a
 repository cannot change how your terminal looks.
 
 If a project sets a user-only key, Servo refuses to start, names the file and

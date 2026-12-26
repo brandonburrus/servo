@@ -270,6 +270,7 @@ impl Registry {
     pub fn hook_session_start(&mut self, hook: Arc<dyn SessionStartHook>);
     pub fn hook_session_end(&mut self, hook: Arc<dyn SessionEndHook>);
     pub fn hook_turn_start(&mut self, hook: Arc<dyn TurnStartHook>);
+    pub fn hook_turn_end(&mut self, hook: Arc<dyn TurnEndHook>);
     pub fn hook_user_message(&mut self, hook: Arc<dyn UserMessageHook>);
     pub fn hook_model_request(&mut self, hook: Arc<dyn ModelRequestHook>);
     pub fn hook_model_response(&mut self, hook: Arc<dyn ModelResponseHook>);
@@ -292,8 +293,12 @@ impl Registry {
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
     pub fn status(&mut self, status: Arc<dyn StatusContribution>);
     pub fn dictation(&mut self, source: Arc<dyn Dictation>);
+    pub fn change_source(&mut self, source: Arc<dyn ChangeSource>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
+    pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>);
+    pub fn reviewer(&mut self, reviewer: Arc<dyn Reviewer>);
+    pub fn undo_check(&mut self, check: Arc<dyn UndoCheck>);
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>);
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf);
     pub fn warning(&mut self, message: impl Into<String>, hint: impl Into<String>);
@@ -314,7 +319,8 @@ must have the shape of a command name and be unique within its plugin; two
 plugins may use the same status id, and the first non-empty status by plugin
 priority wins. See [Live statuses](/reference/plugin-sdk/statuses/).
 `dictation` adds a source of spoken text for the prompt field, described in
-[Dictation](/reference/plugin-sdk/dictation/).
+[Dictation](/reference/plugin-sdk/dictation/). `change_source` adds a source of
+changed files, described in [Changed files](/reference/plugin-sdk/changes/).
 
 `Plugin::register` is called again on an explicit `/reload`, so it must be safe
 to repeat and must not rely on being called once per process.
@@ -349,6 +355,11 @@ The host resolves config and credentials into `ProviderEndpoint` (`api`,
 `Provider` for that endpoint and model. A configured `providers.<name>.api` that
 no enabled factory registers fails after startup registration with a hint naming
 the registered ids. See [Providers](/reference/plugin-sdk/providers/).
+
+`decision_provider`, `reviewer`, and `undo_check` serve the `auto` permission mode. A
+decision API shares the `api` ids with provider factories. Startup fails when two
+plugins register a reviewer. See
+[Command review](/reference/plugin-sdk/command-review/).
 
 A context policy registers an id and returns the messages for a
 `SessionSnapshot`:

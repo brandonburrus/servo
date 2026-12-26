@@ -368,6 +368,7 @@ impl Transcript {
                 self.moved = (from != to).then_some((from, to));
             }
             EventPayload::UserMessage {
+                typed: _,
                 msg_id,
                 content,
                 steered,

@@ -39,7 +39,7 @@ use crate::palette_style::PaletteStyle;
 use crate::picker;
 use crate::view::{self, Settled};
 
-pub(crate) use watch::{Told, Watch};
+pub(crate) use watch::{Told, Watch, due};
 
 /// The narrowest and shortest the screen is drawn: its edges, the field with a row
 /// of its own, the line above it, and two rows of conversation.

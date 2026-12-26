@@ -91,7 +91,7 @@ How later features map onto the API (validation of "zero loop changes"):
   trust.json                      # project trust grants
   history                         # TUI input history
   logs/servo.log                  # local diagnostic log (F104): daily rotation,
-  logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept
+  logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept, 50 MiB in all
   run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
                                   # commands, or a session connection's; dir 0700,
                                   # socket 0600
@@ -316,6 +316,11 @@ reads both, so a surface in another process sends the same as one in the session
 - **`SessionOps::complete` finishes the name of a file** from an index of the folder. There is one for each
   session, however many surfaces ask. The first question starts reading, one that comes 5 seconds or more after the last
   reading starts it again, and no answer waits for it. A file the sandbox protects is not offered.
+
+- **Planned (`F95`): `#<number>` names an issue or PR** of the project's GitHub repository, marked and read as a
+  file is ([GitHub references](github.md)). Its `<github-reference>` block comes after the file blocks. Every block
+  body then writes every reserved block tag (`file`, `skill`, `shell`, `github-reference`, opening and closing, in any
+  letter case) with a backslash after the `<`, so no body can forge a block of another kind.
 
 ## Forks
 

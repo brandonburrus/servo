@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
 use crate::attention::Standing;
+use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
@@ -479,6 +480,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot edit its context".to_owned(),
         ))
     }
+    /// Keep `warning` in the log as a `session.warning` under `code`, which is the id of
+    /// the plugin that warns.
+    ///
+    /// It is for what a person has to be able to look up later, such as why something
+    /// they asked for did not happen. A handle that cannot answers with an error.
+    async fn log_warning(&self, _code: &str, _warning: &Warning) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot keep a warning".to_owned(),
+        ))
+    }
     /// The messages `ids` name, as text a model can read: each with its id and
     /// role, and for an assistant message the calls it made and their results.
     ///
@@ -753,6 +764,18 @@ pub trait SessionDriver: SessionOps {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    /// The models of every configured provider, for a person to choose from with
+    /// [`set_model`](Self::set_model).
+    ///
+    /// It answers from the lists that are kept, and only waits for a provider that was
+    /// never asked. With `refresh` every provider is asked again, which can unlock the
+    /// keychain. No provider that fails keeps the others from being offered.
+    async fn models(&self, refresh: bool) -> Result<crate::ModelOffers> {
+        let _ = refresh;
+        Err(crate::Error::Invalid(
+            "this session handle cannot list models".to_owned(),
+        ))
+    }
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///
@@ -815,17 +838,46 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot be inspected".to_owned(),
         ))
     }
+
+    /// The states of the files that can be compared now, in the order a surface offers
+    /// them. An agent's own worktree is not among them: whoever knows the agent asks for
+    /// [`ChangeView::Agent`]. Empty when no plugin can compare any.
+    async fn change_views(&self) -> Result<Vec<ChangeView>> {
+        Ok(Vec::new())
+    }
+
+    /// The files that differ in `view` now, whoever changed them. It answers while a turn
+    /// runs. An error says why the view cannot be given.
+    async fn changes(&self, _view: &ChangeView) -> Result<ChangeSet> {
+        Err(crate::Error::Other(
+            "this session handle cannot compare files".to_owned(),
+        ))
+    }
+
+    /// How the file at index `file` of `set` differs, as it was when the set was made.
+    async fn file_changes(&self, _set: &ChangeSet, _file: usize) -> Result<FileDiff> {
+        Err(crate::Error::Other(
+            "this session handle cannot compare files".to_owned(),
+        ))
+    }
 }
 
 /// A session's committed messages, for [`SessionHandle::inspect`].
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
 /// frontend from compiling; the session builds one from `Default` and fills it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Inspection {
     /// One per message the log committed, in the order it did.
     pub messages: Vec<InspectedMessage>,
+    /// Everything the session did, in the order it did it. Every record of the log is on
+    /// at least one step.
+    pub steps: Vec<crate::InspectedStep>,
+    /// The agents the session started and the ones those started, each with its own steps.
+    pub agents: Vec<crate::InspectedAgent>,
+    /// What the session sent to its model.
+    pub sent: crate::SentRequests,
     /// What is wrong with the log on disk, when something is: it could not be read, it
     /// is gone, the session keeps none, or some of its lines are not records. Every
     /// record's `json` is `None` when it could not be read at all, and only some are
@@ -906,6 +958,10 @@ pub struct StoredRecord {
     /// disk has no such line to give. Shared between records that come from the same
     /// line, so a context edit naming many messages does not copy it for each one.
     pub json: Option<Arc<str>>,
+    /// When it was written, in milliseconds since the Unix epoch, when that was asked.
+    pub at_ms: Option<u64>,
+    /// The same instant as a clock in this place shows it: `18:22:26`.
+    pub clock: String,
 }
 
 impl StoredRecord {
@@ -916,6 +972,8 @@ impl StoredRecord {
             seq,
             kind: kind.into(),
             json,
+            at_ms: None,
+            clock: String::new(),
         }
     }
 }
@@ -1301,14 +1359,20 @@ pub struct ReasoningInfo {
     /// The effort the next request carries, when one is in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// The levels the model offers, as configured.
+    /// The levels the model offers, as its source lists them.
     pub supported: Vec<String>,
+    /// Who listed `supported`, in words such as `your config`. Absent when nothing
+    /// lists levels for the model, so that any is sent; with a source, an empty
+    /// `supported` is a model that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl ReasoningInfo {
     with_fields!(
         with_effort => effort: Option<String>,
         with_supported => supported: Vec<String>,
+        with_source => source: Option<String>,
     );
 }
 
@@ -1392,6 +1456,9 @@ pub enum ReplyEnd {
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
 }
+
+/// The purpose of a [`SummarizerRequest`] whose answer takes the place of older messages.
+pub const COMPACTION_PURPOSE: &str = "compaction";
 
 /// One request for [`SessionOps::ask_summarizer`].
 #[derive(Clone, Debug, PartialEq, Eq)]

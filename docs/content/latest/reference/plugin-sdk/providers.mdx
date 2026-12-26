@@ -13,6 +13,7 @@ shapes the messages sent to the model and is selected internally by the host.
 ## Provider and executor seams
 
 ```rust
+#[async_trait]
 pub trait ProviderFactory: Send + Sync {
     fn api(&self) -> &str;
     fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>>;
@@ -21,6 +22,13 @@ pub trait ProviderFactory: Send + Sync {
     }
     fn accepts_reasoning_effort(&self, _effort: &ReasoningEffort) -> Result<()> {
         Ok(())
+    }
+    async fn list_models(
+        &self,
+        _endpoint: &ProviderEndpoint,
+        _format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        Ok(None)
     }
 }
 
@@ -90,6 +98,16 @@ in the same change that alters encoding. `send` ends after a
 `prepare` resolves what the provider needs before it encodes or sends, such as a
 key held by a secret store. The host awaits it before a turn's first request, off
 the session task, so an interrupt still gets through while a store is locked.
+
+`list_models` asks the endpoint which models it serves. `None`, the default, says it has
+no list, which is not a failure. The host calls it for
+[`servo provider test`](/reference/commands/provider/) and saves what it returns.
+`ModelListFormat` is `Api` for the API's own format or `OpenRouter` for that gateway's.
+
+Each `ListedModel` has an `id` and the facts the endpoint states: `context_window`,
+`max_output_tokens`, `efforts`, `image_input`, `pdf_input`, `audio_input`, and
+`structured_output`. Leave a fact `None` when the endpoint does not state it. An empty
+`efforts` says the model has no levels.
 
 `ModelRequest.messages` holds attachments as references: a user message's
 `ContentPart::Image`, `ContentPart::Document`, or `ContentPart::Audio` names a blob in the session's
@@ -274,6 +292,10 @@ out a `ProcessSignal` handle, and reaps a guarded group. A sandbox plugin wraps
 or rewrites `SpawnSpec` and delegates to it. The `sandbox` plugin uses it with
 `sandbox-exec` and a generated profile; the shared guard format means a resume
 can reap a group recorded by a different executor id.
+
+A model that answers questions and holds no conversation is a `DecisionFactory`, not a
+`ProviderFactory`. See
+[Command review](/reference/plugin-sdk/command-review/#decision-apis).
 
 ## Related
 

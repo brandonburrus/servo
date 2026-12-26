@@ -1,71 +1,167 @@
 ---
 title: /inspect
-description: "List every message the session has committed, then open one to read the log records behind it."
+description: "Look through everything that happened in a session: commands, problems, permissions, cost and time, agents, and what the model was sent."
 order: 45
 ---
 
-`/inspect` opens a page listing every message the session has committed, so you can
-see the session as the log stores it rather than as it reads.
+`/inspect` opens a page with every step of the session, so you can find out what
+ran, what went wrong, what it cost, and what the model was sent.
 
 ```text
 /inspect
 ```
 
-Each row is one message:
+The list shows the steps in order, under the message each one answers. What is
+behind the selected step is beside the list. A terminal narrower than 110 columns
+shows the list alone, and `Enter` opens the step.
 
-| Column | Meaning |
+The page opens on the latest step. Its top edge gives the totals of the session,
+such as `Inspect · 3 messages · 4m 05s · $0.1520 · 1 failed · 1 ended early`. The line under it
+is the path to where you are, and you can click any part of it to go back there.
+
+## Views
+
+`Tab` and `Shift+Tab` go through the views. The number beside each is how many
+steps it has.
+
+| View | Steps |
 |---|---|
-| Message | The id an edit of the context names it by. |
-| Role | `user`, `developer`, or `assistant`. A tool result is counted into the assistant message that made the call, and a finished `!` shell command folds into a `user` message. |
-| Tokens | The estimated size of the message, with the results of its calls and any reasoning sent back to the model with it. It is the size [`context`](/reference/built-in-plugins/context/) reports, in tokens instead of bytes. |
-| Record | The log record the message was written from: its place in the log and its type. |
-| Commands | What the message ran: `-` for nothing, the command for one, and the count then the first for several. |
+| Everything | All of them, starting with the whole session, the system prompt, and the tool definitions. |
+| Commands | Every command, with how long it ran and how it ended. |
+| Problems | What failed, was held back, refused, or blocked, or was interrupted, commands that a host was blocked for, turns that ended early, and warnings. |
+| Permissions | Commands you were asked about, that were reviewed, or that were blocked, by the command itself, with the answer. |
+| Cost & time | Tokens in and out, time, and cost of each step. `o` puts the slowest first, then the most expensive, then goes back to the order they happened in. |
 
-## Open a message
+`/` finds text anywhere: in messages, commands, output, reasoning, and the
+system prompt. Every view then lists only the steps that contain it. `Esc` clears
+it.
 
-Press `Enter` on a row to open it. The page shows every record about that message,
-in log order, each exactly as the log stores it. Nothing is cut or reformatted.
-The records are the one the message was written from, the start and end of each
-call it made, the plugin commands those calls invoked, the approvals they asked
-for, a person's shell command and its result, and the context edits that name
-the message.
+## What a step shows
 
-A row's records are read from the log only when you open it, and are held while
-it stays open. `Esc` goes back to the table and `Esc` again closes the page. See
-[Keybinds](/reference/configuration/keybinds/#page).
+| Step | Details |
+|---|---|
+| Whole session | Where the time and the money went, with permission reviews apart, the slowest and most expensive steps, and the model, folder, and sandbox. |
+| System prompt | The whole prompt, with each contribution under its name. |
+| Tool definitions | Each tool and its arguments, and the definitions in JSON. |
+| Message | What you typed, what Servo added to it, and the time and cost of everything that answered it. |
+| Command | The command line, how it ended, its output, what let it run or why it was refused, hosts that were blocked, the hooks that ran, and its time and cost. |
+| Thinking, reply | The text, and the time, tokens, and cost of the request it came from. |
+| Compaction | The summary the model gets now, the steps it replaced, how much smaller that is, and its time and cost. |
+| End of a turn | Who or what ended it early, what was cut off, and how to go on. |
+| Agent | Its task, its answer, its problems, and its time and cost. |
 
-## When the log has a problem
+In the [`auto` mode](/docs/use/sandbox-and-permissions/), a command that was
+reviewed also shows what the reviewer decided and why, the answers that mattered,
+and what the review cost. `Held back` means that the reviewer flagged it and the
+agent was told to find another way. A command that ran without a review says why.
+Sessions from older versions of Servo don't have the reason, and the step says so.
 
-A record the log has no line for is named as missing where its line would be.
-If something is wrong with the log on disk (it cannot be read, it is gone, or
-some of its lines are not records), the page title ends `· log problem` and each
-opened row says what is wrong above its records. The messages are still listed,
-and the lines that could be read are shown.
+Servo's own requests, such as `/btw`, are listed with their model, tokens, and
+cost. Their text is not in the log.
 
-The lines are read from the log on disk, so they are the bytes that were written,
-including fields a later version of Servo may have added. A character a
-terminal would act on, such as an escape in a command's output, or that draws as
-nothing, such as a zero-width or tag character, is shown spelled out (`\u{1b}`)
-rather than sent or hidden. Nothing on the page is logged or sent to the model.
+When one request made several steps, its tokens and cost are on the first of
+them. A model with no known price shows `Unknown`, and a total that leaves one
+out says so.
+
+## Turns that ended early
+
+A turn that you interrupted, or that a limit, a hook, or an error ended, has a
+step at its end, such as `You stopped it here` or `A limit stopped it here`. For
+a request that failed, the step lists each try and what the provider answered.
+
+## What Servo adds to a message
+
+A message can hold more than you typed: the text of a skill, a file you named with
+`@`, or a note that `/undo` left for the model. The list shows your own words with
+a short mark, such as `+ skill` or `+ 2 files`, and the details show the rest under
+`Added by Servo`. Messages from older versions of Servo don't record what you typed
+apart, so they are shown whole.
+
+## Hooks, blocked hosts, and scripts
+
+A command shows what happened around it:
+
+- **Hooks:** each of your [hooks](/reference/built-in-plugins/hooks/) that ran
+  before or after the command, by its transport and its place in your config, such
+  as `command#0`. A command that a hook refused is marked `Hook said no`.
+- **Blocked hosts:** each host the sandbox kept the command from, and why.
+- **Servo commands it called:** for a script that ran commands such as `agent` or
+  one of an MCP server, each call with how it ended and how long it took. The log
+  has no output of a single call.
+
+## Compactions
+
+A [compaction](/reference/slash-commands/compact/) is one step, such as
+`Compacted 8 steps`, with its size before and after. The steps it replaced stay
+in the list, dimmed and joined by a dotted line, because the log still has all of
+them. The details of each say that the model is no longer sent it, and link to
+the compaction.
+
+A compaction that failed changed nothing. It is listed under Problems, with the
+reason and what to do about it. Sessions from older versions of Servo don't have
+the reason when `/compact` failed, so the step says `Nothing changed`.
+
+## Dropped messages and thinking
+
+Messages that were [dropped](/reference/built-in-plugins/context/) are shown in the
+same way. A step such as `Dropped 2 steps` links to what the model no longer gets and
+to the command that asked for it.
+
+A provider can refuse thinking that is sent back to it. Servo then leaves it out,
+and the step `Thinking before this is no longer sent` says what the provider
+answered.
+
+## Agents
+
+An agent is one step in the session that started it. Press `Enter` on it to go
+in and see its own steps, and `Esc` to come back. The other views and a search
+include the steps of agents, and `g` goes to where one happened. The totals
+include agents too.
+
+## What the model was sent
+
+Press `m` on a step to see the request it came from: the system prompt, the
+tools, and every message. What the request before it did not have is marked `New`
+and is open. `e` opens everything. After a compaction, a summary is named
+`Summary in place of 8 steps`, and the messages that only moved are not marked as
+new.
+
+Press `r` there for the exact body. Servo builds it again from the log and checks
+it against the hash recorded when it was sent. When they differ, the page says so
+and does not show a body.
+
+On a command that was reviewed, press `m` again to see what the reviewer was
+sent: its instructions, the command with everything the reviewer could see, and
+the questions. `r` shows the file Servo kept of it, which has no secrets in it.
+
+## Records
+
+Press `r` on a step to see the [log records](/reference/servo-events/) it was
+made from, laid out by field. Press `r` again for the exact lines of the log,
+and `c` to copy them.
+
+A character a terminal would act on, such as an escape in a command's output, or
+that draws as nothing, such as a zero-width character, is shown spelled out
+(`\u{1b}`). What you copy has the original character.
+
+A record the log has no line for is named as missing. If something is wrong with
+the log on disk, the top edge says `log problem`, and the step says what is wrong
+above its details or records. The lines that could be read are shown.
 
 ## While a turn runs
 
 `/inspect` is read-only, takes no arguments, and works while a turn is running.
 It shows what had been committed when you opened it, and does not update while
-the page is up. The conversation behind the page is not redrawn either, and a
-turn that needs an approval waits for you to close it. A session with no
-messages yet says so and opens nothing.
+the page is up. A turn that needs an approval waits for you to close it. A
+session with no messages yet says so and opens nothing.
 
-It does not change the session: pruning what the model sees is done with
-[`context`](/reference/built-in-plugins/context/) and
+It does not change the session. To remove or summarize what the model sees, use
+[`context`](/reference/built-in-plugins/context/) or
 [`/compact`](/reference/slash-commands/compact/).
-
-To look at what was sent to the model rather than what the session stored, use
-[`servo session inspect request`](/reference/commands/session/).
 
 ## See also
 
+- [Keys on a page](/reference/configuration/keybinds/#page)
 - [Slash commands](/reference/slash-commands/)
-- [Session events](/reference/servo-events/)
-- [Session files](/reference/session-files/)
+- [`servo session inspect`](/reference/commands/session/)
 - [`/system-prompt`](/reference/slash-commands/system-prompt/)

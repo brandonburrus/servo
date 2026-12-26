@@ -40,11 +40,12 @@ use crate::app::{
     group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
+use crate::browser::Browser;
 use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
-use crate::menu::{Candidate, Menu};
+use crate::menu::{Candidate, Menu, Source};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
@@ -164,8 +165,20 @@ pub(crate) struct View<'a> {
     pub(crate) keys: &'a Keymap,
     /// The `/keybinds` screen, when it is over the surface.
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
+    /// The `/help` screen, when it is over the surface.
+    pub(crate) help: Option<&'a crate::help::Screen>,
+    /// The `/model` screen, when it is over the surface.
+    pub(crate) models: Option<&'a crate::models::Models>,
+    /// A step a command leads the person through, which takes the same band.
+    pub(crate) form: Option<&'a crate::form::Form>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/diff` screen, when it is over the surface.
+    pub(crate) diff: Option<&'a crate::diff::Screen>,
+    /// What waits for an answer behind that screen.
+    pub(crate) behind: Option<String>,
+    /// The `/sessions` screen, while it is what has the keyboard.
+    pub(crate) sessions: Option<&'a crate::sessions::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -289,6 +302,17 @@ fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Ra
         .collect()
 }
 
+impl View<'_> {
+    /// Whether a screen a command opened has the band between the title and the status
+    /// row, and the caret with it.
+    fn on_a_screen(&self) -> bool {
+        self.keybinds.is_some()
+            || self.help.is_some()
+            || self.models.is_some()
+            || self.form.is_some()
+    }
+}
+
 impl<'a> From<&'a App> for View<'a> {
     fn from(app: &'a App) -> Self {
         let draft = app.input.as_draft();
@@ -362,8 +386,23 @@ impl<'a> From<&'a App> for View<'a> {
                 Some(Shown::Keybinds { editor, .. }) => Some(editor),
                 _ => None,
             },
+            help: match up {
+                Some(Shown::Help { screen, .. }) => Some(screen),
+                _ => None,
+            },
+            models: match up {
+                Some(Shown::Models { screen, .. }) => Some(screen),
+                _ => None,
+            },
+            form: match up {
+                Some(Shown::Form { form, .. }) => Some(form),
+                _ => None,
+            },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            diff: app.diff.as_ref().filter(|_| front == Front::Diff),
+            behind: app.diff.as_ref().and_then(|_| app.asks_behind()),
+            sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
@@ -545,9 +584,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if asking {
         draw_startup(frame, layout[5], view, rows);
     } else if let Some(ask) = view.permission {
-        permission::draw(frame, layout[5], view, ask, rows, view.keybinds.is_none());
+        permission::draw(frame, layout[5], view, ask, rows, !view.on_a_screen());
     } else if questioning {
-        draw_question(frame, layout[5], view, rows, view.keybinds.is_none());
+        draw_question(frame, layout[5], view, rows, !view.on_a_screen());
     } else {
         draw_prompt(
             frame,
@@ -557,8 +596,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             // Under a list that came up in the middle of a line, that is still where
             // letters go.
             view.picker.is_none_or(|open| open.typing)
-                && view.keybinds.is_none()
+                && !view.on_a_screen()
                 && view.agents.is_none()
+                && view.diff.is_none()
+                && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
                 && !view.force_stop,
@@ -585,8 +626,35 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     {
         frame.set_cursor_position(caret);
     }
+    if let Some(screen) = view.help
+        && let Some(caret) = crate::help::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
+    if let Some(screen) = view.models
+        && let Some(caret) = crate::models::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
+    if let Some(form) = view.form
+        && let Some(caret) = crate::form::draw(frame, band, form, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
+    }
+    if let Some(screen) = view.diff {
+        let around = crate::diff::Around {
+            running: view.status.busy(),
+            asks: view.behind.as_deref(),
+        };
+        crate::diff::draw(frame, band, screen, &around, view.palette);
+    }
+    if let Some(screen) = view.sessions
+        && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
+    {
+        frame.set_cursor_position(caret);
     }
     if let Some(open) = view.aside {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
@@ -867,6 +935,17 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if let Some((sign, role)) = view.dictation {
         left.push(vec![Span::styled(sign, palette.style(role))]);
     }
+    // What the row says of the session behind the list would be read as said of the one
+    // under the cursor.
+    if let Some(screen) = view.sessions {
+        left.push(vec![Span::styled(
+            screen.folder(),
+            palette.style(Role::Dim),
+        )]);
+        let hints = control_hints(view);
+        let keys = hints.iter().map(|hint| hint_piece(palette, hint)).collect();
+        return draw_row(frame, area, GAP, left, keys);
+    }
     left.push(vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
@@ -908,11 +987,25 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]);
     }
+    if let Some(told) = view.page.and_then(Pager::browser).and_then(Browser::told) {
+        left.push(vec![Span::styled(
+            told.to_owned(),
+            palette.style(Role::Prose),
+        )]);
+    }
     let keys = control_hints(view)
         .iter()
-        .map(|hint| hint_piece(palette, hint))
+        .map(|hint| {
+            let piece = hint_piece(palette, hint);
+            let sheds = view.page.and_then(Pager::browser).is_some()
+                && !hint.keys.iter().any(|key| Browser::keeps(key));
+            match sheds {
+                true => RightPiece::sheds_first(piece),
+                false => RightPiece::durable(piece),
+            }
+        })
         .collect();
-    draw_row(frame, area, GAP, left, keys);
+    draw_row_inner(frame, area, GAP, left, keys);
 }
 
 /// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
@@ -928,6 +1021,15 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
     piece.push(Span::raw(" "));
     piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
     piece
+}
+
+/// A key's caps as one word, an arrow key as its arrow.
+fn arrow(key: &crate::keymap::Key) -> String {
+    match key.caps().join("+").as_str() {
+        "Left" => "←".to_owned(),
+        "Right" => "→".to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 /// One control the status row teaches: the keys that do it, and what it does.
@@ -963,23 +1065,69 @@ struct Hint {
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let keys = view.keys;
-    // The screen that lists the keys has its own, which are not bindings.
-    if let Some(editor) = view.keybinds {
-        let piece = |keys: &[&str], verb: &'static str| Hint {
-            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
-            verb,
+    // These two screens have keys of their own, which are not bindings.
+    let piece = |keys: &[&str], verb: &'static str| Hint {
+        keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+        verb,
+    };
+    if let Some(screen) = view.help {
+        use crate::help::Mode;
+        let opens = |reads| match reads {
+            true => "Open",
+            false => "Write in prompt",
         };
+        let moves = || Some(piece(&["\u{2191}/\u{2193}"], "Move"));
+        let search = || Some(piece(&["/"], "Search"));
+        return match screen.mode() {
+            Mode::Topics { opens } => [
+                moves(),
+                opens.then(|| piece(&["Enter"], "Open")),
+                search(),
+                Some(piece(&["Esc"], "Close")),
+            ],
+            Mode::Items { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                search(),
+                Some(piece(&["Esc"], "All topics")),
+            ],
+            Mode::Search { reads, any } => [
+                any.then(moves).flatten(),
+                any.then(|| piece(&["Enter"], opens(reads))),
+                Some(piece(&["Esc"], "Clear")),
+                None,
+            ],
+            Mode::Reading => [
+                Some(piece(&["Enter"], opens(false))),
+                search(),
+                Some(piece(&["Esc"], "Back")),
+                None,
+            ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(editor) = view.keybinds {
         return match editor.mode() {
             crate::keybinds::Mode::Browse => vec![
                 piece(&["Enter"], "Rebind"),
                 piece(&["Ctrl", "R"], "Reset"),
-                piece(&["Esc"], "Close"),
+                piece(&["Esc"], if editor.searching() { "Back" } else { "Close" }),
             ],
             crate::keybinds::Mode::Capture(_) => vec![piece(&["Esc"], "Cancel")],
             crate::keybinds::Mode::Confirm { .. } => {
                 vec![piece(&["Enter"], "Move"), piece(&["Esc"], "Keep")]
             }
         };
+    }
+    let screen = view.models.map(crate::models::Models::hints);
+    if let Some(hints) = screen.or_else(|| view.form.map(crate::form::Form::hints)) {
+        let hints = hints.into_iter().map(|(keys, verb)| Hint {
+            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+            verb,
+        });
+        return hints.collect();
     }
     let hint = |action: KeyAction, verb: &'static str| {
         keys.first(action).map(|key| Hint {
@@ -1093,6 +1241,45 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(screen) = view.diff {
+        use crate::diff::Mode;
+        let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
+            let (one, other) = (keys.first(one)?, keys.first(other)?);
+            // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
+            Some(Hint {
+                keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
+                verb,
+            })
+        };
+        let typed = |cap: &str, verb: &'static str| {
+            Some(Hint {
+                keys: vec![cap.to_owned()],
+                verb,
+            })
+        };
+        return match screen.mode() {
+            Mode::Finding => vec![typed("Enter", "Keep"), typed("Esc", "Clear")],
+            Mode::List { on, tabs, leave } => vec![
+                on.and_then(|verb| hint(KeyAction::DiffOpen, verb)),
+                hint(KeyAction::DiffNextView, "View").filter(|_| tabs),
+                hint(KeyAction::DiffFind, "Find").filter(|_| on.is_some()),
+                hint(KeyAction::DiffClose, leave),
+            ],
+            Mode::Open { changes } => vec![
+                both(
+                    KeyAction::DiffPreviousChange,
+                    KeyAction::DiffNextChange,
+                    "Change",
+                )
+                .filter(|_| changes),
+                both(KeyAction::DiffPreviousFile, KeyAction::DiffNextFile, "File"),
+                hint(KeyAction::DiffClose, "Back to files"),
+            ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
     if let Some(screen) = view.agents {
         use crate::agents::Mode;
         return match screen.mode() {
@@ -1112,6 +1299,35 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::Submit, "Send"),
                 hint(KeyAction::Cancel, "Back"),
             ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.sessions {
+        use crate::sessions::Mode;
+        return match screen.mode() {
+            Mode::List { any } => vec![
+                hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsMore, "More"),
+            ],
+            Mode::Search { any } => vec![
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Confirm => vec![
+                hint(KeyAction::SessionsOpen, "Stop"),
+                hint(KeyAction::SessionsClose, "Keep"),
+            ],
+            Mode::Preview(foot) => preview_hints(keys, screen, foot),
+            // The box says which keys it answers to.
+            Mode::More => Vec::new(),
+            Mode::Rename => vec![
+                hint(KeyAction::SessionsOpen, "Save"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Opening { left } => vec![hint(KeyAction::SessionsClose, "Back").filter(|_| left)],
         }
         .into_iter()
         .flatten()
@@ -1147,6 +1363,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 },
                 esc,
             ],
+            Mode::Browse => page
+                .browser()
+                .map(Browser::hints)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(key, verb)| Hint {
+                    keys: vec![key.to_owned()],
+                    verb,
+                })
+                .collect(),
             Mode::Read | Mode::Detail => vec![
                 Hint {
                     keys: vec!["j".to_owned(), "k".to_owned()],
@@ -1279,6 +1505,39 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         hints.extend(hint(KeyAction::AnswerAgent, "Answer"));
     }
     hints
+}
+
+/// The keys of a preview. A question is answered as in its session, but for the key that
+/// refuses it there, which goes back here.
+fn preview_hints(
+    keys: &Keymap,
+    screen: &crate::sessions::Screen,
+    foot: crate::sessions::Foot,
+) -> Vec<Option<Hint>> {
+    use crate::sessions::Foot;
+    let hint = |action: KeyAction, verb: &'static str| {
+        keys.first(action).map(|key| Hint {
+            keys: key.caps(),
+            verb,
+        })
+    };
+    let back = hint(KeyAction::SessionsClose, "Back");
+    match foot {
+        Foot::Message { empty, held } => vec![
+            hint(KeyAction::AnswerAgent, "Question").filter(|_| held),
+            hint(KeyAction::Submit, if empty { "Open" } else { "Send" }),
+            back,
+        ],
+        Foot::TooLong => vec![hint(KeyAction::ApprovalChoose, "Open"), back],
+        Foot::Files | Foot::Question => {
+            let own = screen.preview().map(View::from);
+            let own = own.iter().flat_map(control_hints);
+            own.filter(|hint| !["No", "Deny", "Decline"].contains(&hint.verb))
+                .map(Some)
+                .chain([back])
+                .collect()
+        }
+    }
 }
 
 /// The hint for moving a pick up and down, from the keys that do it.
@@ -1820,7 +2079,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     // it is not something to report as busy.
     let surface = view
         .activity
-        .filter(|_| view.picker.is_none() && view.page.is_none() && view.keybinds.is_none());
+        .filter(|_| view.picker.is_none() && view.page.is_none() && !view.on_a_screen());
     let reason = view
         .status
         .reason()
@@ -1901,7 +2160,10 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let screen = view.on_a_screen()
+        || view.agents.is_some()
+        || view.sessions.is_some()
+        || view.diff.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -2450,6 +2712,167 @@ pub(crate) fn draw_agent(
         }
     }
     settled
+}
+
+/// How a preview was drawn.
+pub(crate) struct Previewed {
+    pub(crate) settled: Settled,
+    /// Whether all of what it asks is on screen.
+    pub(crate) fits: bool,
+}
+
+/// Draw the conversation of another session in `app` over `area`, in a box whose foot is the
+/// field that sends to it, or what it asks.
+///
+/// `said` takes the activity row's place when there is something to say. A question that would
+/// have a part out of view is not drawn, and says so instead.
+pub(crate) fn draw_preview(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    top: Line<'static>,
+    said: Option<Line<'static>>,
+) -> Previewed {
+    let mut view = View::from(app);
+    view.shell = false;
+    // Only a file is named here: what else a list offers is for the open session.
+    view.menu.take_if(|menu| menu.source != Source::Files);
+    let (width, height) = (area.width as usize, area.height as usize);
+    let asking = view.startup.is_some();
+    let modal = asking || view.permission.is_some() || view.question.is_some();
+    let mut dock = dock_rows(&view.steering, &view.unsent, &view.queued) as usize;
+    let mut menu = match modal {
+        true => 0,
+        false => view.menu.as_ref().map_or(0, |menu| menu.height() + 1),
+    };
+    // The top edge, the line above the field, and the field's own edges.
+    let frame_rows = 4;
+    let room = |taken: usize| height.saturating_sub(frame_rows + taken);
+    // The question is what has to be read, and then the text that is written.
+    if modal || room(dock + menu) < 3 {
+        dock = 0;
+    }
+    if room(menu) < 3 {
+        menu = 0;
+        view.menu = None;
+    }
+    let most = match modal {
+        true => room(0),
+        false => room(dock + menu + PREVIEW_FLOOR),
+    }
+    .max(1);
+    let fits = if asking {
+        let layout = startup_layout(&view, width, most);
+        let choices = view.startup.map_or(0, |question| question.choices.len());
+        let whole = |geometry: &ApprovalGeometry| geometry.max_scroll == 0;
+        layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
+    } else {
+        let whole = |ask| permission::fits(&view, ask, width, most);
+        view.permission.is_none_or(whole)
+    };
+    let rows = if !fits {
+        2.min(most)
+    } else if asking {
+        startup_rows(&view, width, most)
+    } else if let Some(ask) = view.permission {
+        permission::rows(&view, ask, width, most)
+    } else if modal {
+        question_rows(&view, width, most)
+    } else {
+        prompt_rows(view.prompt, width, send(&view).word.is_some(), most)
+    };
+    let layout = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(dock as u16),
+        Constraint::Length(1),
+        Constraint::Length(menu as u16),
+        Constraint::Length((rows + 2) as u16),
+    ])
+    .split(area);
+    let inside = |area: Rect| Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    frame.render_widget(Paragraph::new(top), layout[0]);
+    let mut settled = draw_transcript(frame, inside(layout[1]), &view);
+    settled.answer_top = modal.then_some(layout[5].y);
+    if dock > 0 {
+        draw_dock(frame, inside(layout[2]), &view);
+    }
+    match said {
+        Some(said) => {
+            let mut row = inside(layout[3]);
+            row.x += 1;
+            row.width = row.width.saturating_sub(1);
+            frame.render_widget(Paragraph::new(said), row);
+        }
+        None => draw_activity(frame, inside(layout[3]), &view),
+    }
+    if let Some(open) = &view.menu {
+        crate::menu::draw(frame, layout[4], open, view.palette);
+    }
+    let foot = layout[5];
+    if !fits {
+        draw_too_long(frame, foot, &view);
+    } else if asking {
+        draw_startup(frame, foot, &view, rows);
+    } else if let Some(ask) = view.permission {
+        permission::draw(frame, foot, &view, ask, rows, true);
+    } else if modal {
+        draw_question(frame, foot, &view, rows, true);
+    } else {
+        draw_prompt(frame, foot, &view, rows, true);
+    }
+    // Every part is a box of its own, and here they are the parts of one.
+    let dim = view.palette.style(Role::Dim);
+    let buffer = frame.buffer_mut();
+    let (left, right) = (area.x, area.right().saturating_sub(1));
+    for y in layout[1].y..layout[4].y {
+        for x in [left, right] {
+            buffer[(x, y)].set_symbol("│").set_style(dim);
+        }
+    }
+    for part in [layout[4], foot] {
+        if part.height > 0 {
+            buffer[(left, part.y)].set_symbol("├").set_style(dim);
+            buffer[(right, part.y)].set_symbol("┤").set_style(dim);
+        }
+    }
+    Previewed { settled, fits }
+}
+
+/// The rows of conversation that a preview keeps from the field.
+const PREVIEW_FLOOR: usize = 2;
+
+/// Draw that there is a question which does not fit.
+fn draw_too_long(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let width = area.width as usize;
+    let border = view.palette.style(Role::Dim);
+    let said = [
+        (
+            "It asks to run a command that does not fit here",
+            Role::Prose,
+        ),
+        ("Open the session to read all of it and answer", Role::Dim),
+    ];
+    let mut lines = vec![field_edge('╭', '╮', width, border)];
+    for (text, role) in said.into_iter().take(area.height.saturating_sub(2).into()) {
+        let text = Span::styled(
+            list::fit(text, width.saturating_sub(4)),
+            view.palette.style(role),
+        );
+        lines.push(list::row(
+            width,
+            vec![text],
+            Vec::new(),
+            false,
+            view.palette,
+        ));
+    }
+    lines.push(field_edge('╰', '╯', width, border));
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.
@@ -5084,7 +5507,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
 /// `cells` as rows of at most `width` cells each, keeping what each character is
 /// drawn in and breaking at a space when one can end a row. Every cell stays in
 /// order, so the rows join back to the input.
-fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
+pub(crate) fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
     wrap_cells_guarded(cells, width, 0)
 }
 

@@ -127,6 +127,9 @@ sandbox is on. `servo run --attach` is unchanged and reads any path.
   typed with a warning.
 - **A message to an agent carries no files.** In a conversation opened from `/agents` a pasted path
   stays text and `Ctrl+V` is refused, because an agent is sent text only.
+- **Files stay with their session**, as unsent text does, and are there again when it is shown. The
+  [preview](sessions-screen.md#preview) of a session sends the files that its line already has. It attaches no
+  new ones: a pasted path stays text, an `@path` is read as text, and `Ctrl+V` says to open the session.
 
 ## Sending
 

@@ -17,10 +17,11 @@ through the interactive terminal session surface.
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
 | `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
 | `-r`, `--resume [<session>]` | With no command, open a session that is running or saved in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the session running in this checkout, else the latest one you started there. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
+| `-s`, `--sessions` | With no command, open the list of sessions instead of a new one. Only `--cwd` and `-c` go with it. See [Open the list of sessions](#open-the-list-of-sessions). |
 | `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
-| `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
+| `--permissions <mode>` | With no command, start the interactive session in permission mode `all`, `auto`, or `manual`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
 | `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the session's own with `-r`. |
-| `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model does not declare exits `2`. |
+| `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model is known not to take exits `2`. |
 | `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
 | `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
 | `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. See [Worktrees](/reference/commands/run/#worktrees). |
@@ -45,10 +46,24 @@ Each session you open in a terminal runs in a process of its own, which
 so as it opens, and how many of them need you:
 
 ```text
-2 other sessions are running, 1 needs you: servo session ls --running
+2 other sessions are running, 1 needs you: /sessions
 ```
 
 A session nobody has written in yet is not counted.
+
+## Open the list of sessions
+
+```sh
+servo -s
+servo --cwd ../api -s
+```
+
+This opens the [`/sessions`](/reference/slash-commands/sessions/) screen with no session behind
+it. Nothing is started until you pick a session, and `Esc` goes back to the shell. With `--cwd`,
+the saved sessions are those of that folder's project.
+
+`servo session` with nothing after it does the same in a terminal. Without a terminal, `-s` exits
+`2`, and `servo session` prints the list.
 
 ## Open with a first message
 
@@ -142,6 +157,7 @@ those.
 | [`servo mcp`](/reference/commands/mcp/) | List, add, or remove MCP servers, see their tools, or log in and out |
 | [`servo usage`](/reference/commands/usage/) | Report the turns, requests, tokens, and cost that stored sessions used |
 | [`servo plugin`](/reference/commands/plugin/) | List the plugins this build installs, or enable or disable one |
+| [`servo provider`](/reference/commands/provider/) | Add, list, remove, and test model providers |
 | [`servo permissions`](/reference/commands/permissions/) | Say what would decide a command here, without running it |
 | [`servo worktree`](/reference/commands/worktree/) | List this repository's worktrees, or remove one Servo created |
 | [`servo sandbox`](/reference/commands/sandbox/) | Show how commands would be confined in this directory |

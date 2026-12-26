@@ -202,6 +202,7 @@ pub(super) fn price_table(
 ) -> PriceTable {
     let mut table = PriceTable::new().with_catalog(catalog);
     for (name, provider) in providers {
+        table = table.with_catalog_name(name, provider.catalog_name(name));
         if let Some(pricing) = &provider.pricing {
             table = table.with_provider(name, pricing.clone());
         }
@@ -390,7 +391,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
 
     // `-c` is the person's own command line, above every file: it is not
     // narrowed as a project is, and it may set user-only keys.
-    if !sources.overrides.is_empty() {
+    if sources.overrides.iter().any(|item| !item.key.is_empty()) {
         let (layer, layer_origins) = override_layer(&sources.overrides)?;
         // Nearest of all, so a plugin that applies its own precedence between files
         // sees what the command line said as the last word.

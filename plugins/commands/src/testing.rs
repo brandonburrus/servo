@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, EventStream, ForkOpts,
-    FrontendServices, Inspection, ListFilter, ModelInfo, NoticeKind, Page, PickItem, PluginAdmin,
-    PromptAdornment, PromptReport, ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget,
-    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload,
+    EventStream, ForkOpts, FrontendServices, HistoryPage, Inspection, ListFilter, ModelInfo,
+    ModelOffers, ModelPick, NoticeKind, Page, PickItem, PluginAdmin, PriceTable, PromptAdornment,
+    PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport, Result, ResumeOpts,
+    ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
     SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned, StatusContribution,
     SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
 };
@@ -32,7 +33,7 @@ pub(crate) async fn does_its_work(
     surface: &Said,
     session: Arc<dyn SessionHandle>,
 ) -> bool {
-    let commands = crate::builtins();
+    let commands = crate::builtins(PriceTable::default());
     let command = named(&commands, name).expect("a command");
     command
         .run(args, surface, session)
@@ -68,6 +69,10 @@ pub(crate) struct Fake {
     pub(crate) prompt: Option<PromptReport>,
     /// What the session says it has committed.
     pub(crate) inspection: Option<Inspection>,
+    /// The events the session has committed, when a test reads them.
+    pub(crate) log: Vec<Event>,
+    /// The models it offers.
+    pub(crate) offers: Option<ModelOffers>,
 }
 
 impl Fake {
@@ -87,6 +92,8 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            log: Vec::new(),
+            offers: None,
         })
     }
 
@@ -108,6 +115,8 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            log: Vec::new(),
+            offers: None,
         })
     }
 
@@ -128,6 +137,8 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            log: Vec::new(),
+            offers: None,
         })
     }
 
@@ -158,6 +169,8 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            log: Vec::new(),
+            offers: None,
         })
     }
 
@@ -179,6 +192,8 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            log: Vec::new(),
+            offers: None,
         })
     }
 
@@ -216,6 +231,8 @@ impl Fake {
             renames: Mutex::new(Vec::new()),
             prompt: None,
             inspection: None,
+            log: Vec::new(),
+            offers: None,
             reload_error: false,
         })
     }
@@ -360,7 +377,28 @@ impl SessionDriver for Fake {
                 Some(TurnReason::Completed),
             ));
         }
+        for event in &self.log {
+            match &event.payload {
+                EventPayload::TurnStarted { turn_id } => snapshot
+                    .turns
+                    .push(servo_agent_sdk::TurnRecord::new(turn_id.clone(), None)),
+                EventPayload::TurnFinished { reason, .. } => {
+                    let last = snapshot.turns.last_mut().expect("a turn that started");
+                    last.reason = Some(*reason);
+                }
+                _ => {}
+            }
+        }
         Ok(snapshot)
+    }
+
+    /// Three events at most, so that every test reads more than one page.
+    async fn history(&self, before: u64, _limit: usize) -> Result<HistoryPage> {
+        let end = usize::try_from(before.saturating_sub(1))
+            .unwrap_or(usize::MAX)
+            .min(self.log.len());
+        let start = end.saturating_sub(3);
+        Ok(HistoryPage::new(self.log[start..end].to_vec(), start > 0))
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -409,6 +447,12 @@ impl SessionDriver for Fake {
             return Err(Error::Other("the log refused `model.changed`".into()));
         }
         Ok(ModelInfo::new("fake", spec.to_owned(), "fake"))
+    }
+
+    async fn models(&self, _refresh: bool) -> Result<ModelOffers> {
+        self.offers
+            .clone()
+            .ok_or_else(|| Error::Other("this session offers no models".into()))
     }
 
     async fn reload(&self) -> Result<ReloadReport> {
@@ -628,6 +672,15 @@ pub(crate) struct Said {
     pub(crate) pages: Mutex<Vec<Page>>,
     /// Whether the surface can show a page.
     pub(crate) paging: bool,
+    /// What the person chooses from a list of models, on a surface that has one.
+    pub(crate) picks: Option<Option<ModelPick>>,
+    /// What sets providers up, on a surface that can.
+    pub(crate) providers: Option<Arc<dyn ProviderAdmin>>,
+    /// What the person sets up, when they are led through it.
+    pub(crate) set_up: Option<ProviderSetUp>,
+    /// The row the person takes of a list, and what the lists were called.
+    pub(crate) takes: Option<usize>,
+    pub(crate) offered: Mutex<Vec<String>>,
     /// How often a command said that it did its work.
     done: AtomicUsize,
 }
@@ -652,6 +705,11 @@ impl Said {
             surfaces: None,
             pages: Mutex::new(Vec::new()),
             paging: true,
+            picks: None,
+            providers: None,
+            set_up: None,
+            takes: None,
+            offered: Mutex::new(Vec::new()),
             done: AtomicUsize::new(0),
         }
     }
@@ -782,8 +840,26 @@ impl FrontendServices for Said {
         Ok(String::new())
     }
 
-    async fn pick(&self, _title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
-        Ok(None)
+    async fn pick(&self, title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
+        self.offered
+            .lock()
+            .expect("the record is not poisoned")
+            .push(title.to_owned());
+        Ok(self.takes)
+    }
+
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.providers.clone()
+    }
+
+    async fn set_up_provider(&self) -> Result<Option<ProviderSetUp>> {
+        Ok(self.set_up.clone())
+    }
+
+    async fn pick_model(&self, _offers: ModelOffers) -> Result<Option<ModelPick>> {
+        self.picks
+            .clone()
+            .ok_or_else(|| Error::Invalid("this surface cannot show a list of models".into()))
     }
 
     async fn page(&self, page: Page) -> Result<()> {

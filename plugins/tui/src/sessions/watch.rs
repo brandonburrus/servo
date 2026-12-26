@@ -1,0 +1,351 @@
+//! What the `/sessions` screen waits on, polled by the surface's loop. Nothing is awaited in
+//! place: stopping a session can take as long as its process takes to end.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
+use servo_agent_sdk::{
+    ConfigAdmin, Error, FrontendServices, Result, RunningSession, SessionHandle, SessionId,
+    SessionLibrary, Warning, resume,
+};
+
+use super::looking::{Look, Looking};
+use super::{Answer, Ask, Drafts, Saved, Screen, Sending, Stored};
+use crate::input::Draft;
+use crate::surface::Shared;
+
+/// How often the sessions that run are read while the screen is up.
+const REFRESH: Duration = Duration::from_secs(1);
+
+/// What was asked of a session, once it is done or refused.
+pub(crate) enum Told {
+    Stopped {
+        title: String,
+        stopped: Result<()>,
+    },
+    Renamed(Result<String>),
+    Seen(Result<()>),
+    Sent {
+        id: SessionId,
+        title: String,
+        /// What was written, which is there again when it was not taken.
+        draft: Draft,
+        sent: Result<()>,
+    },
+    Answered {
+        title: String,
+        came: Came,
+    },
+}
+
+/// What came of an answer: it was refused, or it was taken and a rule could not be written.
+pub(crate) struct Came(Result<Vec<Warning>>);
+
+impl Came {
+    pub(crate) fn problem(&self) -> Option<String> {
+        match &self.0 {
+            Ok(warnings) => warnings.first().map(|warning| warning.message.clone()),
+            Err(error) => Some(super::why(error)),
+        }
+    }
+}
+
+/// Something the loop waited for on the screen's behalf.
+pub(crate) enum News {
+    Running(Result<Vec<RunningSession>>),
+    Stored(Result<Stored>),
+    Told(Told),
+    Look(Look),
+}
+
+/// What the screen is waiting for.
+#[derive(Default)]
+pub(crate) struct Watch {
+    running: Option<BoxFuture<'static, Result<Vec<RunningSession>>>>,
+    stored: Option<BoxFuture<'static, Result<Stored>>>,
+    /// Whether the running sessions have been asked for since the screen opened.
+    listed: bool,
+    /// Whether what is stored may be other than what the screen shows.
+    stale: Option<bool>,
+    asked: FuturesUnordered<BoxFuture<'static, Told>>,
+    /// The session in the preview.
+    looking: Looking,
+}
+
+impl Watch {
+    /// Start what `screen` needs next. With no screen nothing is read, and what was asked for
+    /// goes on. Says whether there is something new to draw.
+    pub(crate) fn follow(
+        &mut self,
+        screen: Option<&mut Screen>,
+        library: Option<&Arc<dyn SessionLibrary>>,
+    ) -> bool {
+        let (Some(screen), Some(library)) = (screen, library) else {
+            self.running = None;
+            self.stored = None;
+            self.listed = false;
+            self.stale = None;
+            self.looking = Looking::default();
+            return false;
+        };
+        if self.running.is_none() {
+            let wait = match std::mem::replace(&mut self.listed, true) {
+                true => REFRESH,
+                false => Duration::ZERO,
+            };
+            let library = Arc::clone(library);
+            self.running = Some(Box::pin(async move {
+                tokio::time::sleep(wait).await;
+                library.running().await
+            }));
+        }
+        if self.stored.is_none() && self.stale.unwrap_or(true) {
+            self.stale = Some(false);
+            let (library, project) = (Arc::clone(library), screen.project().to_path_buf());
+            self.stored = Some(Box::pin(async move { read(&*library, project).await }));
+        }
+        self.looking.follow(screen.preview.as_deref_mut(), library)
+    }
+
+    /// Set about what a key asked for, which is anything but opening a session.
+    pub(crate) fn ask(&mut self, ask: Ask, shared: &Arc<Shared>) {
+        let Some(library) = shared.library() else {
+            return;
+        };
+        self.asked.push(match ask {
+            Ask::Stop { id, title } => Box::pin(async move {
+                let stopped = library.stop(&id).await;
+                Told::Stopped { title, stopped }
+            }),
+            Ask::Rename { id, name } => {
+                Box::pin(async move { Told::Renamed(library.rename(&id, &name).await) })
+            }
+            Ask::Seen(id) => Box::pin(async move { Told::Seen(library.mark_seen(&id).await) }),
+            Ask::Send(send) => {
+                let session = self.looking.session(&send.id);
+                Box::pin(sends(*send, session, library, Arc::clone(shared)))
+            }
+            Ask::Answer { id, title, answer } => {
+                let session = self.looking.session(&id);
+                let config = shared.config();
+                Box::pin(async move {
+                    let came = match session {
+                        Some(session) => answers(session, config, answer).await,
+                        None => Err(Error::Invalid("it does not run any more".to_owned())),
+                    };
+                    let came = Came(came);
+                    Told::Answered { title, came }
+                })
+            }
+            Ask::Open(_) => return,
+        });
+    }
+
+    /// The next thing to happen, which with nothing waited for is never.
+    ///
+    /// What is waited for is held here while it is polled, so a `select` that drops this call
+    /// for another arm loses none of it.
+    pub(crate) async fn next(&mut self) -> News {
+        tokio::select! {
+            running = crate::agents::due(&mut self.running) => News::Running(running),
+            stored = crate::agents::due(&mut self.stored) => News::Stored(stored),
+            Some(told) = self.asked.next() => News::Told(told),
+            look = self.looking.next() => News::Look(look),
+        }
+    }
+
+    /// Put what happened on `screen`, or say what was refused in a line of its own when the
+    /// screen is gone. The first answer is whether there is something new to draw.
+    pub(crate) fn heard(
+        &mut self,
+        screen: Option<&mut Screen>,
+        drafts: &Drafts,
+        news: News,
+    ) -> (bool, Option<String>) {
+        let Some(screen) = screen else {
+            let refused = match news {
+                News::Told(Told::Stopped {
+                    title,
+                    stopped: Err(error),
+                }) => Some(format!(
+                    "{title} could not be stopped: {}",
+                    super::why(&error)
+                )),
+                News::Told(Told::Renamed(Err(error))) => Some(format!(
+                    "The session was not renamed: {}",
+                    super::why(&error)
+                )),
+                News::Told(Told::Sent {
+                    id,
+                    title,
+                    draft,
+                    sent: Err(error),
+                }) => {
+                    drafts.give_back(&id, draft);
+                    Some(format!(
+                        "{title} did not take your message: {}",
+                        super::why(&error)
+                    ))
+                }
+                News::Told(Told::Answered { title, came }) => {
+                    came.problem().map(|problem| format!("{title}: {problem}"))
+                }
+                _ => None,
+            };
+            return (refused.is_some(), refused);
+        };
+        let changed = match news {
+            News::Running(running) => {
+                let ended = running.as_ref().is_ok_and(|now| screen.has_ended_one(now));
+                if ended {
+                    self.stale = Some(true);
+                }
+                // One that was started somewhere is shown as it runs.
+                if let (Some(preview), Ok(now)) = (&screen.preview, &running)
+                    && preview.is_stored()
+                    && now.iter().any(|session| session.id == preview.id)
+                {
+                    self.looking.again(&preview.id);
+                }
+                screen.runs(running)
+            }
+            News::Stored(stored) => {
+                screen.stored(stored);
+                true
+            }
+            News::Told(told) => {
+                self.stale = Some(true);
+                // Asked at once, and not when the second is over.
+                self.running = None;
+                self.listed = false;
+                match &told {
+                    Told::Sent {
+                        id, sent: Ok(()), ..
+                    } if !self.looking.runs() => {
+                        self.looking.again(id);
+                    }
+                    // Its box is closed, so what it asks now is read again.
+                    Told::Answered { came, .. } if came.0.is_err() => {
+                        if let Some(preview) = &screen.preview {
+                            self.looking.again(&preview.id);
+                        }
+                    }
+                    _ => {}
+                }
+                screen.told(told);
+                true
+            }
+            News::Look(look) => self.looking.heard(screen.preview.as_deref_mut(), look),
+        };
+        (changed, None)
+    }
+}
+
+/// Send a message to a session that is looked at. One that does not run is started for it, once
+/// its project is settled as it is for one that is opened.
+async fn sends(
+    send: Sending,
+    session: Option<Arc<dyn SessionHandle>>,
+    library: Arc<dyn SessionLibrary>,
+    shared: Arc<Shared>,
+) -> Told {
+    let Sending {
+        id,
+        title,
+        dir,
+        input,
+        steer,
+        draft,
+    } = send;
+    let sent = async {
+        match session {
+            Some(session) if steer => session.steer(input).await.map(drop),
+            Some(session) => session.send(input).await.map(drop),
+            None => {
+                if let Some(dir) = dir {
+                    shared.settle_in(&dir).await?;
+                }
+                library.send(&id, input).await
+            }
+        }
+    };
+    let sent = sent.await;
+    Told::Sent {
+        id,
+        title,
+        draft,
+        sent,
+    }
+}
+
+async fn answers(
+    session: Arc<dyn SessionHandle>,
+    config: Option<Arc<dyn ConfigAdmin>>,
+    answer: Answer,
+) -> Result<Vec<Warning>> {
+    let taken = match answer {
+        Answer::Permission(id, answer) => {
+            return crate::frontend::settle(session, config, id, answer).await;
+        }
+        Answer::Approval(id, decision) => session.resolve_approval(&id, decision).await,
+        Answer::Question(id, reply) => session.resolve_question(&id, reply).await,
+    };
+    taken.map(|()| Vec::new())
+}
+
+/// The stored sessions, and which of them belong to the project that `dir` is in.
+async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
+    let list = library.stored().await?;
+    let sorted = tokio::task::spawn_blocking(move || {
+        let mut project = Project::of(&dir);
+        let entries = list.listing.entries.into_iter();
+        let sessions = entries.map(|meta| Saved {
+            here: project.has(&meta.cwd),
+            meta,
+        });
+        Stored {
+            sessions: sessions.collect(),
+            ended: list.ended,
+            unread: list.listing.warnings.len(),
+        }
+    });
+    sorted
+        .await
+        .map_err(|error| Error::Other(format!("the saved sessions could not be read: {error}")))
+}
+
+/// The project a person works in: a repository with all of its worktrees, or one folder.
+pub(super) struct Project {
+    dir: PathBuf,
+    checkouts: Vec<PathBuf>,
+    /// What is known of a folder already, since most sessions share theirs with others.
+    known: BTreeMap<String, bool>,
+}
+
+impl Project {
+    pub(super) fn of(dir: &Path) -> Self {
+        Self {
+            dir: dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()),
+            checkouts: resume::checkouts(dir),
+            known: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn has(&mut self, cwd: &str) -> bool {
+        if let Some(known) = self.known.get(cwd) {
+            return *known;
+        }
+        let path = Path::new(cwd);
+        let has = match self.checkouts.is_empty() {
+            true => path.canonicalize().is_ok_and(|path| path == self.dir) || path == self.dir,
+            false => resume::checkout_of(path, &self.checkouts).is_some(),
+        };
+        self.known.insert(cwd.to_owned(), has);
+        has
+    }
+}

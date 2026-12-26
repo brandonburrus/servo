@@ -167,6 +167,7 @@ impl Board {
                 .map(|file| file.bytes().len() as u64)
                 .collect(),
             front: message.input.front,
+            typed: message.input.typed.as_ref().map(redacted),
             from,
         }
     }
@@ -186,6 +187,7 @@ impl Board {
             steering,
             front: message.front && !steering,
             from: message.from.clone(),
+            typed: message.typed.clone(),
         });
         match told.emitter.failure() {
             Some(failure) => Err(store_error(failure)),
@@ -334,6 +336,7 @@ impl Left {
                     steering,
                     front,
                     from,
+                    typed,
                 } => {
                     // An unsent one that was sent behind a turn is queued again, at its
                     // new place.
@@ -356,6 +359,7 @@ impl Left {
                         sizes: Vec::new(),
                         front: *front,
                         from: from.clone(),
+                        typed: typed.clone(),
                     };
                     left.messages.insert(at, message);
                 }
@@ -407,6 +411,8 @@ pub(crate) struct Described {
     front: bool,
     /// Where it came from, when it is not its owner's.
     from: Option<String>,
+    /// The line as its owner typed it, when `text` is not that.
+    typed: Option<String>,
 }
 
 impl Described {
@@ -421,9 +427,10 @@ impl Described {
 
     /// The message as it can be sent or edited again, with its files read from `blobs`.
     pub(crate) async fn reread(self, blobs: Option<Arc<dyn BlobStore>>) -> Result<Input> {
-        let input = Input::new(self.text.clone())
+        let mut input = Input::new(self.text.clone())
             .with_expand(self.expand.clone())
             .with_from(self.from.clone());
+        input.typed.clone_from(&self.typed);
         if self.files.is_empty() {
             return Ok(input);
         }

@@ -19,7 +19,7 @@ use crate::config::{Endpoint, RESPONSES_API};
 use crate::provider::chat_completions::validate_knobs;
 use crate::provider::http::{self, Timeouts, build_headers};
 
-mod decode;
+pub(super) mod decode;
 pub(crate) mod encoder;
 
 pub(crate) struct Responses {
@@ -59,7 +59,7 @@ impl Responses {
             secrets: EndpointSecrets::derive(
                 Some(&endpoint.base_url),
                 Some(&api_key),
-                endpoint.headers.values().map(String::as_str),
+                servo_agent_sdk::secret_header_values(&endpoint.headers),
                 &endpoint.extra_body,
             ),
             api_key,
@@ -131,7 +131,7 @@ impl Provider for Responses {
             .client
             .post(&url)
             .headers(self.headers.clone())
-            .bearer_auth(&self.api_key);
+            .headers(super::bearer(&self.api_key)?);
         let timeouts = Timeouts::default();
         http::send::<decode::Decoder>(request, &url, wire, cancel, &self.secrets, timeouts).await
     }

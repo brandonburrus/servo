@@ -569,6 +569,7 @@ fn published(
             1,
             "2026-12-18T10:00:00.000Z",
             servo_agent_sdk::CommittedPayload::UserMessage {
+                typed: None,
                 msg_id: servo_agent_sdk::MsgId::from("msg_1"),
                 content: vec![servo_agent_sdk::ContentPart::Text {
                     text: "hello".to_owned(),
@@ -1374,23 +1375,26 @@ async fn a_session_opened_without_options_asks_a_person() {
 /// A level the model does not declare is refused, as a flag's is.
 #[tokio::test]
 async fn a_new_session_refuses_an_effort_its_model_does_not_declare() {
-    use crate::assemble::tests::prepared;
+    use crate::assemble::tests::{LEVELS, prepared_with};
 
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path().canonicalize().expect("canonical");
+    let config = LEVELS.replace("high", "highest");
     let error = manager()
         .create_prepared(
             opening_in(SessionStore::new(dir.join("store")), &dir, None),
-            prepared(&dir),
+            prepared_with(&dir, &config),
             fresh(WorktreeChoice::Off),
             OpenOptions::interactive().with_effort(high()),
             |_| panic!("nothing is prepared again"),
         )
         .await
-        .expect_err("no levels declared");
+        .expect_err("another level is declared");
     let error = Error::from(error);
     assert!(
-        error.to_string().contains("declares no reasoning levels"),
+        error
+            .to_string()
+            .contains("does not support reasoning effort high"),
         "{error}"
     );
 }

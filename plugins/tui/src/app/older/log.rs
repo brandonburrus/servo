@@ -80,6 +80,7 @@ impl Log {
 
     pub(crate) fn said(&mut self, words: &str, steered: bool) -> &mut Self {
         self.add(CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("m{}", self.events.len())),
             content: vec![ContentPart::Text {
                 text: words.to_owned(),
@@ -175,6 +176,7 @@ impl Log {
             command: format!("do {call}"),
             timeout_s: 60,
             shell: None,
+            allowed: None,
         })
     }
 

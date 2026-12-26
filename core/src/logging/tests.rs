@@ -81,6 +81,7 @@ fn tool_started(description: &str, command: &str) -> EventPayload {
         command: command.to_owned(),
         timeout_s: 30,
         shell: None,
+        allowed: None,
     }
 }
 
@@ -644,6 +645,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         reasoning_field: None,
     };
     let user = EventPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_0"),
         content: vec![ContentPart::Text {
             text: "private prompt".to_owned(),
@@ -932,6 +934,49 @@ fn rotation_appends_into_an_existing_archive_of_the_same_day() {
         "{:?}",
         read_log(&log)
     );
+}
+
+/// A file of `len` bytes that takes no space.
+fn sized(path: &std::path::Path, len: u64) {
+    let file = fs::File::create(path).expect("a file");
+    file.set_len(len).expect("its length");
+}
+
+#[test]
+fn a_full_file_makes_room_and_all_of_them_stay_within_the_limit() {
+    let (dir, clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let today = local_date((clock.0.lock().expect("clock")).to_owned());
+    let logs = dir.path().join("logs");
+    handle.observe(&session(), &warning("first"));
+    log.flush();
+    let of_today = logs.join(format!("servo.log.{today}"));
+    let older = logs.join("servo.log.2026-01-02");
+    sized(&of_today, FILE_LIMIT / 2);
+    sized(&older, FILE_LIMIT / 2);
+    sized(&log.status().path, FILE_LIMIT);
+
+    clock.advance(1);
+    handle.observe(&session(), &warning("second"));
+    log.flush();
+
+    assert_eq!(lines(&log).len(), 1, "a new file was begun");
+    let archived = fs::metadata(&of_today).expect("the full one").len();
+    assert_eq!(
+        archived, FILE_LIMIT,
+        "in place of the earlier part of the day"
+    );
+    assert!(!older.exists(), "there is no room for it");
+
+    // Midnight comes, and the two parts of the day do not fit in one file.
+    clock.advance(86_400);
+    handle.observe(&session(), &warning("third"));
+    log.flush();
+    let archived = fs::read_to_string(&of_today).expect("the day");
+    assert!(
+        archived.starts_with("2026-05-28T20:26:41.000Z"),
+        "the newest part stays: {archived:?}"
+    );
+    assert_eq!(archived.lines().count(), 1);
 }
 
 #[test]

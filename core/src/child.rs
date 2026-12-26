@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter, EndReason,
     Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
-    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome,
+    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -1322,6 +1322,24 @@ impl SessionOps for CurrentSession {
                 edit.msg_ids,
                 edit.text.map(|text| redaction.redact_text(&text)),
             ),
+        });
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
+        let hosting = &self.lineage.hosting;
+        let redaction = hosting.redaction();
+        // A log opens with the session's own record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        self.lineage.emitter.commit(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: redaction.redact_text(&warning.message),
+            hint: Some(redaction.redact_text(&warning.hint)),
         });
         match self.lineage.emitter.failure() {
             Some(error) => Err(Error::Other(format!(

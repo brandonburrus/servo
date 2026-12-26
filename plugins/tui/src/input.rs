@@ -26,6 +26,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
 use unicode_width::UnicodeWidthChar;
 
@@ -516,6 +517,28 @@ impl Input {
         self.start_over();
     }
 
+    /// Put a draft on lines of its own behind what is there, and the cursor after it.
+    pub(crate) fn append(&mut self, mut draft: Draft) {
+        self.files.append(&mut draft.files);
+        if draft.text.trim().is_empty() {
+            return;
+        }
+        draft.name_apart(&self.labels);
+        self.labels.extend(draft.placed_labels());
+        self.cursor = self.text.len();
+        if !self.text.is_empty() {
+            self.insert("\n");
+        }
+        let clip = Clip {
+            pastes: pastes_of(&draft),
+            text: draft.text,
+        };
+        let at = self.cursor;
+        self.put(at..at, &clip);
+        self.cursor = self.text.len();
+        self.settle();
+    }
+
     /// Mark each file of `was` where its label still is in the text, after an editor had the
     /// line. One whose label is gone is dropped. The rest of the text came back.
     fn mark_files(&mut self, was: Draft) {
@@ -635,6 +658,15 @@ impl Input {
         }
         self.splice(self.cursor, self.cursor, text);
         self.cursor += text.len();
+    }
+
+    /// Type a key that no binding claims, unless Ctrl is held.
+    pub(crate) fn type_key(&mut self, key: &KeyEvent) {
+        if let KeyCode::Char(ch) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            self.insert(&ch.to_string());
+        }
     }
 
     /// Put `text` ahead of what is there, and leave the cursor on the same words.

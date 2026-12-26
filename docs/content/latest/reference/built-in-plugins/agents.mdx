@@ -21,6 +21,9 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
   prefer `agent wake` over `sleep`, and `start` over `run` unless the answer is
   piped into another command.
 - The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
+- An **Agents** section in [`/help`](/reference/slash-commands/#help-and-quit), with
+  each definition's settings and instructions. It is left out when
+  `agents.max_depth` is `0`.
 - A prompt block, `agents.definitions`, that lists each definition's name and
   description, cut to 60 words. It is left out when there are no definitions or
   the session has no `agent` command.
@@ -279,7 +282,7 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `name` | Required. Lowercase letters, digits, `-`, and `_`, up to 64 characters. |
 | `description` | Required. The model sees it. |
 | `model` | A `provider/model`, or a short name from `agents.models`. |
-| `effort` | A reasoning effort level the model declares. |
+| `effort` | A reasoning effort level the model supports. |
 | `read_only`, `worktree` | `true` or `false`, default `false`. They cannot both be `true`. |
 | `commands` | A list of command names it is offered, where `*` stands for any text, as in `mcp-*`. |
 | `skills` | Names of [skills](/reference/built-in-plugins/skills/) to load before the agent starts, as a list or one text with commas. |

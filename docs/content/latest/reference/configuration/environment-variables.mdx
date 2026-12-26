@@ -20,7 +20,7 @@ The variables Servo reads or sets:
 | `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns, and not on a command you run with `!`; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, `servo mcp approve`, and the `-c` option, refuses `--approve always`, `--worktree`, `--allow`, `--trust`, `--simple`, and `--detach` on `servo run`, refuses `servo session resume`, `stop`, `send`, `wait`, and `move`, and makes `servo run` ignore `worktree.auto`. With `SERVO_PERMISSIONS` it also holds a nested `servo run` to the calling session's permissions. An implicit guardrail, not a security boundary. |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and lowercase forms | Yes | The proxy for Servo's own requests to model providers, the models.dev catalog, remote MCP servers, and an OTLP collector over HTTP, and the hosts that skip it. `http` [hook](/reference/built-in-plugins/hooks/) handlers never use a proxy. |
 | `RIPGREP_CONFIG_PATH` | Yes | In `manual` [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), Servo asks about `rg` when this is set to anything but the absolute path of a file that commands cannot write. |
-| `GIT_EXTERNAL_DIFF` | Presence | While this is set, `manual` mode asks about `git` commands that it would otherwise run as read-only. |
+| `GIT_EXTERNAL_DIFF` | Presence | While this is set, `manual` mode asks about, and `auto` mode reviews, `git` commands that would otherwise run as read-only. |
 
 A `servo run` started by the `bash` tool is also refused when `SERVO_BASE_URL`,
 `SERVO_CONFIG`, `SERVO_HOME`, `SERVO_MODEL`, `SERVO_API_KEY_ENV`,
@@ -91,7 +91,7 @@ inherited values:
 While `SERVO_PERMISSIONS` is set, a line that sets, exports, or removes a
 `SERVO_` variable before it runs `servo` is refused.
 
-In `manual` mode, a line whose `git` commands run without asking because they
+In `manual` and `auto` mode, a line whose `git` commands run without asking because they
 only read also gets `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`,
 `GIT_CONFIG_VALUE_<n>`, `GIT_NO_LAZY_FETCH=1`, and `GIT_OPTIONAL_LOCKS=0`.
 Together they keep `git` from running a configured program, fetching, or writing

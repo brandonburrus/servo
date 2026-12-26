@@ -146,6 +146,7 @@ fn a_steered_message_of_another_terminal_does_not_take_the_line_from_here_with_i
     app.delivered(sent, &Delivery::Steered(TurnId::new("t1")));
     lists(&mut app, &[]);
     app.apply(event(CommittedPayload::UserMessage {
+        typed: None,
         msg_id: "m1".into(),
         content: vec![ContentPart::Text {
             text: "theirs".to_owned(),

@@ -8,7 +8,8 @@ use crate::protocol::{
     QueuedInput, SpendLimits, ToolDefinition, TransientPayload,
 };
 use crate::{
-    AgentInfo, AgentLoad, AgentSent, AgentState, Completion, PagePart, PageRow, PermissionEntry,
+    AgentInfo, AgentLoad, AgentSent, AgentState, BrowserCell, BrowserColumn, BrowserRow,
+    BrowserRowKind, BrowserSource, BrowserView, Completion, PagePart, PageRow, PermissionEntry,
     PermissionModeSource, ProjectMode, Role, StoredSession,
 };
 
@@ -36,7 +37,7 @@ fn the_greeting_is_pinned() {
     called(
         &Hello::new(ClientKind::Surface, "0.12.0"),
         "hello",
-        json!({"protocol": 1, "version": "0.12.0", "client": "surface"}),
+        json!({"protocol": 2, "version": "0.12.0", "client": "surface"}),
     );
     shaped(
         &Welcome::new(
@@ -50,7 +51,7 @@ fn the_greeting_is_pinned() {
                 .with_slash(1),
         ),
         json!({
-            "protocol": 1,
+            "protocol": 2,
             "version": "0.12.0",
             "session_id": "s",
             "running": {"turn": true, "queued": 2, "jobs": 1, "agents": 3, "slash": 1},
@@ -355,6 +356,7 @@ fn a_state_says_what_decides_the_commands() {
         answers: vec![PermissionPattern::file("a.txt", PermissionAccess::Read)],
         read_only_commands: vec!["ls".to_owned()],
         files_enforced: true,
+        reviewer: None,
     };
     shaped(
         &State::default().with_permissions(Some(report)),
@@ -535,6 +537,137 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
             {"type": "text", "text": "words", "marker": "[core.base]"},
             {"type": "text", "text": "more"},
         ]}}),
+    );
+}
+
+#[test]
+fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
+    struct Source;
+    impl BrowserSource for Source {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            panic!("nobody opened a row")
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            panic!("nobody searched")
+        }
+    }
+    let cell = |text: &str| BrowserCell::new(text, Role::Dim);
+    let rows = vec![
+        BrowserRow::new("Session", cell("◆"), vec![0])
+            .with_kind(BrowserRowKind::Whole)
+            .with_name(Some("Top".into()))
+            .with_facts(vec![cell("2s")]),
+        BrowserRow::new("Build", cell("$"), vec![0, 1])
+            .with_other(Some("make".into()))
+            .with_title(Some("Build it".into()))
+            .with_quiet(true)
+            .with_at("10:00".into())
+            .with_cells(vec![
+                cell("2s").with_value(Some(2000)),
+                BrowserCell::default(),
+            ])
+            .with_under(Some(0))
+            .with_within(Some(0))
+            .with_sheets(vec![Sheet::Details, Sheet::RequestBody]),
+    ];
+    let views = vec![
+        BrowserView::new("All", vec![0]),
+        BrowserView::new("Cost", vec![0])
+            .with_headings(true)
+            .with_within(true)
+            .with_other(true),
+    ];
+    let columns = vec![
+        BrowserColumn::new("Time").with_sorted(Some("Slowest".into())),
+        BrowserColumn::new("Result"),
+    ];
+    let browser = Browser::new(views, columns, rows).with_start(1);
+    called(
+        &ShowPage::new(4, &Page::browser("Inspect", browser, Source)),
+        "ui.page",
+        json!({"page_id": 4, "title": "Inspect", "content": {"type": "browser", "browser": {
+            "views": [
+                {"name": "All", "columns": [0]},
+                {"name": "Cost", "columns": [0], "headings": true, "within": true, "other": true},
+            ],
+            "columns": [{"name": "Time", "sorted": "Slowest"}, {"name": "Result"}],
+            "rows": [
+                {
+                    "kind": "whole", "text": "Session", "name": "Top",
+                    "mark": {"text": "◆", "tone": "dim"}, "views": [0], "sheets": ["details"],
+                    "facts": [{"text": "2s", "tone": "dim"}],
+                },
+                {
+                    "kind": "item", "text": "Build", "other": "make", "title": "Build it",
+                    "mark": {"text": "$", "tone": "dim"}, "quiet": true, "at": "10:00",
+                    "cells": [{"text": "2s", "tone": "dim", "value": 2000}, {"tone": "faint"}],
+                    "views": [0, 1], "under": 0, "within": 0,
+                    "sheets": ["details", "request_body"],
+                },
+            ],
+            "start": 1,
+        }}}),
+    );
+    called(
+        &ReadDetail::new(4, 1).with_sheet(Some(Sheet::Records)),
+        "page.detail",
+        json!({"page_id": 4, "row": 1, "sheet": "records"}),
+    );
+    called(
+        &FindInPage::new(4, "make"),
+        "page.find",
+        json!({"page_id": 4, "text": "make"}),
+    );
+    shaped(&FoundRows::new(vec![1]), json!({"rows": [1]}));
+    shaped(&DetailText::new("one"), json!({"text": "one"}));
+    let parts = vec![
+        PagePart::heading_with("Time", "2s", Role::Prose),
+        PagePart::field("Folder", "/work"),
+        PagePart::Command {
+            text: "make".into(),
+        },
+        PagePart::Output { text: "ok".into() },
+        PagePart::Bar {
+            name: "Model".into(),
+            fill: vec![(0, 500)],
+            value: "1s".into(),
+            tone: Role::Accent,
+        },
+        PagePart::Link {
+            text: "To it".into(),
+            row: Some(1),
+            sheet: Some(Sheet::Request),
+        },
+        PagePart::Record {
+            seq: 3,
+            kind: "tool.started".into(),
+            clock: "10:00:00".into(),
+            json: Some("{}".into()),
+        },
+        PagePart::Fold {
+            name: "User".into(),
+            preview: "fix".into(),
+            size: "1 token".into(),
+            new: true,
+            open: true,
+            parts: vec![PagePart::text("fix")],
+        },
+    ];
+    shaped(
+        &DetailText::parts(parts),
+        json!({"parts": [
+            {"type": "heading", "text": "Time", "note": "2s", "tone": "prose"},
+            {"type": "field", "name": "Folder", "value": "/work", "tone": "prose"},
+            {"type": "command", "text": "make"},
+            {"type": "output", "text": "ok"},
+            {"type": "bar", "name": "Model", "fill": [[0, 500]], "value": "1s", "tone": "accent"},
+            {"type": "link", "text": "To it", "row": 1, "sheet": "request"},
+            {"type": "record", "seq": 3, "kind": "tool.started", "clock": "10:00:00", "json": "{}"},
+            {
+                "type": "fold", "name": "User", "preview": "fix", "size": "1 token", "new": true,
+                "open": true, "parts": [{"type": "text", "text": "fix"}],
+            },
+        ]}),
     );
 }
 

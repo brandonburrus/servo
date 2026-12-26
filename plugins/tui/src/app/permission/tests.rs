@@ -1141,6 +1141,7 @@ fn a_waiting_call_keeps_one_row_from_being_written_to_running() {
             command: "git push origin main".to_owned(),
             timeout_s: 60,
             shell: None,
+            allowed: None,
         }));
         assert_eq!(calls(&app), 1, "{id:?}");
     }
@@ -1157,6 +1158,7 @@ fn a_question_about_a_running_call_adds_no_row() {
         command: "./migrate.sh".to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     }));
     app.apply(
         Asking {
@@ -1257,6 +1259,7 @@ fn running() -> StreamItem {
         command: "./publish.sh".to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     })
 }
 
@@ -1340,7 +1343,7 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
     assert_eq!(calls(&app), 0, "nothing ran, so no command is shown as one");
 }
 
-fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionReport {
+pub(crate) fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionReport {
     let mut report = PermissionReport::default();
     report.mode = mode;
     report.project_mode = project.map(|mode| ProjectMode::new(mode, ".servo.json"));
@@ -1348,7 +1351,7 @@ fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionRe
 }
 
 /// The row under the field, which names the model first.
-fn status_row(app: &mut App) -> String {
+pub(crate) fn status_row(app: &mut App) -> String {
     let screen = drawn(app, 100, 24);
     screen.lines().last().unwrap_or_default().to_owned()
 }
@@ -1494,6 +1497,7 @@ fn a_guarded_rerun_with_no_grant_leaves_only_deny() {
         command: "echo line\n".repeat(60),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     }));
     app.apply(refused_by_the_sandbox(true, None));
     let screen = drawn(&mut app, 80, 24);

@@ -19,7 +19,9 @@ its own and goes on without the terminal.
 servo session [ls|resume|stop|send|wait|fork|move|rename|keep|inspect]
 ```
 
-Without a subcommand it lists sessions, newest first.
+Without a subcommand it opens the
+[list of sessions](/reference/commands/#open-the-list-of-sessions) in a terminal. In a pipe, a
+script, or a `bash` call, it prints what `servo session ls` does.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
 A command the model runs in a `bash` call is refused `resume`, `stop`, `send`, `wait`, and
@@ -149,7 +151,7 @@ the list and exits 2. The question comes before the terminal interface is drawn,
 
 Words are matched against the titles of this repository's sessions, its
 worktrees included, or of this directory's sessions outside a repository. The
-match ignores case and is the one `/resume` makes: the exact title first, then a
+match ignores case and is the one `/sessions` makes: the exact title first, then a
 title that holds the words in that order, then one that holds each of them, then
 one with words they abbreviate. An id is looked up among every stored session.
 Every command that takes a session id takes the start of one too, in upper or lower
@@ -197,7 +199,7 @@ These options also work with `servo -r`:
 |---|---|
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
 | `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
-| `--permissions <mode>` | Continue in permission mode `all` or `manual`, which is saved with the session. |
+| `--permissions <mode>` | Continue in permission mode `all`, `auto`, or `manual`, which is saved with the session. |
 | `--fork` | Continue in a copy, up to the latest finished turn, and leave the original as it is. A session that is open elsewhere can be copied too. |
 | `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
 | `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |

@@ -37,13 +37,19 @@ const SETTINGS: [(&str, &str); 9] = [
 const CONFIGURED: &str = "servo.configured";
 
 /// The attributes the shadow applies to every path, in place of the checkout's:
-/// none of the conversions git can make between a file and its blob.
-const NEUTRAL_ATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding\n";
+/// none of the conversions git can make between a file and its blob, and nothing that
+/// says a file has no lines to compare.
+const NEUTRAL_ATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding !diff\n";
 
 /// Where the settings are kept in the shadow's config, for an opener that has
 /// none of its own.
 const MAX_HISTORY_KEY: &str = "servo.maxhistory";
+const MAX_FILE_SIZE_KEY: &str = "servo.maxfilesize";
 const EXCLUDE_KEY: &str = "servo.exclude";
+
+/// The file in the repository that lists what was too large to capture, by path, each
+/// ended by a zero byte.
+const TOO_LARGE_FILE: &str = "servo-too-large";
 
 /// One lock per shadow repository, shared by every handle to it in the process.
 static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
@@ -71,7 +77,6 @@ fn create_private_dir(path: &Path) -> Result<(), Refusal> {
         .map_err(|error| io_refusal("create", path, &error))
 }
 
-/// Write `contents` to `path` unless it already holds exactly that.
 /// Write `contents` unless `path` already holds them. Whether it wrote.
 fn write_if_changed(path: &Path, contents: &[u8]) -> Result<bool, Refusal> {
     if fs::read(path).is_ok_and(|existing| existing == contents) {
@@ -84,6 +89,11 @@ fn write_if_changed(path: &Path, contents: &[u8]) -> Result<bool, Refusal> {
 /// Keep `settings` in the shadow's own config.
 fn record_settings(repo: &Repo, settings: &Settings) -> Result<(), Refusal> {
     repo.run(&["config", MAX_HISTORY_KEY, &settings.max_history.to_string()])?;
+    repo.run(&[
+        "config",
+        MAX_FILE_SIZE_KEY,
+        &settings.max_file_size.to_string(),
+    ])?;
     // Exits non-zero when there is no such key, which is as good as cleared.
     repo.output(&["config", "--unset-all", EXCLUDE_KEY], b"")?;
     for pattern in &settings.exclude {
@@ -101,6 +111,12 @@ fn recorded_settings(repo: &Repo) -> Result<Settings, Refusal> {
     {
         settings.max_history = max_history;
     }
+    let largest = repo.output(&["config", "--get", MAX_FILE_SIZE_KEY], b"")?;
+    if largest.success
+        && let Ok(max_file_size) = String::from_utf8_lossy(&largest.stdout).trim().parse()
+    {
+        settings.max_file_size = max_file_size;
+    }
     let exclude = repo.output(&["config", "-z", "--get-all", EXCLUDE_KEY], b"")?;
     if exclude.success {
         settings.exclude = exclude
@@ -111,6 +127,32 @@ fn recorded_settings(repo: &Repo) -> Result<Settings, Refusal> {
             .collect();
     }
     Ok(settings)
+}
+
+/// The space `path` and everything below it take on disk. What cannot be read counts as
+/// nothing.
+fn space(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    let below = fs::read_dir(path).into_iter().flatten().flatten();
+    let below: u64 = match meta.is_dir() {
+        true => below.map(|entry| space(&entry.path())).sum(),
+        false => 0,
+    };
+    below + std::os::unix::fs::MetadataExt::blocks(&meta) * 512
+}
+
+/// The ignore rule for the one file at `path`, relative to the checkout's root.
+fn rule_for(path: &[u8]) -> Vec<u8> {
+    let mut rule = vec![b'/'];
+    for byte in path {
+        if matches!(byte, b'\\' | b'*' | b'?' | b'[' | b' ') {
+            rule.push(b'\\');
+        }
+        rule.push(*byte);
+    }
+    rule
 }
 
 /// The git directory every worktree of `root`'s repository shares, found by
@@ -200,6 +242,19 @@ pub(crate) struct Undone {
     /// Paths changed outside any checkpoint before the undo, which were
     /// recorded first and then reverted with the rest.
     pub(crate) outside: Vec<String>,
+    /// Files the restore point has that are too large to capture now, which stay as they
+    /// are.
+    pub(crate) too_large: Vec<String>,
+}
+
+/// What a snapshot did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Taken {
+    /// The restore point it made. `None` when nothing changed since the last snapshot, or
+    /// when this is the first one, which is the baseline and not a restore point.
+    pub(crate) row: Option<Row>,
+    /// Files that are left out, because they are too large.
+    pub(crate) too_large: Vec<String>,
 }
 
 /// Where the newest state is.
@@ -211,6 +266,11 @@ const ROWS_REF: &str = "refs/servo/checkpoints";
 /// The marker `prune_if_due` looks for: rows were dropped, and what only they
 /// held can go.
 pub(crate) const PRUNE_DUE: &str = "prune-due";
+
+/// The file in the shadow that holds the number of the last row recorded before
+/// the owner's latest message. It is in the repository so that a history that
+/// starts over takes it along.
+const MESSAGE_FILE: &str = "servo-message";
 
 /// What a label becomes when nothing is left of it.
 const UNLABELLED: &str = "(unlabelled)";
@@ -388,6 +448,8 @@ fn unix_now() -> i64 {
 struct Captured {
     tree: String,
     recorded: Option<(Row, Vec<Change>)>,
+    /// Files that are left out, because they are too large.
+    too_large: Vec<String>,
 }
 
 /// Who and what a row is for.
@@ -470,6 +532,10 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
     fs::write(marker, checkout.as_os_str().as_encoded_bytes())
 }
 
+mod compared;
+
+pub(crate) use compared::{Compared, Since};
+
 /// The restore points of one checkout, kept in a shadow git repository.
 #[derive(Debug)]
 pub(crate) struct Shadow {
@@ -480,6 +546,7 @@ pub(crate) struct Shadow {
     /// `info/exclude` is.
     common: PathBuf,
     max_history: usize,
+    max_file_size: u64,
     /// The configured patterns written after the checkout's own ignore rules.
     exclude: Vec<String>,
     lock: Arc<Mutex<()>>,
@@ -589,6 +656,7 @@ impl Shadow {
             plugin_dir,
             common,
             max_history: settings.max_history,
+            max_file_size: settings.max_file_size,
             exclude: settings.exclude,
             lock,
         };
@@ -600,16 +668,22 @@ impl Shadow {
     }
 
     /// Bring the shadow's ignore rules up to date with the checkout's own
-    /// `.git/info/exclude`, then the configured patterns. Run on every snapshot,
+    /// `.git/info/exclude`, then the configured patterns and the files that are too large. Run on every snapshot,
     /// because the person edits the first while a session runs. The caller holds
     /// the lock.
     fn sync_rules(&self) -> Result<(), Refusal> {
         let mut exclude = fs::read(self.common.join("info/exclude")).unwrap_or_default();
-        if !self.exclude.is_empty() && !exclude.is_empty() && !exclude.ends_with(b"\n") {
+        let too_large = self.too_large();
+        let more = !self.exclude.is_empty() || !too_large.is_empty();
+        if more && !exclude.is_empty() && !exclude.ends_with(b"\n") {
             exclude.push(b'\n');
         }
         for pattern in &self.exclude {
             exclude.extend_from_slice(pattern.as_bytes());
+            exclude.push(b'\n');
+        }
+        for path in &too_large {
+            exclude.extend(rule_for(path));
             exclude.push(b'\n');
         }
         let info = self.plugin_dir.join("repo/info");
@@ -617,6 +691,80 @@ impl Shadow {
             self.rebaseline_locked()?;
         }
         Ok(())
+    }
+
+    /// The files that were found to be too large, relative to the checkout's root.
+    fn too_large(&self) -> Vec<Vec<u8>> {
+        let listed = fs::read(self.plugin_dir.join("repo").join(TOO_LARGE_FILE));
+        listed
+            .unwrap_or_default()
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()
+    }
+
+    /// Bring the ignore rules up to date before a capture, with what is too large for
+    /// one. The files that are too large, by path. The caller holds the lock.
+    fn sync(&self) -> Result<Vec<String>, Refusal> {
+        self.sync_rules()?;
+        self.leave_out_too_large()
+    }
+
+    /// Leave out what has grown past the size a checkpoint captures, and answer which
+    /// files are that large. The caller holds the lock and has synced the rules.
+    ///
+    /// One that shrinks again stays out: captured anew, it would look like a file that a
+    /// call made, and undoing that call would remove it. Only when it is gone is a file of
+    /// that name another one.
+    ///
+    /// A `!` rule in a `.gitignore` that names such a file still has it captured.
+    fn leave_out_too_large(&self) -> Result<Vec<String>, Refusal> {
+        let meta_of = |path: &[u8]| {
+            let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
+            fs::symlink_metadata(self.root.join(path)).ok()
+        };
+        let is_large = |path: &[u8]| {
+            meta_of(path).is_some_and(|meta| meta.is_file() && meta.len() > self.max_file_size)
+        };
+        let before = self.too_large();
+        let mut listed = before.clone();
+        listed.retain(|path| meta_of(path).is_some());
+        // Exactly what a capture would read and store.
+        let candidates = self
+            .repo
+            .output(
+                &[
+                    "ls-files",
+                    "--others",
+                    "--modified",
+                    "--exclude-standard",
+                    "-z",
+                ],
+                b"",
+            )?
+            .bytes()?;
+        for path in candidates.split(|byte| *byte == 0) {
+            // A rule is one line, so a name with a line break in it cannot have one.
+            if is_large(path)
+                && !path.contains(&b'\n')
+                && !listed.iter().any(|listed| listed == path)
+            {
+                listed.push(path.to_vec());
+            }
+        }
+        if listed != before {
+            let mut text = listed.join(&0);
+            text.push(0);
+            let file = self.plugin_dir.join("repo").join(TOO_LARGE_FILE);
+            fs::write(&file, text).map_err(|error| io_refusal("write", &file, &error))?;
+            self.sync_rules()?;
+        }
+        Ok(listed
+            .iter()
+            .filter(|path| is_large(path))
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect())
     }
 
     /// Move the newest state past what the ignore rules now skip, without a row:
@@ -698,9 +846,7 @@ impl Shadow {
             .to_owned())
     }
 
-    /// Snapshot the work tree. `None` when nothing changed since the last
-    /// snapshot, or when this is the first one, which is the baseline and not a
-    /// restore point.
+    /// [`take`](Self::take), for a caller that only wants the restore point.
     pub(crate) fn snapshot(
         &self,
         kind: Kind,
@@ -708,6 +854,17 @@ impl Shadow {
         call: Option<&str>,
         prompt: Option<&str>,
     ) -> Result<Option<Row>, Refusal> {
+        Ok(self.take(kind, label, call, prompt)?.row)
+    }
+
+    /// Snapshot the work tree.
+    pub(crate) fn take(
+        &self,
+        kind: Kind,
+        label: &str,
+        call: Option<&str>,
+        prompt: Option<&str>,
+    ) -> Result<Taken, Refusal> {
         let _guard = self.guard();
         let spec = RowSpec {
             kind,
@@ -715,7 +872,84 @@ impl Shadow {
             call,
             prompt,
         };
-        Ok(self.snapshot_locked(&spec)?.recorded.map(|(row, _)| row))
+        let captured = self.snapshot_locked(&spec)?;
+        Ok(Taken {
+            row: captured.recorded.map(|(row, _)| row),
+            too_large: captured.too_large,
+        })
+    }
+
+    /// Drop the oldest restore points until about `bytes` are free or there are no more to
+    /// drop. The ones since the owner's latest message stay, unless they `spoke` after all
+    /// of them. The space that freed.
+    pub(crate) fn drop_oldest(&self, bytes: u64, spoke: bool) -> Result<u64, Refusal> {
+        let _guard = self.guard();
+        let git_dir = self.plugin_dir.join("repo");
+        let before = space(&git_dir);
+        let mut freed = 0;
+        // What a row alone holds is only known once it is gone. Doubling the number keeps
+        // the walks of the repository few, whatever the rows hold.
+        let mut count = 1;
+        while freed < bytes {
+            let refs = self.row_refs()?;
+            let keep_from = match spoke {
+                true => None,
+                false => self.first_since_message(&refs),
+            };
+            let old = refs
+                .iter()
+                .take_while(|(seq, _)| keep_from.is_none_or(|keep| *seq < keep));
+            let old: Vec<_> = old.take(count).collect();
+            if old.is_empty() {
+                break;
+            }
+            let mut commands = String::new();
+            for (seq, commit) in &old {
+                commands.push_str(&format!("delete {} {commit}\n", row_ref(*seq)));
+            }
+            // The newest state still has the state before it as its parent.
+            if old.len() == refs.len()
+                && let Some(head) = self.head()?
+            {
+                let alone = self.commit(&head.tree, None, "baseline", unix_now())?;
+                commands.push_str(&format!("update {HEAD_REF} {alone} {}\n", head.commit));
+            }
+            // First, so that a crash cannot leave a shorter history that says nothing.
+            let removed = self.plugin_dir.join(REMOVED_FILE);
+            fs::write(&removed, "").map_err(|error| io_refusal("write", &removed, &error))?;
+            // Rows are numbered from 1 again, and all of those come after the message.
+            if old.len() == refs.len() && self.message_file().exists() {
+                write_if_changed(&self.message_file(), b"0")?;
+            }
+            self.update_refs(&commands)?;
+            let _ = fs::write(self.plugin_dir.join(PRUNE_DUE), b"");
+            self.prune_locked()?;
+            freed = before.saturating_sub(space(&git_dir));
+            count *= 2;
+        }
+        Ok(freed)
+    }
+
+    /// Note that the owner has just spoken: the next row recorded is the way back
+    /// to here, and it is kept until they speak again.
+    pub(crate) fn mark_message(&self) -> Result<(), Refusal> {
+        let _guard = self.guard();
+        let last = self.row_refs()?.last().map_or(0, |(seq, _)| *seq);
+        write_if_changed(&self.message_file(), last.to_string().as_bytes()).map(drop)
+    }
+
+    fn message_file(&self) -> PathBuf {
+        self.plugin_dir.join("repo").join(MESSAGE_FILE)
+    }
+
+    /// The first of `refs` recorded since the owner's latest message.
+    fn first_since_message(&self, refs: &[(u64, String)]) -> Option<u64> {
+        let last: u64 = fs::read_to_string(self.message_file())
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        refs.iter().map(|(seq, _)| *seq).find(|seq| *seq > last)
     }
 
     /// The kept restore points, newest first.
@@ -770,9 +1004,11 @@ impl Shadow {
         outside.sort();
 
         let target = self.restorable_tree(&row.before)?;
+        let too_large = self.too_large_in(&row.before)?;
         if target == pre {
             return Ok(Undone {
                 outside,
+                too_large,
                 ..Undone::default()
             });
         }
@@ -810,6 +1046,7 @@ impl Shadow {
 
         let mut undone = Undone {
             outside,
+            too_large,
             ..Undone::default()
         };
         // A nested repository is not entered by a restore, so a change to one
@@ -825,6 +1062,24 @@ impl Shadow {
         undone.recreated.sort();
         undone.removed.sort();
         Ok(undone)
+    }
+
+    /// The files that are too large to capture now, of those that `commit` has.
+    fn too_large_in(&self, commit: &str) -> Result<Vec<String>, Refusal> {
+        let listed = self.too_large();
+        if listed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let held = self
+            .repo
+            .output(&["ls-tree", "-r", "-z", "--name-only", commit], b"")?
+            .bytes()?;
+        let held: BTreeSet<&[u8]> = held.split(|byte| *byte == 0).collect();
+        Ok(listed
+            .iter()
+            .filter(|path| held.contains(path.as_slice()))
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect())
     }
 
     /// Put the work tree back to `pre` after an undo failed with `problem`, and
@@ -860,7 +1115,7 @@ impl Shadow {
     /// Record the work tree's state as a row when it differs from the newest
     /// state. The caller holds the lock.
     fn snapshot_locked(&self, spec: &RowSpec<'_>) -> Result<Captured, Refusal> {
-        self.sync_rules()?;
+        let too_large = self.sync()?;
         let tree = self.capture()?;
         let Some(head) = self.head()? else {
             let baseline = self.commit(&tree, None, "baseline", unix_now())?;
@@ -868,12 +1123,14 @@ impl Shadow {
             return Ok(Captured {
                 tree,
                 recorded: None,
+                too_large,
             });
         };
         if head.tree == tree {
             return Ok(Captured {
                 tree,
                 recorded: None,
+                too_large,
             });
         }
         let changes = self.changes(&head.tree, &tree)?;
@@ -881,6 +1138,7 @@ impl Shadow {
         Ok(Captured {
             tree,
             recorded: Some((row, changes)),
+            too_large,
         })
     }
 
@@ -940,6 +1198,84 @@ impl Shadow {
                 .bytes()?;
         }
         Ok(self.repo.run(&["write-tree"])?.trim().to_owned())
+    }
+
+    /// Whether the newest state holds each of `paths` as it is now, and the next one
+    /// would hold what is written there: none is skipped by a rule, in a nested
+    /// repository, or a folder with something in it that is.
+    ///
+    /// It asks git and does not repeat its rules, except that a tracked file an ignore
+    /// rule also names counts as skipped, as it is by [`Shadow::capture`].
+    pub(crate) fn holds(&self, paths: &[PathBuf]) -> Result<bool, Refusal> {
+        let _guard = self.guard();
+        let mut args = vec!["ls-files", "--others", "--modified", "-z", "--"];
+        let mut specs = Vec::new();
+        let mut ruled = Vec::new();
+        for path in paths {
+            let Some(name) = self.name_in_root(path) else {
+                return Ok(false);
+            };
+            // A path that is not there yet may become a folder, and some rules are
+            // for folders alone.
+            let absent = self.root.join(&name).symlink_metadata().is_err();
+            for ending in ["\0", "/\0"].iter().take(1 + usize::from(absent)) {
+                ruled.extend_from_slice(name.as_bytes());
+                ruled.extend_from_slice(ending.as_bytes());
+            }
+            specs.push(format!(":(literal){name}"));
+        }
+        args.extend(specs.iter().map(String::as_str));
+        // A command waits for this, so git is asked for everything at once.
+        let (head, changed, matched) = std::thread::scope(|scope| {
+            let head = scope.spawn(|| self.head());
+            let changed = scope.spawn(|| self.repo.output(&args, b""));
+            let matched = self
+                .repo
+                .output(&["check-ignore", "--no-index", "-z", "--stdin"], &ruled);
+            (head.join(), changed.join(), matched)
+        });
+        let broken = |_| Refusal::new("asking git broke down");
+        if head.map_err(broken)??.is_none() || !changed.map_err(broken)??.bytes()?.is_empty() {
+            return Ok(false);
+        }
+        // It fails when no rule matches, and says why only when something is wrong.
+        let matched = matched?;
+        Ok(!matched.success && matched.stdout.is_empty() && matched.stderr.trim().is_empty())
+    }
+
+    /// `path` from the root, with the links before its last part followed. `None` for
+    /// the root itself, for what is outside it, and for what git keeps to itself.
+    fn name_in_root(&self, path: &Path) -> Option<String> {
+        let mut parent = path.parent()?;
+        let mut missing = vec![path.file_name()?];
+        let real = loop {
+            match fs::canonicalize(parent) {
+                Ok(real) => break real,
+                // A link to nothing is not a folder still to be made.
+                Err(_) if parent.symlink_metadata().is_ok() => return None,
+                Err(_) => {
+                    missing.push(parent.file_name()?);
+                    parent = parent.parent()?;
+                }
+            }
+        };
+        let mut at = real;
+        at.extend(missing.into_iter().rev());
+        let name = at.strip_prefix(&self.root).ok()?.to_owned();
+        let inner = |part: std::path::Component<'_>| match part {
+            std::path::Component::Normal(part) => !part.eq_ignore_ascii_case(".git"),
+            _ => false,
+        };
+        if name.as_os_str().is_empty() || !name.components().all(inner) {
+            return None;
+        }
+        let nested = at
+            .ancestors()
+            .take_while(|folder| *folder != self.root)
+            .any(|folder| folder.join(".git").symlink_metadata().is_ok());
+        (!nested)
+            .then(|| name.to_str().map(str::to_owned))
+            .flatten()
     }
 
     fn head(&self) -> Result<Option<Head>, Refusal> {
@@ -1016,7 +1352,9 @@ impl Shadow {
 
     /// Make a row whose before state is `before_tree` and after state is
     /// `after_tree`, move the newest state to it, and drop the oldest rows
-    /// beyond the history this shadow keeps.
+    /// beyond the history this shadow keeps. The first row since the owner's
+    /// latest message stays beside them, so a long run can always be taken back
+    /// to where they left it.
     ///
     /// A row is two commits, the before state with no parent and the after state
     /// on top of it, and the ref names the second. Dropping a row deletes its ref
@@ -1065,12 +1403,17 @@ impl Shadow {
             row_ref(seq),
             head.commit
         );
-        let dropped = (refs.len() + 1).saturating_sub(self.max_history.max(1));
-        for (old_seq, commit) in refs.iter().take(dropped) {
-            commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+        let beyond = (refs.len() + 1).saturating_sub(self.max_history.max(1));
+        let kept = self.first_since_message(&refs);
+        let mut dropped = false;
+        for (old_seq, commit) in refs.iter().take(beyond) {
+            if Some(*old_seq) != kept {
+                commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+                dropped = true;
+            }
         }
         self.update_refs(&commands)?;
-        if dropped > 0 {
+        if dropped {
             // The refs have moved, so the row stands whatever happens here. A
             // marker that cannot be written only leaves the dropped rows' content
             // on disk until a later drop writes it.
@@ -1232,6 +1575,11 @@ impl Shadow {
     /// shadow would not be held back by it.
     pub(crate) fn prune_if_due(&self) -> Result<bool, Refusal> {
         let _guard = self.guard();
+        self.prune_locked()
+    }
+
+    /// [`prune_if_due`](Self::prune_if_due) for a caller that holds the lock.
+    fn prune_locked(&self) -> Result<bool, Refusal> {
         let marker = self.plugin_dir.join(PRUNE_DUE);
         if !marker.exists() {
             return Ok(false);

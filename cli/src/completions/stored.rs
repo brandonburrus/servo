@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use servo_agent_core::{
-    LoadedConfig, ProjectConfigPolicy, PromptSetup, Sources, TrustStore, config_key_text,
+    LoadedConfig, PRESETS, ProjectConfigPolicy, PromptSetup, Sources, TrustStore, config_key_text,
     plugin_config, read_user_config,
 };
 use servo_agent_sdk::HostContext;
@@ -25,10 +25,13 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
     match value {
         Value::Session => sessions(typed),
         Value::Model => Some(words(read.setup()?.runtime.named_models())),
-        Value::Effort => {
-            let efforts = read.setup()?.runtime.efforts(context.model.as_deref());
-            Some(words(efforts.iter().map(ToString::to_string)))
-        }
+        Value::Provider => Some(words(read.setup()?.runtime.named_providers())),
+        Value::Preset => described(
+            PRESETS
+                .iter()
+                .map(|preset| (preset.name.to_owned(), preset.title.to_owned())),
+        ),
+        Value::Effort => read.efforts(),
         Value::Agent => described(read.plugin("agents", servo_agent_plugin_agents::definitions)?),
         Value::Skill => described(read.plugin(
             servo_agent_plugin_skills::PLUGIN_ID,
@@ -150,6 +153,23 @@ impl Read<'_> {
 
     fn setup(&self) -> Option<PromptSetup> {
         Some(self.reviewed()?.0)
+    }
+
+    /// The levels the model takes, whoever lists them, or those the config declares
+    /// when it is not whole enough to start a session.
+    fn efforts(&self) -> Option<Vec<Candidate>> {
+        let model = self.context.model.as_deref();
+        let mut sources = self.sources()?;
+        let loaded = LoadedConfig::read_reviewed(&mut sources).ok()?;
+        let known = loaded.config(None).ok().and_then(|config| {
+            let model = match model.map(str::trim).filter(|spec| !spec.is_empty()) {
+                Some(spec) => config.resolve_again(spec, &sources.env, "--model").ok()?.0,
+                None => config.model.clone(),
+            };
+            Some(config.reasoning_profile(&model).supported)
+        });
+        let efforts = known.unwrap_or_else(|| loaded.prompt_setup().runtime.efforts(model));
+        Some(words(efforts.iter().map(ToString::to_string)))
     }
 
     /// What `ask` reads from the settings of the plugin `id`.

@@ -62,6 +62,24 @@ fn stored_names_complete_without_a_request() {
     assert_eq!(mock.requests().len(), requests, "no request is made");
 }
 
+/// A level comes from whoever lists the model's, and no request asks for them.
+#[test]
+fn providers_and_the_levels_known_for_a_model_complete() {
+    let work = Workspace::repo();
+    work.configure(&json!({"providers": {"mock": {}}}));
+    let mock = Mock::start(Vec::new());
+    let levels = || answer(&work, &mock, &["run", "--effort", ""]);
+    assert_eq!(answer(&work, &mock, &["provider", "test", ""]), ["mock"]);
+    assert!(levels().is_empty());
+    let cache = work.home.join("cache");
+    std::fs::create_dir_all(&cache).expect("a cache");
+    let catalog = json!({"fetched_at": 1, "attempted_at": 1, "windows": {},
+            "facts": {"mock": {"scenario": {"efforts": ["low", "high"]}}}});
+    std::fs::write(cache.join("models-dev.json"), catalog.to_string()).expect("a catalog");
+    assert_eq!(levels(), ["low", "high"]);
+    assert_eq!(mock.asked_for_models(), 0);
+}
+
 #[test]
 fn a_project_adds_its_names_only_once_it_is_trusted() {
     let work = Workspace::repo();

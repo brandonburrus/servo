@@ -61,8 +61,11 @@ pub struct ContextInfo {
     pub entries: Vec<ContextEntry>,
     /// The input tokens the model last reported for a request, when one has.
     pub last_input_tokens: Option<u64>,
-    /// The model's context window in tokens, when the config states it.
+    /// The model's context window in tokens, when anything states it.
     pub limit: Option<u64>,
+    /// Who stated [`limit`](Self::limit), in words such as `your config`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_source: Option<String>,
     /// The summarizer model's context window in tokens, when it is known, so
     /// what that model is given can be sized to it.
     pub summarizer_limit: Option<u64>,
@@ -90,6 +93,7 @@ impl ContextInfo {
         with_entries => entries: Vec<ContextEntry>,
         with_last_input_tokens => last_input_tokens: Option<u64>,
         with_limit => limit: Option<u64>,
+        with_limit_source => limit_source: Option<String>,
         with_summarizer_limit => summarizer_limit: Option<u64>,
         with_edits => edits: Vec<ContextEdit>,
         with_prompt_cache => prompt_cache: bool,

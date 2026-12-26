@@ -12,14 +12,14 @@ use std::ffi::OsString;
 use servo_agent_core::ProjectConfigPolicy;
 
 use crate::args::{
-    self, Access, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs, SandboxArgs,
-    SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
+    self, Access, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs, ProviderArgs,
+    SandboxArgs, SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
 };
 use crate::completions;
 use crate::takes::{
-    self, AGENT, ATTACH, BASE, CWD, EFFORT, FORK, FROM, JSON, LISTS_SESSIONS, MODEL, NAME,
+    self, AGENT, APIS, ATTACH, BASE, CWD, EFFORT, FORK, FROM, JSON, LISTS_SESSIONS, MODEL, NAME,
     NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME,
-    SCOPE, SIMPLE, Takes, Value, always, switch, takes,
+    SCOPE, SESSIONS, SIMPLE, Takes, Value, always, switch, takes,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -44,6 +44,7 @@ pub(crate) enum Denial {
     Trust,
     WorktreeRm,
     PermissionsCheck,
+    Provider,
     SessionMove,
     SessionKeep,
     StorageTrim,
@@ -102,6 +103,13 @@ impl Denial {
             Self::PermissionsCheck => Fail::new(
                 "servo permissions is not available from a bash tool call",
                 "ask a person what the permission rules would decide",
+            ),
+            Self::Provider => Fail::new(
+                format!(
+                    "servo provider {} is not available from a bash tool call",
+                    self.verbs().collect::<Vec<_>>().join("|")
+                ),
+                "ask a person to change or test providers; servo provider ls lists them",
             ),
             Self::SessionMove => Fail::new(
                 "servo session move is not available from a bash tool call",
@@ -296,6 +304,17 @@ const PERMISSION_CHECK: Needs = Needs {
     runtime: true,
     ..under(ProjectConfigPolicy::SkipUntrusted, Load::Listing)
 };
+/// Testing a provider needs the plugins that implement its API and hold its key.
+/// None of what it reads can come from a project, so an untrusted one is left out.
+const PROVIDER_TEST: Needs = Needs {
+    runtime: true,
+    ..under(ProjectConfigPolicy::SkipUntrusted, Load::Full)
+};
+const PROVIDER_LIST: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
+const PROVIDER_EDIT: Needs = Needs {
+    writes_config: true,
+    ..PROVIDER_TEST
+};
 /// `servo doctor` collects every plugin problem itself instead of loading a set.
 const DIAGNOSIS: Needs = Needs {
     trust: Trust::Under(ProjectConfigPolicy::SkipUntrusted),
@@ -403,6 +422,7 @@ pub(crate) static BARE: Verb = Verb {
             always(&["-c"], Value::Text),
             CWD,
             RESUME,
+            SESSIONS,
             PROMPT,
             PERMISSIONS,
             MODEL,
@@ -479,7 +499,7 @@ pub(crate) const VERBS: &[Verb] = &[
         aliases: &[],
         topic: HelpTopic::Session,
         access: ALLOWED,
-        parse: |line| args::group(line, "ls", &["all", "running", "json", "limit"]),
+        parse: args::session,
         help: args::SESSION_HELP,
         needs: NOTHING,
         plugin: None,
@@ -571,6 +591,89 @@ pub(crate) const VERBS: &[Verb] = &[
             &[Value::Text],
             &[always(&["--mode"], PERMISSION_MODE), JSON],
         ),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "provider",
+        aliases: &[],
+        topic: HelpTopic::Provider,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &[]),
+        help: args::PROVIDER_HELP,
+        needs: PROVIDER_LIST,
+        plugin: None,
+        takes: NO_WORDS,
+    },
+    Verb {
+        parent: HelpTopic::Provider,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::ProviderLs,
+        access: ALLOWED,
+        parse: args::provider_ls,
+        help: args::PROVIDER_LS_HELP,
+        needs: PROVIDER_LIST,
+        plugin: None,
+        takes: NO_WORDS,
+    },
+    Verb {
+        parent: HelpTopic::Provider,
+        name: "show",
+        aliases: &[],
+        topic: HelpTopic::ProviderShow,
+        access: ALLOWED,
+        parse: |line| args::provider_named(line, |name| ProviderArgs::Show { name }),
+        help: args::PROVIDER_SHOW_HELP,
+        needs: PROVIDER_LIST,
+        plugin: None,
+        takes: takes(&[Value::Provider], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Provider,
+        name: "add",
+        aliases: &[],
+        topic: HelpTopic::ProviderAdd,
+        access: denied(Denial::Provider),
+        parse: args::provider_add,
+        help: args::PROVIDER_ADD_HELP,
+        needs: PROVIDER_EDIT,
+        plugin: None,
+        takes: takes(
+            &[Value::Preset],
+            &[
+                NAME,
+                always(&["--api"], APIS),
+                always(&["--model", "-m"], Value::Text),
+                switch(&["--default"]),
+                always(&["--key-env"], Value::Text),
+                switch(&["--key-stdin"]),
+                switch(&["--no-check"]),
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Provider,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::ProviderRm,
+        access: denied(Denial::Provider),
+        parse: |line| args::provider_named(line, |name| ProviderArgs::Rm { name }),
+        help: args::PROVIDER_RM_HELP,
+        needs: PROVIDER_EDIT,
+        plugin: None,
+        takes: takes(&[Value::Provider], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Provider,
+        name: "test",
+        aliases: &[],
+        topic: HelpTopic::ProviderTest,
+        access: denied(Denial::Provider),
+        parse: args::provider_test,
+        help: args::PROVIDER_TEST_HELP,
+        needs: PROVIDER_TEST,
+        plugin: None,
+        takes: takes(&[Value::Provider], &[switch(&["--probe"])]),
     },
     Verb {
         parent: HelpTopic::Root,

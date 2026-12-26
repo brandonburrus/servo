@@ -36,6 +36,7 @@ impl World {
         );
         let id = open.meta().id;
         let said = CommittedPayload::UserMessage {
+            typed: None,
             queue_id: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
@@ -227,6 +228,41 @@ fn a_kind_an_age_and_a_session_can_be_named() {
         refused.contains("\"logs\"") && refused.contains("outputs"),
         "{refused}"
     );
+}
+
+/// They go with everything else, and never when something else was named.
+#[test]
+fn temporary_files_are_shown_and_go_unless_a_kind_is_named() {
+    let world = World::new();
+    let id = world.session(2020);
+    let dir = world.context.store.dir(&id).expect("a path").join("tmp");
+    fs::create_dir_all(&dir).expect("a folder");
+    let file = dir.join("compiled");
+    fs::write(&file, vec![b'x'; 64 * 1024]).expect("a file");
+
+    let text = world.shown();
+    assert!(text.contains("  temporary "), "{text}");
+    assert!(
+        text.contains(", and about 64 KiB of temporary files"),
+        "{text}"
+    );
+    let shown = Shown::read(&world.context).expect("a survey");
+    let json = shown.json(&world.context);
+    assert_eq!(json["temporary_bytes"], 64 * 1024);
+    assert_eq!(json["next_trim"]["temporary_bytes"], 64 * 1024);
+
+    let trims = |kinds: &[&str], older_than| {
+        let args = StorageTrimArgs {
+            kinds: kinds.iter().map(|kind| (*kind).to_owned()).collect(),
+            older_than,
+            ..yes()
+        };
+        assert_eq!(world.trim(args, None).0, Ok(0));
+        !file.exists()
+    };
+    assert!(!trims(&["outputs"], None));
+    assert!(!trims(&[], Some(1_000_000)));
+    assert!(trims(&[], Some(1)));
 }
 
 #[test]

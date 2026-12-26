@@ -26,7 +26,7 @@ can be turned off with `tui.disabled`.
 - One completion list for slash commands and skills (after a leading `/`) and
   for workspace files (after a typed `@`), with its sources named on its top
   edge. After a command's name and a space it lists what the command offers for
-  its arguments, as `/resume` and `/help` do: `Tab` takes a row, and `Enter`
+  its arguments, as `/sessions` and `/help` do: `Tab` takes a row, and `Enter`
   sends the line as typed until you have moved to a row.
 - `@path` mentions: the text of each file you name is read when the turn for the
   line starts and follows it to the model, inside the project folder and outside
@@ -40,11 +40,12 @@ can be turned off with `tui.disabled`.
   turns blue, and a line starting with `!` turns the prompt outline and send
   arrow orange. A large paste placeholder is purple.
 - The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
-  `/resume`, `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
+  `/sessions` (also `/resume`), `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
   that act on the session, such as `/model`, come from the
   [commands plugin](/reference/built-in-plugins/commands/).
 - The [permission question](/docs/use/sandbox-and-permissions/#answer-a-permission-question)
-  for a command an entry or the `manual` mode asks about. It shows the whole line
+  for a command that an entry, the `manual` mode, or the reviewer of the `auto` mode
+  raises. It shows the whole line
   with control characters spelled out and marks the part that raised it. While it
   is up, the activity line says `Waiting for permission...`. Questions wait in
   order, oldest first, and one can come from a background job while no turn runs.
@@ -52,7 +53,8 @@ can be turned off with `tui.disabled`.
   in the same box with an `Agent:` row. The status row counts the agents that wait.
   The box opens when the prompt is empty and nothing else is open, or on `Ctrl+Y`.
 - The session's permission mode in the status row, unless it is `all`. `Ctrl+P`
-  moves to the next mode. Pressed while Servo opens another session, it sets that
+  moves to the next mode. The row adds `reviewing` while a review runs longer than a
+  second, and says so when the reviewer has failed three times in a row. Pressed while Servo opens another session, it sets that
   session's mode too. When a project asks for another mode than the one you
   chose, the row names both, as in `All permissions (project: manual)`.
 - The approval question for rerunning a command the sandbox refused, and the
@@ -90,7 +92,7 @@ can be turned off with `tui.disabled`.
   reports none leaves both lines unchanged.
 - Warnings from plugins, config, and the prompt budget, shown when the interface
   opens and until you send your first line to the model. A slash command does
-  not clear them, and `/new` and `/resume` do not repeat them; they say only
+  not clear them, and `/new` and `/sessions` do not repeat them; they say only
   what is about that session.
 - Plugin-contributed slash commands, collected from every enabled plugin.
 - Keybinding overrides in `~/.servo/keybinds.json`, read at startup and written
@@ -126,6 +128,9 @@ A wait of more than 200 ms is named above the prompt: `Checking project trust`,
 then `Opening the session`. An untrusted project gets the
 [trust question](/reference/commands/trust/#prompts-and-denial) in place of the
 prompt.
+
+`Ctrl+C` quits while Servo waits, however long the wait is. If you have typed
+something, the first press clears it and the second quits.
 
 Until the session opens, the slash commands, prompt adornments, and live statuses
 are those your user config enables. The project's own arrive with the session.
@@ -232,7 +237,8 @@ A line you send before the session is open, or while a slash command runs, is he
 under `Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands are looked up, when
 it goes out. Held lines go out in the order you sent them, and a line you send
 while others are still held joins the end. `/quit` is not held.
-A line held behind `/new` or `/resume` goes to the session it opens.
+A line held behind `/new`, or behind `/sessions` with the title or ID of a session, goes to
+the session it opens. With neither, the line comes back to the prompt.
 
 Each held line waits for the work ahead of it:
 
@@ -266,6 +272,10 @@ validation rules.
 | `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, the background jobs those calls started, the questions those calls asked, loaded skills, MCP tool calls, and the agents that were started or completed into one summary row (`Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call likewise counts as a called MCP tool instead of a command; listing, `--grep`, and `--help` are not calls. A successful `agent start` counts as a started agent, and a successful `agent run` and the answer of an agent that finished count as a completed one; an agent that ended any other way stays visible. `Ctrl+O` expands one group and `Esc` closes it. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
+| `diff_tint` | `true` | Whether [`/diff`](/reference/slash-commands/diff/) fills added lines with green and removed lines with red. It does only where the terminal has full color. User-only. |
+| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/config-json/#notifications). User-only. |
+| `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
+| `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |
 | `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |

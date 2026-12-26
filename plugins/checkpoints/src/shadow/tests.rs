@@ -1410,6 +1410,53 @@ fn a_history_limit_of_zero_still_keeps_the_newest_row() {
 }
 
 #[test]
+fn the_first_row_since_the_owners_message_outlives_the_history_until_they_speak_again() {
+    let fx = Fixture::new();
+    let (shadow, _) = through_versions(&fx, 3, 2);
+    let kept = |shadow: &Shadow| -> Vec<u64> {
+        let rows = shadow.rows().expect("rows");
+        rows.iter().map(|row| row.seq).collect()
+    };
+    let change = |shadow: &Shadow, n: u32| {
+        write(&fx.root, "f.txt", &format!("v{n}\n"));
+        call(shadow, &format!("change {n}"));
+    };
+    shadow.mark_message().expect("marks");
+    for n in 3..=9 {
+        change(&shadow, n);
+    }
+    assert_eq!(kept(&shadow), [9, 8, 7, 3]);
+
+    // Another process that opens the same history keeps it as well.
+    let shadow = fx.open(3);
+    change(&shadow, 10);
+    assert_eq!(kept(&shadow), [10, 9, 8, 3]);
+    let first = shadow.rows().expect("rows").pop().expect("a row");
+    shadow.undo(&first).expect("undoes");
+    assert_eq!(read(&fx.root, "f.txt"), "v2\n");
+
+    shadow.mark_message().expect("marks");
+    change(&shadow, 12);
+    assert_eq!(
+        kept(&shadow),
+        [12, 11, 10],
+        "the earlier message's is let go"
+    );
+}
+
+#[test]
+fn a_mark_that_cannot_be_read_only_loses_the_extra_row() {
+    let fx = Fixture::new();
+    let (shadow, _) = through_versions(&fx, 2, 1);
+    fs::write(fx.plugin_dir.join("repo").join(MESSAGE_FILE), "x").expect("write");
+    for n in 2..=4 {
+        write(&fx.root, "f.txt", &format!("v{n}\n"));
+        call(&shadow, "change");
+    }
+    assert_eq!(shadow.rows().expect("rows").len(), 2);
+}
+
+#[test]
 fn a_shadow_that_dropped_nothing_has_nothing_to_prune() {
     let fx = Fixture::new();
     let (shadow, _) = through_versions(&fx, 3, 2);
@@ -1870,4 +1917,192 @@ fn a_history_that_names_no_checkout_is_named_before_a_move_and_only_once() {
     remember_checkout(&fx.plugin_dir, Path::new("/gone")).expect("named");
     remember_checkout(&fx.plugin_dir, &fx.root).expect("kept");
     assert_eq!(std::fs::read(&marker).expect("a name"), b"/gone");
+}
+
+/// Settings that leave out files over 1 KiB.
+fn small() -> Settings {
+    Settings {
+        max_file_size: 1024,
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn a_file_that_grows_past_the_limit_is_left_alone_and_named() {
+    let fx = Fixture::new();
+    write(&fx.root, "data [1].bin", "small\n");
+    let shadow = fx.open_settings(&small());
+    shadow.snapshot(Kind::Start, "start", None, None).unwrap();
+
+    write(&fx.root, "a.txt", "changed\n");
+    let large = "x".repeat(2000);
+    write(&fx.root, "data [1].bin", &large);
+    let taken = shadow.take(Kind::Call, "grow", None, None).unwrap();
+    assert_eq!(taken.too_large, ["data [1].bin"]);
+    let row = taken.row.expect("a.txt changed");
+    assert_eq!(row.files, 1, "only what an undo takes back counts");
+    assert!(!fx.paths_in(&row.after).contains(&"data [1].bin".to_owned()));
+
+    let undone = shadow.undo(&row).unwrap();
+    assert_eq!(
+        undone.too_large,
+        Vec::<String>::new(),
+        "no restore point has it now"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("data [1].bin")).unwrap(),
+        large
+    );
+}
+
+#[test]
+fn an_undo_to_before_a_file_grew_restores_the_rest() {
+    let fx = Fixture::new();
+    write(&fx.root, "data.bin", "one\n");
+    let shadow = fx.open_settings(&small());
+    shadow.snapshot(Kind::Start, "start", None, None).unwrap();
+    write(&fx.root, "data.bin", "two\n");
+    write(&fx.root, "a.txt", "changed\n");
+    let row = call(&shadow, "change both");
+    let large = "x".repeat(2000);
+    write(&fx.root, "data.bin", &large);
+    let taken = shadow.take(Kind::Call, "grow", None, None).unwrap();
+    assert_eq!(
+        (taken.row, taken.too_large.len()),
+        (None, 1),
+        "nothing else changed"
+    );
+
+    let undone = shadow.undo(&row).unwrap();
+    assert_eq!(undone.too_large, ["data.bin"]);
+    assert!(!undone.changed_back.contains(&"data.bin".to_owned()));
+    assert_ne!(
+        fs::read_to_string(fx.root.join("a.txt")).ok().as_deref(),
+        Some("changed\n")
+    );
+    assert_eq!(fs::read_to_string(fx.root.join("data.bin")).unwrap(), large);
+}
+
+#[test]
+fn a_file_that_was_too_large_stays_out_until_it_is_gone() {
+    let fx = Fixture::new();
+    let shadow = fx.open_settings(&small());
+    write(&fx.root, "data.bin", &"x".repeat(2000));
+    let first = shadow.take(Kind::Start, "start", None, None).unwrap();
+    assert_eq!(first.too_large, ["data.bin"]);
+
+    write(&fx.root, "data.bin", "small\n");
+    let shrunk = shadow.take(Kind::Call, "shrink", None, None).unwrap();
+    assert_eq!(shrunk, Taken::default());
+
+    fs::remove_file(fx.root.join("data.bin")).unwrap();
+    assert_eq!(
+        shadow.take(Kind::Call, "rm", None, None).unwrap(),
+        Taken::default()
+    );
+    write(&fx.root, "data.bin", "new\n");
+    assert_eq!(call(&shadow, "make another").files, 1);
+}
+
+/// Text that does not compress, a different one for each `seed`.
+fn noise(seed: u64) -> String {
+    let mut state = seed + 1;
+    (0..32 * 1024)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            char::from(b'!' + (state >> 57) as u8 % 90)
+        })
+        .collect()
+}
+
+fn with_noise(fx: &Fixture, rows: u64) -> Shadow {
+    let shadow = started(fx, 50);
+    for seed in 0..rows {
+        write(&fx.root, "noise", &noise(seed));
+        call(&shadow, &format!("write {seed}"));
+    }
+    shadow
+}
+
+fn labels(shadow: &Shadow) -> Vec<String> {
+    shadow
+        .rows()
+        .unwrap()
+        .into_iter()
+        .map(|row| row.label)
+        .collect()
+}
+
+#[test]
+fn the_oldest_go_and_their_space_is_free_at_once() {
+    let fx = Fixture::new();
+    let shadow = with_noise(&fx, 5);
+    let before = space(&fx.plugin_dir.join("repo"));
+    let freed = shadow.drop_oldest(20 * 1024, true).unwrap();
+    assert!(freed >= 20 * 1024, "{freed}");
+    assert_eq!(space(&fx.plugin_dir.join("repo")), before - freed);
+    let left = labels(&shadow);
+    assert_eq!(left.first().map(String::as_str), Some("write 4"));
+    assert!((2..5).contains(&left.len()), "{left:?}");
+    assert!(history_was_removed(&fx.plugin_dir), "/undo says so");
+
+    // What is left still works.
+    let row = shadow.rows().unwrap().remove(0);
+    shadow.undo(&row).unwrap();
+    assert_eq!(fs::read_to_string(fx.root.join("noise")).unwrap(), noise(3));
+}
+
+#[test]
+fn no_restore_point_goes_that_was_made_since_the_latest_message() {
+    let fx = Fixture::new();
+    let shadow = with_noise(&fx, 3);
+    shadow.mark_message().unwrap();
+    for n in 0..2 {
+        write(&fx.root, "a.txt", &n.to_string());
+        call(&shadow, &format!("since {n}"));
+    }
+    shadow.drop_oldest(u64::MAX, false).unwrap();
+    assert_eq!(labels(&shadow), ["since 1", "since 0"]);
+    assert_eq!(shadow.drop_oldest(u64::MAX, false).unwrap(), 0);
+}
+
+/// The next one is numbered from 1, which is below what the message was marked with.
+#[test]
+fn one_made_after_all_were_dropped_is_still_since_the_message() {
+    let fx = Fixture::new();
+    let shadow = with_noise(&fx, 3);
+    shadow.mark_message().unwrap();
+    shadow.drop_oldest(u64::MAX, false).unwrap();
+    assert!(labels(&shadow).is_empty());
+    write(&fx.root, "a.txt", "since");
+    call(&shadow, "since");
+    assert_eq!(shadow.drop_oldest(u64::MAX, false).unwrap(), 0);
+    assert_eq!(labels(&shadow), ["since"]);
+}
+
+#[test]
+fn what_changed_a_file_is_not_known_once_restore_points_were_dropped() {
+    let fx = Fixture::new();
+    let shadow = with_noise(&fx, 2);
+    let asked = ["other".to_owned()];
+    assert_eq!(shadow.causes(&asked, false).unwrap(), [Some(Vec::new())]);
+    shadow.drop_oldest(u64::MAX, true).unwrap();
+    assert_eq!(shadow.causes(&asked, false).unwrap(), [None]);
+}
+
+#[test]
+fn dropping_every_restore_point_keeps_only_the_newest_state() {
+    let fx = Fixture::new();
+    let shadow = with_noise(&fx, 3);
+    shadow.drop_oldest(u64::MAX, true).unwrap();
+    assert_eq!(labels(&shadow), Vec::<String>::new());
+    assert!(space(&fx.plugin_dir.join("repo/objects")) < 3 * 32 * 1024);
+    assert_eq!(
+        shadow.take(Kind::Call, "nothing", None, None).unwrap(),
+        Taken::default()
+    );
+    write(&fx.root, "a.txt", "after\n");
+    assert_eq!(call(&shadow, "after").files, 1);
 }
