@@ -11,7 +11,6 @@ use std::sync::Arc;
 use servo_agent_sdk::{Delivery, Error, Input, QueueId, Result, SessionHandle, TurnId, WatchFrom};
 use tokio::time::Instant;
 
-use super::placing::Outgoing;
 use super::{Attended, QUIET};
 use crate::app::editing::Ask;
 use crate::calls::{Came, Kind};
@@ -95,11 +94,10 @@ impl Attended<'_> {
                 }
             }
             // It was this session's already, so nobody is asked where that belongs.
-            Ask::PutBack {
-                input,
-                line,
-                mentions,
-            } => self.send_with(Outgoing::Again { input, line }, mentions),
+            Ask::PutBack { input, line } => {
+                let ticket = self.shared.app().sent_again(line, &input);
+                self.starts(ticket, input);
+            }
             Ask::Send(found) => {
                 let ticket = self.shared.app().sent_after_all(&found);
                 self.call(Kind::Ask, |session| async move {

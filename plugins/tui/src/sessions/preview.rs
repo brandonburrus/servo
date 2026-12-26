@@ -129,9 +129,6 @@ enum Known {
 /// The words for a line that only an open session runs.
 const COMMAND: &str = "A command needs the session open. Press Enter again to open it";
 
-/// The words for an image, which only an open session attaches.
-const ATTACH: &str = "Open the session to attach an image";
-
 /// The session that is shown in place of the list.
 pub(crate) struct Preview {
     pub(super) id: SessionId,
@@ -274,7 +271,6 @@ impl Preview {
                 self.taking = self.app.asks();
                 Did::Stay
             }
-            Some(KeyAction::AttachClipboard) => Did::Refuse(ATTACH),
             // The editor takes the terminal, and the rest is about the session itself.
             Some(
                 KeyAction::Edit
@@ -316,9 +312,7 @@ impl Preview {
             _ => return Did::Stay,
         };
         Did::Send {
-            // A file is attached only where the session is open, which can say what may be
-            // read. What the line names is left to the session, which reads text.
-            input: self.app.wire(&line).0,
+            input: self.app.wire(&line),
             steer,
             draft: Draft { files, ..draft },
         }

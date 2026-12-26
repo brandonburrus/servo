@@ -30,8 +30,8 @@ use servo_agent_sdk::{
     PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
     QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
     SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, Standing,
-    StatusContribution, StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId,
-    TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
+    StatusContribution, StoredSession, StreamItem, SwitchTo, Switched, TurnId, TurnOutcome,
+    TurnReason, WarnParams, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -42,7 +42,6 @@ use crate::clock::now_ms;
 use crate::events::Fanout;
 
 mod agents;
-mod files;
 mod interrupt;
 mod jobs;
 mod log;
@@ -50,7 +49,6 @@ mod prompt;
 mod slash;
 
 use agents::{Agent, Agents, Told};
-use files::{Kept, Uploaded};
 use interrupt::Given;
 use log::Log;
 use prompt::Drawn;
@@ -76,7 +74,6 @@ pub struct RemoteSession {
     /// Held by each message until it is on its way to the host. Its files go first, and the
     /// next message must not overtake it meanwhile.
     turnstile: Arc<Mutex<()>>,
-    kept: Arc<Kept>,
     following: JoinHandle<()>,
     /// Whether the session goes on, once this surface has let go of it. How the connection
     /// ends says nothing about that then.
@@ -264,11 +261,10 @@ impl RemoteSession {
         let seen = Arc::new(watch::Sender::new(seen));
         let agents = Arc::<Agents>::default();
         let slash = Arc::<Slash>::default();
-        let kept = Arc::<Kept>::default();
         let following = tokio::spawn(follow(
             from_host,
             client.clone(),
-            (Arc::clone(&log.fanout), Arc::clone(&kept)),
+            Arc::clone(&log.fanout),
             Arc::clone(&agents),
             Arc::clone(&slash),
             Arc::clone(&seen),
@@ -284,7 +280,6 @@ impl RemoteSession {
             seen,
             typed_in: std::sync::Mutex::default(),
             turnstile: Arc::default(),
-            kept,
             following,
             goes_on: OnceLock::new(),
         }))
@@ -476,8 +471,8 @@ impl RemoteSession {
 
     /// Give the host the files of a message, or none of them when it would refuse one: it
     /// keeps what it has until a message names it.
-    async fn upload(&self, files: &[Attachment]) -> Result<(Vec<AttachmentId>, Vec<String>)> {
-        for file in files {
+    async fn upload(&self, files: Vec<Attachment>) -> Result<Vec<AttachmentId>> {
+        for file in &files {
             file.kind()
                 .map_err(|error| Error::Invalid(error.to_string()))?;
         }
@@ -487,23 +482,12 @@ impl RemoteSession {
                 STAGED_MOST / (1024 * 1024)
             )));
         }
-        let mut uploaded = Uploaded::to(&self.client);
-        let mut hashes = Vec::with_capacity(files.len());
+        let mut ids = Vec::with_capacity(files.len());
         for file in files {
             let attach = Attach::new(file.name(), STANDARD.encode(file.bytes()));
-            let staged = self.client.call(attach).await?;
-            uploaded.add(staged.attachment_id);
-            hashes.push(staged.sha256);
+            ids.push(self.client.call(attach).await?.attachment_id);
         }
-        Ok((uploaded.named(), hashes))
-    }
-
-    /// Keep the files of a message the host took, for as long as it waits there.
-    fn keep(&self, files: Vec<Attachment>, hashes: Vec<String>) {
-        let files = hashes.into_iter().zip(files);
-        // A host of an older version does not say them.
-        let files = files.filter(|(hash, _)| !hash.is_empty());
-        self.kept.add(files.collect(), &self.log.fanout);
+        Ok(ids)
     }
 
     /// Read the log back until every event after `since` is here.
@@ -527,7 +511,7 @@ impl RemoteSession {
 async fn follow(
     mut from_host: FromHost,
     client: Client,
-    (fanout, kept): (Arc<Fanout>, Arc<Kept>),
+    fanout: Arc<Fanout>,
     agents: Arc<Agents>,
     slash: Arc<Slash>,
     seen: Arc<watch::Sender<Seen>>,
@@ -544,15 +528,8 @@ async fn follow(
                 {
                     turn = Some(turn_id.clone());
                 }
-                let requeued = matches!(
-                    &event.payload,
-                    EventPayload::Transient(TransientPayload::QueueChanged { .. })
-                );
                 // It is written nowhere but here, so there is nothing to fail.
                 let _ = fanout.write(*event);
-                if requeued {
-                    kept.prune(&fanout);
-                }
             }
             Some(HostSaid::Event(StreamItem::Lagged { dropped })) => fanout.lost(dropped),
             Some(HostSaid::AgentEvent(told)) => {
@@ -684,10 +661,6 @@ impl SessionRef for RemoteSession {
         self.told(|state| state.guard.as_ref()?.sandbox.clone())
     }
 
-    fn read_denied(&self) -> Option<Vec<PathBuf>> {
-        self.told(|state| state.session.as_ref()?.read_denied.clone())
-    }
-
     fn approval_report(&self) -> Option<ApprovalReport> {
         self.told(|state| state.guard.as_ref()?.approvals.clone())
     }
@@ -808,7 +781,7 @@ impl SessionDriver for RemoteSession {
     async fn send(&self, input: Input) -> Result<TurnId> {
         let message = self.message();
         let first = Arc::clone(&self.turnstile).lock_owned().await;
-        let (files, hashes) = self.upload(&input.attachments).await?;
+        let files = self.upload(input.attachments).await?;
         let sent = SendInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
@@ -816,14 +789,13 @@ impl SessionDriver for RemoteSession {
             .with_from(input.from)
             .with_typed(input.typed);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
-        self.keep(input.attachments, hashes);
         Ok(sent.turn_id)
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
         let message = self.message();
         let first = Arc::clone(&self.turnstile).lock_owned().await;
-        let (files, hashes) = self.upload(&input.attachments).await?;
+        let files = self.upload(input.attachments).await?;
         let steered = SteerInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
@@ -832,7 +804,6 @@ impl SessionDriver for RemoteSession {
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;
-        self.keep(input.attachments, hashes);
         match steered.delivery {
             DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),
             DeliveryKind::Queued => Ok(Delivery::Queued(steered.turn_id)),
@@ -907,23 +878,20 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn take_queued(&self, id: &QueueId) -> Result<Input> {
-        // The host only names the files, so without a copy the message would come back
-        // without them.
-        let files = self.kept.of(id, &self.log.fanout).map_err(|names| {
-            Error::Invalid(format!(
+        let (queued, unsent) = self.log.fanout.queue();
+        let queued = queued.into_iter().map(|left| (left.id, left.attachments));
+        let unsent = unsent.into_iter().map(|left| (left.id, left.attachments));
+        // The host would keep the files, and the message would come back without them.
+        if let Some((_, files)) = queued.chain(unsent).find(|(left, _)| left == id)
+            && !files.is_empty()
+        {
+            return Err(Error::Invalid(format!(
                 "message {id} cannot be taken back with its files: {}",
-                names.join(", ")
-            ))
-        })?;
-        let taken = self.call(TakeQueued::new(id.clone())).await?;
-        // The host held them again for this surface, which uploads them when it sends them.
-        let mut held = Uploaded::to(&self.client);
-        for file in taken.attachments {
-            held.add(file.attachment_id);
+                files.join(", ")
+            )));
         }
-        Ok(Input::new(taken.text)
-            .with_attachments(files)
-            .with_expand(taken.expand))
+        let taken = self.call(TakeQueued::new(id.clone())).await?;
+        Ok(Input::new(taken.text).with_expand(taken.expand))
     }
 
     async fn drop_queued(&self, id: &QueueId) -> Result<()> {

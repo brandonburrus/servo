@@ -142,7 +142,3 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
   because the derived ones repeat what they were given.
 - **What cannot be written as JSON is a path that is not UTF-8.** `encode_*` returns an
   error for one rather than panicking.
-- **An uploaded file is let go of by whoever gave it up.** The host drops the files of a
-  message once it is answered. `Uploaded` (`remote/files.rs`) sends `attachment.release` for
-  those of a message that never went. `Kept` has the bytes of what this surface queued, which
-  is why only the surface that sent a file can take its message back.

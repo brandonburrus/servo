@@ -82,9 +82,9 @@ gotcha there unless it spans files.
   `take_queued` removed it. So each path that ends the edit, or the surface, sends it
   back or puts its words in the history. An unsent one stays in the session, because
   taking it cannot be undone.
-- **A file is on a line in one of two ways.** One that was attached has a label in the text
-  (`Draft::placed`), which is edited like a character and takes the file with it. One that an
-  `@path` of a queued message named comes back without one (`Input::files`): only sending a message or clearing the field
+- **A file is on a line in one of two ways.** One the start attached has a label in the text
+  (`Draft::placed`), which is edited like a character and takes the file with it. One that came
+  back from the session has none (`Input::files`): only sending a message or clearing the field
   takes it away, so what replaces the text has to leave it.
 - **What is sent and what is kept of a line are its `Draft::words`**, which leave the labels
   out. `mention::names` answers with places in those words, and whatever compares a line with
@@ -210,11 +210,6 @@ one:
   something. `frontend/notifying.rs`: what the session on screen has to tell.
 - `elsewhere.rs`: what sessions that no terminal shows have to tell, asked of the host
   every five seconds.
-- Attachments, a module in each layer: `attach.rs` (which files may be read, and reading
-  them), `attach/paste.rs` (a paste that is paths), `attach/clipboard.rs` (the clipboard's
-  tool), `app/attaching.rs` (the places held in the prompt) and `frontend/attaching.rs`
-  (reading beside the loop, and an `@path` on its way out). The contract is
-  `spec/tech/terminal-attachments.md`.
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.
 - `queue.rs`: what waits in the session, as the dock shows it. `queue/taken.rs`: the lines
   that it took and no turn has read yet. `queue/fake.rs`: the queue of a fake session.

@@ -20,8 +20,6 @@ use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
 use servo_agent_e2e::common::screen::Screen;
 
-#[path = "tui/attachments.rs"]
-mod attachments;
 #[path = "tui/auto.rs"]
 mod auto;
 #[path = "tui/backup.rs"]

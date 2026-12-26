@@ -334,13 +334,7 @@ impl Held {
         commands.map(|waiting| waiting.line.draft.text).collect()
     }
 
-    /// Each line, as the person typed it.
-    pub(crate) fn drafts(&self) -> impl Iterator<Item = &Draft> {
-        self.lines.iter().map(|waiting| &waiting.line.draft)
-    }
-
     /// What each line says, as the person typed it.
-    #[cfg(test)]
     pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
         self.lines
             .iter()

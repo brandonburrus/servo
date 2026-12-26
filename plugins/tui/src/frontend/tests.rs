@@ -91,7 +91,7 @@ async fn a_steered_line_that_names_a_skill_shows_where_it_was_delivered() {
 
     assert_eq!(steered.steers(), [naming()]);
     assert!(steered.inputs().is_empty(), "it starts no turn");
-    assert_eq!(shared.app().queue.steering(), [naming().text.as_str()]);
+    assert_eq!(shared.app().queue.steering(), [naming().text]);
     assert!(shared.app().queue.queued().is_empty());
 
     let queued = Taking::delivering("queued", Delivery::Queued(TurnId::new("t2")));
@@ -103,7 +103,7 @@ async fn a_steered_line_that_names_a_skill_shows_where_it_was_delivered() {
     assert_eq!(queued.steers(), [naming()]);
     assert_eq!(
         shared.app().queue.queued(),
-        [naming().text.as_str()],
+        [naming().text],
         "it waits in the dock"
     );
     assert!(shared.app().queue.steering().is_empty());
@@ -2001,7 +2001,7 @@ async fn deliver(
     monitor: &mut Monitor,
     line: String,
 ) -> Result<Option<EventStream>> {
-    let input = shared.app().wire(&line).0;
+    let input = shared.app().wire(&line);
     driven(shared, session, caps, monitor, |attended| {
         attended.send_placed(Outgoing::Prompt(input));
     })
@@ -2825,7 +2825,6 @@ pub(super) fn attended_on<'a>(
         diff: crate::diff::Watch::default(),
         choosing: crate::sessions::Watch::default(),
         offers: Offers::default(),
-        reading: super::Reading::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),

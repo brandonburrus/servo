@@ -14,18 +14,13 @@ use super::*;
 /// got compared with its hash. A content address is sixty-four lowercase hex
 /// digits and nothing else, so anything that is not one is refused here.
 pub(crate) fn read_blob_in(dir: &Path, blob: &BlobRef) -> Result<Vec<u8>, StoreError> {
-    let path = blob_path_in(dir, blob)?;
-    read_private(&path).map_err(|error| StoreError::io(&path, error))
-}
-
-/// Where the session directory `dir` keeps `blob`.
-pub(super) fn blob_path_in(dir: &Path, blob: &BlobRef) -> Result<PathBuf, StoreError> {
     let name = blob
         .as_str()
         .strip_prefix("sha256:")
         .filter(|name| is_blob_name(name))
         .ok_or_else(|| StoreError::InvalidBlob(blob.clone()))?;
-    Ok(dir.join(BLOBS_DIR).join(name))
+    let path = dir.join(BLOBS_DIR).join(name);
+    read_private(&path).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Whether `name` is the one shape a blob file has: sixty-four lowercase hex

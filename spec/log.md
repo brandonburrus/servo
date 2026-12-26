@@ -9,9 +9,6 @@
   `thinking_omitted` naming the model switched to, and stays quiet when the new model takes all
   of it or there is none; a resume on another model says the same (`S554`).
   [Provider APIs](tech/provider-apis.md) owns the rule.
-- An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
-  path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
-  uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
 - The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
   and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
   (part of `S568`).
@@ -48,6 +45,8 @@
   The list has the keyboard when it opens, and `/` begins a search.
 - `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
   answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
+- CI builds its tests without debug info, and runs `macOS` in two parts under the same required name, because the job had
+  reached its cap of ten minutes ([CI job durations](tech/quality.md)).
 - The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
   secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first

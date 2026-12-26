@@ -89,7 +89,7 @@ fn took(session: &FakeTree) -> Vec<String> {
 fn steering(desk: &Desk) -> Vec<String> {
     let app = desk.shared.app();
     let steering = app.queue.steering().into_iter();
-    steering.map(|line| line.text().to_owned()).collect()
+    steering.map(str::to_owned).collect()
 }
 
 /// The turn read `text`, which was steered into it.

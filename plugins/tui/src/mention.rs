@@ -70,49 +70,5 @@ pub(crate) fn names(draft: &Draft, candidates: &[Candidate]) -> Vec<Range<usize>
     sent.filter(|name| name.len() > 1).collect()
 }
 
-/// A file that a line names, to be read before the line is sent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Mention {
-    /// Where it is in the words of the line, `@` and quotes and all.
-    pub(crate) range: Range<usize>,
-    /// The paths it may mean, the likeliest first.
-    pub(crate) paths: Vec<String>,
-    /// Whether the `@` was typed in the field for this line, and did not come back to it.
-    pub(crate) typed_here: bool,
-}
-
-/// What a sentence puts after a word, which the session takes off the end of a name too.
-const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
-
-/// The files that are named at `expand` in the words of `draft`.
-pub(crate) fn mentions(draft: &Draft, expand: &[Range<usize>]) -> Vec<Mention> {
-    let words = draft.words();
-    let files = ranges(draft).into_iter().filter_map(|range| {
-        let in_words = draft.in_words(&range);
-        let written = expand
-            .contains(&in_words)
-            .then(|| words.get(in_words.clone()))??;
-        let path = written.strip_prefix('@')?;
-        let quoted = path.strip_prefix('"').and_then(|it| it.strip_suffix('"'));
-        let paths = match quoted {
-            Some(quoted) => vec![quoted.to_owned()],
-            None => {
-                let bare = path.trim_end_matches(TRAILING);
-                let mut paths = vec![path.to_owned()];
-                if !bare.is_empty() && bare != path {
-                    paths.push(bare.to_owned());
-                }
-                paths
-            }
-        };
-        Some(Mention {
-            range: in_words,
-            paths,
-            typed_here: draft.typed_here_at(range.start),
-        })
-    });
-    files.collect()
-}
-
 #[cfg(test)]
 mod tests;

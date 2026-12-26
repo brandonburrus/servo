@@ -200,7 +200,6 @@ actions! {
     DeleteForward, Prompt, "delete_forward", "Delete forward", ["delete"], false;
     DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
-    AttachClipboard, Prompt, "attach_clipboard", "Attach clipboard image", ["ctrl+v"], false;
     CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
     Dictate, Prompt, "dictate", "Dictate", ["ctrl+t"], false;
     Sessions, Prompt, "sessions", "Sessions", ["ctrl+g"], false;

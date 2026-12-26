@@ -156,11 +156,6 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
 
     /// The bytes `blob` names, for an attachment a resumed session sends again.
     fn read(&self, blob: &BlobRef) -> Result<Vec<u8>>;
-
-    /// How many bytes `blob` names.
-    fn size(&self, blob: &BlobRef) -> Result<u64> {
-        self.read(blob).map(|bytes| bytes.len() as u64)
-    }
 }
 
 impl BlobStore for crate::OpenSession {
@@ -171,11 +166,6 @@ impl BlobStore for crate::OpenSession {
 
     fn read(&self, blob: &BlobRef) -> Result<Vec<u8>> {
         self.read_blob(blob)
-            .map_err(|error| Error::Other(error.to_string()))
-    }
-
-    fn size(&self, blob: &BlobRef) -> Result<u64> {
-        self.blob_size(blob)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }
@@ -1311,9 +1301,6 @@ impl Session {
             .share_cache(recorded_cache_key(&log.events));
         session.remembered = Remembered::from_events(&log.events);
         session.left = Left::by(&log.events);
-        if let Some(blobs) = &session.settings.blobs {
-            session.left.measure(blobs.as_ref());
-        }
         session.set_permissions(Arc::default());
         session.past = log
             .events
@@ -3801,10 +3788,7 @@ impl Session {
             },
             None => {
                 let mut content = attachments;
-                // A provider may refuse a part that says nothing, and files are a message.
-                if !text.trim().is_empty() || content.is_empty() {
-                    content.push(ContentPart::Text { text: text.clone() });
-                }
+                content.push(ContentPart::Text { text: text.clone() });
                 CommittedPayload::UserMessage {
                     msg_id,
                     content,
