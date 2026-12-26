@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests.rs
+expression: "surface.frame(26, 24)"
+---
+~/src/servo ⤷ main
+╭ Sessions ──────────────╮
+│                        │
+│ Type to search         │
+│                        │
+│ Needs you              │
+│ ? Billing export       │
+│                        │
+│ Running                │
+│ ◜ Rate limiter         │
+│ ◜ Sessions screen      │
+│   Release notes        │
+│                        │
+│ Finished               │
+│ ✓ Flaky upload test    │
+│ ✗ Bump the tools       │
+│                        │
+│ Saved in /work/servo   │
+│   Theme colors         │
+│   Docs search          │
+│                        │
+╰────────────────────────╯
+
+/work/billing  Ctrl+K More

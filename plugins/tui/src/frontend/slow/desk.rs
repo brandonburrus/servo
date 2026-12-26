@@ -9,7 +9,7 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
 use servo_agent_sdk::{
     CommittedPayload, Escalation, FrontendHost, FrontendStart, Result, SessionControl,
-    SessionSurfaces, Sessions,
+    SessionLibrary, SessionSurfaces, Sessions,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -141,6 +141,7 @@ impl Desk {
             FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
                 .with_control(Arc::clone(&host) as Arc<dyn SessionControl>)
                 .with_surfaces(Arc::clone(&host) as Arc<dyn SessionSurfaces>)
+                .with_library(Arc::clone(&host) as Arc<dyn SessionLibrary>)
                 .with_config(Arc::new(SlowConfig(Arc::clone(&gates)))),
         ));
         let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
@@ -258,6 +259,7 @@ impl Desk {
             Call::Presentation | Call::Detail => {
                 panic!("a call that blocks its thread needs `on_threads`")
             }
+            Call::Library | Call::StopSession => panic!("a test opens the list by itself"),
             Call::News => panic!("the clock makes this call, and nothing that is typed"),
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),

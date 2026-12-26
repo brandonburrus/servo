@@ -40,7 +40,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
     }
     vec![
         own(New),
-        own(Resume),
+        own(GoTo),
         own(Copy),
         own(Themes),
         own(Keybinds),
@@ -108,7 +108,7 @@ impl SlashCommand for Help {
 /// leave at the end. Skills are not listed here: they follow every other command.
 const LISTED: [&str; 28] = [
     "new",
-    "resume",
+    "sessions",
     "fork",
     "rename",
     "copy",
@@ -661,7 +661,7 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 /// plugins register them, and a person reads one list.
 const OFFERED: [&str; 20] = [
     "new",
-    "resume",
+    "sessions",
     "fork",
     "rename",
     "copy",
@@ -959,17 +959,23 @@ impl SlashCommand for Copy {
     }
 }
 
-/// `/resume`: a session this repository already ran.
-struct Resume;
+/// `/sessions`, also called `/resume`: go to another session. The surface shows its own
+/// screen for it with nothing after the name, so this runs for the words after it, and
+/// where a host has no list of what runs.
+struct GoTo;
 
 #[async_trait]
-impl SlashCommand for Resume {
+impl SlashCommand for GoTo {
     fn name(&self) -> &str {
-        "resume"
+        SESSIONS[0]
+    }
+
+    fn aliases(&self) -> Vec<&str> {
+        SESSIONS[1..].to_vec()
     }
 
     fn summary(&self) -> &str {
-        "Open a session already run in this repository"
+        "See what your sessions are doing, and go to one"
     }
 
     async fn completions(
@@ -998,12 +1004,11 @@ impl SlashCommand for Resume {
     }
 
     fn details(&self) -> &str {
-        "Opens an earlier session of this repository, its worktrees included.\n\n\
-         - With no argument, pick from the list, newest first\n\
+        "Lists the running sessions of every project, then the saved ones of this project.\n\n\
          - With words from a title, open the one session they match, or pick among several\n\
          - With an id, or a prefix only one session has, open it directly\n\
+         - The session you leave goes on, and keeps what you wrote and did not send\n\
          - A session runs where it ran before, in its own worktree\n\
-         - Outside a repository, only this directory's sessions are listed\n\
          - A session another process is writing is reported, not opened"
     }
 
@@ -1065,7 +1070,7 @@ const FORK_TITLE: usize = 36;
 /// The title is cut here, apart from the mark, so a long one gives up its own end
 /// and not the mark's. A session that was never titled is still named by what it
 /// is rather than by the id twice.
-fn pick_label(meta: &SessionMeta) -> String {
+pub(crate) fn pick_label(meta: &SessionMeta) -> String {
     let title = meta
         .title
         .clone()
@@ -1076,7 +1081,7 @@ fn pick_label(meta: &SessionMeta) -> String {
     }
 }
 
-/// The stored sessions `/resume` chooses among: those of every checkout of the
+/// The stored sessions that [`GoTo`] chooses among: those of every checkout of the
 /// repository it is typed in, or those of the directory itself outside one.
 struct Stored {
     entries: Vec<SessionMeta>,
@@ -1147,7 +1152,7 @@ impl Stored {
             };
             services.notice(
                 NoticeKind::Feedback,
-                &format!("There is no session in this {place} to resume"),
+                &format!("There is no session in this {place} to open"),
             );
             return Ok(None);
         }
@@ -1162,7 +1167,7 @@ impl Stored {
                     .with_trailing(meta.id.to_string())
             })
             .collect();
-        let Some(at) = services.pick("Resume which session?", items).await? else {
+        let Some(at) = services.pick("Open which session?", items).await? else {
             return Ok(None);
         };
         Ok(sessions.get(at).map(|meta| meta.id.to_string()))
@@ -1181,7 +1186,7 @@ const MONTHS: [&str; 12] = [
 /// apart by the date. So a session touched today shows the time it was touched,
 /// one from this year shows its day, and one older than that carries its year too.
 /// The stamp is the store's, and the store keeps UTC.
-fn when(stamp: &str) -> String {
+pub(crate) fn when(stamp: &str) -> String {
     when_at(stamp, today())
 }
 
@@ -1284,6 +1289,11 @@ pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
 
 /// The name `/keybinds` is routed by: the surface opens its own screen for it.
 pub(crate) const KEYBINDS: &str = "keybinds";
+
+/// The name `/sessions` is routed by, and the second one it has. With nothing after it the
+/// surface opens its own screen; with words after it, the command opens the session that
+/// they name.
+pub(crate) const SESSIONS: [&str; 2] = ["sessions", "resume"];
 
 /// The name `/agents` is routed by. With nothing after it the surface opens its own
 /// screen; with anything after it, the command a plugin registered answers.

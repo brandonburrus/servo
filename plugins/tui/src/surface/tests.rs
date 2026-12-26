@@ -219,7 +219,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
         names,
         [
             "new",
-            "resume",
+            "sessions",
             "fork",
             "rename",
             "copy",

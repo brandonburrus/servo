@@ -165,6 +165,8 @@ pub(crate) struct View<'a> {
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/sessions` screen, while it is what has the keyboard.
+    pub(crate) sessions: Option<&'a crate::sessions::Screen>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -362,6 +364,7 @@ impl<'a> From<&'a App> for View<'a> {
             },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
@@ -557,6 +560,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             view.picker.is_none_or(|open| open.typing)
                 && view.keybinds.is_none()
                 && view.agents.is_none()
+                && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
                 && !view.force_stop,
@@ -585,6 +589,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
+    }
+    if let Some(screen) = view.sessions
+        && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
+    {
+        frame.set_cursor_position(caret);
     }
     if let Some(open) = view.aside {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
@@ -865,6 +874,17 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if let Some((sign, role)) = view.dictation {
         left.push(vec![Span::styled(sign, palette.style(role))]);
     }
+    // What the row says of the session behind the list would be read as said of the one
+    // under the cursor.
+    if let Some(screen) = view.sessions {
+        left.push(vec![Span::styled(
+            screen.folder(),
+            palette.style(Role::Dim),
+        )]);
+        let hints = control_hints(view);
+        let keys = hints.iter().map(|hint| hint_piece(palette, hint)).collect();
+        return draw_row(frame, area, GAP, left, keys);
+    }
     left.push(vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
@@ -1110,6 +1130,29 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::Submit, "Send"),
                 hint(KeyAction::Cancel, "Back"),
             ],
+        }
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.sessions {
+        use crate::sessions::Mode;
+        return match screen.mode() {
+            Mode::List { any } => vec![
+                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsMore, "More"),
+            ],
+            Mode::Confirm => vec![
+                hint(KeyAction::SessionsOpen, "Stop"),
+                hint(KeyAction::SessionsClose, "Keep"),
+            ],
+            // The box says which keys it answers to.
+            Mode::More => Vec::new(),
+            Mode::Rename => vec![
+                hint(KeyAction::SessionsOpen, "Save"),
+                hint(KeyAction::SessionsClose, "Back"),
+            ],
+            Mode::Opening { left } => vec![hint(KeyAction::SessionsClose, "Back").filter(|_| left)],
         }
         .into_iter()
         .flatten()
@@ -1899,7 +1942,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let screen = view.keybinds.is_some() || view.agents.is_some() || view.sessions.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),

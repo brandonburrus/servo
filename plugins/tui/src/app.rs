@@ -41,6 +41,7 @@ use crate::menu::{Candidate, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
 use crate::view::WEDGE;
 use servo_agent_sdk::palette::Palette;
+use tokio::sync::oneshot;
 
 pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
@@ -920,6 +921,10 @@ pub(crate) enum Action {
     ForceStop,
     /// Do what the `/agents` screen asks of an agent.
     Agents(crate::agents::Ask),
+    /// Open the `/sessions` screen.
+    ShowSessions,
+    /// Do what the `/sessions` screen asks of a session.
+    Sessions(crate::sessions::Ask),
     /// Do what was decided about messages that wait.
     Queue(editing::Ask),
 }
@@ -948,6 +953,7 @@ pub(crate) enum Front {
     Permission,
     Question,
     Agents,
+    Sessions,
     ForceStop,
     Aside,
     Prompt,
@@ -1479,6 +1485,9 @@ pub(crate) struct App {
     /// can come up under a line being typed, and an `Enter` meant for that line must
     /// find nothing to take.
     pub(crate) startup_pick: Option<usize>,
+    /// Who waits for the answer to that question, when it came up over a session. At a
+    /// start the loop there waits for it.
+    startup_reply: Option<oneshot::Sender<bool>>,
     /// Since when a key can mark or take a startup choice.
     pub(crate) startup_standing: Standing,
     /// Whether the surface is done.
@@ -1496,6 +1505,8 @@ pub(crate) struct App {
     pub(crate) leaving: Option<Leaving>,
     /// The `/agents` screen, while it is over the surface.
     pub(crate) agents: Option<crate::agents::Screen>,
+    /// The `/sessions` screen, while it is over the surface.
+    pub(crate) sessions: Option<crate::sessions::Screen>,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many ticks the transcript has seen while busy, for its spinners.
@@ -1633,6 +1644,7 @@ impl App {
             aside: None,
             startup: None,
             startup_pick: None,
+            startup_reply: None,
             startup_standing: Standing::default(),
             quit: false,
             parting: Parting::default(),
@@ -1640,6 +1652,7 @@ impl App {
             leave: false,
             leaving: None,
             agents: None,
+            sessions: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
             ticks: 0,
@@ -1743,6 +1756,35 @@ impl App {
         self.startup = Some(question);
         self.startup_pick = None;
         self.startup_standing = Standing::default();
+    }
+
+    /// Put `question` in the prompt slot over the session on screen, and give `reply` what
+    /// is answered. With nobody there to answer, `reply` is dropped.
+    pub(crate) fn asking_here(&mut self, question: StartupQuestion, reply: oneshot::Sender<bool>) {
+        if !self.unattended {
+            self.asking(question);
+            self.startup_reply = Some(reply);
+        }
+    }
+
+    /// Take that question down with no answer.
+    pub(crate) fn drop_question(&mut self) {
+        if self.startup_reply.take().is_some() {
+            self.startup = None;
+            self.startup_pick = None;
+        }
+    }
+
+    /// Answer the question that came up over a session.
+    fn answer_here(&mut self, key: &KeyEvent) {
+        if let Some(answer) = self.startup_key(key)
+            && let Some(reply) = self.startup_reply.take()
+        {
+            self.startup = None;
+            self.startup_pick = None;
+            // Whoever asked may have gone.
+            let _ = reply.send(answer);
+        }
     }
 
     /// Mark the startup choice below, or the one above, wrapping at either end: with none
@@ -1907,6 +1949,9 @@ impl App {
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
         }
+        if let Some(screen) = &mut self.sessions {
+            changed |= screen.spin(crate::agents::now_ms());
+        }
         if !self.status.busy() {
             // A plugin's live status, or the surface's own wait, spins on an idle
             // surface too, and so does the wait for permission a job asks for.
@@ -1991,6 +2036,7 @@ impl App {
             () if !self.permissions.is_empty() => Front::Permission,
             () if self.question.is_some() => Front::Question,
             () if self.agents.is_some() => Front::Agents,
+            () if self.sessions.is_some() => Front::Sessions,
             () if self.force_stop => Front::ForceStop,
             () if self.aside.is_some() => Front::Aside,
             () => Front::Prompt,
@@ -2043,7 +2089,7 @@ impl App {
     /// Whether an owner question took the keyboard from the prompt, so that what was typed
     /// before it was there is the line's.
     fn covers_the_prompt(&self) -> bool {
-        self.agents.is_none() && !self.force_stop && self.aside.is_none()
+        self.agents.is_none() && self.sessions.is_none() && !self.force_stop && self.aside.is_none()
     }
 
     /// Nothing waits to be read, so what is read from now on was typed at what is on
@@ -2111,13 +2157,17 @@ impl App {
         if let Some(moved) = self.modal_wheel(event) {
             return moved;
         }
-        // A question goes over the `/agents` screen and gives the place back.
-        let asked = self.modal.is_some()
+        // A question goes over a screen and gives the place back.
+        let asked = self.startup.is_some()
+            || self.modal.is_some()
             || self.approval.is_some()
             || self.leaving.is_some()
             || !self.permissions.is_empty()
             || self.question.is_some();
         if let Some(screen) = self.agents.as_mut().filter(|_| !asked) {
+            return screen.wheel(event);
+        }
+        if let Some(screen) = self.sessions.as_mut().filter(|_| !asked) {
             return screen.wheel(event);
         }
         if self.modal.is_none()
@@ -2259,6 +2309,9 @@ impl App {
     /// answer alone is modal in the same way as approval, and a paste is no more a key it
     /// answers to than a letter is.
     pub(crate) fn paste(&mut self, text: &str) {
+        if self.startup.is_some() {
+            return self.input.paste(text);
+        }
         match self.modal_seen() {
             Some(true) => return self.modal_paste(text),
             Some(false) => return self.beneath_modal(|app| app.paste(text)),
@@ -2283,6 +2336,8 @@ impl App {
                 question.blank = false;
             }
         } else if let Some(screen) = &mut self.agents {
+            screen.paste(text);
+        } else if let Some(screen) = &mut self.sessions {
             screen.paste(text);
         } else if self.aside.is_none() && !self.force_stop {
             self.stop_dictation();
@@ -2756,6 +2811,7 @@ impl App {
             || !self.permissions.is_empty()
             || self.question.is_some()
             || self.agents.is_some()
+            || self.sessions.is_some()
             || self.aside.is_some()
             || self.force_stop;
         let listed = self.list().is_some_and(|menu| !menu.rows.is_empty());
@@ -3010,6 +3066,10 @@ impl App {
             self.dictation_key_up(&key);
             return Action::None;
         }
+        if self.startup.is_some() {
+            self.answer_here(&key);
+            return Action::None;
+        }
         // A handle of its own, so the map can be read while the app is changed.
         let keymap = Arc::clone(&self.keymap);
         match self.modal_seen() {
@@ -3073,6 +3133,16 @@ impl App {
                     Action::None
                 }
                 crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
+            };
+        }
+        if let Some(screen) = &mut self.sessions {
+            return match screen.key(&keymap, &key) {
+                crate::sessions::Outcome::Stay => Action::None,
+                crate::sessions::Outcome::Close => {
+                    self.sessions = None;
+                    Action::None
+                }
+                crate::sessions::Outcome::Ask(ask) => Action::Sessions(ask),
             };
         }
         if self.force_stop {
@@ -3524,11 +3594,7 @@ impl App {
     /// text, and `Ctrl+J` reaching no action is how a mistyped key cannot hand a
     /// half-written line to the model.
     fn type_key(&mut self, key: &KeyEvent) {
-        if let KeyCode::Char(ch) = key.code
-            && !key.modifiers.contains(KeyModifiers::CONTROL)
-        {
-            self.input.insert(&ch.to_string());
-        }
+        self.input.type_key(key);
     }
 
     /// Do what a key of the field or the transcript is bound to.
@@ -3640,6 +3706,7 @@ impl App {
             KeyAction::Edit => return self.edit(),
             KeyAction::CyclePermissions => return Action::CyclePermissions,
             KeyAction::Dictate => return Action::Dictate,
+            KeyAction::Sessions => return Action::ShowSessions,
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
@@ -3715,7 +3782,15 @@ impl App {
             | KeyAction::AgentsNext
             | KeyAction::AgentsOpen
             | KeyAction::AgentsStop
-            | KeyAction::AgentsClose => {}
+            | KeyAction::AgentsClose
+            | KeyAction::SessionsPrevious
+            | KeyAction::SessionsNext
+            | KeyAction::SessionsOpen
+            | KeyAction::SessionsScope
+            | KeyAction::SessionsStop
+            | KeyAction::SessionsMore
+            | KeyAction::SessionsClear
+            | KeyAction::SessionsClose => {}
         }
         Action::None
     }
@@ -3886,7 +3961,7 @@ fn cwd() -> String {
 
 /// A path as the title row shows it, with the home directory as `~`. A name in it may
 /// come from a repository, so nothing in it can reorder the row or drive the terminal.
-fn shorten(path: &Path) -> String {
+pub(crate) fn shorten(path: &Path) -> String {
     let rest = std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok());
     let shown = match rest {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),

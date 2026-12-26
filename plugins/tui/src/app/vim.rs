@@ -150,7 +150,7 @@ impl App {
     pub(crate) fn caret(&self) -> Option<Caret> {
         let normal = self.field().normal()?;
         let elsewhere = match self.front() {
-            Front::Permission | Front::Question => true,
+            Front::Permission | Front::Question | Front::Sessions => true,
             Front::Modal => matches!(self.shown(), Some(Shown::Keybinds { .. })),
             _ => false,
         };

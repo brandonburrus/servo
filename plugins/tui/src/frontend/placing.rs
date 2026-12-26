@@ -324,6 +324,7 @@ impl Attended<'_> {
         if let Some(surfaces) = self.caps.surfaces.as_deref() {
             self.contributed.put_up(&*self.shared, surfaces, &next);
         }
+        self.keep_draft();
         let old = std::mem::replace(self.session, next);
         let logged = self.shared.app().logged_end();
         {
@@ -335,6 +336,7 @@ impl Attended<'_> {
             shown.history = history.carried();
         }
         self.shared.replace(app);
+        self.bring_draft();
         self.reads(stream);
         // What the other session was asked is no answer of this one.
         self.files = Asking::default();

@@ -46,6 +46,7 @@ mod picker;
 mod plugin;
 mod queue;
 mod seen;
+mod sessions;
 mod surface;
 mod terminal;
 mod trace;

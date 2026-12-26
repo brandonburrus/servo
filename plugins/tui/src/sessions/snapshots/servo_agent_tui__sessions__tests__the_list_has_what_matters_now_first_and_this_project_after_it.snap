@@ -1,0 +1,32 @@
+---
+source: plugins/tui/src/sessions/tests.rs
+expression: "surface.frame(100, 28)"
+---
+~/src/servo ⤷ main
+╭ Sessions ────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ Type to search                                                                                   │
+│                                                                                                  │
+│ Needs you                                                                                        │
+│ ? Billing export      Run git push origin main?                                               4m │
+│                                                                                                  │
+│ Running                                                                                          │
+│ ◜ Rate limiter        Run the load test                                                       1h │
+│ ◜ Sessions screen     Open in this terminal                                                   1h │
+│   Release notes       The notes are ready.                                                   30m │
+│                                                                                                  │
+│ Finished                                                                                         │
+│ ✓ Flaky upload test   The race was in the cleanup.                                            3h │
+│ ✗ Bump the tools      The model could not be reached                                          4h │
+│                                                                                                  │
+│ Saved in /work/servo                                                                             │
+│   Theme colors                                                                            Dec 25 │
+│   Docs search                                                                             Dec 20 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+/work/billing                                                                Enter Open  Ctrl+K More

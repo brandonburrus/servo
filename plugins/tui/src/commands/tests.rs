@@ -540,7 +540,7 @@ fn help_is_a_table_without_headers() {
     );
     assert!(
         said.lines()
-            .any(|line| line.starts_with("| `/resume [title \\| session-id]` | ")),
+            .any(|line| line.starts_with("| `/sessions [title \\| session-id]` | ")),
         "the row says what the command takes: {said}"
     );
     assert!(
@@ -1001,11 +1001,11 @@ fn help_of_a_command_is_that_commands_own_answer() {
     let docs = crate::surface::listed(&builtins());
     let said = explained(&docs, "resume");
     assert!(
-        said.starts_with("**`/resume [title | session-id]`**"),
+        said.starts_with("**`/sessions [title | session-id]`**"),
         "{said}"
     );
     assert!(
-        said.contains("newest first"),
+        said.contains("then the saved ones of this project"),
         "the detail says what the list is: {said}"
     );
     assert_eq!(
@@ -1207,7 +1207,7 @@ async fn help_takes_a_command_name_and_answers_for_it() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one answer: {said:?}");
     assert!(
-        said[0].starts_with("**`/resume [title | session-id]`**"),
+        said[0].starts_with("**`/sessions [title | session-id]`**"),
         "{:?}",
         said[0]
     );
@@ -1239,7 +1239,7 @@ fn help_lists_the_commands_in_the_order_a_session_uses_them() {
         named,
         vec![
             "/new",
-            "/resume",
+            "/sessions",
             "/fork",
             "/rename",
             "/copy",
@@ -1644,7 +1644,7 @@ async fn resuming_a_directory_with_no_session_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["There is no session in this repository to resume".to_owned()]
+        vec!["There is no session in this repository to open".to_owned()]
     );
     assert!(
         surface.asked().is_empty(),
@@ -1772,7 +1772,7 @@ async fn resume_leaves_out_the_session_on_screen() {
         surface.said(),
         [
             "No session's title matches `sandbox`",
-            "There is no session in this repository to resume",
+            "There is no session in this repository to open",
         ]
     );
     assert!(surface.asked().is_empty() && manager.resumed().is_empty());
@@ -1848,7 +1848,7 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
         [
             "compact",
             "new",
-            "resume",
+            "sessions",
             "fork",
             "rename",
             "copy",
