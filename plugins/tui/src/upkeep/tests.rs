@@ -29,6 +29,7 @@ fn turn(id: &str) -> Block {
         took: None,
         at: None,
         cost: None,
+        messages: Vec::new(),
         lines: None,
     })
 }
@@ -59,10 +60,10 @@ async fn a_model_is_called_by_its_name_once_it_is_known() {
     let surfaces: Arc<dyn SessionSurfaces> = Arc::new(Named);
     let mut app = surface();
     let mut upkeep = Upkeep::default();
-    assert_eq!(app.look.names.model("a/model").1, "a/model");
+    assert_eq!(app.names.model("a/model").1, "a/model");
     upkeep.follow(&mut app, &tree, Some(&surfaces));
     settles(&mut upkeep, &mut app).await;
-    assert_eq!(app.look.names.model("a/model").1, "A Model");
+    assert_eq!(app.names.model("a/model").1, "A Model");
 }
 
 /// Only the turn that just ended is one that the session can still compare.

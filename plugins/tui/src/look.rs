@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use servo_agent_sdk::{ModelNames, Presentation, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{Presentation, Rows, ThinkingVerbosity};
 
 use crate::app::App;
 
@@ -20,8 +20,6 @@ pub(crate) struct Look {
     pub(crate) tips: bool,
     /// The most options a completion list shows at once. With none there is no list.
     pub(crate) max_completions: usize,
-    /// What the models and providers are called.
-    pub(crate) names: ModelNames,
 }
 
 impl Default for Look {
@@ -40,7 +38,6 @@ impl Look {
             thinking: presentation.thinking,
             tips: presentation.tips,
             max_completions: presentation.max_completions.into(),
-            names: ModelNames::default(),
         }
     }
 }
@@ -54,17 +51,13 @@ impl App {
         self.edit_as(presentation.editing_mode);
         self.diff_tint = presentation.diff_tint;
         self.notifications = presentation.notifications;
-        let names = std::mem::take(&mut self.look.names);
-        self.look = Look {
-            names,
-            ..Look::of(presentation)
-        };
+        self.look = Look::of(presentation);
     }
 
     /// Go on with what the programs of the two lines printed for `from`, when this one has
     /// the same lines.
     pub(crate) fn keep_lines(&mut self, from: &mut Self) {
-        self.look.names = std::mem::take(&mut from.look.names);
+        self.names = std::mem::take(&mut from.names);
         self.line_width = from.line_width;
         if self.look.rows == from.look.rows {
             self.look.read = from.look.read;

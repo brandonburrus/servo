@@ -115,7 +115,7 @@ fn counted(count: usize, one: &str) -> Option<String> {
 impl Facts {
     pub(crate) fn of(app: &App) -> Self {
         let (provider, _) = app.model.split_once('/').unwrap_or_default();
-        let (ahead, model) = app.look.names.model(&app.model);
+        let (ahead, model) = app.names.model(&app.model);
         Self {
             cwd: app.cwd.clone(),
             folder: app
@@ -128,7 +128,7 @@ impl Facts {
             ahead: ahead.map(str::to_owned),
             model: model.to_owned(),
             model_id: app.model.clone(),
-            provider: app.look.names.provider(provider).to_owned(),
+            provider: app.names.provider(provider).to_owned(),
             effort: app.effort.as_deref().map(capital),
             permission_mode: match app.mode {
                 PermissionMode::Manual => "Manual",

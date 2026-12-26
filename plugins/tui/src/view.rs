@@ -221,6 +221,8 @@ pub(crate) struct View<'a> {
     pub(crate) picker: Option<&'a Picker>,
     /// The answer floated over the transcript, while one is open.
     pub(crate) aside: Option<&'a Aside>,
+    /// What the status row says of an answer that is put away, or of what was done with one.
+    pub(crate) aside_word: Option<(String, Role)>,
     /// The page a command is showing over everything between the title and the
     /// status row, while it waits.
     pub(crate) page: Option<&'a Pager>,
@@ -462,6 +464,7 @@ impl<'a> From<&'a App> for View<'a> {
                 _ => None,
             },
             aside: app.aside.as_ref().filter(|_| up.is_none()),
+            aside_word: app.aside_word(),
             page: match up {
                 Some(Shown::Page { pager, .. }) => Some(pager),
                 _ => None,
@@ -579,6 +582,9 @@ impl Default for Settled {
 /// The blank cells between the terminal's edge and everything on it.
 const MARGIN: u16 = 1;
 
+/// The columns from which an answer stands beside the conversation.
+const BESIDE: u16 = 130;
+
 /// The most rows a command's list takes of the field's place.
 const LISTED: usize = 10;
 
@@ -590,6 +596,28 @@ fn column(whole: Rect, most: Option<u16>) -> Rect {
         width,
         ..whole
     }
+}
+
+/// The columns of the conversation and of the answer beside it. On a narrower terminal there
+/// is no room beside it, and the answer lies over the conversation.
+fn columns(whole: Rect, most: Option<u16>) -> (Rect, Option<Rect>) {
+    if whole.width < BESIDE {
+        return (column(whole, most), None);
+    }
+    let answer = (whole.width * 2 / 5).clamp(50, 80);
+    let left = whole.width - answer;
+    let width = most.map_or(left, |most| left.min(most));
+    let band = Rect {
+        x: whole.x + (left - width) / 2,
+        width,
+        ..whole
+    };
+    let beside = Rect {
+        x: band.right(),
+        width: answer - MARGIN,
+        ..whole
+    };
+    (band, Some(beside))
 }
 
 /// `area` without its margin.
@@ -606,7 +634,17 @@ fn inset(area: Rect) -> Rect {
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let whole = frame.area();
-    let band = column(whole, view.max_width);
+    // A screen has the whole width, and so have the lines around it.
+    let screened = view.on_a_screen()
+        || view.agents.is_some()
+        || view.diff.is_some()
+        || view.cost.is_some()
+        || view.sessions.is_some()
+        || view.page.is_some();
+    let (band, beside) = match view.aside.is_some() && !screened {
+        true => columns(whole, view.max_width),
+        false => (column(whole, view.max_width), None),
+    };
     let area = inset(band);
     // The page goes down first, so everything after it draws over the theme's
     // background instead of the terminal's. A theme with no page, a terminal
@@ -674,13 +712,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     ])
     .split(area);
 
-    // A screen has the whole width, and so have the lines around it.
-    let screened = view.on_a_screen()
-        || view.agents.is_some()
-        || view.diff.is_some()
-        || view.cost.is_some()
-        || view.sessions.is_some()
-        || view.page.is_some();
     let wide = |row: Rect| match screened {
         true => Rect {
             y: row.y,
@@ -739,10 +770,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
                 && view.page.is_none(),
         );
     }
-    draw_attention(frame, wide(layout[6]), view);
-    draw_line(frame, wide(layout[7]), view, Which::Status);
-    settled.line = wide(layout[7]).width;
-    settled.screen = whole.height;
     // A screen takes the whole band between the title and the status row, field and
     // all: it is a surface of its own and not a box on the transcript.
     let band = Rect {
@@ -788,8 +815,23 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         frame.set_cursor_position(caret);
     }
     if let Some(open) = view.aside {
-        crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
+        match beside {
+            Some(area) => crate::aside::draw_in(frame, area, open, view.palette),
+            None => {
+                // Down to the field, over the rows between it and the transcript.
+                let band = Rect {
+                    height: layout[5].y.saturating_sub(layout[1].y),
+                    ..layout[1]
+                };
+                crate::aside::draw(frame, band, open, view.palette);
+            }
+        }
     }
+    draw_attention(frame, wide(layout[6]), view);
+    // After the answer, which says as it is drawn whether there is more of it to scroll to.
+    draw_line(frame, wide(layout[7]), view, Which::Status);
+    settled.line = wide(layout[7]).width;
+    settled.screen = whole.height;
     // A page is the whole band between the title and the status row: it is what is
     // being read, not a box over the conversation, so the field, the dock and the
     // activity row are underneath it and come back as they were.
@@ -1603,19 +1645,30 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
-    // The box's own top edge teaches the scroll keys once there is something to
-    // scroll, so the row has only the one thing that is true of every box to say.
-    // With no key that closes it the row teaches nothing: the field's keys are not
-    // what the next press does while the box is up.
-    if view.aside.is_some() {
-        return keys
-            .closing()
-            .map(|key| Hint {
-                keys: key.caps(),
-                verb: "Close".into(),
-            })
-            .into_iter()
-            .collect();
+    // Only what the next key does: the field's keys are not that while an answer is up.
+    if let Some(open) = view.aside {
+        let state = match &open.state {
+            crate::aside::State::Pending => vec![hint(KeyAction::AsideStop, "Stop")],
+            crate::aside::State::Answered(_) => vec![
+                crate::picker::moving(keys, KeyAction::AsideScrollUp, KeyAction::AsideScrollDown)
+                    .filter(|_| open.overflows())
+                    .map(|cap| Hint {
+                        keys: vec![cap],
+                        verb: "Scroll".into(),
+                    }),
+                hint(KeyAction::AsideCopy, "Copy"),
+                hint(KeyAction::AsideInsert, "Put in prompt"),
+            ],
+            crate::aside::State::Failed { .. } => vec![
+                open.retries()
+                    .and_then(|_| hint(KeyAction::AsideRetry, "Ask again")),
+            ],
+        };
+        let close = keys.closing().map(|key| Hint {
+            keys: key.caps(),
+            verb: "Close".into(),
+        });
+        return state.into_iter().chain([close]).flatten().collect();
     }
     if let Some(open) = view.picker {
         let [previous, next, choose] = picker::keys_of(open.typing);
@@ -2497,6 +2550,9 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if view.reviewer_silent {
         let said = "The permission reviewer is not answering";
         left.push(vec![Span::styled(said, palette.style(Role::Warn))]);
+    }
+    if let Some((said, role)) = &view.aside_word {
+        left.push(vec![Span::styled(said.clone(), palette.style(*role))]);
     }
     if let Some(said) = view.on_backup.clone() {
         left.push(vec![Span::styled(said, palette.style(Role::Dim))]);

@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 };
 
 use crate::app::App;
-use crate::figures::Lines;
+use crate::figures::{self, Lines};
 use crate::readout::script::{Ended, Scripts};
 use crate::readout::{About, ContextUse, wants};
 
@@ -61,6 +61,7 @@ pub(crate) enum News {
     Context(Option<ContextUse>),
     /// What a turn changed.
     Turn(TurnId, Option<Lines>),
+    Figures(figures::News),
     Printed(Ended),
 }
 
@@ -73,6 +74,7 @@ pub(crate) struct Upkeep {
     /// By the replies so far and the model.
     context: Asked<(u64, String), Option<ContextUse>>,
     turn: Asked<TurnId, (TurnId, Option<Lines>)>,
+    figures: figures::Watch,
     scripts: Scripts,
 }
 
@@ -122,6 +124,7 @@ impl Upkeep {
                 Box::pin(async move { (turn, changed(&*session).await) })
             });
         }
+        self.figures.follow(app, session);
         self.scripts.follow(app);
     }
 
@@ -132,6 +135,7 @@ impl Upkeep {
             names = self.names.next() => News::Names(names),
             context = self.context.next() => News::Context(context),
             (turn, lines) = self.turn.next() => News::Turn(turn, lines),
+            figure = self.figures.next() => News::Figures(figure),
             ended = self.scripts.next() => News::Printed(ended),
         }
     }
@@ -140,11 +144,12 @@ impl Upkeep {
     pub(crate) fn heard(&mut self, app: &mut App, news: News) -> bool {
         match news {
             News::Names(names) => {
-                let old = std::mem::replace(&mut app.look.names, names);
-                old != app.look.names
+                let old = std::mem::replace(&mut app.names, names);
+                old != app.names
             }
             News::Context(context) => std::mem::replace(&mut app.context, context) != app.context,
             News::Turn(turn, lines) => app.turn_changed(&turn, lines),
+            News::Figures(figure) => figures::heard(app, figure),
             News::Printed(ended) => self.scripts.heard(app, ended),
         }
     }

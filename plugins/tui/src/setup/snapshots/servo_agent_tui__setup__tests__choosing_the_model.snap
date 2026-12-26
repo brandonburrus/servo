@@ -4,7 +4,7 @@ expression: band(&desk)
 ---
  ╭ Add a provider › Anthropic › Model ────────────────────────── Only so much ╮
  │ / to search                                                                │
- │ anthropic                                                                  │
+ │ Anthropic                                                                  │
  │   large                                                                    │
  │   small                                                                    │
  │                                                                            │

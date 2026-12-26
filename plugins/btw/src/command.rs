@@ -26,18 +26,19 @@ impl SlashCommand for SideQuestion {
     }
 
     fn usage(&self) -> &str {
-        "<question>"
+        "[question]"
     }
 
-    /// The box leaves the screen as it was, which a line echoed into the
-    /// conversation would not.
+    /// The sidebar leaves the conversation as it was, which a line echoed into it
+    /// would not.
     fn echoed(&self) -> bool {
         false
     }
 
     fn details(&self) -> &str {
         "Asks the model a side question about the conversation so far.\n\n\
-         - The answer shows in a box that closes with a key\n\
+         - The answer shows in a sidebar, where it can be copied or put in the prompt\n\
+         - With no question, opens the last one again\n\
          - It is answered from a copy of the conversation, and no command is run\n\
          - The question and answer are not added to the conversation or the session log\n\
          - Works while a turn is running, from what is committed so far"
@@ -50,17 +51,19 @@ impl SlashCommand for SideQuestion {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let question = args.trim();
+        // The terminal keeps the last question and opens it itself, so this is reached
+        // only where there is none.
         if question.is_empty() {
             services.notice(
                 NoticeKind::Feedback,
-                "/btw needs a question: /btw <question>",
+                "No side question yet. Type /btw and your question",
             );
             return Ok(());
         }
         let fork = session.ephemeral_fork().await?;
         let title = format!("/btw {}", question.lines().next().unwrap_or_default());
         let framed = format!("{FRAME}{question}");
-        // The fork moves into the reply so that closing the box, which drops the
+        // The fork moves into the reply so that stopping the question, which drops the
         // reply, drops the last handle on it and stops its work.
         services
             .aside(&title, Box::pin(async move { fork.ask(&framed).await }))

@@ -173,6 +173,7 @@ fn over(reason: TurnReason) -> TurnEnd {
         took: Some(Duration::from_secs(72)),
         at: None,
         cost: None,
+        messages: Vec::new(),
         lines: None,
     }
 }

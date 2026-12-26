@@ -23,8 +23,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
-    AgentInfo, AgentSent, AgentState, CommandLevel, Error, Event, EventPayload, Result, StreamItem,
-    TranscriptVerbosity, read_only_mark,
+    AgentInfo, AgentSent, AgentState, CommandLevel, Error, Event, EventPayload, ModelNames, Result,
+    StreamItem, TranscriptVerbosity, read_only_mark,
 };
 
 use crate::app::vim::Field;
@@ -122,6 +122,7 @@ pub(crate) struct Screen {
     commands: CommandLevel,
     transcript: TranscriptVerbosity,
     look: Look,
+    names: ModelNames,
 }
 
 /// Now, in milliseconds since the Unix epoch, which is the clock agents are timed on.
@@ -148,6 +149,7 @@ impl Screen {
             commands: app.commands,
             transcript: app.transcript,
             look: app.look.clone(),
+            names: app.names.clone(),
         }
     }
 
@@ -288,6 +290,7 @@ impl Screen {
         app.commands = self.commands;
         app.transcript = self.transcript;
         app.look = self.look.clone();
+        app.names = self.names.clone();
         self.opened = Some(Opened {
             id: agent.id.clone(),
             app: Box::new(app),

@@ -22,6 +22,8 @@ pub(crate) struct Conversation {
     pub(crate) model: String,
     /// The model the owner chose, when the log says.
     main_model: Option<String>,
+    /// What people call the models.
+    pub(crate) names: servo_agent_sdk::ModelNames,
     /// The backup the session went on with, until it is on another model again.
     backup: Option<String>,
     pub(crate) effort: Option<String>,
@@ -81,6 +83,10 @@ pub(crate) struct Conversation {
     pub(super) turn_began: Option<i64>,
     /// How often it did what the title row's figures may change with.
     pub(crate) beats: crate::figures::Beats,
+    /// The messages of the turn that runs, or of the next one.
+    pub(super) heard: Vec<MsgId>,
+    /// What each message cost, as last told.
+    pub(super) costs: HashMap<MsgId, u64>,
     pub(crate) thinking: Option<Instant>,
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
@@ -195,6 +201,7 @@ impl Conversation {
             blocks: Blocks::default(),
             model,
             main_model: None,
+            names: Default::default(),
             backup: None,
             effort: None,
             usage: None,
@@ -234,6 +241,8 @@ impl Conversation {
             turn_since: None,
             turn_began: None,
             beats: Default::default(),
+            heard: Vec::new(),
+            costs: HashMap::new(),
             thinking: None,
             turn_ms: None,
             background_jobs: 0,
@@ -793,7 +802,7 @@ impl Conversation {
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
         self.reviews.saw(&payload, self.replaying);
-        let backup_note = payload.backup_note(self.main_model.as_deref(), &self.look.names);
+        let backup_note = payload.backup_note(self.main_model.as_deref(), &self.names);
         match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
@@ -888,19 +897,25 @@ impl Conversation {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
             EventPayload::UserMessage {
-                steered, queue_id, ..
+                msg_id,
+                steered,
+                queue_id,
+                ..
             } => {
+                self.heard.push(msg_id);
                 let listed = queue_id.is_some();
                 self.queue.heard(queue_id, steered);
                 self.user_message(change, steered, listed)
             }
             EventPayload::OutsideMessage {
+                msg_id,
                 content,
                 from,
                 steered,
                 queue_id,
                 ..
             } => {
+                self.heard.push(msg_id);
                 self.queue.heard(queue_id, steered);
                 self.outside_message(&from, outside_words(&content))
             }
@@ -1790,12 +1805,35 @@ impl Conversation {
                 took: None,
                 at,
                 cost: None,
+                messages: std::mem::take(&mut self.heard),
                 lines: None,
             };
             ended.began(began);
+            ended.costs(&self.costs);
             self.push_block(Block::Turn(ended));
         }
         true
+    }
+
+    /// Say on the row that each turn ended on what it cost, now that the messages cost
+    /// `costs`. Says whether one is new.
+    pub(crate) fn turns_cost(&mut self, costs: HashMap<MsgId, u64>) -> bool {
+        if self.costs == costs {
+            return false;
+        }
+        let mut new = Vec::new();
+        for (at, block) in self.blocks.numbered_mut() {
+            if let Block::Turn(ended) = block
+                && ended.costs(&costs)
+            {
+                new.push(at);
+            }
+        }
+        self.costs = costs;
+        for at in &new {
+            self.touch(*at);
+        }
+        !new.is_empty()
     }
 
     /// The last turn that ended, while none runs.
@@ -2330,7 +2368,7 @@ impl Conversation {
     /// The line that says so.
     pub(crate) fn backup_line(&self) -> Option<String> {
         let main = self.main_model.as_deref().filter(|_| self.on_backup())?;
-        let names = &self.look.names;
+        let names = &self.names;
         let (main, now) = (names.text(main), names.text(&self.model));
         let said = format!("{main} is not answering, using {now} as your backup for now");
         Some(crate::app::plain(&said))

@@ -15,8 +15,8 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, CommandLevel, PermissionAnswer, PermissionId, QuestionId,
-    QuestionReply, SessionId, StreamItem, SubmitWhileRunning, TranscriptVerbosity,
+    ApprovalDecision, ApprovalId, CommandLevel, ModelNames, PermissionAnswer, PermissionId,
+    QuestionId, QuestionReply, SessionId, StreamItem, SubmitWhileRunning, TranscriptVerbosity,
 };
 
 use super::drafts::Drafts;
@@ -41,6 +41,7 @@ pub(super) struct Look {
     transcript: TranscriptVerbosity,
     submit_while_running: SubmitWhileRunning,
     drawn: crate::look::Look,
+    names: ModelNames,
 }
 
 impl Look {
@@ -53,6 +54,7 @@ impl Look {
             transcript: app.transcript,
             submit_while_running: app.submit_while_running,
             drawn: app.look.clone(),
+            names: app.names.clone(),
         }
     }
 
@@ -63,6 +65,7 @@ impl Look {
         app.transcript = self.transcript;
         app.submit_while_running = self.submit_while_running;
         app.look = self.drawn.clone();
+        app.names = self.names.clone();
     }
 }
 

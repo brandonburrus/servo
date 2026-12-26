@@ -280,7 +280,10 @@ pub(super) fn told(step: &InspectedStep) -> Told {
         ))
         .problem(Role::Warn);
     }
-    if let Some(note) = own.payload.backup_note(None, &servo_agent_sdk::ModelNames::default()) {
+    if let Some(note) = own
+        .payload
+        .backup_note(None, &servo_agent_sdk::ModelNames::default())
+    {
         return Told::new(first(&note)).problem(Role::Warn);
     }
     match &own.payload {

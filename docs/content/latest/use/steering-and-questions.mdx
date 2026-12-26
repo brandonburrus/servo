@@ -94,8 +94,14 @@ turn runs, so you can check something without steering the work:
   /btw why did you pick a map over a list?
 </Prompt>
 
-The answer appears in a box over the terminal. Scroll it with the arrow keys and
-close it with `Esc`. Neither your question nor the answer joins the
+The answer appears in a sidebar over the right of the terminal. Scroll it with
+the arrow keys, copy it with `c`, or press `p` to add it to your prompt.
+
+Close the sidebar with `Esc`, even before the answer is there: the question goes
+on, and the bottom row tells you when it is answered. Type `/btw` on its own to
+open it again. To stop the question instead, press `Ctrl+C`.
+
+Neither your question nor the answer joins the
 conversation. No command is run for it, so ask about what the conversation
 already holds. Your provider still bills the request, though Servo leaves it out
 of usage and budgets.
@@ -227,7 +233,7 @@ while keeping your draft, chosen options, and context.
   them all.
 - Messages marked `Not sent` are from before the session last ended. Send or drop each one.
 - Send a line before the session is ready and it waits its turn.
-- Type `/btw` to ask something that should stay out of the conversation.
+- Type `/btw` and a question to ask something that should stay out of the conversation.
 - Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command
   needs your permission or a rerun.
 - Press `Ctrl+P` to change whether commands run at once, are reviewed by a model, or
