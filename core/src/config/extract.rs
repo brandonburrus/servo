@@ -10,8 +10,9 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, NetworkMode, NetworkPolicy, Pricing,
-    ReasoningEcho, ReasoningEffort, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
+    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, NetworkMode,
+    NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
+    SystemRole, TranscriptVerbosity,
 };
 
 use crate::provider::reserved_headers;
@@ -21,7 +22,7 @@ use super::ToolChoice;
 use super::error::ConfigError;
 use super::facts::KnownFacts;
 use super::files::{KeyPath, LayerSource, Origins};
-use super::schema::CORE_ROOTS;
+use super::schema::{CORE_ROOTS, NOTIFIED_OF};
 use super::source::FactSource;
 use super::theme;
 use super::{
@@ -1404,6 +1405,66 @@ fn extract_strings(
     Ok(strings)
 }
 
+/// Read `block`, which is `tui.notifications`, into `tui`.
+fn extract_notifications(
+    block: &Value,
+    origins: &Origins,
+    tui: &mut TuiConfig,
+) -> Result<(), ConfigError> {
+    let path = key("tui.notifications.method");
+    if let Some(method) = string_field(block, "method", origins, &path)? {
+        tui.notifications.method = NotifyMethod::parse(&method).ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!("tui.notifications.method is {method}, which is not a way to be told"),
+                format!(
+                    "use one of: {}",
+                    NotifyMethod::ALL.map(NotifyMethod::as_str).join(", ")
+                ),
+            )
+        })?;
+    }
+    if let Some(events) = block.get("on") {
+        let path = key("tui.notifications.on");
+        let events = extract_strings(events, origins, &path)?;
+        if let Some(unknown) = events
+            .iter()
+            .find(|event| !NOTIFIED_OF.contains(&event.as_str()))
+        {
+            return Err(located(
+                origins,
+                &path,
+                format!("tui.notifications.on has {unknown}, which is not something to be told of"),
+                format!("use any of: {}", NOTIFIED_OF.join(", ")),
+            ));
+        }
+        let on = |kind: AttentionKind| events.iter().any(|event| event == kind.as_str());
+        tui.notifications.needs_you = on(AttentionKind::NeedsYou);
+        tui.notifications.error = on(AttentionKind::Error);
+        tui.notifications.finished = on(AttentionKind::Finished);
+    }
+    let path = key("tui.notifications.min_work_s");
+    if let Some(seconds) = integer_field(block, "min_work_s", origins, &path)? {
+        tui.notifications.min_work_s = seconds;
+    }
+    let path = key("tui.notifications.detached");
+    if let Some(way) = string_field(block, "detached", origins, &path)? {
+        tui.notify_detached = NotifyDetached::parse(&way).ok_or_else(|| {
+            located(
+                origins,
+                &path,
+                format!("tui.notifications.detached is {way}, which is not a way to be told"),
+                format!(
+                    "use one of: {}",
+                    NotifyDetached::ALL.map(NotifyDetached::as_str).join(", ")
+                ),
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn extract_tui(
     merged: &Value,
     origins: &Origins,
@@ -1484,24 +1545,8 @@ fn extract_tui(
     if let Some(block) = merged
         .get("tui")
         .and_then(|block| block.get("notifications"))
-        && let Some(way) = string_field(
-            block,
-            "detached",
-            origins,
-            &key("tui.notifications.detached"),
-        )?
     {
-        tui.notify_detached = NotifyDetached::parse(&way).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.notifications.detached"),
-                format!("tui.notifications.detached is {way}, which is not a way to be told"),
-                format!(
-                    "use one of: {}",
-                    NotifyDetached::ALL.map(NotifyDetached::as_str).join(", ")
-                ),
-            )
-        })?;
+        extract_notifications(block, origins, &mut tui)?;
     }
     if let Some(block) = merged.get("tui")
         && let Some(mode) = string_field(block, "editing_mode", origins, &key("tui.editing_mode"))?

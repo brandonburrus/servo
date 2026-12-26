@@ -810,8 +810,10 @@ pub struct TuiConfig {
     pub submit_while_running: SubmitWhileRunning,
     /// `default` or `vim`. User-only: it is how a person types.
     pub editing_mode: EditingMode,
-    /// What tells the owner about a session that no terminal shows. User-only: a
+    /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
+    pub notifications: Notifications,
+    /// What tells the owner about a session that no terminal shows. User-only too.
     pub notify_detached: NotifyDetached,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
@@ -2145,11 +2147,15 @@ impl Sources {
     /// another process.
     #[must_use]
     pub fn walk(&self) -> ProjectWalk {
-        let review = self
-            .held
-            .as_ref()
-            .and_then(|held| held.outcome.as_deref().ok());
-        review.map(ProjectWalk::from).unwrap_or_default()
+        let Some(held) = &self.held else {
+            return ProjectWalk::default();
+        };
+        match &held.outcome {
+            Ok(review) => ProjectWalk::from(&**review),
+            // The project was walked, and it was the store that could not be read.
+            Err(error) if error.project().is_some() => ProjectWalk::default(),
+            Err(error) => ProjectWalk::refused(&held.root, error.clone()),
+        }
     }
 
     /// Trust what `trust` covers for the run these are read in.

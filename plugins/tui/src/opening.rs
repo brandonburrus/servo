@@ -12,7 +12,7 @@ use std::io::{self, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossterm::event::Event as Input;
+use crossterm::event::{Event as Input, KeyCode, KeyEventKind};
 use futures::future::OptionFuture;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
@@ -233,6 +233,9 @@ enum Over {
     Signalled,
 }
 
+/// What the activity line adds once a first interrupt has not left.
+const AGAIN: &str = "press Ctrl+C again to quit";
+
 /// The loop itself. It awaits nothing the host does: that is all in `work`.
 async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Over> {
     let mut tick = tokio::time::interval(TICK);
@@ -245,6 +248,10 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
     let mut dirty = false;
     // The person setting up a provider, without which no session opens, while they do.
     let mut setup = OptionFuture::default();
+    // Whether the last key pressed was an interrupt that did not leave, such as one that
+    // threw away a draft. The next one leaves whatever is on screen: nothing the surface is
+    // showing may keep somebody in a start that does not end.
+    let mut interrupted = false;
     loop {
         if std::mem::take(&mut dirty) {
             shared.draw()?;
@@ -300,6 +307,13 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                     }
                     continue;
                 }
+                let again = is_press(&event).then(|| {
+                    let interrupts = shared.app().interrupts(&event);
+                    std::mem::replace(&mut interrupted, interrupts) && interrupts
+                });
+                if again == Some(true) {
+                    return Ok(Over::Left);
+                }
                 match event {
                     Input::Key(key) => match pressed(shared, key) {
                         Action::Quit => return Ok(Over::Left),
@@ -334,19 +348,39 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                     Input::Paste(text) => shared.app().paste(&text),
                     _ => {}
                 }
+                let mut app = shared.app();
+                if interrupted || app.activity.is_some() {
+                    app.activity = Some(waiting_for(doing, interrupted));
+                }
             }
             _ = tick.tick() => {
                 let mut app = shared.app();
                 // A wait the person would not notice is not worth a word about it.
                 if asked.is_none() && since.elapsed() >= NOTICE {
-                    dirty = app.activity.as_deref() != Some(doing);
-                    app.activity = Some(doing.to_owned());
+                    let said = waiting_for(doing, interrupted);
+                    dirty = app.activity.as_ref() != Some(&said);
+                    app.activity = Some(said);
                 }
                 dirty |= app.spin();
                 drop(app);
                 dirty |= shared.plugin_adornments() || shared.plugin_status_changed();
             }
         }
+    }
+}
+
+/// Whether `event` is a key going down that is more than a modifier: the terminals that
+/// report every key say `Ctrl` by itself before each `Ctrl+C`.
+fn is_press(event: &Input) -> bool {
+    matches!(event, Input::Key(key)
+        if key.kind != KeyEventKind::Release && !matches!(key.code, KeyCode::Modifier(_)))
+}
+
+/// What the activity line says while the start is `doing` something.
+fn waiting_for(doing: &str, interrupted: bool) -> String {
+    match interrupted {
+        true => format!("{doing}, {AGAIN}"),
+        false => doing.to_owned(),
     }
 }
 
@@ -633,6 +667,7 @@ async fn read(
     app.transcript = start.presentation.transcript;
     app.submit_while_running = start.presentation.submit_while_running;
     app.edit_as(start.presentation.editing_mode);
+    app.notifications = start.presentation.notifications;
     Beside::of(&*session).show(&mut app);
     Ok(Ready {
         session,

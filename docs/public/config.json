@@ -1786,6 +1786,39 @@
                 "off"
               ],
               "type": "string"
+            },
+            "method": {
+              "default": "auto",
+              "description": "How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing.",
+              "enum": [
+                "auto",
+                "bell",
+                "off"
+              ],
+              "type": "string"
+            },
+            "min_work_s": {
+              "default": 30,
+              "description": "Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "on": {
+              "default": [
+                "needs_you",
+                "error",
+                "finished"
+              ],
+              "description": "What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done.",
+              "items": {
+                "enum": [
+                  "needs_you",
+                  "error",
+                  "finished"
+                ],
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "type": "object"

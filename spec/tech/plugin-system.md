@@ -882,6 +882,7 @@ pub struct Presentation {
     pub transcript: TranscriptVerbosity,   // full or condensed working
     pub submit_while_running: SubmitWhileRunning, // what a line sent mid-turn does by default
     pub editing_mode: EditingMode,         // default or vim editing of the prompt field
+    pub notifications: Notifications,      // what the person is told while they look elsewhere, and how
 }
 
 pub struct Opened {

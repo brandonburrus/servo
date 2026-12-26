@@ -4792,6 +4792,59 @@
       },
       "type": "object"
     },
+    "Notifications": {
+      "description": "What the owner wants to be told of while they look elsewhere, and how.",
+      "properties": {
+        "error": {
+          "default": true,
+          "description": "Whether to tell them that a turn failed or was stopped.",
+          "type": "boolean"
+        },
+        "finished": {
+          "default": true,
+          "description": "Whether to tell them that their work is over.",
+          "type": "boolean"
+        },
+        "method": {
+          "$ref": "#/$defs/NotifyMethod",
+          "default": "auto",
+          "description": "How the terminal that shows a session says it."
+        },
+        "min_work_s": {
+          "default": 30,
+          "description": "How many seconds work without agents takes before its end is worth telling.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "needs_you": {
+          "default": true,
+          "description": "Whether to tell them that something waits for them.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "NotifyMethod": {
+      "description": "How a terminal tells its owner about the session it shows.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "By a notification of the terminal's own where it is known to have them, and\notherwise by its bell.",
+          "type": "string"
+        },
+        {
+          "const": "bell",
+          "description": "By its bell.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "By nothing.",
+          "type": "string"
+        }
+      ]
+    },
     "OfferedModel": {
       "description": "One model a session could ask.",
       "properties": {
@@ -5753,6 +5806,17 @@
         "editing_mode": {
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
+        },
+        "notifications": {
+          "$ref": "#/$defs/Notifications",
+          "default": {
+            "error": true,
+            "finished": true,
+            "method": "auto",
+            "min_work_s": 30,
+            "needs_you": true
+          },
+          "description": "What the person is told while they look elsewhere, and how. A host from before it\nhad this says nothing of it."
         },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",

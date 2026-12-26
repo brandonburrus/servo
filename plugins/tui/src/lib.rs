@@ -40,6 +40,7 @@ mod mention;
 mod menu;
 mod models;
 mod notice;
+mod notify;
 mod offers;
 mod opening;
 mod pager;

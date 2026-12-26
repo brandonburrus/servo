@@ -732,6 +732,48 @@ async fn lines_sent_before_a_start_that_fails_or_is_declined_are_kept_to_recall(
     }
 }
 
+/// The first throws the draft away, as it does in a session, and says what the next does.
+/// The host never answers here, so nothing else ends the start.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_a_start_that_does_not_end() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("hello");
+    desk.draft_is("hello").await;
+
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("Checking project trust, press Ctrl+C again to quit")
+        .await;
+    assert_eq!(desk.shared.app().input.text(), "");
+
+    // Somebody who goes on writing did not ask to leave.
+    desk.writes("more");
+    desk.until("said no longer", |desk| !desk.screen().contains("again"))
+        .await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.press(
+        KeyCode::Modifier(crossterm::event::ModifierKeyCode::LeftControl),
+        KeyModifiers::CONTROL,
+    );
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
+}
+
+/// A draft that comes between, or anything else that takes the key, holds nobody.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_whatever_the_first_was_taken_for() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("one");
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.pastes("two");
+    desk.draft_is("two").await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
+}
+
 /// Somebody who leaves on purpose has let go of what they had sent.
 #[tokio::test(start_paused = true)]
 async fn lines_sent_before_the_person_leaves_are_not_kept() {
