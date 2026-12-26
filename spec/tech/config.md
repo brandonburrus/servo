@@ -369,9 +369,9 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   [ADR-0021](../adr/0021-underscore-config-keys-and-plugin-ids.md).
 - **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
   directly at the root: `jobs`, `secrets`, `mcp`, `budgeting`, `context`, `compaction`, `worktree`, `checkpoints`, `hooks`,
-  `context_files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
-  no `external` marker; an external plugin entry uses host-owned `command` and
-  `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
+  or `context_files`. There is no `plugin`/`plugins` wrapper and
+  no `external` marker; `command` and `args` are kept for
+  external plugins (`F53`, deferred), and an
   entry setting either field is rejected with a hint to remove it. Core
   validates and strips `disabled` and `hook_timeout_s` before the plugin reads its
   settings; the plugin validates the rest. A plugin id that collides with a current,
@@ -777,10 +777,7 @@ place.
     // Cursor-style *.mdc rules (S469) and Copilot-style *.instructions.md (S442).
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
     "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
-  },
-
-  // An external plugin uses host-owned command/args directly; no wrapper.
-  "hello": { "command": "servo-plugin-hello", "args": [] }
+  }
 }
 ```
 
@@ -879,8 +876,8 @@ Future domains, owned by existing roadmap slices, are:
   `context_files.rule_files`, and `context_files.instruction_files` (`F48`; unknown
   keys are refused, `directories` replaces its default list, each directory is
   scanned recursively, and a missing directory is not an error), and
-  external plugins declared directly with `command` and `args` (`F53`/`S142`,
-  rejected until the subprocess host exists).
+  external plugins declared directly with `command` and `args` (`F53`, deferred;
+  both are rejected).
 - **Updates** (`F76`): the user-only `update.check`, on by default
   ([distribution and updates](distribution.md#the-daily-check)).
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default

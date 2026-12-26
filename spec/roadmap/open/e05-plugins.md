@@ -11,7 +11,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e05-plugins.md](../delivered/e05-plugins.md)
 
-- [ ] **F53 — External subprocess host** (M19) (P3) (after `F37`, `F81`)
+- [ ] **F53 — External subprocess host (deferred)** (after `F37`, `F81`)
   - [ ] **S142** — Initialize external plugins over JSON-RPC stdio and validate manifests, commands, prompts, and hooks.
   - [ ] **S143** — Route command execution through `command.invoke` and stream `command.output` with bounded I/O.
   - [ ] **S144** — Keep provider, executor, and frontend implementations in-process.
@@ -20,17 +20,18 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S243** — Use `hook.call` to invoke a registered hook; validate its outcome and reject mutations not allowed at that point.
   - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
   - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
+  - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients.
 - [ ] **F182 — Hooks that steer the model** (M19) (P3) (after `F51`)
   - [ ] **S839** — Let a configured handler for `session_start`, `user_message`, and `tool_after` return text for the model to read before its next request. The text is bounded and redacted, says which hook wrote it, and is in the log, so a resume sends the same conversation. A handler that fails adds nothing, and a blocked prompt drops the text with it (contract open).
   - [ ] **S840** — Fire an event when the model has finished its answer and the turn is about to end, where a handler can have it keep working and say why. The event says whether a hook already did so in this turn, and a limit bounds how often one can. It does not fire for a turn that was interrupted, failed, or was stopped, and an interrupt always wins (contract open).
   - [ ] **S841** — Give `tool_after` the call's `tool_input`, as `tool_before` has it, so that a handler knows which command its output came from.
-- [ ] **F183 — Plugin packages (proposed)** (M19) (P3) (after `F49`, `F50`, `F182`)
+- [ ] **F183 — Plugin packages** (M19) (P3) (after `F49`, `F50`, `F182`)
   - [ ] **S842** — Design how Servo installs and loads a plugin package in the [Agent Plugins](https://agent-plugins.org/specification) format and in Claude Code's: its skills, MCP servers, and hooks first, how each part is trusted, where packages come from, and how the owner is told of a part that Servo does not run.
 - [ ] **F56 — Web search and fetch (proposed)** (M20) (P3) (after `F38`)
   - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
   - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
   - [ ] **S152** — Add bounded page retrieval separately from search.
-- [ ] **F85 — External plugin session operations** (M19) (P3) (after `F53`)
+- [ ] **F85 — External plugin session operations (deferred)** (after `F53`)
   - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
   - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
   - [ ] **S247** — Restrict `session.send`, `session.wait_idle`, `session.snapshot`, and `session.interrupt` to children the plugin created.

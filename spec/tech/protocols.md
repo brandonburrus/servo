@@ -458,7 +458,7 @@ and the [browser canvas](browser.md#how-it-is-held-to-this). They move here when
 
 ## External plugin protocol
 
-Under this planned protocol, the host spawns each configured external plugin
+This protocol is [deferred](../ROADMAP.md#deferred) (`F53`), and this section keeps its draft. The host spawns each configured external plugin
 as a subprocess. The transport is JSON-RPC 2.0 NDJSON over the plugin's
 stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 

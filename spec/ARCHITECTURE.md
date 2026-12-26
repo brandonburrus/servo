@@ -156,7 +156,7 @@ The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
 - **Session connection:** lets a surface in another process drive a session over a private Unix socket. Each interactive session has a host that opens one ([detached sessions](tech/detached-sessions.md#the-connection)).
-- **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
+- **External plugin protocol** (deferred): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests, and the
 session connection has a loopback suite in one process and an end-to-end one across two.
@@ -166,7 +166,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Decision | Chosen | Rejected | ADR |
 |---|---|---|---|
 | Model-facing tool surface | One bash tool + command index with `--help` disclosure | Many native tools; tool search; MCP-native tool lists | [0001](adr/0001-single-bash-tool-progressive-disclosure.md) |
-| Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
+| Plugin mechanism | Compile-time Rust crates; JSON-RPC subprocess plugins deferred | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider APIs | Built into core behind the `Provider` trait; a plugin can add another | A plugin per vendor; Chat Completions only | [0089](adr/0089-provider-apis-are-built-into-core.md) |
 | Process model | One process per session, apart from its terminal ([detached sessions](tech/detached-sessions.md)) | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
@@ -183,7 +183,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Minimal prompt underperforms on the benchmark subset | Medium | High: the premise | Compare each run with the recorded baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
 | Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
 | A named shell carries a variable that changes what a later command runs | Medium | Medium | Exported functions and `BASH_ENV` are dropped, and the read-only list applies only when every changed variable is known to be harmless ([named shells](tech/named-shells.md)). |
-| Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author; subprocess plugins need no host rebuild. |
+| Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author. Skills, MCP servers, and planned packages (`F183`) need no host rebuild. |
 | FSL deters contributors | Medium | Low | MIT for the SDK. Revisit trigger in ADR-0010. |
 | Hook API churn breaks plugins | Medium | Medium | Version `servo-agent-sdk`; keep changes additive within a published major version. |
 
@@ -191,4 +191,4 @@ session connection has a loopback suite in one process and an end-to-end one acr
 
 - **Canvas interfaces:** designed and not built ([canvases](tech/canvases.md), [browser canvas](tech/browser.md)). The contract for a plugin's own panel is tried on built-in plugins before external ones get it.
 - **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): decide based on kernel support on the owner's machines.
-- **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins prove too slow or hard to distribute.
+- **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins, themselves deferred, prove too slow or hard to distribute.

@@ -150,13 +150,11 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Update it to the next version while a session works.
   - [ ] Show that a page that tries to send something away cannot, in the Linux app.
   - [ ] Have the model open its dev server in the app's browser.
-- [ ] **M19 — Plugin RPC and clients.** Load plugins from other processes and languages, and run inside an editor. **Requires:** `F51`, `F53`, `F73`, `F80`, `F82`, `F83`, `F85`.
-  Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone. Hooks that steer the model (`F182`) and plugin packages (`F183`) are assigned here and do not gate it either.
+- [ ] **M19 — Plugin packages and editors.** Install plugins made for other agents, and run inside an editor. **Requires:** `F51`, `F73`, `F80`, `F182`, `F183`.
+  Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
-  - [ ] Load a minimal Rust external plugin with prompt, hook, slash-command, and session operations.
-  - [ ] Publish the Python SDK under the version-compatibility policy.
-  - [ ] Publish the TypeScript SDK under the version-compatibility policy.
+  - [ ] Install one package in the Agent Plugins format and one in Claude Code's, and use a skill, an MCP server, and a hook of each.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
   Auto-merge and web search each need a design before they are built.
