@@ -58,12 +58,12 @@ fn refused(problem: Problem<Refusal>) -> Refusal {
 
 impl Shadow {
     /// Keep the files as they are at the start of a turn, with what it was asked. `None`
-    /// when nobody here asked it anything.
-    pub(crate) fn turn_started(&self, prompt: Option<&str>) -> Result<(), Refusal> {
+    /// when nobody here asked it anything. The files that are too large to be kept.
+    pub(crate) fn turn_started(&self, prompt: Option<&str>) -> Result<Vec<String>, Refusal> {
         let _guard = self.guard();
         // One line about a comparison, which reads without it.
         let _ = self.asked(prompt);
-        self.sync_rules()?;
+        let too_large = self.sync()?;
         let tree = self.capture()?;
         let commit = self.commit(&tree, None, "turn\n", unix_now())?;
         let mut commands = format!("update {TURN_START_REF} {commit}\n");
@@ -78,19 +78,40 @@ impl Shadow {
             commands.push_str(&format!("create {} {commit}\n", super::HEAD_REF));
         }
         self.update_refs(&commands)?;
-        Ok(())
+        Ok(too_large)
     }
 
-    /// Keep the files as they are at the end of the turn that started last.
-    pub(crate) fn turn_ended(&self) -> Result<(), Refusal> {
+    /// Forget the last turn when there is no room to keep the start of the next, which
+    /// would otherwise be compared with it.
+    pub(crate) fn turn_not_kept(&self) -> Result<(), Refusal> {
+        let _guard = self.guard();
+        let mut commands = String::new();
+        for name in [TURN_START_REF, TURN_END_REF] {
+            if self.state(name)?.is_some() {
+                commands.push_str(&format!("delete {name}\n"));
+            }
+        }
+        self.update_refs(&commands)
+    }
+
+    /// Whether a turn was kept at all, so that one that is missing had no room.
+    pub(crate) fn kept_a_turn(&self) -> Result<bool, Refusal> {
+        let _guard = self.guard();
+        Ok(self.state(SESSION_REF)?.is_some())
+    }
+
+    /// Keep the files as they are at the end of the turn that started last. The files that
+    /// are too large to be kept.
+    pub(crate) fn turn_ended(&self) -> Result<Vec<String>, Refusal> {
         let _guard = self.guard();
         if self.state(TURN_START_REF)?.is_none() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        self.sync_rules()?;
+        let too_large = self.sync()?;
         let tree = self.capture()?;
         let commit = self.commit(&tree, None, "turn\n", unix_now())?;
-        self.update_refs(&format!("update {TURN_END_REF} {commit}\n"))
+        self.update_refs(&format!("update {TURN_END_REF} {commit}\n"))?;
+        Ok(too_large)
     }
 
     fn asked(&self, prompt: Option<&str>) -> Result<(), Refusal> {
@@ -113,7 +134,7 @@ impl Shadow {
     /// The files that differ since then. `None` when there was no such moment yet.
     pub(crate) fn compare(&self, since: Since) -> Result<Option<Compared>, Refusal> {
         let _guard = self.guard();
-        self.sync_rules()?;
+        self.sync()?;
         let start = match since {
             Since::Turn => TURN_START_REF,
             Since::Session => SESSION_REF,
@@ -150,7 +171,7 @@ impl Shadow {
     /// The files as they are now, for [`restore`](Self::restore) to compare with.
     pub(crate) fn now(&self) -> Result<Now, Refusal> {
         let _guard = self.guard();
-        self.sync_rules()?;
+        self.sync()?;
         let tree = self.capture()?;
         let unkept = match self.head()? {
             Some(head) => self.changes(&head.tree, &tree)?.len(),
@@ -213,7 +234,8 @@ impl Shadow {
             .windows(2)
             .rposition(|pair| pair[1].seq != pair[0].seq + 1);
         rows.drain(..gap.map_or(0, |at| at + 1));
-        let whole = rows.first().is_none_or(|row| row.seq == 1);
+        let whole = rows.first().is_none_or(|row| row.seq == 1)
+            && !super::history_was_removed(&self.plugin_dir);
         let _guard = self.guard();
         let mut found: HashMap<String, Vec<ChangeCause>> = HashMap::new();
         for (row, changed) in rows.iter().zip(self.changed_by(&rows)?) {
@@ -229,8 +251,8 @@ impl Shadow {
         }
         let mut unsaid = HashSet::new();
         // What was edited since the last command has no row until the next one.
+        self.sync()?;
         if let Some(head) = self.head()? {
-            self.sync_rules()?;
             let now = self.capture()?;
             let at_ms = u64::try_from(unix_now()).unwrap_or_default() * 1000;
             for change in self.changes(&head.tree, &now)? {

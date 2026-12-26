@@ -11,7 +11,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
-use crate::audit::{Audit, json_string};
+use crate::audit::{Audit, FILE_LIMIT, earlier, json_string};
 use crate::broker::REFUSALS_PER_CREDENTIAL;
 use crate::broker::request::format_host_header;
 use crate::broker::server::{
@@ -3893,6 +3893,33 @@ fn audit_refuses_symlinks_and_uses_private_permissions() {
     assert!(text.contains("\"host\":\"blocked.test\""), "{text}");
     assert!(text.contains("\"command_id\":\"call-1\""), "{text}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_full_audit_file_is_kept_once_and_a_new_one_begun() {
+    let root = tempfile::tempdir().expect("a folder");
+    let path = root.path().join("network-denials.jsonl");
+    let audit = Audit {
+        path: Some(path.clone()),
+        sink: None,
+        session_id: None,
+        redactor: None,
+    };
+    let host = |path: &Path| std::fs::read_to_string(path).expect("a record");
+    for round in ["first.test", "second.test"] {
+        audit.record(round, 443, "not on allowlist", None);
+        let file = std::fs::OpenOptions::new().write(true).open(&path);
+        file.and_then(|file| file.set_len(FILE_LIMIT))
+            .expect("a full file");
+        // Several sessions find it full at once, and one of them moves it.
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| audit.record("after.test", 443, "not on allowlist", None));
+            }
+        });
+        assert!(host(&earlier(&path)).contains(round));
+        assert_eq!(host(&path).lines().count(), 8);
+    }
 }
 
 struct FakeRedactor;

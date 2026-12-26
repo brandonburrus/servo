@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use servo_agent_core::storage::Room;
 use servo_agent_core::{
     ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
     Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
@@ -1072,6 +1073,12 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         }
         _ => place.tree.limit_run(&open.meta().id, limits.into()),
     }
+    place.tree.set_room(Room::new(
+        store.clone(),
+        crate::storage::kinds()?,
+        prepared.config.session.storage.clone(),
+        open.meta().id.clone(),
+    ));
     let approve: RunApproval = Arc::new(Mutex::new(approve));
 
     // The log writes first and the broadcast second, so a surface that sees an
@@ -1367,6 +1374,7 @@ impl SessionRefresher for CliRefresher {
         let own = self.permissions.own;
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
+        let read_denied = prepared.attachment_read_denied();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
@@ -1391,6 +1399,7 @@ impl SessionRefresher for CliRefresher {
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
+            hosting.set_read_denied(read_denied);
             // An agent is judged by this from its next request on.
             let tree = &hosting.place().tree;
             tree.configure(hosting.id(), spend_cap, prices);

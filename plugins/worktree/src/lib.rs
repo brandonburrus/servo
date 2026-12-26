@@ -19,7 +19,8 @@ pub mod taken;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Extra, Manifest, NarrowRule, Plugin, PluginConfig, RegisteredHook, Registry, Result,
+    Extra, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, RegisteredHook, Registry, Result,
+    SlashCommandOptions,
 };
 
 use commands::{BranchCommand, WorktreeCommand};
@@ -27,8 +28,8 @@ pub use commands::{Counts, Removal, assess, counts_of, removed_message};
 pub use settings::{ID, Settings};
 
 /// How long the plugin's hooks get. A command waits this long at most for the files of the
-/// last turn, which are given up sooner than that.
-const HOOK_TIMEOUT_S: u64 = 15;
+/// last turn, and for those of older ones to go. Each is given up sooner than half of that.
+const HOOK_TIMEOUT_S: u64 = 25;
 
 /// How much is kept on the owner's disk is not a repository's to say.
 const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only("snapshots")];
@@ -78,14 +79,25 @@ impl Plugin for Worktree {
                     most: settings.snapshots,
                 }),
             ));
+            registry.register(RegisteredHook::turn_start(
+                ID,
+                Arc::new(snapshots::TurnStart),
+            ));
             registry.register(RegisteredHook::tool_before(ID, Arc::new(snapshots::Before)));
+            registry.register(RegisteredHook::tool_after(ID, Arc::new(snapshots::After)));
         }
-        registry.slash_command(Arc::new(WorktreeCommand::from_host(
-            root,
-            settings.default_prefix,
-            host,
-        )));
-        registry.slash_command(Arc::new(BranchCommand::from_host(host)));
+        registry.slash_command_with(
+            Arc::new(WorktreeCommand::from_host(
+                root,
+                settings.default_prefix,
+                host,
+            )),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
+        registry.slash_command_with(
+            Arc::new(BranchCommand::from_host(host)),
+            SlashCommandOptions::new().topic(HelpTopic::Files),
+        );
         // Shown while the host adds or removes a worktree through this library.
         registry.status(Arc::new(activity::Status));
         Ok(())

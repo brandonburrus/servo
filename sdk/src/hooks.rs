@@ -31,6 +31,7 @@ use crate::executor::{ExecChild, Executor, SpawnSpec};
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionOps;
 use crate::spend::Spending;
+use crate::storage::StorageRoom;
 use crate::warning::Warning;
 use crate::{Error, Result};
 
@@ -285,6 +286,12 @@ impl SessionState {
         *lock(&self.cells.redactor) = redactor.map(Scrubber);
     }
 
+    /// Say who answers what a plugin may do about the files it keeps of this session.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_storage(&self, storage: StorageFn) {
+        *lock(&self.cells.storage) = Some(Storage(storage));
+    }
+
     /// Replace every fact a hook reads about the session.
     ///
     /// The host publishes one consistent view at start, on a model switch, and
@@ -451,6 +458,21 @@ impl SessionCtx {
             .collect();
         executor.prepare().await;
         executor.spawn(spec)
+    }
+
+    /// What this plugin may do about the files it lists as [`Extra`](crate::Extra)s and
+    /// keeps for this session.
+    ///
+    /// Ask before writing more of them. After [`StorageRoom::Trim`], drop the oldest and
+    /// ask again, also when there was nothing to drop: the host then makes room elsewhere,
+    /// or says to stop. An open session is one that only its plugins can drop files from.
+    ///
+    /// It measures files on the disk, so call it where blocking is fine and not in an
+    /// async task. A host that sets no limit always answers [`StorageRoom::Free`].
+    #[must_use]
+    pub fn storage(&self) -> StorageRoom {
+        let storage = lock(&self.state.storage).clone();
+        storage.map_or(StorageRoom::Free, |storage| (storage.0)(&self.plugin))
     }
 
     /// The session the hooks run in, as a command running there would hold it.
@@ -622,6 +644,8 @@ struct StateMap {
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.
     ending: AtomicBool,
+    /// How much more a plugin may store.
+    storage: Mutex<Option<Storage>>,
 }
 
 impl StateMap {
@@ -657,6 +681,19 @@ pub type NoticeFn = Arc<dyn Fn(NoticeKind, &str) + Send + Sync>;
 
 /// How the host scrubs one piece of text of what the session must not record.
 pub type RedactFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// How the host answers what the plugin with this id may do about the files it keeps.
+pub type StorageFn = Arc<dyn Fn(&str) -> StorageRoom + Send + Sync>;
+
+/// The host's answer about storage, which has no useful `Debug` of its own.
+#[derive(Clone)]
+struct Storage(StorageFn);
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Storage")
+    }
+}
 
 /// The host's scrubber, which has no useful `Debug` of its own.
 #[derive(Clone)]

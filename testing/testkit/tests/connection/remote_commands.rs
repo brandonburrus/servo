@@ -9,8 +9,9 @@ use std::collections::VecDeque;
 use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::{
-    CommandDoc, OpenPage, PageAct, PageAnswer, PageChoice, PageContent, PageField, PagePreview,
-    PageQuestion, SessionDriver as _, SlashCommandOptions, StoredSession,
+    CommandDoc, HelpEntry, HelpSection, HelpTopic, OpenPage, PageAct, PageAnswer, PageChoice,
+    PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _, SlashCommandOptions,
+    StoredSession,
 };
 use tokio::sync::Notify;
 
@@ -318,6 +319,11 @@ impl SlashCommand for Rich {
         vec![CommandDoc::new("more", "Has more").with_usage("<than>")]
     }
 
+    fn help_section(&self) -> Option<HelpSection> {
+        let entry = HelpEntry::new("one", "The first").with_insert("/rich one ");
+        Some(HelpSection::new("Riches", "What there is.").with_entries(vec![entry]))
+    }
+
     fn cancellable(&self) -> bool {
         true
     }
@@ -344,7 +350,9 @@ fn plain() -> Arc<SlashCommandEntry> {
 
 #[tokio::test]
 async fn a_surface_has_the_commands_of_the_host_as_the_host_has_them() {
-    let rich = SlashCommandOptions::new().with_kind("Skill");
+    let rich = SlashCommandOptions::new()
+        .with_kind("Skill")
+        .topic(HelpTopic::Files);
     let host = Host::with(Contributed {
         commands: vec![
             plain(),
@@ -360,7 +368,8 @@ async fn a_surface_has_the_commands_of_the_host_as_the_host_has_them() {
             command.details().to_owned(),
             aliases.collect::<Vec<_>>(),
             command.kind().map(str::to_owned),
-            command.subcommands(),
+            (command.subcommands(), command.help_section()),
+            command.help_topic(),
             (command.cancellable(), command.echoed()),
             command.is_for_surface(),
         )

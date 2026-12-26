@@ -13,14 +13,13 @@ use async_trait::async_trait;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
-    BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, ListFilter,
+    BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, HelpTopic, ListFilter,
     NoticeKind, PickItem, Result, SessionHandle, SessionId, SessionMeta, SlashCommand,
     SlashCommandEntry, SlashCommandOptions, ThemeList, Warning, WatchFrom,
 };
 
 use crate::clipboard::{self, Copied};
 use crate::frontend::here;
-use crate::keymap::{Key, KeyAction};
 use crate::list;
 use crate::seen;
 use crate::view::MARK;
@@ -32,23 +31,23 @@ pub(crate) fn builtins() -> Vec<Arc<SlashCommandEntry>> {
 
 /// The builtins with the host's build facts, which `/changelog` reports.
 pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashCommandEntry>> {
-    fn own<T: SlashCommand + 'static>(command: T) -> Arc<SlashCommandEntry> {
+    fn own<T: SlashCommand + 'static>(topic: HelpTopic, command: T) -> Arc<SlashCommandEntry> {
         Arc::new(SlashCommandEntry::new(
             Arc::new(command),
-            SlashCommandOptions::new().for_surface(),
+            SlashCommandOptions::new().topic(topic).for_surface(),
         ))
     }
     vec![
-        own(New),
-        own(GoTo),
-        own(Copy),
-        own(Themes),
-        own(Diff),
-        own(Keybinds),
-        own(Changelog::new(build_info)),
-        own(Help),
-        own(Detach),
-        own(Quit),
+        own(HelpTopic::Sessions, New),
+        own(HelpTopic::Sessions, GoTo),
+        own(HelpTopic::Conversation, Copy),
+        own(HelpTopic::Setup, Themes),
+        own(HelpTopic::Files, Diff),
+        own(HelpTopic::Setup, Keybinds),
+        own(HelpTopic::Setup, Changelog::new(build_info)),
+        own(HelpTopic::Setup, Help),
+        own(HelpTopic::Sessions, Detach),
+        own(HelpTopic::Sessions, Quit),
     ]
 }
 
@@ -58,7 +57,7 @@ struct Help;
 #[async_trait]
 impl SlashCommand for Help {
     fn name(&self) -> &str {
-        "help"
+        HELP
     }
 
     fn usage(&self) -> &str {
@@ -66,7 +65,7 @@ impl SlashCommand for Help {
     }
 
     fn summary(&self) -> &str {
-        "Show this help message, or view the help of a specific command"
+        "Find a command, agent, or skill, or read about one command"
     }
 
     async fn completions(
@@ -79,11 +78,10 @@ impl SlashCommand for Help {
     }
 
     fn details(&self) -> &str {
-        "Lists every command this build has, or explains one.\n\n\
-         - `/help` lists the commands, then the shortcuts and their default keys\n\
+        "Opens every command, agent, and skill by topic, or explains one command.\n\n\
+         - `/help` opens the topics\n\
          - `/help <command>` or `/<command> --help` explains one, by any of its spellings\n\
-         - `/help <command> <subcommand>` or `/help /<command> <subcommand>` explains a subcommand\n\
-         - A skill shows its metadata and reference files"
+         - `/help <command> <subcommand>` explains a subcommand"
     }
 
     async fn run(
@@ -92,22 +90,24 @@ impl SlashCommand for Help {
         services: &dyn FrontendServices,
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        let docs = services.slash_docs();
-        match args.trim() {
-            // Asked for nothing it answers with the whole list, and asked for a
-            // name it answers for that name alone: one list read two ways, so a
-            // command that can be typed can be explained.
-            "" => services.print(&listing(docs, terminal_width())),
-            name => services.print(&explained_at(&docs, name, terminal_width())),
+        // Asked for nothing, the terminal opens its own screen and never gets here; another
+        // surface has none to open.
+        if args.trim().is_empty() {
+            return Err(Error::Invalid(
+                "/help opens the terminal surface's help; name a command to read about it here"
+                    .to_owned(),
+            ));
         }
+        let docs = services.slash_docs();
+        services.print(&explained_at(&docs, args, terminal_width()));
         Ok(())
     }
 }
 
-/// The editorial order `/help` and slash completion share: sessions, models,
+/// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 31] = [
+const LISTED: [&str; 32] = [
     "new",
     "sessions",
     "fork",
@@ -122,6 +122,7 @@ const LISTED: [&str; 31] = [
     "undo",
     "diff",
     "agents",
+    "jobs",
     "btw",
     "voice",
     "compact",
@@ -170,316 +171,6 @@ pub(crate) fn canonical_ranks(items: &[(&str, Option<&str>)]) -> Vec<usize> {
             }
         })
         .collect()
-}
-
-/// What `/help` says, from the commands the build registered.
-///
-/// It is written from the same list the loop routes against, so a command cannot
-/// be added without appearing here or removed without leaving. Ordinary commands
-/// sit under **Slash Commands**. One row per command, two columns and no headers:
-/// the command a reader can type, with the arguments it takes, and what asking
-/// for it does. An alias is a spelling of that command rather than a command of
-/// its own, so it is named once, at the end of the description, where a reader
-/// who has already read what the command does learns the shorter way to say it.
-/// Commands of a kind get a table of their own under the kind's name, placed by
-/// the canonical order; a **Shortcuts** list of the prompt gestures and their
-/// default keys sits between those tables and skills, and skills end the listing
-/// under **Skills**.
-fn listing(docs: Vec<CommandDoc>, width: Option<usize>) -> String {
-    let keys: Vec<(&str, Option<&str>)> = docs
-        .iter()
-        .map(|doc| (doc.name.as_str(), doc.kind.as_deref()))
-        .collect();
-    let ranks = canonical_ranks(&keys);
-    let mut pairs: Vec<(usize, CommandDoc)> = ranks.into_iter().zip(docs).collect();
-    pairs.sort_by_key(|(rank, _)| *rank);
-    let docs: Vec<CommandDoc> = pairs.into_iter().map(|(_, doc)| doc).collect();
-    let mut text = String::new();
-    let mut start = 0;
-    let mut shortcuts_written = false;
-    while start < docs.len() {
-        let kind = docs[start].kind.clone();
-        let end = start
-            + docs[start + 1..]
-                .iter()
-                .position(|doc| doc.kind != kind)
-                .map_or(docs.len() - start, |offset| offset + 1);
-        if kind.as_deref() == Some("Skill") && !shortcuts_written {
-            push_section(&mut text, "Shortcuts", &shortcuts(width));
-            shortcuts_written = true;
-        }
-        let table = table(&docs[start..end], width);
-        match kind {
-            Some(kind) => push_section(&mut text, &format!("{kind}s"), &table),
-            None => push_section(&mut text, "Slash Commands", &table),
-        }
-        start = end;
-    }
-    if !shortcuts_written {
-        push_section(&mut text, "Shortcuts", &shortcuts(width));
-    }
-    text
-}
-
-/// Append a headed table to the listing, leaving one blank line before it.
-fn push_section(text: &mut String, heading: &str, table: &str) {
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    let _ = write!(text, "**{}**\n\n{}", cell(heading), table);
-}
-
-/// The common shortcuts the listing teaches, in the compact key-and-action
-/// phrasing of Claude Code's shortcut list. The keys come from the keymap's
-/// defaults so the listing names what the prompt listens for.
-fn shortcut_rows() -> Vec<Shortcut> {
-    let key = |action: KeyAction| {
-        Key::parse(action.def().keys[0])
-            .expect("a default key is one this surface parses")
-            .spelled()
-    };
-    vec![
-        Shortcut {
-            key: "@".to_owned(),
-            action: "for file mentions".to_owned(),
-        },
-        Shortcut {
-            key: "!".to_owned(),
-            action: "for shell commands".to_owned(),
-        },
-        Shortcut {
-            key: "/".to_owned(),
-            action: "for commands and skills".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::Edit),
-            action: "to edit the prompt in your editor".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::CyclePermissions),
-            action: "to change the permission mode".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::Newline),
-            action: "to add a line".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::Complete),
-            action: "to complete commands and file mentions".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::SubmitAlternate),
-            action: "to queue a message while a turn runs".to_owned(),
-        },
-        Shortcut {
-            key: format!(
-                "{} / {}",
-                key(KeyAction::EditFirstQueued),
-                key(KeyAction::EditLastQueued)
-            ),
-            action: "to edit a waiting message".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::ClearQueue),
-            action: "to drop waiting messages".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::ToggleOutput),
-            action: "to expand or collapse the newest output".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::Interrupt),
-            action: "to interrupt, clear, or leave".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::Cancel),
-            action: "to close a list, cancel a turn, or dismiss a question".to_owned(),
-        },
-        Shortcut {
-            key: format!(
-                "{} / {}",
-                key(KeyAction::CursorUp),
-                key(KeyAction::CursorDown)
-            ),
-            action: "to recall prompts or move between lines".to_owned(),
-        },
-        Shortcut {
-            key: key(KeyAction::Follow),
-            action: "to follow the newest output".to_owned(),
-        },
-    ]
-}
-
-/// One shortcut as the listing shows it: the key as it is pressed and the
-/// action it does, written as a phrase continuing the key (`@ for file
-/// mentions`, `Ctrl+E to edit the prompt in your editor`).
-struct Shortcut {
-    key: String,
-    action: String,
-}
-
-/// The **Shortcuts** section: key and action items flowed into compact
-/// borderless columns, the way Claude Code lists its shortcuts, with each key
-/// still in inline code for the accent colour. Narrow surfaces fall back to
-/// fewer columns and then to one, and items too wide for their column wrap
-/// inside it.
-fn shortcuts(width: Option<usize>) -> String {
-    let entries = shortcut_rows();
-    let available = width.map(|width| width.saturating_sub(2 * MARK));
-    let columns = match available {
-        Some(available) if available >= 84 => 3,
-        Some(available) if available >= 44 => 2,
-        _ => 1,
-    }
-    .min(entries.len());
-    let gap = 2usize;
-    let column_width = match available {
-        Some(available) => {
-            (available.saturating_sub(gap * columns.saturating_sub(1)) / columns).max(1)
-        }
-        None => 1_000_000,
-    };
-    let wrapped: Vec<Vec<ShortcutLine>> = entries
-        .iter()
-        .map(|shortcut| wrap_shortcut(shortcut, column_width))
-        .collect();
-    let target = wrapped
-        .iter()
-        .map(Vec::len)
-        .sum::<usize>()
-        .div_ceil(columns);
-    let mut groups: Vec<Vec<Vec<ShortcutLine>>> = Vec::with_capacity(columns);
-    let mut next = 0;
-    for column in 0..columns {
-        let left = columns - column - 1;
-        let mut group = Vec::new();
-        if left == 0 {
-            group.extend(wrapped[next..].iter().cloned());
-            next = wrapped.len();
-        } else {
-            let mut height = 0;
-            while next < wrapped.len() && wrapped.len() - next > left {
-                let lines = wrapped[next].len();
-                if !group.is_empty() && height + lines > target {
-                    break;
-                }
-                height += lines;
-                group.push(wrapped[next].clone());
-                next += 1;
-                if height >= target {
-                    break;
-                }
-            }
-        }
-        groups.push(group);
-    }
-    let height = |group: &[Vec<ShortcutLine>]| group.iter().map(Vec::len).sum::<usize>();
-    // Keep the first column as tall as any other so every row starts in the
-    // first column: a row opening with padding spaces would read as an indented
-    // code block to Markdown.
-    for index in (1..groups.len()).rev() {
-        while height(&groups[index]) > height(&groups[0]) && !groups[index].is_empty() {
-            let moved = groups[index].remove(0);
-            groups[index - 1].push(moved);
-        }
-    }
-    let lines: Vec<Vec<ShortcutLine>> = groups
-        .into_iter()
-        .map(|group| group.into_iter().flatten().collect())
-        .collect();
-    let rows = lines.iter().map(Vec::len).max().unwrap_or(0);
-    let mut text = String::new();
-    for row in 0..rows {
-        let last = lines
-            .iter()
-            .rposition(|column| column.get(row).is_some())
-            .unwrap_or(0);
-        let mut line = String::new();
-        for (index, column) in lines.iter().enumerate().take(last + 1) {
-            let item = column.get(row);
-            if let Some(item) = item {
-                line.push_str(&item.markdown);
-            }
-            if index < last {
-                let pad = column_width.saturating_sub(item.map_or(0, |item| item.cells));
-                line.push_str(&" ".repeat(pad + gap));
-            }
-        }
-        text.push_str(line.trim_end());
-        if row + 1 < rows {
-            text.push_str("  \n");
-        } else {
-            text.push('\n');
-        }
-    }
-    text
-}
-
-/// One wrapped line of a shortcut, with its markdown and the cells it draws in.
-#[derive(Clone)]
-struct ShortcutLine {
-    markdown: String,
-    cells: usize,
-}
-
-/// Wrap a shortcut's action to `room` cells, leaving its key whole on the first
-/// line and marking the key as inline code so it takes the accent colour.
-fn wrap_shortcut(shortcut: &Shortcut, room: usize) -> Vec<ShortcutLine> {
-    let room = room.max(1);
-    let mut rest: Vec<&str> = shortcut.action.split_whitespace().collect();
-    let mut lines = Vec::new();
-    let mut first = true;
-    while first || !rest.is_empty() {
-        let mut markdown = if first {
-            format!("`{}`", shortcut.key)
-        } else {
-            String::new()
-        };
-        let mut used = if first { list::cells(&shortcut.key) } else { 0 };
-        let mut any_word = false;
-        while let Some(word) = rest.first().copied() {
-            let word_cells = list::cells(word);
-            let separator = usize::from(first || any_word);
-            let wider = used + separator + word_cells > room;
-            if wider && (any_word || first) {
-                break;
-            }
-            if separator == 1 {
-                markdown.push(' ');
-            }
-            markdown.push_str(word);
-            used += separator + word_cells;
-            any_word = true;
-            rest.remove(0);
-        }
-        lines.push(ShortcutLine {
-            markdown,
-            cells: used,
-        });
-        first = false;
-    }
-    lines
-}
-
-/// One table of commands: a row each, the command as it is typed and what it does.
-///
-/// The width is the terminal's when it is known, and the descriptions are cut to
-/// it. Each table is measured on its own, because a table's first column is as
-/// wide as its longest command and so what is left for the second is its own.
-fn table(docs: &[CommandDoc], width: Option<usize>) -> String {
-    let rows: Vec<Row> = docs
-        .iter()
-        .map(|doc| Row {
-            spelled: listed_spelled(doc),
-            summary: doc.summary.clone(),
-            aliases: doc
-                .aliases
-                .iter()
-                .map(|alias| format!("/{alias}"))
-                .collect(),
-        })
-        .collect();
-    table_rows(&rows, width)
 }
 
 /// The subcommands of `/parent`, with their full spellings in the first column.
@@ -578,16 +269,6 @@ fn listed_usage(usage: &str) -> &str {
     match list::cells(usage) > USAGE_HINT_MAX {
         true => "[cmd]",
         false => usage,
-    }
-}
-
-/// A command as the `/help` listing spells it: its name and the arguments it
-/// takes, with a hint too long for the table reduced to `[cmd]`.
-fn listed_spelled(doc: &CommandDoc) -> String {
-    let usage = listed_usage(&doc.usage);
-    match usage.is_empty() {
-        true => format!("/{}", doc.name),
-        false => format!("/{} {usage}", doc.name),
     }
 }
 
@@ -1352,6 +1033,9 @@ pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
 /// The name `/keybinds` is routed by: the surface opens its own screen for it.
 pub(crate) const KEYBINDS: &str = "keybinds";
 
+/// The name `/help` is routed by. With nothing after it the surface opens its own screen.
+pub(crate) const HELP: &str = "help";
+
 /// The name `/sessions` is routed by, and the second one it has. With nothing after it the
 /// surface opens its own screen; with words after it, the command opens the session that
 /// they name.
@@ -1448,7 +1132,8 @@ impl SlashCommand for Keybinds {
 
     fn details(&self) -> &str {
         "Opens every key the terminal answers, where it works, and what it does.\n\n\
-         - Type to filter by key, context, or action; `/keybinds <filter>` starts filtered\n\
+         - Arrows or j and k move, and / searches by key, context, or action\n\
+         - `/keybinds <filter>` opens in a search for it; Esc goes back to the whole list\n\
          - Enter on a row waits for the new key, and asks before taking one another action uses\n\
          - Ctrl+R puts a row back on its own keys\n\
          - A change applies at once and is written to `keybinds.json`; Esc closes"

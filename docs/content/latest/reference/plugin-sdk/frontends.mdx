@@ -46,7 +46,8 @@ conversation returns `false`, as `/btw` does, so nothing of it is left on
 screen. The line is still kept for recall.
 
 `completions` offers ways to finish what is typed after the command's name,
-for a frontend that lists them. `args` is that text. A `Completion` is built with
+for a frontend that lists them. `args` is that text, and is empty when only the
+space after the name is typed. A `Completion` is built with
 `Completion::new(value, detail)`, and `with_label` shows something else in place
 of the value. Taking a row replaces everything after the name with `value`. The
 terminal interface asks as the person types, one question at a time, so the
@@ -207,12 +208,31 @@ command with its options and answers `yields()`, `kind()`, and
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
-completed, and list that kind's commands in a table of their own. Use a
+completed, and list that kind's commands in a section of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
 
 A command is for the session unless it says otherwise, so any frontend can offer
 it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
 frontend that runs it, as the terminal's `/theme` and `/copy` do.
+
+`SlashCommandOptions::topic` takes a `HelpTopic` (`Sessions`, `Conversation`,
+`Model`, `Files`, `Background`, `Permissions`, or `Setup`), which is the group
+that `/help` lists the command in. A command without one is listed under Other:
+
+```rust
+registry.slash_command_with(
+    Arc::new(Deploy),
+    SlashCommandOptions::new().topic(HelpTopic::Files),
+);
+```
+
+`help_section` adds a list to `/help` of things a person set up and uses through
+the command. The `agents` plugin lists agent definitions this way. Return a
+`HelpSection` with a name, a sentence or two about the entries, and one
+`HelpEntry` for each: a name, a summary, labelled facts, Markdown text, and the
+`insert` text that choosing the entry writes in the prompt. `with_empty` sets
+what is shown when there are no entries. The default is `None`, which adds
+nothing.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,
@@ -560,6 +580,7 @@ pub trait SessionRef: Send + Sync {
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
     fn hooks_active(&self, plugin: &str) -> bool;
     fn sandbox(&self) -> Option<SandboxPosture>;
+    fn read_denied(&self) -> Option<Vec<PathBuf>>;
     fn approval_report(&self) -> Option<ApprovalReport>;
     fn reasoning(&self) -> ReasoningInfo;
     fn title(&self) -> Option<String>;
@@ -780,6 +801,15 @@ typed, its files, and its `expand` ranges, and `drop_queued(id)` drops one. A me
 started on is no longer in `queue` and is refused, so it is either edited or run. One sent
 with `with_from` can be dropped and not taken back, because sending it again would make it
 the owner's.
+
+`queue` and `unsent` describe the files of each message in `files`, as `QueuedFile` values with
+a `name`, a `kind` such as `image/png`, its size in `bytes`, and the `sha256` of its bytes.
+When the session runs in another process, a message with files can be taken back only by the
+frontend that sent them.
+
+`read_denied` lists the paths a frontend must not attach a person's file from: the protected
+paths and `sandbox.read_deny`, whatever the executor. `None` means the session cannot say.
+Then attach only files inside its folder.
 
 `unsent` holds the messages that still waited when the session was last open, as
 `UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the

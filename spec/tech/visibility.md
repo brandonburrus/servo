@@ -45,7 +45,9 @@ words what is compared, such as what the owner asked in the last turn.
 - **The turn and session views need checkpoints.** With `checkpoints` off they are not
   offered, and `/diff` opens on uncommitted changes and says why. The other two, and the work of
   agents, need the `worktree` plugin in the same way. Outside a git checkout, or with neither
-  plugin, there is nothing to show, and `/diff` says that.
+  plugin, there is nothing to show, and `/diff` says that. A file that is
+  [too large](storage.md#writing-less) for a checkpoint is in neither view, and a turn that started
+  with no room to keep the files has no turn view, which says so.
 - **The branch view needs a default branch**: what `origin/HEAD` names, else `main`, else
   `master`. Without one it is not offered. In a repository with no commits, only the
   uncommitted view is, and every file is new.

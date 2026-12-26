@@ -91,7 +91,7 @@ How later features map onto the API (validation of "zero loop changes"):
   trust.json                      # project trust grants
   history                         # TUI input history
   logs/servo.log                  # local diagnostic log (F104): daily rotation,
-  logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept
+  logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept, 50 MiB in all
   run/servo-<uid>/<ulid>.sock     # a dispatcher socket, one per session that hosts
                                   # commands, or a session connection's; dir 0700,
                                   # socket 0600

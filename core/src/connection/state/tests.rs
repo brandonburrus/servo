@@ -1,7 +1,7 @@
 use servo_agent_sdk::{
-    AgentLoad, AgentState, PermissionAccess, PermissionEntry, PermissionPattern, PermissionReport,
-    PermissionVerdict, PromptAdornmentSlot, PromptAdornmentSpan, Role, StoppedBy, TurnOutcome,
-    TurnReason,
+    AgentLoad, AgentState, HelpEntry, HelpSection, PermissionAccess, PermissionEntry,
+    PermissionPattern, PermissionReport, PermissionVerdict, PromptAdornmentSlot,
+    PromptAdornmentSpan, Role, StoppedBy, TurnOutcome, TurnReason,
 };
 
 use super::*;
@@ -87,7 +87,9 @@ fn told_everything() -> State {
             vec![adornment],
         )))
         .with_commands(Some(vec![SlashState::new(
-            help().with_subcommands(vec![help()]),
+            help()
+                .with_subcommands(vec![help()])
+                .with_section(Some(section())),
             true,
             true,
         )]))
@@ -100,6 +102,16 @@ fn help() -> CommandDoc {
         .with_aliases(vec![NAME.to_owned()])
 }
 
+fn section() -> HelpSection {
+    let entry = HelpEntry::new(NAME, SECRET)
+        .with_fact(NAME, SECRET)
+        .with_text(SECRET)
+        .with_insert(NAME);
+    HelpSection::new(NAME, SECRET)
+        .with_empty(SECRET)
+        .with_entries(vec![entry])
+}
+
 const SECRET: &str = "correct-horse";
 const NAME: &str = "main";
 
@@ -109,7 +121,7 @@ fn every_text_somebody_wrote_is_redacted_and_the_names_are_not() {
     let state = redacted(told_everything(), |text| text.replace(SECRET, "[redacted]"));
     let told = serde_json::to_string(&state).unwrap();
     assert_eq!(told, written.replace(SECRET, "[redacted]"));
-    assert_eq!(told.matches("[redacted]").count(), 16, "{told}");
+    assert_eq!(told.matches("[redacted]").count(), 21, "{told}");
 }
 
 #[test]

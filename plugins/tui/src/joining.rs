@@ -13,6 +13,7 @@ use crate::agents::now_ms;
 use crate::app::{App, PAGE};
 use crate::frontend::asked;
 use crate::history::History;
+use crate::pictures;
 
 /// `session` as it is now, on an app of its own, and its events from there.
 pub(crate) async fn join(
@@ -22,6 +23,7 @@ pub(crate) async fn join(
 ) -> Result<(App, EventStream)> {
     let Watched { moment, events, .. } = session.watch(WatchFrom::Newest(PAGE)).await?;
     let mut app = App::new(asked(session, named), History::at(None));
+    app.folder = pictures::folder(session.dir(), &session.id());
     let agents = match moment.page.more {
         true => session.agents().await.unwrap_or_default(),
         false => Vec::new(),
