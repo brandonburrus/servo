@@ -13,6 +13,7 @@ use servo_agent_sdk::{
 };
 use tokio::sync::watch;
 
+use super::examine::remembered_as;
 use super::history::History;
 use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
 use super::policy::{Allowed, Policy};
@@ -489,22 +490,20 @@ impl Permissions {
         self.history().replay(session, events);
         if owners {
             for event in events {
-                self.note_review(&event.payload);
+                let at = event.stamp.as_ref();
+                let at = at.and_then(|stamp| crate::clock::millis_of(&stamp.ts));
+                keep_review(&self.reviews, &event.payload, at);
             }
         }
         let (history, reviews) = (Arc::clone(&self.history), Arc::clone(&self.reviews));
         let session = session.clone();
         emitter.follow(Arc::new(move |payload| {
-            keep_review(&reviews, payload);
+            keep_review(&reviews, payload, Some(crate::clock::now_ms()));
             history
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .follow(&session, payload);
         }));
-    }
-
-    fn note_review(&self, payload: &EventPayload) {
-        keep_review(&self.reviews, payload);
     }
 
     /// Choose the mode for this session, and record it. `Error::Invalid` says that the
@@ -653,7 +652,7 @@ impl Permissions {
 /// How many reviews are kept to be looked at.
 const REVIEWS_KEPT: usize = 20;
 
-fn keep_review(reviews: &Mutex<VecDeque<ReviewedLine>>, payload: &EventPayload) {
+fn keep_review(reviews: &Mutex<VecDeque<ReviewedLine>>, payload: &EventPayload, at: Option<u64>) {
     let EventPayload::PermissionReviewed {
         line,
         answers,
@@ -665,12 +664,19 @@ fn keep_review(reviews: &Mutex<VecDeque<ReviewedLine>>, payload: &EventPayload) 
     else {
         return;
     };
+    let suggested = match remembered_as(line).1.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    };
     let mut reviews = reviews.lock().unwrap_or_else(PoisonError::into_inner);
     if reviews.len() == REVIEWS_KEPT {
         reviews.pop_front();
     }
     let reason = reason.clone().or_else(|| error.clone());
-    reviews.push_back(ReviewedLine::new(line, *result, reason, answers.clone()));
+    let review = ReviewedLine::new(line, *result, reason, answers.clone())
+        .with_at_unix_ms(at)
+        .with_suggested(suggested);
+    reviews.push_back(review);
 }
 
 impl Permissions {

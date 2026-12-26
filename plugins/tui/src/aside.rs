@@ -1,14 +1,19 @@
 //! An answer shown apart from the conversation.
 //!
 //! A command that asks for one is handing over a reply that is not part of the
-//! turn: nothing is added to the transcript or the log, and nothing is left behind
-//! once the box closes. It is the picker's box holding text instead of rows, floated
-//! over a transcript that keeps drawing, so a turn running behind it keeps
-//! streaming while the answer is out.
+//! turn: nothing is added to the transcript or the log. It is a sidebar over the right of a
+//! transcript that keeps drawing, so a turn running behind it keeps streaming while the
+//! answer is out.
 //!
-//! The box is held by the app and the reply it is waiting on by the loop: the app
+//! The sidebar is held by the app and the reply it is waiting on by the loop: the app
 //! says what is drawn, and whoever owns the future decides whether the work behind
 //! it is still wanted.
+//!
+//! Closing it keeps the last `/btw` question in memory, and `/btw` with nothing after it
+//! opens it again. Another command's answer goes when it is closed, since what that command
+//! does with nothing after it is its own.
+
+use std::time::Instant;
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
@@ -18,6 +23,8 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::Result;
 use servo_agent_sdk::palette::{Palette, Role};
 
+use crate::commands::SIDE_QUESTION;
+use crate::frontend::route;
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::list;
 use crate::markdown::{self, Chrome};
@@ -25,18 +32,34 @@ use crate::palette_style::PaletteStyle;
 use crate::picker;
 use crate::view::{FAULT, HINT, MARK, WEDGE, plain_feedback, spinner, wrap_guarded};
 
-/// What the top edge spends on neither the question nor the keys: both corners, a
-/// space either side of each, and the least rule that still reads as an edge.
-const EDGE: usize = 7;
+/// What the first row calls a side question, and what it calls another command's answer.
+const HEADINGS: (&str, &str) = ("Side question", "Answer");
 
-/// The same for an edge with no keys to teach: both corners, a space either side of
-/// the question, and the least rule.
-const QUESTION_EDGE: usize = 5;
+/// The columns it has at least.
+const LEAST: u16 = 50;
 
-/// The cells the question keeps before the keys give way to it. A question cut to
-/// less than this is an ellipsis with keys beside it, which says less than the keys
-/// do alone.
-const QUESTION: usize = 4;
+/// Below this many columns it takes them all: what it left would be too narrow to read.
+const WHOLE: u16 = 60;
+
+/// The rows it needs before it spends two on its heading.
+const HEADED: usize = 7;
+
+/// What a key asks for that the sidebar cannot do itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// Nothing beyond a redraw.
+    Stay,
+    /// Close it. What it holds is kept when it can be opened again.
+    Close,
+    /// Give the question up while its answer is out, and otherwise close.
+    Stop,
+    /// Copy this answer.
+    Copy(String),
+    /// Add this answer to the line in the prompt.
+    Insert(String),
+    /// Run the line that asked once more.
+    Retry(String),
+}
 
 /// What the box is showing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,8 +88,15 @@ pub(crate) struct Shown {
 /// The box a reply is shown in.
 #[derive(Debug)]
 pub(crate) struct Aside {
-    /// What was asked, drawn on the box's top edge.
-    pub(crate) title: String,
+    /// What was asked, in full.
+    pub(crate) question: String,
+    /// The line that asked it, which asks it again.
+    line: Option<String>,
+    /// Whether the lines sent after it wait for the answer, as they do until it is closed.
+    pub(crate) holds: bool,
+    since: Instant,
+    /// The age the last frame showed, so that a tick can tell when it is another.
+    aged: std::cell::RefCell<String>,
     pub(crate) state: State,
     /// The first row of the answer the box draws.
     top: usize,
@@ -78,10 +108,19 @@ pub(crate) struct Aside {
 }
 
 impl Aside {
-    /// A box waiting on its reply.
-    pub(crate) fn pending(title: &str) -> Self {
+    /// A sidebar waiting on the reply to the command that `line` ran. A side question is
+    /// shown as it was typed, and what any other command asked by its `title`.
+    pub(crate) fn pending(title: &str, line: Option<String>) -> Self {
+        let question = match line.as_deref().map(route) {
+            Some((name, asked)) if name == SIDE_QUESTION && !asked.is_empty() => asked,
+            _ => title,
+        };
         Self {
-            title: title.to_owned(),
+            question: question.to_owned(),
+            line,
+            holds: true,
+            since: Instant::now(),
+            aged: std::cell::RefCell::default(),
             state: State::Pending,
             top: 0,
             frames: 0,
@@ -89,20 +128,40 @@ impl Aside {
         }
     }
 
+    /// Whether it is a side question, which `/btw` opens again once it is closed.
+    pub(crate) fn reopens(&self) -> bool {
+        self.line
+            .as_deref()
+            .is_some_and(|line| route(line).0 == SIDE_QUESTION)
+    }
+
+    /// How long ago it was asked, as the largest whole unit.
+    fn age(&self) -> String {
+        let seconds = self.since.elapsed().as_secs();
+        let said = match seconds {
+            0..5 => "just now".to_owned(),
+            5..60 => format!("{seconds}s ago"),
+            60..3600 => format!("{}m ago", seconds / 60),
+            _ => format!("{}h ago", seconds / 3600),
+        };
+        self.aged.replace(said.clone());
+        said
+    }
+
     /// Which frame of the spinner the pending box is on.
     pub(crate) fn frame(&self) -> u64 {
         self.frames
     }
 
-    /// One tick of the surface's clock: only a box still waiting has a spinner to
-    /// turn, and an answer on screen has nothing moving. Says whether the box
-    /// turned.
+    /// One tick of the surface's clock: one still waiting has a spinner to turn, and an
+    /// answer on screen only its age. Says whether there is something new to draw.
     pub(crate) fn tick(&mut self) -> bool {
         if self.state == State::Pending {
             self.frames = self.frames.wrapping_add(1);
             return true;
         }
-        false
+        let shown = self.aged.borrow().clone();
+        !shown.is_empty() && shown != self.age()
     }
 
     /// The first row of the answer the box draws: where the keys left it, kept
@@ -144,19 +203,35 @@ impl Aside {
         Some(self.top() != before)
     }
 
-    /// What a key does to the box, and whether it closes it.
+    /// What a key does to the sidebar, or asks for.
     ///
-    /// The box is modal: a key it has no row for is dropped rather than passed to
+    /// It is modal: a key it has no row for is dropped rather than passed to
     /// the field behind it. Ctrl+C is one of its rows, so a person who reaches for
-    /// it to dismiss the box does not also stop the turn behind it.
-    pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> bool {
+    /// it to stop the question does not also stop the turn behind it.
+    pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Outcome {
         let page = self.shown.get().page.max(1);
         if let Some(scroll) = keymap.scroll(key, Context::Aside) {
             self.scroll(scroll.up, scroll.rows(page));
-            return false;
+            return Outcome::Stay;
         }
         match keymap.aside(key) {
-            Some(KeyAction::AsideCancel | KeyAction::AsideClose) => return true,
+            Some(KeyAction::AsideCancel | KeyAction::AsideClose) => return Outcome::Close,
+            Some(KeyAction::AsideStop) => return Outcome::Stop,
+            Some(KeyAction::AsideCopy) => {
+                if let State::Answered(text) = &self.state {
+                    return Outcome::Copy(text.clone());
+                }
+            }
+            Some(KeyAction::AsideInsert) => {
+                if let State::Answered(text) = &self.state {
+                    return Outcome::Insert(text.clone());
+                }
+            }
+            Some(KeyAction::AsideRetry) => {
+                if let Some(line) = self.retries() {
+                    return Outcome::Retry(line.to_owned());
+                }
+            }
             Some(KeyAction::AsideScrollUp) => self.scroll(true, 1),
             Some(KeyAction::AsideScrollDown) => self.scroll(false, 1),
             Some(KeyAction::AsidePageUp) => self.scroll(true, page),
@@ -167,7 +242,20 @@ impl Aside {
             // has none for is nothing.
             _ => {}
         }
-        false
+        Outcome::Stay
+    }
+
+    /// The line that asks the question again, when it failed.
+    pub(crate) fn retries(&self) -> Option<&str> {
+        match self.state {
+            State::Failed { .. } => self.line.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether the last frame had more of the answer than room for it.
+    pub(crate) fn overflows(&self) -> bool {
+        self.last_top() > 0
     }
 
     /// Show what the reply came to.
@@ -194,68 +282,99 @@ impl Aside {
     }
 }
 
-/// One frame of the box: where it sits, every row of what it holds, and the keys
-/// its top edge teaches.
+/// One frame of the sidebar: where it sits, what stays at its top, and every row of what
+/// scrolls under that.
 struct Plan {
     area: Rect,
+    header: Vec<Line<'static>>,
     rows: Vec<Line<'static>>,
-    keys: String,
 }
 
-/// Where the box sits in `band`, which is the transcript's own: what the box may
-/// cover, and all it may cover.
+/// Where the sidebar sits in `band`: against its right edge and as tall as it is.
 ///
-/// Worked from the band every frame rather than kept, so a resize repaints the box
-/// at its new width: the answer is wrapped to the band, the box shrinks to the
-/// widest row it holds (or to what its top edge needs, whichever is more), and it is
-/// centred in the room it was given. It is never taller than the band; an answer
-/// that is takes the band and scrolls.
+/// Its size comes from the band alone and never from what it holds, so it does not move
+/// when the answer lands. A resize gives it a new width, and the answer is wrapped to that.
 ///
 /// The answer is laid out again on every frame rather than cached: it is one reply's
 /// worth of markdown, and a resize has to rewrap it anyway. If a very long answer
 /// ever shows in the frame timings, cache the rows by text and width.
-fn plan(band: Rect, open: &Aside, keymap: &Keymap, palette: &Palette) -> Option<Plan> {
+fn plan(band: Rect, open: &Aside, palette: &Palette) -> Option<Plan> {
     if band.width < 8 || band.height < 3 {
         return None;
     }
-    let rows = rows(open, usize::from(band.width) - 4, palette);
-    let capacity = usize::from(band.height) - 2;
-    // Whether there is anything to scroll decides which keys the edge teaches, and
-    // the edge is part of what the box needs to be wide enough for.
-    let keys = keys_line(keymap, rows.len() > capacity);
-    let held = rows.iter().map(Line::width).max().unwrap_or(0) + 4;
-    let needed = match keys.is_empty() {
-        true => QUESTION_EDGE + list::cells(&open.title),
-        false => EDGE + list::cells(&open.title) + list::cells(&keys),
+    let width = match band.width < WHOLE {
+        true => band.width,
+        false => (band.width / 2).max(LEAST),
     };
-    let width = held.max(needed).min(usize::from(band.width)) as u16;
-    let height = (rows.len().min(capacity) + 2) as u16;
     let area = Rect {
-        x: band.x + (band.width - width) / 2,
-        y: band.y + (band.height - height) / 2,
+        x: band.x + (band.width - width),
         width,
-        height,
+        ..band
     };
-    Some(Plan { area, rows, keys })
+    let inner = usize::from(width) - 4;
+    // A sidebar of a few rows keeps them for the answer.
+    let header = match usize::from(band.height) >= HEADED {
+        true => header(open, inner, palette),
+        false => Vec::new(),
+    };
+    Some(Plan {
+        area,
+        header,
+        rows: rows(open, inner, palette),
+    })
 }
 
-/// Every row the box holds in its current state, at `inner` cells wide.
-///
-/// Never none: a box with nothing to say is one blank row between its edges, not a
-/// sliver with no room for its own two.
+/// What it is and how long ago it was asked, over a rule.
+fn header(open: &Aside, inner: usize, palette: &Palette) -> Vec<Line<'static>> {
+    let age = match open.state {
+        State::Pending => String::new(),
+        _ => open.age(),
+    };
+    let heading = list::fit(
+        match open.reopens() {
+            true => HEADINGS.0,
+            false => HEADINGS.1,
+        },
+        inner,
+    );
+    let gap = inner.saturating_sub(list::cells(&heading) + list::cells(&age));
+    let mut spans = vec![Span::styled(
+        heading,
+        palette
+            .style(Role::Prose)
+            .add_modifier(ratatui::style::Modifier::BOLD),
+    )];
+    if gap > 0 {
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(age, palette.style(Role::Faint)));
+    }
+    vec![
+        Line::from(spans),
+        Line::from(Span::styled("─".repeat(inner), palette.style(Role::Faint))),
+    ]
+}
+
+/// Every row that scrolls, at `inner` cells wide: the question in full, then what came of it.
 fn rows(open: &Aside, inner: usize, palette: &Palette) -> Vec<Line<'static>> {
-    let rows = match &open.state {
-        State::Pending => vec![Line::from(Span::styled(
-            spinner((open.frame() / WEDGE) as u8).to_string(),
-            palette.style(Role::Accent),
-        ))],
+    let asked = plain_feedback(&open.question);
+    let mut rows: Vec<Line<'static>> = asked
+        .split('\n')
+        .flat_map(|line| wrap_guarded(line, inner, 0))
+        .map(|row| Line::from(Span::styled(row, palette.style(Role::Steer))))
+        .collect();
+    rows.push(Line::default());
+    rows.extend(match &open.state {
+        State::Pending => vec![Line::from(vec![
+            Span::styled(
+                spinner((open.frame() / WEDGE) as u8).to_string(),
+                palette.style(Role::Accent),
+            ),
+            Span::styled(" Thinking", palette.style(Role::Dim)),
+        ])],
         State::Answered(text) => markdown::render(text, inner, Chrome::new(palette)),
         State::Failed { problem, hint } => failure(problem, hint, inner, palette),
-    };
-    match rows.is_empty() {
-        true => vec![Line::default()],
-        false => rows,
-    }
+    });
+    rows
 }
 
 /// The run's failure shape: one `▲` and `Error:` on the first row in the tone of
@@ -307,19 +426,14 @@ fn failure(problem: &str, hint: &str, inner: usize, palette: &Palette) -> Vec<Li
     out
 }
 
-/// Draw the box over `band`, and tell it how much of its answer there was to draw.
-pub(crate) fn draw(
-    frame: &mut Frame<'_>,
-    band: Rect,
-    open: &Aside,
-    palette: &Palette,
-    keymap: &Keymap,
-) {
-    let Some(plan) = plan(band, open, keymap, palette) else {
+/// Draw the sidebar over `band`, and tell it how much of its answer there was to draw.
+pub(crate) fn draw(frame: &mut Frame<'_>, band: Rect, open: &Aside, palette: &Palette) {
+    let Some(plan) = plan(band, open, palette) else {
         return;
     };
-    let page = usize::from(plan.area.height) - 2;
-    // Told before the window is read, so a box that was scrolled further than a
+    let width = usize::from(plan.area.width);
+    let page = usize::from(plan.area.height) - 2 - plan.header.len();
+    // Told before the window is read, so an answer that was scrolled further than a
     // smaller terminal has rows for is drawn where it can be rather than past its end.
     open.drew(Shown {
         rows: plan.rows.len(),
@@ -327,23 +441,36 @@ pub(crate) fn draw(
     });
     let first = open.top();
     let end = (first + page).min(plan.rows.len());
-    let width = usize::from(plan.area.width);
-    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(page + 2);
-    drawn.push(top(width, &open.title, &plan.keys, palette));
-    for row in &plan.rows[first..end] {
-        drawn.push(list::row(
-            width,
-            row.spans.clone(),
-            Vec::new(),
-            false,
-            palette,
-        ));
+    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(usize::from(plan.area.height));
+    drawn.push(picker::seam(
+        '╭',
+        '╮',
+        Vec::new(),
+        Vec::new(),
+        width,
+        palette,
+    ));
+    let window = plan.rows[first..end].iter().cloned();
+    let blank = std::iter::repeat_n(Line::default(), page - (end - first));
+    for row in plan.header.into_iter().chain(window).chain(blank) {
+        drawn.push(list::row(width, row.spans, Vec::new(), false, palette));
     }
     drawn.push(picker::bottom(
         width,
         picker::range(first, end.saturating_sub(1), plan.rows.len()),
         palette,
     ));
+    let buffer = frame.buffer_mut();
+    // A wide character that begins left of the edge would take the edge's cell with it.
+    if let Some(beside) = plan.area.x.checked_sub(1).filter(|x| *x >= band.x) {
+        for y in plan.area.top()..plan.area.bottom() {
+            if let Some(cell) = buffer.cell_mut((beside, y))
+                && list::cells(cell.symbol()) > 1
+            {
+                cell.set_symbol(" ");
+            }
+        }
+    }
     frame.render_widget(Clear, plan.area);
     // Clearing puts back the terminal's own background, which would leave a hole
     // in a page the theme paints.
@@ -351,56 +478,6 @@ pub(crate) fn draw(
         .buffer_mut()
         .set_style(plan.area, palette.page_style());
     frame.render_widget(Paragraph::new(drawn), plan.area);
-}
-
-/// The keys the box answers to, on its top edge in the picker's words: `Esc close`,
-/// and `\u{2191}\u{2193} scroll` after it once the answer is longer than the box.
-///
-/// Read from the keymap, so a key a person moved is the one named. A part whose
-/// action has no key is left out rather than teaching a key that does nothing.
-fn keys_line(keymap: &Keymap, overflowing: bool) -> String {
-    let close = keymap
-        .closing()
-        .map(|key| format!("{} close", key.caps().join("+")));
-    let scroll = match overflowing {
-        true => picker::moving(keymap, KeyAction::AsideScrollUp, KeyAction::AsideScrollDown)
-            .map(|keys| format!("{keys} scroll")),
-        false => None,
-    };
-    [close, scroll]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ")
-}
-
-/// The box's top edge: what was asked, the keys that close it, and a rule filling
-/// what is left.
-///
-/// The question gives way before the keys do, because the keys are what a person
-/// needs to leave and the question is what they typed a moment ago. Only a box too
-/// narrow to hold both with any of the question left loses its keys.
-fn top(width: usize, title: &str, keys: &str, palette: &Palette) -> Line<'static> {
-    let dim = palette.style(Role::Dim);
-    let room = width.saturating_sub(EDGE + list::cells(keys));
-    let keyed = !keys.is_empty() && room >= QUESTION.min(list::cells(title));
-    let question = match keyed {
-        true => list::fit(title, room),
-        false => list::fit(title, width.saturating_sub(5)),
-    };
-    let mut ahead = vec![
-        Span::raw(" "),
-        Span::styled(question, palette.style(Role::Prose)),
-    ];
-    match keyed {
-        true => {
-            ahead.push(Span::raw("  "));
-            ahead.push(Span::styled(keys.to_owned(), dim));
-            ahead.push(Span::raw(" "));
-        }
-        false => ahead.push(Span::raw(" ")),
-    }
-    picker::seam('╭', '╮', ahead, Vec::new(), width, palette)
 }
 
 #[cfg(test)]

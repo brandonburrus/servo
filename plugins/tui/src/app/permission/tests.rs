@@ -673,7 +673,7 @@ fn the_question_about_leaving_has_to_stand_once_an_approval_is_gone() {
 #[test]
 fn a_question_goes_over_the_agents_screen() {
     let mut app = app();
-    app.agents = Some(crate::agents::Screen::new(&app));
+    app.agents = Some(crate::agents::Screen::new(&app, Vec::new()));
     let before = drawn(&mut app, 80, 24);
     assert!(before.contains("Esc Close"), "{before}");
     app.apply(Asking::push().event());

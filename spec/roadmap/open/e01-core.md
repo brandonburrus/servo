@@ -20,9 +20,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.
 - [ ] **F138 — Cloud sessions (proposed)** (M21) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
-- [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
-  - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.
-  - [ ] **S556** — Ask before switching when configured to, stay on the backup until the owner chooses a model, and return to the main one on resume.
 - [ ] **F132 — Programmatic tool calling (proposed)** (M19) (P4)
   - [ ] **S538** — Decide whether the model can call commands from code with typed results through `bash`, or needs a second tool, and how that is sandboxed; a second tool needs an ADR that amends [ADR-0001](../../adr/0001-single-bash-tool-progressive-disclosure.md).
 - [ ] **F130 — Bedrock and Vertex sign-in** (M21) (P5) (after `F9`)

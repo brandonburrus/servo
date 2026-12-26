@@ -32,9 +32,9 @@ Objects merge key by key. Scalars and arrays replace the earlier value whole, so
 a later `bash.env_strip` list replaces an earlier one rather than adding to it.
 
 Edit the user file with [`servo config`](/reference/commands/config/) or
-`/config` inside a session. It changes one key at a time, keeps your comments
-and formatting, refuses a value Servo would reject at startup, and says whether
-a running session picks the change up. `servo config edit` opens the whole file
+`/config` inside a session, which lists every setting with what it does. Both
+change one key at a time, keep your comments and formatting, refuse a value Servo
+would reject at startup, and say when the change applies. `servo config edit` opens the whole file
 in your editor with the same checks.
 
 When a setting is not what you expect, list what is in force in the folder you
@@ -171,7 +171,8 @@ main checkout's. When one does not, Servo names it. See
 ### What trust unlocks
 
 - **MCP servers**: a project's `mcp.servers` load only after the grant, and each
-  one also needs `servo mcp approve <name>` for its exact definition. Changing
+  one also needs your approval for its exact definition, in `/mcp` or with
+  `servo mcp approve <name>`. Changing
   the definition cancels the approval, and revoking trust removes approvals. An
   approved server runs with your rights, outside the sandbox, so read the
   definition first. `servo mcp add --scope project` needs the project trusted.
@@ -241,7 +242,7 @@ session starts or resumes; `/reload` does not apply them.
   some only to make limits tighter.
 - Project plugin settings, MCP servers, hooks, skills, and agent definitions wait
   for `servo trust grant`, and a change to one of their files asks again.
-- A project MCP server also needs `servo mcp approve`.
+- A project MCP server also needs your approval, in `/mcp` or with `servo mcp approve`.
 - Credentials live in the secret store and are never written to config.
 - Config errors name the file and key and exit with status 2.
 

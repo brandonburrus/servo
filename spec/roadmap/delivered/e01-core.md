@@ -161,3 +161,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S797** — Refuse a `tool_choice` that forces a call for a Claude model that rejects it, on `messages`, when a session starts or changes model and before a request is sent, naming the setting to change.
   - [x] **S554** — Say once per switch of model that earlier thinking is not being sent.
   - [x] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript. ([one session through every API](../../../core/src/session/tests/every_api.rs), [recorded bytes](../../../core/src/provider/golden.rs))
+- [x] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
+  - [x] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner. ([switch](../../../core/src/session/backup.rs), [summaries](../../../core/src/side_request.rs), [reviews](../../../core/src/decision.rs), [E2E](../../../testing/e2e/tests/backup.rs))
+  - [x] **S556** — Ask before switching when configured to, stay on the backup until the owner chooses a model, and return to the main one on resume. ([question](../../../core/src/session/backup/ask.rs), [tests](../../../core/src/session/tests/backup.rs))
