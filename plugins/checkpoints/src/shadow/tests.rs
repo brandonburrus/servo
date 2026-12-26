@@ -1410,6 +1410,53 @@ fn a_history_limit_of_zero_still_keeps_the_newest_row() {
 }
 
 #[test]
+fn the_first_row_since_the_owners_message_outlives_the_history_until_they_speak_again() {
+    let fx = Fixture::new();
+    let (shadow, _) = through_versions(&fx, 3, 2);
+    let kept = |shadow: &Shadow| -> Vec<u64> {
+        let rows = shadow.rows().expect("rows");
+        rows.iter().map(|row| row.seq).collect()
+    };
+    let change = |shadow: &Shadow, n: u32| {
+        write(&fx.root, "f.txt", &format!("v{n}\n"));
+        call(shadow, &format!("change {n}"));
+    };
+    shadow.mark_message().expect("marks");
+    for n in 3..=9 {
+        change(&shadow, n);
+    }
+    assert_eq!(kept(&shadow), [9, 8, 7, 3]);
+
+    // Another process that opens the same history keeps it as well.
+    let shadow = fx.open(3);
+    change(&shadow, 10);
+    assert_eq!(kept(&shadow), [10, 9, 8, 3]);
+    let first = shadow.rows().expect("rows").pop().expect("a row");
+    shadow.undo(&first).expect("undoes");
+    assert_eq!(read(&fx.root, "f.txt"), "v2\n");
+
+    shadow.mark_message().expect("marks");
+    change(&shadow, 12);
+    assert_eq!(
+        kept(&shadow),
+        [12, 11, 10],
+        "the earlier message's is let go"
+    );
+}
+
+#[test]
+fn a_mark_that_cannot_be_read_only_loses_the_extra_row() {
+    let fx = Fixture::new();
+    let (shadow, _) = through_versions(&fx, 2, 1);
+    fs::write(fx.plugin_dir.join("repo").join(MESSAGE_FILE), "x").expect("write");
+    for n in 2..=4 {
+        write(&fx.root, "f.txt", &format!("v{n}\n"));
+        call(&shadow, "change");
+    }
+    assert_eq!(shadow.rows().expect("rows").len(), 2);
+}
+
+#[test]
 fn a_shadow_that_dropped_nothing_has_nothing_to_prune() {
     let fx = Fixture::new();
     let (shadow, _) = through_versions(&fx, 3, 2);

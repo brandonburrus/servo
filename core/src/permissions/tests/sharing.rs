@@ -285,7 +285,8 @@ fn a_nested_run_gets_no_more_than_the_session_that_started_it() {
         .remember(&[PermissionPattern::command("npm install")])
         .expect("remembered");
     let handed: Inherited = serde_json::from_str(
-        &serde_json::to_string(&parent.inherited("/work".as_ref())).expect("it crosses a socket"),
+        &serde_json::to_string(&parent.inherited("/work".as_ref(), &"caller".into()))
+            .expect("it crosses a socket"),
     )
     .expect("and is read back");
     assert_eq!(handed.mode(), PermissionMode::Manual);
@@ -330,7 +331,7 @@ fn a_nested_run_gets_no_more_than_the_session_that_started_it() {
     assert!(nested.choose(PermissionMode::All).is_err());
 
     // A project can still be stricter than the caller.
-    let loose = Permissions::default().inherited("/work".as_ref());
+    let loose = Permissions::default().inherited("/work".as_ref(), &"caller".into());
     let strict = Permissions::under(
         loose,
         &PermissionsConfig {
@@ -360,7 +361,7 @@ fn a_nested_run_elsewhere_guards_its_callers_checkout_too() {
         ..PermissionsConfig::default()
     });
     let files = |workspace: &str| -> Vec<String> {
-        let handed = parent.inherited("/work".as_ref());
+        let handed = parent.inherited("/work".as_ref(), &"caller".into());
         Permissions::under(handed, &PermissionsConfig::default(), workspace.as_ref())
             .expect("a policy")
             .policy()
@@ -644,7 +645,7 @@ fn a_run_nested_in_an_agent_is_held_in_the_owners_checkout() {
         ..PermissionsConfig::default()
     });
     let entries = || -> Vec<String> {
-        let inherited = permissions.inherited("/trees/a".as_ref());
+        let inherited = permissions.inherited("/trees/a".as_ref(), &"caller".into());
         assert_eq!(inherited.checkout, std::path::Path::new("/trees/a"));
         inherited
             .entries
@@ -803,7 +804,7 @@ fn a_nested_run_is_allowed_by_name_what_its_caller_is_and_nothing_of_its_own() {
     let caller = Permissions::new(&allowing("mcp-hub search"));
 
     let nested = Permissions::under(
-        caller.inherited(place.path()),
+        caller.inherited(place.path(), &"caller".into()),
         &allowing("mcp-hub delete"),
         place.path(),
     )

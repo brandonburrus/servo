@@ -380,7 +380,8 @@ are written to its log and are in force again whenever it is resumed.
   status row and `/permissions` then name the project's mode as well.
 - A mode the owner chose is saved with the session. A resume uses it, unless
   `--permissions` says otherwise.
-- `auto` joins the list with `F124` ([auto permissions](auto-permissions.md)).
+- `Ctrl+P` skips `auto`, with the reason, when its [reviewer](auto-permissions.md#failures) could not
+  start.
 
 `/permissions` with no argument shows the mode and where it came from, every entry with its
 source, this session's answers, the read-only list, and what it shows today about sandbox
@@ -473,7 +474,8 @@ A hook that fails leaves the question to the owner.
 
 | Event | Holds |
 |---|---|
-| `permission.requested` | The line, each command and file that raised the question with the rule or mode behind it, why a line could not be read, whether it already ran once, the agent that asks, and the [named shell](named-shells.md) it runs in |
+| `permission.reviewed` | What a [review](auto-permissions.md#records) in `auto` came to |
+| `permission.requested` | The line, each command and file that raised the question with the rule, mode, or reviewer behind it, why a line could not be read, whether it already ran once, the agent that asks, and the [named shell](named-shells.md) it runs in |
 | `permission.resolved` | The answer, who gave it, and the owner's reason |
 | `permission.remembered`, `permission.forgotten` | A glob or path, in the top session's log |
 | `permission.mode_changed` | The mode the owner chose |

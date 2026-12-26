@@ -358,6 +358,27 @@ pub(super) fn standing(command: &LineCommand, tools: &Tools<'_>) -> Standing {
     }
 }
 
+/// The words of a command on the list that it may take for files, the values of its
+/// options among them. `None` when that cannot be told.
+pub(super) fn named_paths(command: &LineCommand) -> Option<Vec<Word>> {
+    let arguments = &command.words[1..];
+    let entry = ENTRIES.iter().find(|entry| entry.name == command.name())?;
+    match &entry.accepts {
+        Accepts::Words if entry.name != "test" => Some(Vec::new()),
+        Accepts::Format => Some(Vec::new()),
+        Accepts::Words | Accepts::Find => Some(arguments.to_vec()),
+        Accepts::Options(grammar, _) => {
+            let given = all(arguments, grammar)?;
+            // The file is the second of the two values these take.
+            if given.has(&["rawfile", "slurpfile"]) {
+                return None;
+            }
+            let values = given.options.into_iter().filter_map(|option| option.value);
+            Some(given.operands.into_iter().cloned().chain(values).collect())
+        }
+    }
+}
+
 /// Whether the options ripgrep reads from a file, which can name a program to
 /// run, are out of the line's reach.
 pub(super) fn trusts_ripgrep_config(named: Option<OsString>, tools: &Tools<'_>) -> bool {

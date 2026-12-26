@@ -635,7 +635,7 @@ fn a_bad_entry_stops_the_start_and_names_its_key() {
     for (permissions, key) in [
         (json!({"commands": {"git push": "maybe"}}), "git push"),
         (json!({"files": {"a/../b": "deny"}}), "a/../b"),
-        (json!({"mode": "auto"}), "permissions.mode"),
+        (json!({"mode": "sometimes"}), "permissions.mode"),
         (json!({"rules": []}), "permissions.commands"),
     ] {
         let world = World::new(&unconfined(permissions), &[]);

@@ -47,6 +47,7 @@ servo-agent-plugin-context-files.workspace = true
 servo-agent-plugin-hooks.workspace = true
 servo-agent-plugin-jobs.workspace = true
 servo-agent-plugin-mcp.workspace = true
+servo-agent-plugin-reviewer.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-secrets.workspace = true
 servo-agent-plugin-skills.workspace = true

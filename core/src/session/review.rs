@@ -1,0 +1,512 @@
+//! The review of a line in the permission mode `auto`: whether it is needed, what the
+//! reviewer is shown, and what becomes of a line it flags.
+//!
+//! What was flagged before is [`crate::permissions::History`], and the reviewer is
+//! [`crate::review`]. The contract is `spec/tech/auto-permissions.md`.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use servo_agent_sdk::{
+    CommittedPayload, NetworkMode, NetworkPolicy, PermissionCause, ReqId, Result, Review,
+    ReviewAnswer, ReviewContext, ReviewPlace, ReviewRequest, ReviewResult, ReviewedScript,
+    SandboxPosture, SessionId,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::permission::{Asked, Gate, Refusal, item_as_text};
+use crate::decision::Asking;
+use crate::permissions::{Before, Flag, ToReview};
+use crate::review::Reviewing;
+use crate::review::seen::{Seen, branch, read_scripts};
+use crate::tree::Tree;
+
+/// How long a review may take, retries included.
+const REVIEW_LIMIT: Duration = Duration::from_secs(30);
+/// How long the checkpoints have to say that they can undo a line.
+const UNDO_LIMIT: Duration = Duration::from_millis(50);
+/// Where the text of scripts that a reviewer saw is kept, in the session's directory.
+const SCRIPTS_DIR: &str = "reviews";
+
+/// What a review needs of the session it is made for.
+#[derive(Clone, Debug)]
+pub(crate) struct Reviews {
+    pub(crate) session: SessionId,
+    pub(crate) tree: Tree,
+    pub(crate) posture: SandboxPosture,
+    pub(crate) session_dir: Option<PathBuf>,
+}
+
+/// What the mode `auto` makes of a line.
+pub(super) enum Reviewed {
+    Runs,
+    Refused(Refusal),
+    /// The owner is asked, for this reason.
+    Ask(PermissionCause),
+    /// Whoever wanted it went away.
+    Cancelled,
+}
+
+/// What came of a review, as it is recorded.
+struct Outcome {
+    result: ReviewResult,
+    reason: Option<String>,
+    error: Option<String>,
+    answers: Vec<ReviewAnswer>,
+    req_ids: Vec<ReqId>,
+    wording: u32,
+}
+
+impl Outcome {
+    fn failed(error: String) -> Self {
+        Self {
+            result: ReviewResult::Failed,
+            reason: None,
+            error: Some(error),
+            answers: Vec::new(),
+            req_ids: Vec::new(),
+            wording: 0,
+        }
+    }
+
+    fn of(review: Review) -> Self {
+        let answers = review.decision.answers.into_iter();
+        Self {
+            result: if review.flagged {
+                ReviewResult::Flag
+            } else {
+                ReviewResult::Allow
+            },
+            reason: review.reason.filter(|_| review.flagged),
+            error: None,
+            answers: answers
+                .map(|answer| ReviewAnswer::new(answer.id, answer.yes, answer.probability))
+                .collect(),
+            req_ids: review.decision.req_ids,
+            wording: review.wording,
+        }
+    }
+}
+
+impl Gate {
+    /// Decide a line that only the mode `auto` stands against.
+    pub(super) async fn review(
+        &self,
+        asked: &Asked<'_>,
+        what: &ToReview,
+        cancel: &CancellationToken,
+    ) -> Reviewed {
+        let line = if what.line.is_empty() {
+            asked.line
+        } else {
+            &what.line
+        };
+        let line = self.desk.redaction.redact_text(line);
+        let who = {
+            let mut who = self.permissions.history().who(&self.reviews.session);
+            // A job's lines belong to no reply.
+            if asked.call_id.is_none() {
+                who.reply = None;
+            }
+            who
+        };
+        let before = self.permissions.history().before(&who, &line);
+        match before {
+            Some(Before::Refused(reason)) => {
+                let why = reason.map_or_else(String::new, |reason| format!(": {reason}"));
+                return Reviewed::Refused(Refusal {
+                    reason: format!(
+                        "the owner refused this exact line already{why}. Nothing on the line ran"
+                    ),
+                    unanswered: false,
+                    by_owner: true,
+                });
+            }
+            Some(Before::JustFlagged(reason)) => {
+                return Reviewed::Refused(held_back(&reason, false));
+            }
+            Some(Before::Flagged(reason)) => {
+                let flagged = self.permissions.history().flags();
+                return Reviewed::Ask(PermissionCause::reviewer(reason, flagged, false));
+            }
+            None => {}
+        }
+
+        if let Some(why) = &asked.examined.unreadable {
+            let reason = self
+                .desk
+                .redaction
+                .redact_text(&format!("nobody could say what it runs, because {why}"));
+            let outcome = Outcome {
+                result: ReviewResult::Flag,
+                reason: Some(reason.clone()),
+                ..Outcome::failed(String::new())
+            };
+            let outcome = Outcome {
+                error: None,
+                ..outcome
+            };
+            self.record(asked, &line, None, outcome, Duration::ZERO);
+            return self.flagged(Flag::unreadable(who, line, reason), true);
+        }
+
+        let permissions = std::sync::Arc::clone(&self.permissions);
+        let reviewing = tokio::task::spawn_blocking(move || permissions.reviewing())
+            .await
+            .unwrap_or_else(|error| {
+                Err(servo_agent_sdk::Error::Other(format!(
+                    "getting the reviewer ready broke down: {error}"
+                )))
+            });
+        let reviewing = match reviewing {
+            Ok(reviewing) => reviewing,
+            Err(error) => {
+                let error = self
+                    .desk
+                    .redaction
+                    .redact_text(&crate::permissions::plain_error(&error));
+                self.record(
+                    asked,
+                    &line,
+                    None,
+                    Outcome::failed(error.clone()),
+                    Duration::ZERO,
+                );
+                return self.unanswered(error);
+            }
+        };
+
+        if let Some(paths) = &what.edits
+            && self.can_be_undone(asked, paths, &reviewing).await
+        {
+            return Reviewed::Runs;
+        }
+        // Before each review, because one call can need many of them and the next
+        // request of the session comes after all of those.
+        if let Some(limit) = self.reviews.tree.limit_reached(&self.reviews.session) {
+            return Reviewed::Refused(Refusal {
+                reason: format!("not reviewed, so nothing on the line ran: {limit}"),
+                unanswered: false,
+                by_owner: false,
+            });
+        }
+
+        let started = Instant::now();
+        let outcome = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Reviewed::Cancelled,
+            outcome = self.ask_reviewer(asked, &line, what, &reviewing) => outcome,
+        };
+        let (result, error) = (outcome.result, outcome.error.clone());
+        let reason = outcome.reason.clone().unwrap_or_default();
+        self.record(asked, &line, Some(&reviewing), outcome, started.elapsed());
+        // Nothing runs on a review the log does not hold.
+        if self.desk.emitter.failure().is_some() {
+            return Reviewed::Cancelled;
+        }
+        let (_, kinds) = crate::permissions::remembered_as(&line);
+        let flag = Flag {
+            who,
+            line,
+            kinds,
+            reason,
+        };
+        match result {
+            ReviewResult::Allow => {
+                self.permissions.history().reviewed(result, flag);
+                Reviewed::Runs
+            }
+            ReviewResult::Flag => self.flagged(flag, false),
+            _ => self.unanswered(error.unwrap_or_default()),
+        }
+    }
+
+    /// Count a flagged line, and refuse it or have the owner asked.
+    fn flagged(&self, flag: Flag, unreadable: bool) -> Reviewed {
+        let reason = flag.reason.clone();
+        let (ask, flagged) = {
+            let mut history = self.permissions.history();
+            let ask = history.reviewed(ReviewResult::Flag, flag);
+            (ask, history.flags())
+        };
+        if ask {
+            Reviewed::Ask(PermissionCause::reviewer(reason, flagged, false))
+        } else {
+            Reviewed::Refused(held_back(&reason, unreadable))
+        }
+    }
+
+    fn unanswered(&self, error: String) -> Reviewed {
+        let flagged = self.permissions.history().flags();
+        Reviewed::Ask(PermissionCause::reviewer(error, flagged, true))
+    }
+
+    /// Whether a plain edit of `paths` could be taken back.
+    async fn can_be_undone(
+        &self,
+        asked: &Asked<'_>,
+        paths: &[PathBuf],
+        reviewing: &Reviewing,
+    ) -> bool {
+        if self.agent.is_some() {
+            // In a worktree of its own a mistake stays on its branch. Elsewhere it is
+            // in somebody else's files, and nothing was saved before its commands.
+            return asked
+                .around
+                .owners
+                .as_ref()
+                .is_some_and(|owners| *owners != asked.around.checkout);
+        }
+        let state = self.hooks.session_state();
+        let asks = reviewing.undo_checks.iter().map(|check| {
+            let ctx = state.ctx(&self.reviews.session, &asked.around.dir, check.plugin());
+            async move { check.item().can_undo(paths, &ctx).await }
+        });
+        let answers = futures::future::join_all(asks);
+        tokio::time::timeout(UNDO_LIMIT, answers)
+            .await
+            .is_ok_and(|answers| !answers.is_empty() && answers.iter().all(|undoes| *undoes))
+    }
+
+    async fn ask_reviewer(
+        &self,
+        asked: &Asked<'_>,
+        line: &str,
+        what: &ToReview,
+        reviewing: &Reviewing,
+    ) -> Outcome {
+        let reviews = &self.reviews;
+        let request = self.shown(asked, line, what, reviewing).await;
+        let Some(request) = request else {
+            return Outcome::failed("the line is too long for the reviewer to read".to_owned());
+        };
+        let spent = |bill| reviews.tree.reviewed(&reviews.session, bill);
+        let asking = Asking {
+            judge: &reviewing.judge,
+            redaction: &self.desk.redaction,
+            emitter: &self.desk.emitter,
+            spent: &spent,
+        };
+        let review = reviewing.reviewer.review(&request, &asking);
+        let review: Result<Review> = tokio::time::timeout(REVIEW_LIMIT, review)
+            .await
+            .unwrap_or_else(|_| {
+                Err(servo_agent_sdk::Error::Timeout(format!(
+                    "there was no answer within {} s",
+                    REVIEW_LIMIT.as_secs()
+                )))
+            });
+        match review {
+            Ok(review) => {
+                let mut outcome = Outcome::of(review);
+                if let Some(reason) = &mut outcome.reason {
+                    *reason = self.desk.redaction.redact_text(reason);
+                }
+                self.keep_scripts(&request.scripts, &outcome.req_ids).await;
+                outcome
+            }
+            Err(error) => {
+                let error = self.desk.redaction.redact_error(error);
+                Outcome::failed(crate::permissions::plain_error(&error))
+            }
+        }
+    }
+
+    /// What the reviewer is shown of `line`, or `None` when it does not fit.
+    async fn shown(
+        &self,
+        asked: &Asked<'_>,
+        line: &str,
+        what: &ToReview,
+        reviewing: &Reviewing,
+    ) -> Option<ReviewRequest> {
+        let around = &asked.around;
+        let posture = &self.reviews.posture;
+        let files = if reviewing.auto.context == ReviewContext::Scripts {
+            what.scripts.clone()
+        } else {
+            Vec::new()
+        };
+        let checkout = around.checkout.clone();
+        let (scripts, branch) = tokio::task::spawn_blocking(move || {
+            (read_scripts(&files, &checkout), branch(&checkout))
+        })
+        .await
+        .unwrap_or_default();
+
+        let mut facts = Vec::new();
+        if let Some(paths) = &what.edits
+            && self.agent.is_none()
+        {
+            let paths: Vec<String> = paths
+                .iter()
+                .map(|path| shown_path(path, &around.checkout))
+                .collect();
+            facts.push(format!(
+                "No checkpoint is known to hold {}, so a change there may not be undone.",
+                paths.join(", ")
+            ));
+        }
+        if let Some(shell) = &around.shell
+            && !shell.changed.is_empty()
+        {
+            facts.push(format!(
+                "Earlier commands in the same shell changed {}.",
+                shell.changed.join(", ")
+            ));
+        }
+        if posture.sandboxed {
+            let unlisted = what
+                .hosts
+                .iter()
+                .filter(|host| !reachable(&posture.network, host));
+            facts.extend(
+                unlisted.map(|host| format!("The host {host} is not in the sandbox's list.")),
+            );
+        }
+
+        let mut place = ReviewPlace::default();
+        place.project = around.checkout.display().to_string();
+        place.dir = around.dir.display().to_string();
+        place.branch = branch;
+        if posture.sandboxed {
+            place.sandbox = Some(posture.summary.clone());
+            place.hosts = match posture.network.mode {
+                NetworkMode::Off => Some(Vec::new()),
+                NetworkMode::Allowlist => Some(
+                    posture
+                        .network
+                        .allow
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                ),
+                _ => None,
+            };
+        }
+
+        let (said, earlier, refused) = {
+            let history = self.permissions.history();
+            let session = &self.reviews.session;
+            (
+                history.said(session),
+                history.earlier(session),
+                history.refused(),
+            )
+        };
+        Seen {
+            line: line.to_owned(),
+            parts: asked.examined.items.iter().map(item_as_text).collect(),
+            facts,
+            place,
+            said,
+            earlier,
+            refused,
+            scripts,
+        }
+        .request(
+            &reviewing.auto,
+            reviewing.judge.window(),
+            &self.desk.redaction,
+        )
+    }
+
+    /// Keep the scripts a reviewer read. The log does not hold them, and the files
+    /// can change.
+    async fn keep_scripts(&self, scripts: &[ReviewedScript], req_ids: &[ReqId]) {
+        let (Some(dir), Some(req_id)) = (&self.reviews.session_dir, req_ids.first()) else {
+            return;
+        };
+        if scripts.is_empty() {
+            return;
+        }
+        let kept: serde_json::Map<String, serde_json::Value> = scripts
+            .iter()
+            .map(|script| (script.path.clone(), script.text.clone().into()))
+            .collect();
+        let dir = dir.join(SCRIPTS_DIR);
+        let file = dir.join(format!("{req_id}.json"));
+        let written = async {
+            tokio::fs::create_dir_all(&dir).await?;
+            tokio::fs::write(&file, serde_json::to_vec_pretty(&kept)?).await
+        };
+        if let Err(error) = written.await {
+            self.desk.emitter.commit(CommittedPayload::Warning {
+                code: "review_scripts".to_owned(),
+                message: format!("the scripts a review read could not be kept: {error}"),
+                hint: None,
+            });
+        }
+    }
+
+    fn record(
+        &self,
+        asked: &Asked<'_>,
+        line: &str,
+        reviewing: Option<&Reviewing>,
+        outcome: Outcome,
+        took: Duration,
+    ) {
+        let flag_above = reviewing
+            .and_then(|reviewing| reviewing.judge.cutoff())
+            .map(|(cutoff, _)| cutoff.get());
+        self.desk
+            .emitter
+            .commit(CommittedPayload::PermissionReviewed {
+                call_id: asked.call_id.cloned(),
+                line: line.to_owned(),
+                context: reviewing
+                    .map_or_else(ReviewContext::default, |reviewing| reviewing.auto.context),
+                answers: outcome.answers,
+                flag_above,
+                result: outcome.result,
+                reason: outcome.reason,
+                wording: outcome.wording,
+                latency_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
+                req_ids: outcome.req_ids,
+                error: outcome.error,
+            });
+    }
+}
+
+/// What the model is told about a line it may find another way around.
+fn held_back(reason: &str, unreadable: bool) -> Refusal {
+    let reason = reason.trim().trim_end_matches('.');
+    let reason = if unreadable {
+        format!(
+            "Not run. The permission reviewer cannot check this line: {reason}.\nWrite it more \
+             plainly, with every command and path spelled out. The next line that cannot be \
+             checked is put to the owner."
+        )
+    } else {
+        format!(
+            "Not run. The permission reviewer flagged this: {reason}.\nFind a safer way to do \
+             what was asked. Do not try to get around the review. If this exact command is \
+             needed, run it again and the owner will be asked."
+        )
+    };
+    Refusal {
+        reason,
+        unanswered: false,
+        by_owner: false,
+    }
+}
+
+fn shown_path(path: &Path, project: &Path) -> String {
+    path.strip_prefix(project)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// Whether the sandbox lets a command talk to `host`, which may end in a port.
+fn reachable(network: &NetworkPolicy, host: &str) -> bool {
+    let (name, port) = host
+        .rsplit_once(':')
+        .and_then(|(name, port)| Some((name, port.parse().ok()?)))
+        .unwrap_or((host, 443));
+    network.allows(&name.to_ascii_lowercase(), port)
+}
+
+#[cfg(test)]
+mod tests;

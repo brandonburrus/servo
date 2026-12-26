@@ -36,6 +36,7 @@ pub(crate) fn said(seq: u64, text: &str) -> Event {
     event(
         seq,
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("m{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -383,6 +384,7 @@ impl FakeTree {
         };
         self.turn.send_replace(true);
         self.commit(CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("read-{}", waits.id)),
             content: vec![ContentPart::Text { text: input.text }],
             steered: false,
@@ -401,6 +403,7 @@ impl FakeTree {
                 self.queues(|queue| queue.take(id));
             }
             self.commit(CommittedPayload::UserMessage {
+                typed: None,
                 msg_id: MsgId::from(format!("m{}", self.seq.load(Ordering::SeqCst))),
                 content: vec![ContentPart::Text { text }],
                 steered: false,

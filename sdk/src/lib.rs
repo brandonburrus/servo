@@ -90,6 +90,8 @@ pub mod redaction;
 #[cfg(feature = "plugin")]
 pub mod resume;
 #[cfg(feature = "plugin")]
+mod review;
+#[cfg(feature = "plugin")]
 mod sandbox;
 #[cfg(feature = "schema")]
 mod schema;
@@ -223,16 +225,17 @@ pub use paths::{
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, ProjectMode,
+    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
+    ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredDictation, RegisteredExecutor, RegisteredExternalCommand,
-    RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider,
-    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, Registry,
-    SettingsLayer,
+    RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation, RegisteredExecutor,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
+    RegisteredProvider, RegisteredRedactor, RegisteredReviewer, RegisteredSecretStore,
+    RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
@@ -246,6 +249,12 @@ pub use protocol::*;
 pub use provider::{
     EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
     redacted_url,
+};
+#[cfg(feature = "plugin")]
+pub use review::{
+    Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,
+    FlagEntry, OwnerRefusal, Probabilities, Question, REVIEW_PURPOSE, Review, ReviewPlace,
+    ReviewRequest, ReviewedScript, Reviewer, Said, Speaker, UndoCheck,
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{

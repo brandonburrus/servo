@@ -93,7 +93,9 @@ pub(crate) enum Came {
     /// what was asked. The lines sent `since` were sent after it.
     Mode {
         changed: Result<()>,
-        report: Option<PermissionReport>,
+        /// Why `auto` was passed over, when it was.
+        skipped: Option<String>,
+        report: Option<Box<PermissionReport>>,
         since: Position,
     },
     /// The events that come before the one numbered `before`, or why they cannot be had.

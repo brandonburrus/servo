@@ -15,6 +15,7 @@ fn record(turn: &str, req: &str, model: &str, used: Option<Usage>) -> RequestRec
     RequestRecord {
         turn_id: Some(TurnId::from(turn)),
         req_id: ReqId::from(req),
+        counted: true,
         provider: "openai".to_owned(),
         model: model.to_owned(),
         day: "2026-12-18".to_owned(),
