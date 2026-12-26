@@ -173,7 +173,7 @@ also matches `.gitignore` is not ignored to Git, but checkpoints skip it.
 
 - The restore point from the owner's latest message is never dropped. Today only the last 50
   changing calls are kept.
-- `checkpoints.max_history` becomes user-only, so a project cannot lower it.
+- `checkpoints.max_history` is user-only, so a project cannot lower it.
 
 **An agent's edits** are plain only in its own worktree, where a mistake stays on its branch, so
 the checkpoint condition does not apply. In a shared checkout they are reviewed, because

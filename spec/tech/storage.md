@@ -30,7 +30,7 @@ The defaults, all optional:
 "session": {
   "storage": {
     "limit": "16GiB",            // all stored sessions, or "none"
-    "session_limit": "1GiB",     // PLANNED: the extras of one session, or "none"
+    "session_limit": "1GiB",     // the extras of one session, or "none"
     "over_limit": "trim",        // "trim" or "warn". PLANNED: "delete"
     "trim": ["checkpoints", "outputs", "jobs"],  // PLANNED: "snapshots" after checkpoints, "runs" last
     "trim_after_days": 30        // 0 turns this off
@@ -39,7 +39,7 @@ The defaults, all optional:
 "worktree": { "snapshots": 100 },   // PLANNED. 0 turns them off
 "checkpoints": {
   "max_history": 50,
-  "max_file_size": "50MiB"          // PLANNED
+  "max_file_size": "50MiB"
 }
 ```
 
@@ -103,20 +103,30 @@ plugin has to work when they are gone, and say so where the owner looks for them
 
 ### While a session is open
 
-This part is planned.
-
-When it passes `session_limit`, the session drops its own oldest snapshots, then its oldest checkpoints,
-then saved output and job logs of its agents that have ended, and frees their space at once. It drops only the kinds that `trim`
+When it passes `session_limit`, the session drops its own oldest snapshots (planned, with the snapshots),
+then its oldest checkpoints, then saved output and job logs of its agents that have ended, and frees their space at once. It drops only the kinds that `trim`
 lists. It never drops the restore point from the owner's latest message, which
 [auto permissions](auto-permissions.md#plain-project-edits) rely on, or the snapshots that `/diff`
 compares with: the session's start, and the start and end of the latest turn
-([visibility](visibility.md)). After the session closes they go with its checkpoints.
+([visibility](visibility.md)). Points are dropped from the oldest on, so those made since that message
+stay too. After the session closes they go with its checkpoints.
 
 If what has to stay is too large by itself, new checkpoints and snapshots stop, and the session says
 so once, with the reason. `/undo` does not cover changes made then, so in `auto`, project edits are
 reviewed.
 
+A kept session drops nothing, so its checkpoints stop at the limit. The changes made meanwhile become
+one restore point when there is room again.
+
 This runs whatever `over_limit` says, because an open session is what grows fastest.
+
+**The plugin drops its own files**, since only it knows which are the oldest and which one it is
+writing. Before each snapshot it asks core through [`SessionCtx::storage()`](plugin-system.md), which
+answers `Free`, `Trim(bytes)`, or `Stop(reason)`. After `Trim` it drops what it can and asks again.
+When that no longer helps, core trims the agents that have ended, and answers `Stop` if the session is
+still over. Trimming aims at 90% of the limit. The size is measured on disk, at most about 5% of the
+time. Core also looks after each command, so that agents' output is limited when no plugin asks. The
+last snapshot before a check can pass the limit.
 
 ### Everything else
 
@@ -171,9 +181,9 @@ says so once a day, naming the largest sessions, and goes on working.
 
 ### When the disk is nearly full
 
-This part is planned. Whatever the limit, Servo stops writing extras while the disk has less than 1 GiB free. The status
-row says so. The conversation is still recorded, and a command's full output is not saved, which its
-result says. `/undo` does not cover changes made then, so in `auto`, project edits are reviewed.
+Whatever the limit, Servo stops writing checkpoints and full outputs while the disk has less than 1 GiB
+free. The session warns once. The conversation is still recorded, and so are job logs, which are the only
+record of what a job said. A command's result says that its full output was not saved. `/undo` does not cover changes made then, so in `auto`, project edits are reviewed.
 
 ## Seeing and controlling it
 
@@ -220,8 +230,8 @@ owner's work. They are often the largest thing, so they are always shown.
 
 ## Writing less
 
-Limits matter less when less is written. Built are the first, the temporary folder, and the size of the
-logs. The rest is planned. All of it holds whatever the settings:
+Limits matter less when less is written. Built are the first, `max_file_size`, the temporary folder, and the
+size of the logs. The rest is planned. All of it holds whatever the settings:
 
 - **Checkpoints and snapshots borrow from the repository**, in its own hash format.
   Checkpoints do since [ADR-0058](../adr/0058-shadow-takes-the-checkouts-object-format.md). A store
@@ -232,7 +242,9 @@ logs. The rest is planned. All of it holds whatever the settings:
 - **One snapshot adds at most 100 MiB**, counted from the sizes of new and changed files before Git
   writes them. Beyond that it is not taken, and that turn's files are not known.
 - **A file over `max_file_size` is left out of checkpoints**, with one notice. When a file grows past
-  it, an undo leaves that file alone, names it, and restores the rest.
+  it, an undo leaves that file alone, names it, and restores the rest. The file stays out until it is
+  gone, even when it shrinks: captured anew, it would look like a file that a call made, and undoing
+  that call would remove it.
 - **A changed request stores only its changes.** When a request differs from the conversation in the
   log, because a secret was learned later or a hook rewrote it, Servo stores the messages that
   differ and their places. Today it stores the whole conversation each time.
@@ -316,9 +328,10 @@ End-to-end tests must cover every row. They are the acceptance test for `F135`.
 
 **Built**: the daily pass by age and size, the `limit`, `over_limit`, `trim`, and `trim_after_days`
 settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, the line in `servo
-doctor`, the emptying of temporary folders, and the size of the logs.
+doctor`, the emptying of temporary folders, the size of the logs, `session_limit`, `max_file_size`, and the stop
+on a nearly full disk.
 
-Next are the limits for an open session, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
+Next are storing only the changes of a request, packing, then `delete`, then memory. `snapshots` and `runs` can be trimmed once there are
 [turn snapshots](fork-worktrees.md#turn-snapshots) and [workflows](workflows.md).
 
 ## Decisions
