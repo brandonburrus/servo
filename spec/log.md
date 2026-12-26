@@ -4,10 +4,15 @@
 
 - Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
   agent only when it starts with that mention and names no other agent, and the main session handles the rest.
-  Its contracts and a mock are still to be reviewed.
+  Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.
 
 ## 2026-12-25
 
+- Drafted [GitHub references](tech/github.md) (`F95`, [ADR-0099](adr/0099-github-references-resolve-through-gh.md)). The owner approved a removable
+  `github` plugin, active only in a trusted project, whose references
+  the session resolves when the turn starts, as it reads `@` files, through the owner's `gh` login into a bounded `<github-reference>` block treated as data, with a cached completion list that ranks open issues and PRs
+  first, the project-only `github.repo` and user-only `github.include_body` settings, a `ReferenceSource` SDK contribution,
+  and a `ProjectOnly` narrowing check. `F95` moves ahead of `F59`.
 - Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model
   list, and names who says each fact (`F126`, [ADR-0053](adr/0053-discover-models-and-capabilities.md),
   now accepted). `servo provider test <name> [--probe]` is the first `servo provider` command

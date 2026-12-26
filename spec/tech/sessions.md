@@ -317,6 +317,11 @@ reads both, so a surface in another process sends the same as one in the session
   session, however many surfaces ask. The first question starts reading, one that comes 5 seconds or more after the last
   reading starts it again, and no answer waits for it. A file the sandbox protects is not offered.
 
+- **Planned (`F95`): `#<number>` names an issue or PR** of the project's GitHub repository, marked and read as a
+  file is ([GitHub references](github.md)). Its `<github-reference>` block comes after the file blocks. Every block
+  body then writes every reserved block tag (`file`, `skill`, `shell`, `github-reference`, opening and closing, in any
+  letter case) with a backslash after the `<`, so no body can forge a block of another kind.
+
 ## Forks
 
 Today a fork shares its source's folder. [Fork worktrees](fork-worktrees.md) plans one of its own

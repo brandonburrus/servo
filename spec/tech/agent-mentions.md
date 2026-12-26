@@ -111,6 +111,10 @@ The owner's message names these agents. Give each the part of the message meant 
 
 - **The list `@` opens holds agents and files.** Agents whose name starts with what was typed come first,
   then files in today's order. Its top edge reads `Agents and files`, or `Files` when there are no agents.
+- **An agent mention is purple and a file mention stays blue**, in the field, on a row of the list, and in
+  the sent line. It is the purple [the design](../DESIGN.md#notes) keeps for agents. A mention turns purple once its
+  whole name matches an agent, so the color says what `@reviewer` means before it is sent. Pasted text is
+  purple too, so the mock settles whether agents get a shade of their own, as a new theme role.
 - **An agent's row** has its name, and at the right its description, or `running · agent 3`.
 - **The field shows where the line will go before `Enter`**: to an agent, which one and whether it starts,
   or to the main session. The owner reviews a mock of this and of the rows before it is built.
@@ -123,7 +127,7 @@ proposed to the owner before they are built:
 
 - A way for the `agents` plugin to give the session its names and the note's words, so core knows nothing
   of definitions.
-  [GitHub mentions](../roadmap/open/e05-plugins.md) (`F95`) need the same for `#123`, so one contribution
+  [GitHub references](github.md#what-the-sdk-needs) (`F95`) plan a `ReferenceSource` for `#123`, so one contribution
   should serve both.
 - Agents in `SessionOps::complete`, marked apart from files.
 - A message to an agent only if it is still at work. `/agents send` continues one that has ended.
@@ -141,7 +145,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F178`.
 | Direct | None, one, and two running; one queued; one that ended; while the main turn runs; a file in the line; no words after the name; a refused start; an attached file; an agent that ends as the line is sent; a resume; pasted text stays out of the developer message; the main session's model gets no request, and is told at its next one |
 | To the main session | A mention in the middle; two agents; one agent twice; the note names what runs at delivery, after a wait in the queue and when steered; a line taken back leaves none |
 | Names | A file with an agent's name and `@./name`; a quoted name; ending punctuation; another case; a misspelled name; a pasted `@`; a `/` and a `!` line; a conversation with an agent; `servo run`; a label that is no definition; the plugin off; an untrusted project |
-| Field | Agents before files; the top edge; a running agent's row; where the line goes, before `Enter`; a client in another process |
+| Field | Agents before files; the top edge; a running agent's row; the color of an agent, a file, and a half-typed name; where the line goes, before `Enter`; a client in another process |
 
 ## Decisions
 
@@ -151,6 +155,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F178`.
 | Files do not count as a second mention | Only one agent is named, so all the words are for it |
 | One running agent is messaged, not started again, and with two or more the main session decides | The owner is most often steering the agent at work, and Servo should not guess between two |
 | The agent wins over a file of its name | Few files have such a name, and `@./name` still reaches them |
+| Agent mentions are purple, file mentions blue | Both start with `@`, and the color tells them apart |
 | The main session gets the full line, with the owner's words in the `user` role, and `/agents` changes to match | It has to know what was asked, and pasted text must not gain developer authority |
 
 ## Out of scope
