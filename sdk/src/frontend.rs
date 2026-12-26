@@ -18,12 +18,14 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::attachment::Attachment;
 use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
+use crate::changes::{ChangeStatus, FileDiff, LineCounts};
 use crate::dictation::Dictation;
 use crate::library::SessionLibrary;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
+use crate::page_actions::OpenPage;
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
@@ -850,6 +852,9 @@ pub enum PagePart {
         note: Option<String>,
         #[serde(default = "prose")]
         tone: Role,
+        /// How many lines came and went in what is under it, each in its own colour.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counts: Option<LineCounts>,
     },
     /// One thing and what it is, its name in a column of its own.
     Field {
@@ -909,6 +914,24 @@ pub enum PagePart {
         open: bool,
         parts: Vec<PagePart>,
     },
+    /// One changed file, on a line.
+    File {
+        /// Where it is, from the top of the checkout.
+        path: String,
+        status: ChangeStatus,
+        /// What became of it, in words.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// Absent for a file that has no lines to count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counts: Option<LineCounts>,
+    },
+    /// How one file differs, drawn as `/diff` draws it.
+    Diff {
+        /// The file, whose name says which language to colour it as.
+        path: String,
+        diff: FileDiff,
+    },
 }
 
 fn prose() -> Role {
@@ -938,6 +961,7 @@ impl PagePart {
             text: text.into(),
             note: None,
             tone: Role::Prose,
+            counts: None,
         }
     }
 
@@ -948,6 +972,18 @@ impl PagePart {
             text: text.into(),
             note: Some(note.into()),
             tone,
+            counts: None,
+        }
+    }
+
+    /// A heading of files that gained and lost lines.
+    #[must_use]
+    pub fn heading_of(text: impl Into<String>, counts: LineCounts) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: None,
+            tone: Role::Prose,
+            counts: Some(counts),
         }
     }
 
@@ -1712,6 +1748,17 @@ pub trait FrontendServices: Send + Sync {
     /// logged. The default refuses, for a surface with nowhere to show one, and the
     /// command's own error is then what the person is told.
     async fn page(&self, page: Page) -> Result<()> {
+        let _ = page;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a page".to_owned(),
+        ))
+    }
+
+    /// Show `page` and go on, to hear what the person does on it.
+    ///
+    /// The page is up until the person closes it or the answer is dropped. Like
+    /// [`page`](Self::page) otherwise, and refused by default like it.
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
         let _ = page;
         Err(crate::Error::Invalid(
             "this surface cannot show a page".to_owned(),

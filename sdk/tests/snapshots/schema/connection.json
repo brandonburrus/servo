@@ -1,5 +1,31 @@
 {
   "$defs": {
+    "ActOnPage": {
+      "description": "Do something on a page that is [`ShowPage::open`]. It is answered once the command has\ndone it, and the page takes no other act until then.",
+      "properties": {
+        "action": {
+          "description": "The [`PageAction::id`].",
+          "type": "string"
+        },
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "description": "The [`BrowserRow::id`](crate::BrowserRow::id) of each row it is done to. For an\naction of the page it is the row the person was on, if any.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_id",
+        "action"
+      ],
+      "type": "object"
+    },
     "ActivityState": {
       "description": "Whether the session is at work, since when, and how its last turn ended.",
       "properties": {
@@ -675,6 +701,28 @@
       ],
       "type": "object"
     },
+    "AskOnPage": {
+      "description": "Ask something on a page that is [`ShowPage::open`].",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "previews": {
+          "description": "Whether [`PreviewAnswer`] has something for what is typed.",
+          "type": "boolean"
+        },
+        "question": {
+          "$ref": "#/$defs/PageQuestion"
+        }
+      },
+      "required": [
+        "page_id",
+        "question"
+      ],
+      "type": "object"
+    },
     "AskParams": {
       "description": "The parameters of [`METHOD_UI_ASK`].",
       "properties": {
@@ -824,10 +872,24 @@
     "Browser": {
       "description": "What a [`PageContent::Browser`](crate::PageContent::Browser) lists.\n\nRows are named by their place in `rows` everywhere: in [`BrowserRow::under`], in\n[`BrowserRow::within`], in a link, and to [`BrowserSource`].",
       "properties": {
+        "actions": {
+          "description": "What can be done on the page whatever row the person is on.",
+          "items": {
+            "$ref": "#/$defs/PageAction"
+          },
+          "type": "array"
+        },
         "columns": {
           "description": "What the cells of a row are, in order.",
           "items": {
             "$ref": "#/$defs/BrowserColumn"
+          },
+          "type": "array"
+        },
+        "empty": {
+          "description": "What the page says while it has no rows.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
           },
           "type": "array"
         },
@@ -904,6 +966,13 @@
     "BrowserRow": {
       "description": "One row.",
       "properties": {
+        "actions": {
+          "description": "What can be done to it, the most likely first.",
+          "items": {
+            "$ref": "#/$defs/PageAction"
+          },
+          "type": "array"
+        },
         "at": {
           "description": "When it was, as text beside its title.",
           "type": "string"
@@ -925,6 +994,14 @@
         "faded": {
           "description": "Whether it is a thing of the past, such as a step the model is no longer sent. The\ntext is in the background, and a line beside it joins it to the others like it.",
           "type": "boolean"
+        },
+        "follow": {
+          "description": "Whether what is behind it grows, such as the output of what still runs. It opens at\nthe end, and stays there when it is shown anew.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "What stays the same when the page is shown anew and the row is somewhere else, and\nwhat [`PageAct::rows`](crate::PageAct::rows) calls it. No two rows share one, but\nany number can have none.",
+          "type": "string"
         },
         "kind": {
           "$ref": "#/$defs/BrowserRowKind",
@@ -971,7 +1048,7 @@
           ]
         },
         "under": {
-          "description": "The [`Head`](BrowserRowKind::Head) row it belongs to.",
+          "description": "The [`Head`](BrowserRowKind::Head) or [`Label`](BrowserRowKind::Label) row it\nbelongs to.",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -1023,6 +1100,11 @@
         {
           "const": "head",
           "description": "The rows [`under`](BrowserRow::under) it belong to it. Not counted.",
+          "type": "string"
+        },
+        {
+          "const": "label",
+          "description": "The name of the group of rows [`under`](BrowserRow::under) it, which is there while\nany of them is. The person goes past it, and it is not counted.",
           "type": "string"
         }
       ]
@@ -1123,6 +1205,34 @@
       "required": [
         "label",
         "at_ms"
+      ],
+      "type": "object"
+    },
+    "ChangePage": {
+      "description": "Show another page in place of one that is [`ShowPage::open`], or close that one.",
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShownContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it holds now. The command is done with the page when there is nothing."
+        },
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id"
       ],
       "type": "object"
     },
@@ -6177,6 +6287,159 @@
       ],
       "type": "object"
     },
+    "PageAction": {
+      "description": "One thing that can be done to a row, or on a page.\n\nThose of a page are in [`Browser::actions`](crate::Browser::actions) and those of a row\nin [`BrowserRow::actions`](crate::BrowserRow::actions).",
+      "properties": {
+        "id": {
+          "description": "What [`PageAct::action`] calls it.",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The key that does it. One without a key is only in the list of all of them."
+        },
+        "label": {
+          "description": "What it does, in a word or two, such as `Stop`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "PageAnswer": {
+      "description": "The answer to a [`PageQuestion`].",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The choice, by its place.",
+          "properties": {
+            "chosen": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "chosen"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the field held, as typed. It can be empty.",
+          "properties": {
+            "typed": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "typed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PageAnswered": {
+      "description": "The answer to an [`AskOnPage`].",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Nothing when the person went back."
+        }
+      },
+      "type": "object"
+    },
+    "PageChoice": {
+      "description": "One answer to choose.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "description": "What there is to know of it, beside it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "PageField": {
+      "description": "A line to type in.",
+      "properties": {
+        "hint": {
+          "description": "What it says while it is empty.",
+          "type": "string"
+        },
+        "secret": {
+          "description": "Whether what is typed is not to be shown.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What it holds to begin with.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PageKey": {
+      "description": "A key that does a [`PageAction`].\n\nA row's action comes before one of the page with the same key, and either comes before\nwhat the surface does with a letter. The surface keeps `j`, `k`, `g` and `/`, and\n`Ctrl` with `C` and `K`: an action that asks for one of those has no key.",
+      "oneOf": [
+        {
+          "const": "enter",
+          "description": "Where there is no room for a row's details beside it, the first press shows them\nand the next one does this. A row that others are within is gone into instead.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The letter itself, without `Ctrl`.",
+          "properties": {
+            "letter": {
+              "maxLength": 1,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "letter"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The letter with `Ctrl`.",
+          "properties": {
+            "ctrl": {
+              "maxLength": 1,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "ctrl"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PagePart": {
       "description": "One part of a page of [`PageContent::Parts`], or of what is behind a row of a\n[`PageContent::Browser`].",
       "oneOf": [
@@ -6237,6 +6500,17 @@
         {
           "description": "What the parts after it are about.",
           "properties": {
+            "counts": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LineCounts"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How many lines came and went in what is under it, each in its own colour."
+            },
             "note": {
               "description": "What is said beside it, dimmed.",
               "type": [
@@ -6479,8 +6753,127 @@
             "parts"
           ],
           "type": "object"
+        },
+        {
+          "description": "One changed file, on a line.",
+          "properties": {
+            "counts": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LineCounts"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Absent for a file that has no lines to count."
+            },
+            "note": {
+              "description": "What became of it, in words.",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where it is, from the top of the checkout.",
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/ChangeStatus"
+            },
+            "type": {
+              "const": "file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How one file differs, drawn as `/diff` draws it.",
+          "properties": {
+            "diff": {
+              "$ref": "#/$defs/FileDiff"
+            },
+            "path": {
+              "description": "The file, whose name says which language to colour it as.",
+              "type": "string"
+            },
+            "type": {
+              "const": "diff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "diff"
+          ],
+          "type": "object"
         }
       ]
+    },
+    "PageQuestion": {
+      "description": "Something to ask on a page.\n\nWith no title it is a small list beside the row the person is on, with one it is a box\nover the page, and with a [`path`](Self::path) it has the whole page, as one step of\nseveral. It has a field to type in, choices, or both, which answer it either way.",
+      "properties": {
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/PageChoice"
+          },
+          "type": "array"
+        },
+        "error": {
+          "description": "Why the last answer was not taken. To refuse one is to ask again with this.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageField"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "The way to this step, such as `Permissions`, `Rules`, `Add a rule`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "default": 0,
+          "description": "The choice it opens on.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "What there is to know before answering.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "verb": {
+          "description": "What answering does, in a word, such as `Save`. The surface has its own when there\nis none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "PermissionAccess": {
       "description": "What would be done to a file.",
@@ -7135,6 +7528,24 @@
         "transcript",
         "submit_while_running",
         "editing_mode"
+      ],
+      "type": "object"
+    },
+    "PreviewAnswer": {
+      "description": "Read what a text comes to that is being typed in answer to an [`AskOnPage`].",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "text"
       ],
       "type": "object"
     },
@@ -8322,6 +8733,24 @@
       ],
       "type": "object"
     },
+    "SayOnPage": {
+      "description": "Say something on a page that is [`ShowPage::open`].",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "text"
+      ],
+      "type": "object"
+    },
     "SendInput": {
       "description": "Send a message as a turn of its own.",
       "properties": {
@@ -8579,6 +9008,11 @@
           "const": "review_body",
           "description": "The same, exactly as it is kept.",
           "type": "string"
+        },
+        {
+          "const": "whole",
+          "description": "What has the whole page once the row is opened, when that is more than its details.",
+          "type": "string"
         }
       ]
     },
@@ -8599,6 +9033,10 @@
       "properties": {
         "content": {
           "$ref": "#/$defs/ShownContent"
+        },
+        "open": {
+          "description": "Whether the command goes on while the page is up, and takes an [`ActOnPage`].",
+          "type": "boolean"
         },
         "page_id": {
           "description": "What [`ReadDetail`] names it by while it is open.",
@@ -9967,6 +10405,14 @@
         "$ref": "#/$defs/Moment"
       }
     },
+    "page.act": {
+      "params": {
+        "$ref": "#/$defs/ActOnPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "page.detail": {
       "params": {
         "$ref": "#/$defs/ReadDetail"
@@ -9981,6 +10427,14 @@
       },
       "reply": {
         "$ref": "#/$defs/FoundRows"
+      }
+    },
+    "page.preview": {
+      "params": {
+        "$ref": "#/$defs/PreviewAnswer"
+      },
+      "reply": {
+        "$ref": "#/$defs/DetailText"
       }
     },
     "piece": {
@@ -10132,6 +10586,24 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "ui.page.ask": {
+      "params": {
+        "$ref": "#/$defs/AskOnPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/PageAnswered"
+      }
+    },
+    "ui.page.say": {
+      "params": {
+        "$ref": "#/$defs/SayOnPage"
+      }
+    },
+    "ui.page.show": {
+      "params": {
+        "$ref": "#/$defs/ChangePage"
       }
     },
     "ui.pick": {

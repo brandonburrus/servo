@@ -39,6 +39,15 @@ pub(crate) struct Compared {
     pub(crate) ended: bool,
 }
 
+/// The files at one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Now {
+    tree: String,
+    /// How many files changed since the newest restore point, which a restore keeps in one
+    /// of their own first.
+    pub(crate) unkept: usize,
+}
+
 fn refused(problem: Problem<Refusal>) -> Refusal {
     match problem {
         Problem::Git(refusal) => refusal,
@@ -157,6 +166,54 @@ impl Shadow {
     pub(crate) fn hunks(&self, file: &ChangedFile) -> Result<FileDiff, Refusal> {
         let _guard = self.guard();
         compare::hunks(|args, stdin| self.repo.output(args, stdin)?.bytes(), file).map_err(refused)
+    }
+
+    /// The files as they are now, for [`restore`](Self::restore) to compare with.
+    pub(crate) fn now(&self) -> Result<Now, Refusal> {
+        let _guard = self.guard();
+        self.sync()?;
+        let tree = self.capture()?;
+        let unkept = match self.head()? {
+            Some(head) => self.changes(&head.tree, &tree)?.len(),
+            None => 0,
+        };
+        Ok(Now { tree, unkept })
+    }
+
+    /// What going back to before `row` would do to the files as they are `now`: each file
+    /// from how it is to how it would be. It changes nothing.
+    pub(crate) fn restore(&self, now: &Now, row: &Row) -> Result<Vec<ChangedFile>, Refusal> {
+        let _guard = self.guard();
+        let target = self.restorable_tree(&row.before)?;
+        let files = compare::files(
+            |args, stdin| {
+                // A file with another name is one that goes and one that comes back.
+                let args: Vec<&str> = args
+                    .iter()
+                    .map(|arg| match *arg {
+                        "--find-renames" => "--no-renames",
+                        arg => arg,
+                    })
+                    .collect();
+                self.repo.output(&args, stdin)?.bytes()
+            },
+            &now.tree,
+            &target,
+        );
+        let mut files = files.map_err(refused)?;
+        // A nested repository, which a restore never enters.
+        let nested = |content: &Option<String>| {
+            let content = content.as_deref();
+            content.is_some_and(|content| content.starts_with("commit:"))
+        };
+        files.retain(|file| !nested(&file.content.0) && !nested(&file.content.1));
+        Ok(files)
+    }
+
+    /// The paths that each of `rows` changed.
+    pub(crate) fn paths(&self, rows: &[Row]) -> Result<Vec<Vec<String>>, Refusal> {
+        let _guard = self.guard();
+        self.changed_by(rows)
     }
 
     /// What changed each of `paths` in this session, oldest first. `None` for one that no

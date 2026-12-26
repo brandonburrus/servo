@@ -325,8 +325,10 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `answer` | `permission_id`, and `answer`: `"once"`, `{"session": [glob]}`, `{"always": [glob]}`, or `{"deny": {"reason"?}}`. A glob is `kind` (`command`\|`file`), `pattern`, and for a file its `access` | `{}`. The first answer counts: see "Permission answers" below |
 | `slash.run` | `name`, `args` | `outcome` (`done`\|`cancelled`), when the command has ended, and `done?` when it said with `FrontendServices::done` that it did its work. One at a time for each client |
 | `slash.cancel` | none | `{}`. Refused for a command that does not allow it |
-| `page.detail` | `page_id`, `row`, `sheet?` (`details`\|`records`\|`request`\|`request_body`, for a page of type `browser`) | `text`, or for a `browser` page `parts` |
+| `page.detail` | `page_id`, `row`, `sheet?` (`details`\|`records`\|`request`\|`request_body`\|`whole`, for a page of type `browser`) | `text`, or for a `browser` page `parts` |
 | `page.find` | `page_id`, `text`. Refused for a page that is not a `browser` | `rows`, ascending |
+| `page.act` | `page_id`, `action`, `rows?`: the ids of the rows it is done to. Refused for a page that is not `open` | `{}`, once the command has done it. The page takes no other act until then |
+| `page.preview` | `page_id`, `text`: what is being typed in answer to a `ui.page.ask` that `previews` | `parts`: what the text comes to |
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"` | `report`: the prompt, its parts, and the tool definitions |
 | `data` | `source: "request"`, `seq` | `request`: `verified`, with `body`, or with `reason` and `hint` |
@@ -343,7 +345,10 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol). A `ui.warn` right before the `state` that says `ended` is what was wrong with how the session ended |
 | `ui.aside` | told | `aside_id`, `title`, and later the same with `text` or `error` |
 | `ui.ask`, `ui.pick` | asked | as in the external plugin protocol |
-| `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. Answered when it is closed |
+| `ui.page` | asked | `page_id`, `title`, `content`: text, text in `parts` (a `text` part with an optional `marker`, a `note`, or a `rule`), or a table whose rows say with `has_detail` whether there is something behind them. With `open` the command goes on while the page is up, and takes `page.act`. Answered when it is closed |
+| `ui.page.show` | told | `page_id`, `title`, `content`: another page in place of one that is `open`. Without `content` the command is done with the page, and it closes |
+| `ui.page.say` | told | `page_id`, `text`: a line on a page that is `open` |
+| `ui.page.ask` | asked | `page_id`, `previews?`, and `question`: `title?`, `text?` as parts, `field?` {`text?`, `hint?`, `secret?`}, `choices?` [{`label`, `note?`}], `start`, `path?`, `error?`, and `verb?`. Answered with `answer?`: `{"chosen": n}` or `{"typed": text}`, and with nothing when the person went back |
 | `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened. A client that runs no slash command is asked once when the session [has moved](#where-a-session-goes-on) |
 
 **Agents.** `open`, `history`, `send`, `steer`, and `interrupt` take an optional `agent`, the name the session has for it:

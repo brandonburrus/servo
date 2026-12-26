@@ -26,6 +26,8 @@ mod attachments;
 mod auto;
 #[path = "tui/diff.rs"]
 mod diff;
+#[path = "tui/pages.rs"]
+mod pages;
 #[path = "tui/permissions.rs"]
 mod permissions;
 #[path = "tui/providers.rs"]
@@ -4913,16 +4915,14 @@ fn a_held_prompt_behind_a_branch_switch_is_sent_on_the_new_branch() {
     leave_from(&mut surface, 0);
 }
 
-/// `/undo` asks twice before it restores anything, so what it prints afterwards is no sign
-/// by itself. The prompt behind it goes out once the files are back, and comes back when
+/// `/undo` asks before it restores anything, so what it prints afterwards is no sign by
+/// itself. The prompt behind it goes out once the files are back, and comes back when
 /// they were kept.
 #[test]
 fn a_held_prompt_behind_an_undo_is_sent_once_the_files_are_back() {
-    // A list opened by a held line takes no key before it has stood a moment, and has no row
-    // marked. Going down marks the first, which is `Keep`, and then `Restore`.
-    let stood = Duration::from_millis(700);
+    // The question starts on `Keep`, with `Restore` under it.
     let down = "\u{1b}[B";
-    for (choice, restored) in [(1, false), (2, true)] {
+    for restored in [false, true] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
         let project = committed_project(scratch.path());
         let mock = Mock::start(vec![
@@ -4933,13 +4933,16 @@ fn a_held_prompt_behind_an_undo_is_sent_once_the_files_are_back() {
 
         let lines = ["edit the readme", "/undo", "try another way"];
         let mut surface = sent_early(scratch.path(), &mock, &lines);
-        surface.wait_for("Restore the files to just before");
-        surface.settle(stood);
-        surface.type_at(down);
-        surface.take_the_row("before this change?");
-        surface.settle(stood);
-        surface.type_at(&down.repeat(choice));
+        surface.wait_for("\u{201c}edit the readme\u{201d}");
+        surface.type_at("r");
+        surface.wait_for("before this change?");
+        if restored {
+            surface.type_at(down);
+        }
         surface.press_until_gone("\r", "before this change?");
+        if !restored {
+            surface.type_at("\u{1b}");
+        }
         let readme = || std::fs::read_to_string(project.join("README")).expect("the file");
         if restored {
             surface.wait_for("the second attempt");
@@ -6546,10 +6549,12 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
             .is_file()
     );
 
-    // Bare `/worktree` names this checkout: a worktree of `proj`, on its branch.
+    // Bare `/worktree` lists the worktrees, from the one this session is in.
     surface.type_at("/worktree\r");
-    surface.wait_for("a worktree of");
-    surface.wait_for("agents/second");
+    surface.wait_for("You are here");
+    surface.wait_for("\u{25cf} second");
+    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
+    surface.wait_for(SETTLED);
 
     // `/branch main` is refused: `main` is checked out in the repository's main
     // checkout, which this worktree is not, whether or not a session holds it.
@@ -6642,8 +6647,9 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     );
     // The session on screen is one in the main checkout, and it works.
     surface.type_at("/worktree\r");
-    surface.wait_for("On branch main");
-    surface.wait_for("main checkout");
+    surface.wait_for("\u{25cf} main");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -7756,7 +7762,12 @@ fn a_worktree_an_unsaved_run_works_in_is_not_removed_and_not_left() {
 
     // Still the session that works in the worktree.
     surface.type_at("/worktree\r");
-    surface.wait_for("Also open in this checkout");
+    surface.wait_for("You are here");
+    surface.type_at("\r");
+    // Both are in it: this session, and the run by what it was asked.
+    surface.wait_for_row("this one", &["Session"]);
+    surface.wait_for_row("make it", &["Session"]);
+    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     run.kill();
@@ -8531,10 +8542,18 @@ fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Take the restore point `/undo` has marked, and answer the question it puts then by
-/// taking the row below the one that keeps the files.
+/// Have `/undo` ask about the restore point it has marked.
+fn ask_to_restore(surface: &mut Surface) {
+    surface.wait_for("r Restore");
+    surface.type_at("r");
+    surface.wait_for("before this change?");
+    // It takes no key until it is drawn and there is nothing left to read.
+    surface.settle(Duration::from_millis(300));
+}
+
+/// Restore to the point `/undo` has marked: the answer below the one that keeps the files.
 fn confirm_restore(surface: &mut Surface) {
-    surface.take_the_row("before this change?");
+    ask_to_restore(surface);
     surface.type_at("\u{1b}[B");
     surface.press_until_gone("\r", "before this change?");
 }
@@ -8573,13 +8592,14 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
     );
     assert!(repo.join("new.txt").is_file());
 
-    // The picker offers the call that made the change; Enter takes the newest
-    // and asks, in a list that starts on keeping the files as they are.
+    // The page starts on the newest change, and the question starts on keeping the files
+    // as they are.
     surface.type_at("/undo\r");
     surface.wait_for("Wait for the build");
-    surface.take_the_row("before this change?");
+    ask_to_restore(&mut surface);
     surface.press_until_gone("\r", "before this change?");
-    surface.wait_for("Nothing was changed");
+    surface.press_until_gone("\u{1b}", "r Restore");
+    surface.wait_for(SETTLED);
     assert_eq!(
         std::fs::read_to_string(repo.join("README")).expect("read"),
         "changed\n",
@@ -8631,7 +8651,7 @@ fn running_for(command: &str, description: &str) -> Reply {
 }
 
 /// A longer journey: two turns of changes with a hand edit between them, an ignored
-/// file the model writes to, and three undos. The picker is read newest first, an
+/// file the model writes to, and three undos. The page is read newest first, an
 /// undo reaches back past the person's own edit and brings it back with the next
 /// one, and an ignored file is never touched.
 #[test]
