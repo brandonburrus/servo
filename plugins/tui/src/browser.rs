@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk as sdk;
-use servo_agent_sdk::{BrowserRow, BrowserRowKind, BrowserSheets, PagePart, Sheet};
+use servo_agent_sdk::{BrowserRow, BrowserRowKind, BrowserSheets, Sheet};
 
 use crate::keymap::{By, Context, Keymap};
 use crate::pager::{Control, one_line};
@@ -23,6 +23,7 @@ mod draw;
 mod lay;
 
 pub(crate) use draw::draw;
+pub(crate) use lay::Read;
 use lay::{Act, Layout};
 
 /// The fewest columns the rows and what is behind one stand beside each other in.
@@ -43,7 +44,7 @@ pub(crate) enum Ask {
 /// The answer to an [`Ask`].
 #[derive(Debug)]
 pub(crate) enum Got {
-    Sheet(usize, Sheet, Vec<PagePart>),
+    Sheet(usize, Sheet, Read),
     Found(String, Vec<usize>),
 }
 
@@ -156,7 +157,9 @@ pub(crate) struct Browser {
     /// What came of the last key that did something out of sight.
     told: Option<String>,
 
-    held: Vec<(usize, Sheet, Vec<PagePart>)>,
+    held: Vec<(usize, Sheet, Read)>,
+    /// Whether changed lines have a tint.
+    tint: bool,
     asked: HashSet<(usize, Sheet)>,
     asked_find: Option<String>,
 
@@ -215,6 +218,7 @@ impl Browser {
             seek: Cell::new(false),
             told: None,
             held: Vec::new(),
+            tint: true,
             asked: HashSet::new(),
             asked_find: None,
             first: Cell::new(0),
@@ -228,6 +232,11 @@ impl Browser {
         };
         browser.settle();
         browser
+    }
+
+    /// Leave the tint of changed lines out unless `tint`.
+    pub(crate) fn set_tint(&mut self, tint: bool) {
+        self.tint = tint;
     }
 
     /// What answers for the rows.
@@ -367,7 +376,7 @@ impl Browser {
             .is_some_and(|row| row.sheets.contains(&sheet))
     }
 
-    fn parts(&self) -> Option<&[PagePart]> {
+    fn read(&self) -> Option<&Read> {
         let (at, sheet) = (self.at, self.sheet());
         let held = self
             .held
@@ -415,7 +424,7 @@ impl Browser {
             asks.push(Ask::Find(self.find.clone()));
         }
         let wanted = (self.at, self.sheet());
-        if !self.page.rows.is_empty() && self.parts().is_none() && self.asked.insert(wanted) {
+        if !self.page.rows.is_empty() && self.read().is_none() && self.asked.insert(wanted) {
             asks.push(Ask::Sheet(wanted.0, wanted.1));
         }
         asks
@@ -429,7 +438,6 @@ impl Browser {
                 if self.held.len() >= KEPT {
                     self.held.remove(0);
                 }
-                let parts = parts.into_iter().map(lay::spelled).collect();
                 self.held.push((row, sheet, parts));
                 self.laid.borrow_mut().take();
             }
@@ -550,7 +558,7 @@ impl Browser {
                 self.turned();
             }
             'c' if self.raw != Raw::No => {
-                if let Some(text) = self.parts().map(lay::copied) {
+                if let Some(text) = self.read().map(|read| lay::copied(&read.parts)) {
                     return Control::Copy(text);
                 }
             }

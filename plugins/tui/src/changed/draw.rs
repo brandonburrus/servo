@@ -3,7 +3,7 @@
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{ChangeStatus, LineCounts, LineSide};
+use servo_agent_sdk::{LineCounts, LineSide};
 
 use super::{Body, Line, Lines, Row, Run, Shown};
 use crate::list::{cells, fit};
@@ -86,15 +86,10 @@ pub(crate) fn wrapped(text: &str, room: usize) -> Vec<String> {
 }
 
 impl Body {
-    /// What is said of a file of this `status` when it has no lines to show.
-    pub(crate) fn said(&self, status: ChangeStatus) -> &'static str {
+    /// What is said of a file that has no lines to show.
+    pub(crate) fn said(&self) -> &'static str {
         match &self.shown {
-            Shown::Lines(_) => match status {
-                ChangeStatus::Added => "The file is empty.",
-                ChangeStatus::Deleted => "The file was empty.",
-                ChangeStatus::Renamed => "Only its name changed.",
-                _ => "Only its permissions changed.",
-            },
+            Shown::Lines(_) => "None of its lines changed.",
             Shown::Binary => "This is not a text file, so there are no lines to show.",
             Shown::Filtered => {
                 "A git filter changes this file on its way in and out of git, as Git LFS does. \

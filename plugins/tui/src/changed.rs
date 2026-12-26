@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::sync::{Mutex, PoisonError};
 
 use servo_agent_sdk::palette::Code;
-use servo_agent_sdk::{ChangedFile, FileDiff, Hunk, LineSide, is_invisible};
+use servo_agent_sdk::{FileDiff, Hunk, LineSide, is_invisible};
 use unicode_width::UnicodeWidthChar;
 
 use crate::highlight::Highlighter;
@@ -88,8 +88,9 @@ pub(crate) struct Run {
 }
 
 impl Body {
-    pub(crate) fn of(file: &ChangedFile, diff: FileDiff) -> Self {
-        let mut searched = file.path.to_lowercase();
+    /// The file at `path`, which differs by `diff`.
+    pub(crate) fn of(path: &str, diff: FileDiff) -> Self {
+        let mut searched = path.to_lowercase();
         let shown = match diff {
             FileDiff::Hunks { hunks } => {
                 for line in hunks.iter().flat_map(|hunk| &hunk.lines) {
@@ -98,7 +99,7 @@ impl Body {
                         searched.push_str(&line.text.to_lowercase());
                     }
                 }
-                Shown::Lines(Lines::of(&file.path, &hunks))
+                Shown::Lines(Lines::of(path, &hunks))
             }
             FileDiff::Binary => Shown::Binary,
             FileDiff::Filtered => Shown::Filtered,
@@ -117,6 +118,14 @@ impl Body {
 }
 
 impl Lines {
+    /// The first row that says `text`, which is in lower case.
+    pub(crate) fn saying(&self, text: &str) -> Option<usize> {
+        self.rows.iter().position(|row| match row {
+            Row::Gap(_) => false,
+            Row::Line(line) => line.text().to_lowercase().contains(text),
+        })
+    }
+
     fn of(path: &str, hunks: &[Hunk]) -> Self {
         let total: usize = hunks.iter().map(|hunk| hunk.lines.len()).sum();
         // A file that ends its lines the way Windows does would show it on every line.

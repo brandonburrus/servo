@@ -3,9 +3,13 @@ use std::sync::{Arc, Mutex};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::{Palette, Role, Theme};
-use servo_agent_sdk::{BrowserCell, BrowserColumn, BrowserSource, BrowserView};
+use servo_agent_sdk::{
+    BrowserCell, BrowserColumn, BrowserSource, BrowserView, ChangeStatus, DiffLine, FileDiff, Hunk,
+    LineCounts, LineSide, PagePart,
+};
 
 use super::*;
+use crate::palette_style::PaletteStyle;
 
 fn palette() -> &'static Palette {
     static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
@@ -207,7 +211,7 @@ impl Desk {
         while let Some(ask) = asks.pop() {
             let sheets = self.browser.sheets();
             let got = match ask {
-                Ask::Sheet(row, sheet) => Got::Sheet(row, sheet, sheets.read(row, sheet)),
+                Ask::Sheet(row, sheet) => Got::Sheet(row, sheet, Read::of(sheets.read(row, sheet))),
                 Ask::Find(text) => {
                     let rows = sheets.find(&text);
                     Got::Found(text, rows)
@@ -751,14 +755,15 @@ fn control_characters_are_spelled_out() {
 /// The lines of `parts` at `width`, as text.
 fn laid(parts: &[PagePart], width: usize) -> Vec<String> {
     let turned = HashSet::new();
+    let read = Read::of(parts.to_vec());
     let way = lay::Way {
         width,
         all: false,
         turned: &turned,
         lines: false,
+        read: &read,
     };
-    let parts: Vec<PagePart> = parts.iter().cloned().map(lay::spelled).collect();
-    let lines = Layout::of(&parts, &way).lines;
+    let lines = Layout::of(&way).lines;
     let text = |line: lay::Strip| line.into_iter().map(|(text, _)| text).collect::<String>();
     lines
         .into_iter()
@@ -808,24 +813,166 @@ fn each_part_has_its_shape() {
     );
 }
 
+/// The counts of a file that lost nothing have no zero, and files under each other line up.
+#[test]
+fn changed_files_have_their_counts_beside_them() {
+    let file = |path: &str, status, note: &str, counts: Option<(u64, u64)>| PagePart::File {
+        path: path.to_owned(),
+        status,
+        note: note.to_owned(),
+        counts: counts.map(|(added, removed)| LineCounts::new(added, removed)),
+    };
+    let parts = [
+        PagePart::heading_of("3 files change", LineCounts::new(4, 1)),
+        file(
+            "src/cart.js",
+            ChangeStatus::Modified,
+            "Changed back",
+            Some((1, 1)),
+        ),
+        file(
+            "test/a\u{7}.js",
+            ChangeStatus::Deleted,
+            "Removed",
+            Some((0, 3)),
+        ),
+        file("logo.png", ChangeStatus::Added, "Re-created", None),
+    ];
+    assert_eq!(
+        laid(&parts, 44),
+        [
+            "3 files change  +4 -1 ──────────────────────",
+            "~ src/cart.js     Changed back  +1 -1",
+            "✗ test/a\\u{7}.js  Removed       -3",
+            "+ logo.png        Re-created",
+        ]
+    );
+    // Both ends of a long name are what tells it from another.
+    let long = file(
+        "a/very/long/way/down/to/lib.rs",
+        ChangeStatus::Modified,
+        "",
+        None,
+    );
+    assert_eq!(laid(&[long], 30), ["~ a/very/l…/lib.rs"]);
+}
+
+/// A page whose one row has the changed lines of a file behind it, in a part that opens too.
+struct Lines;
+
+impl BrowserSource for Lines {
+    fn read(&self, _: usize, _: Sheet) -> Vec<PagePart> {
+        let line = |side, text: &str| DiffLine::new(side, text);
+        let mut lines = vec![
+            line(LineSide::Before, "let old = 1;"),
+            line(LineSide::After, "let new = \u{7}2;"),
+        ];
+        lines.extend((0..60).map(|n| line(LineSide::Both, &format!("same {n}"))));
+        lines.push(line(LineSide::After, "let last = 3;"));
+        let diff = |hunks| PagePart::Diff {
+            path: "src/lib.rs".to_owned(),
+            diff: FileDiff::Hunks { hunks },
+        };
+        vec![
+            diff(vec![Hunk::new(7, 7, "fn total()", lines)]),
+            PagePart::heading("After it"),
+            PagePart::Fold {
+                name: "inside".to_owned(),
+                preview: String::new(),
+                size: String::new(),
+                new: false,
+                open: true,
+                parts: vec![
+                    PagePart::text("first"),
+                    diff(vec![Hunk::new(
+                        1,
+                        1,
+                        "",
+                        vec![line(LineSide::After, "in a fold")],
+                    )]),
+                    diff(Vec::new()),
+                ],
+            },
+        ]
+    }
+
+    fn find(&self, _: &str) -> Vec<usize> {
+        vec![0]
+    }
+}
+
+#[test]
+fn changed_lines_are_drawn_as_the_diff_screen_draws_them() {
+    let row = BrowserRow::new("a file", BrowserCell::new("~", Role::Steer), vec![0]);
+    let page = sdk::Browser::new(
+        vec![BrowserView::new("Files", Vec::new())],
+        Vec::new(),
+        vec![row],
+    );
+    let mut desk = Desk {
+        browser: Browser::new("Undo".to_owned(), page, BrowserSheets::new(Lines)),
+        source: Source::default(),
+        width: 140,
+        height: 24,
+    };
+    let asks = desk.browser.wants();
+    desk.answers(asks);
+    desk.shows(&[
+        "⋯   fn total()",
+        " 7 - let old = 1;",
+        " 7 + let new = \\u{7}2;",
+    ]);
+    let style = |desk: &Desk, text: &str| {
+        let (x, y) = desk.place(text);
+        let mut terminal =
+            Terminal::new(TestBackend::new(desk.width, desk.height)).expect("a buffer");
+        terminal
+            .draw(|frame| draw(frame, frame.area(), &desk.browser, palette()))
+            .expect("the frame renders");
+        terminal.backend().buffer()[(x, y)].style()
+    };
+    let gone = palette().style(Role::Alert).fg;
+    assert_eq!(style(&desk, "- let old").fg, gone, "what goes away is red");
+    let plain = style(&desk, "same 0").bg;
+    assert_ne!(style(&desk, "- let old").bg, plain);
+    desk.browser.set_tint(false);
+    assert_eq!(style(&desk, "- let old").bg, plain);
+
+    // What is looked for is brought into view inside a file too.
+    desk.types("/");
+    desk.types("let last");
+    desk.shows(&["+ let last = 3;"]);
+    desk.press(KeyCode::Enter);
+    desk.press(KeyCode::Enter);
+    desk.press(KeyCode::End);
+    desk.shows(&[
+        "After it",
+        "│ first",
+        "1 + in a fold",
+        "│ None of its lines changed.",
+    ]);
+}
+
 /// A heading is never in the ink of the text under it, and its rule sets it apart where
 /// there is no colour. One that tells how something came out keeps its tone.
 #[test]
 fn a_heading_stands_apart_from_what_it_heads() {
     let turned = HashSet::new();
-    let way = lay::Way {
-        width: 20,
-        all: false,
-        turned: &turned,
-        lines: false,
-    };
     let parts = [
         PagePart::heading("Cost"),
         PagePart::text("Cost"),
         PagePart::heading_with("Failed", "", Role::Alert),
         PagePart::heading("A heading of two whole lines"),
     ];
-    let lines = Layout::of(&parts, &way).lines;
+    let read = Read::of(parts.to_vec());
+    let way = lay::Way {
+        width: 20,
+        all: false,
+        turned: &turned,
+        lines: false,
+        read: &read,
+    };
+    let lines = Layout::of(&way).lines;
     let heads = |text: &str| {
         let line = lines
             .iter()

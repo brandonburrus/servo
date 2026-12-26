@@ -13,7 +13,7 @@ use servo_agent_sdk::{ChangeCause, ChangeStatus, ChangeView, ChangedFile, LineCo
 use super::{Copy, Place, Screen, file_name, folder, tab};
 use crate::app::plain;
 use crate::changed::draw::{Drawn, Spans, Window, bold, drawn_lines, totals, wrapped};
-use crate::changed::{Body, Lines, spelled};
+use crate::changed::{Body, Lines, Shown, spelled};
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
@@ -695,7 +695,13 @@ fn body<'a>(
     if let Some(lines) = body.lines() {
         return Ok(lines);
     }
-    let text = body.said(file.status);
+    let text = match (&body.shown, file.status) {
+        (Shown::Lines(_), ChangeStatus::Added) => "The file is empty.",
+        (Shown::Lines(_), ChangeStatus::Deleted) => "The file was empty.",
+        (Shown::Lines(_), ChangeStatus::Renamed) => "Only its name changed.",
+        (Shown::Lines(_), _) => "Only its permissions changed.",
+        _ => body.said(),
+    };
     Err(said(text, Role::Dim))
 }
 

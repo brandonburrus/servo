@@ -5669,6 +5669,17 @@
         {
           "description": "What the parts after it are about.",
           "properties": {
+            "counts": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LineCounts"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How many lines came and went in what is under it, each in its own colour."
+            },
             "note": {
               "description": "What is said beside it, dimmed.",
               "type": [
@@ -5909,6 +5920,65 @@
             "type",
             "name",
             "parts"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One changed file, on a line.",
+          "properties": {
+            "counts": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LineCounts"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Absent for a file that has no lines to count."
+            },
+            "note": {
+              "description": "What became of it, in words.",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where it is, from the top of the checkout.",
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/ChangeStatus"
+            },
+            "type": {
+              "const": "file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How one file differs, drawn as `/diff` draws it.",
+          "properties": {
+            "diff": {
+              "$ref": "#/$defs/FileDiff"
+            },
+            "path": {
+              "description": "The file, whose name says which language to colour it as.",
+              "type": "string"
+            },
+            "type": {
+              "const": "diff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "diff"
           ],
           "type": "object"
         }

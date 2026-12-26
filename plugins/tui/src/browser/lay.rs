@@ -1,14 +1,17 @@
 //! What is behind a row, as the lines of the screen it takes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{PagePart, Sheet};
+use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PagePart, Sheet};
 
-use crate::list::{cells, fit};
+use crate::changed::Body;
+use crate::list::{cells, fit, mid};
 use crate::pager::{UNKNOWN, one_line, spell, wrap};
 
 /// The least a name has beside what it names, so that a short list of them does not
@@ -69,6 +72,71 @@ pub(super) struct Target {
     pub(super) act: Act,
 }
 
+/// The lines that a file's changed lines take. They are drawn as they come into view, since
+/// a file can have more of them than anybody scrolls through.
+#[derive(Clone, Debug)]
+pub(super) struct Changed {
+    pub(super) lines: Range<usize>,
+    pub(super) width: usize,
+    pub(super) body: Arc<Body>,
+}
+
+/// The parts of a sheet, made ready to lay out. It is made where the parts are read, because
+/// colouring a long file takes longer than a frame has.
+#[derive(Debug, Default)]
+pub(crate) struct Read {
+    pub(super) parts: Vec<PagePart>,
+    /// The changed lines of the files among them, by their place.
+    bodies: HashMap<Vec<usize>, Arc<Body>>,
+}
+
+impl Read {
+    pub(crate) fn of(parts: Vec<PagePart>) -> Self {
+        let mut bodies = HashMap::new();
+        let parts = ready(parts, &mut Vec::new(), &mut bodies);
+        Self { parts, bodies }
+    }
+}
+
+/// `parts` with everything a terminal would act on spelled out, and the files among them
+/// taken into `bodies`.
+fn ready(
+    parts: Vec<PagePart>,
+    path: &mut Vec<usize>,
+    bodies: &mut HashMap<Vec<usize>, Arc<Body>>,
+) -> Vec<PagePart> {
+    let mut made = Vec::with_capacity(parts.len());
+    for (at, part) in parts.into_iter().enumerate() {
+        path.push(at);
+        made.push(match part {
+            PagePart::Diff { path: file, diff } => {
+                bodies.insert(path.clone(), Arc::new(Body::of(&file, diff)));
+                // The lines are in the body now.
+                let diff = FileDiff::Hunks { hunks: Vec::new() };
+                PagePart::Diff { path: file, diff }
+            }
+            PagePart::Fold {
+                name,
+                preview,
+                size,
+                new,
+                open,
+                parts,
+            } => PagePart::Fold {
+                name,
+                preview,
+                size,
+                new,
+                open,
+                parts: ready(parts, path, bodies),
+            },
+            other => spelled(other),
+        });
+        path.pop();
+    }
+    made
+}
+
 /// Where a field stands.
 #[derive(Clone, Copy)]
 struct Columns {
@@ -83,6 +151,7 @@ struct Columns {
 pub(super) struct Layout {
     pub(super) lines: Vec<Strip>,
     pub(super) targets: Vec<Target>,
+    pub(super) changed: Vec<Changed>,
 }
 
 /// How to lay parts out.
@@ -94,12 +163,14 @@ pub(super) struct Way<'a> {
     pub(super) turned: &'a HashSet<Vec<usize>>,
     /// Whether a record is its line rather than laid out.
     pub(super) lines: bool,
+    /// What was made of the files among the parts.
+    pub(super) read: &'a Read,
 }
 
 impl Layout {
-    pub(super) fn of(parts: &[PagePart], way: &Way<'_>) -> Self {
+    pub(super) fn of(way: &Way<'_>) -> Self {
         let mut layout = Self::default();
-        layout.parts(parts, way, &mut Vec::new());
+        layout.parts(&way.read.parts, way, &mut Vec::new());
         layout
     }
 
@@ -108,7 +179,10 @@ impl Layout {
     }
 
     fn blank(&mut self) {
-        if self.lines.last().is_some_and(|line| !line.is_empty()) {
+        let ends = |changed: &Changed| changed.lines.end == self.lines.len();
+        if self.lines.last().is_some_and(|line| !line.is_empty())
+            || self.changed.last().is_some_and(ends)
+        {
             self.push(Vec::new());
         }
     }
@@ -145,9 +219,15 @@ impl Layout {
                 }
                 PagePart::Note { text } => self.prose(text, width, ink(Role::Faint)),
                 PagePart::Rule => self.push(vec![("─".repeat(width), ink(Role::Faint))]),
-                PagePart::Heading { text, note, tone } => {
+                PagePart::Heading {
+                    text,
+                    note,
+                    tone,
+                    counts,
+                } => {
                     self.blank();
-                    self.heading(text, note.as_deref(), *tone, width);
+                    let counts = counts.map(counted).unwrap_or_default();
+                    self.heading(text, note.as_deref(), &counts, *tone, width);
                 }
                 PagePart::Field { name, value, tone } => {
                     let named = |part: &PagePart| match part {
@@ -224,6 +304,30 @@ impl Layout {
                     }
                     path.pop();
                 }
+                PagePart::File {
+                    path,
+                    status,
+                    note,
+                    counts,
+                } => {
+                    let named = |part: &PagePart| match part {
+                        PagePart::File { path, note, .. } => Some((cells(path), cells(note))),
+                        _ => None,
+                    };
+                    let run = parts[..at].iter().rev().map_while(named);
+                    let run = run.chain(parts[at..].iter().map_while(named));
+                    let columns = run.fold((0, 0), |(paths, notes), (path, note)| {
+                        (paths.max(path), notes.max(note))
+                    });
+                    self.push(file(path, *status, note, *counts, columns, width));
+                }
+                PagePart::Diff { .. } => {
+                    path.push(at);
+                    if let Some(body) = way.read.bodies.get(path) {
+                        self.changed_lines(body, width);
+                    }
+                    path.pop();
+                }
                 // A kind of part a later SDK adds.
                 _ => self.prose(UNKNOWN, width, ink(Role::Dim)),
             }
@@ -239,6 +343,10 @@ impl Layout {
         };
         inner.parts(parts, &way, path);
         let from = self.lines.len();
+        for mut changed in inner.changed {
+            changed.lines = changed.lines.start + from..changed.lines.end + from;
+            self.changed.push(changed);
+        }
         for target in inner.targets {
             self.targets.push(Target {
                 line: target.line + from,
@@ -258,7 +366,31 @@ impl Layout {
         }
     }
 
-    fn heading(&mut self, text: &str, note: Option<&str>, tone: Role, width: usize) {
+    /// The lines of a file, or what is said when there are none to show.
+    fn changed_lines(&mut self, body: &Arc<Body>, width: usize) {
+        let Some(lines) = body.lines() else {
+            return self.prose(body.said(), width, ink(Role::Dim));
+        };
+        let from = self.lines.len();
+        let taken = lines.starts(lines.room(width), |starts| {
+            starts.last().copied().unwrap_or(0)
+        });
+        self.lines.resize(from + taken, Vec::new());
+        self.changed.push(Changed {
+            lines: from..from + taken,
+            width,
+            body: Arc::clone(body),
+        });
+    }
+
+    fn heading(
+        &mut self,
+        text: &str,
+        note: Option<&str>,
+        counts: &[(String, Ink)],
+        tone: Role,
+        width: usize,
+    ) {
         // A heading that says nothing by its tone still never has the ink of what it heads.
         let tone = match tone {
             Role::Prose => HEADED,
@@ -268,6 +400,15 @@ impl Layout {
         let last = lines.pop().unwrap_or_default();
         for line in lines {
             self.push(vec![(line, bold(tone))]);
+        }
+        if !counts.is_empty() {
+            let mut line = vec![(last, bold(tone))];
+            if let Some(note) = note {
+                line.push((format!("  {note}"), ink(Role::Dim)));
+            }
+            line.push((" ".to_owned(), ink(Role::Faint)));
+            line.extend_from_slice(counts);
+            return self.headed(line, width);
         }
         let Some(note) = note.filter(|note| !note.is_empty()) else {
             return self.headed(vec![(last, bold(tone))], width);
@@ -446,6 +587,50 @@ fn fold(name: &str, preview: &str, size: &str, new: bool, open: bool, width: usi
     strip
 }
 
+/// ` +3 -1`, without the side that is zero.
+fn counted(counts: LineCounts) -> Strip {
+    let mut strip = Vec::new();
+    if counts.added > 0 {
+        strip.push((format!(" +{}", counts.added), ink(Role::User)));
+    }
+    if counts.removed > 0 {
+        strip.push((format!(" -{}", counts.removed), ink(Role::Alert)));
+    }
+    strip
+}
+
+/// The line of a changed file. `columns` are the cells that the longest name and the longest
+/// note beside it take.
+fn file(
+    path: &str,
+    status: ChangeStatus,
+    note: &str,
+    counts: Option<LineCounts>,
+    columns: (usize, usize),
+    width: usize,
+) -> Strip {
+    let (sign, tone) = match status {
+        ChangeStatus::Added => ("+ ", Role::User),
+        ChangeStatus::Deleted => ("✗ ", Role::Alert),
+        ChangeStatus::Renamed => ("→ ", Role::Steer),
+        _ => ("~ ", Role::Steer),
+    };
+    let counts = counts.map(counted).unwrap_or_default();
+    let (paths, notes) = columns;
+    // The room for counts of three digits each. A longer one is cut off by nothing.
+    const COUNTS: usize = 10;
+    let room = width.saturating_sub(2 + notes + 2 + COUNTS).max(8);
+    let paths = paths.min(room);
+    let mut strip = vec![
+        (sign.to_owned(), ink(tone)),
+        (pad(&mid(path, paths), paths), ink(Role::Prose)),
+        (format!("  {}", pad(note, notes)), ink(Role::Dim)),
+        (" ".to_owned(), ink(Role::Faint)),
+    ];
+    strip.extend(counts);
+    strip
+}
+
 /// `fill` as `room` cells, where each stretch takes at least one.
 fn bar(fill: &[(u16, u16)], room: usize) -> String {
     let mut drawn = vec![' '; room];
@@ -490,17 +675,23 @@ fn uncoloured(text: &str) -> String {
 /// A part with everything a terminal would act on spelled out. A record and an
 /// output keep theirs as they are, since that is what is copied, and are spelled where
 /// they are drawn.
-pub(super) fn spelled(part: PagePart) -> PagePart {
+fn spelled(part: PagePart) -> PagePart {
     match part {
         PagePart::Text { text, marker } => PagePart::Text {
             text: spell(&text),
             marker: marker.map(|marker| one_line(&marker)),
         },
         PagePart::Note { text } => PagePart::Note { text: spell(&text) },
-        PagePart::Heading { text, note, tone } => PagePart::Heading {
+        PagePart::Heading {
+            text,
+            note,
+            tone,
+            counts,
+        } => PagePart::Heading {
             text: spell(&text),
             note: note.map(|note| spell(&note)),
             tone,
+            counts,
         },
         PagePart::Field { name, value, tone } => PagePart::Field {
             name: one_line(&name),
@@ -519,20 +710,16 @@ pub(super) fn spelled(part: PagePart) -> PagePart {
             value: one_line(&value),
             tone,
         },
-        PagePart::Fold {
-            name,
-            preview,
-            size,
-            new,
-            open,
-            parts,
-        } => PagePart::Fold {
-            name,
-            preview,
-            size,
-            new,
-            open,
-            parts: parts.into_iter().map(spelled).collect(),
+        PagePart::File {
+            path,
+            status,
+            note,
+            counts,
+        } => PagePart::File {
+            path: one_line(&path),
+            status,
+            note: one_line(&note),
+            counts,
         },
         other => other,
     }

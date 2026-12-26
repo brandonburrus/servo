@@ -50,7 +50,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::app::modal::{Reading, Row, Shown};
 use crate::app::{App, Block, Compactor};
-use crate::browser::{Ask, Browser, Got};
+use crate::browser::{Ask, Browser, Got, Read};
 use crate::clipboard;
 use crate::editor::{self, Edited};
 use crate::frontend::here;
@@ -943,6 +943,7 @@ impl FrontendServices for Shared {
         let mut pager = Pager::new(page, self.height());
         let sheets = pager.browser().map(Browser::sheets);
         if let Some(browser) = pager.browser_mut() {
+            browser.set_tint(self.app().diff_tint);
             let _ = heard.send(Reading::Asked(browser.wants()));
         }
         let closed = async move {
@@ -964,7 +965,7 @@ impl FrontendServices for Shared {
                                 };
                                 asked.push(tokio::task::spawn_blocking(move || match ask {
                                     Ask::Sheet(row, sheet) => {
-                                        Got::Sheet(row, sheet, sheets.read(row, sheet))
+                                        Got::Sheet(row, sheet, Read::of(sheets.read(row, sheet)))
                                     }
                                     Ask::Find(text) => {
                                         let rows = sheets.find(&text);

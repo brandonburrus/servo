@@ -146,7 +146,7 @@ fn asked(want: Want, session: Arc<dyn SessionHandle>) -> BoxFuture<'static, News
 
 async fn body(session: &dyn SessionHandle, set: Arc<ChangeSet>, file: usize) -> Result<Body> {
     let diff = session.file_changes(&set, file).await?;
-    tokio::task::spawn_blocking(move || Body::of(&set.files[file], diff))
+    tokio::task::spawn_blocking(move || Body::of(&set.files[file].path, diff))
         .await
         .map_err(|error| Error::Other(format!("the file could not be shown: {error}")))
 }
