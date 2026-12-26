@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
+  points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
+  has too, which the checkout may delete.
 - The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
   and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
   (part of `S568`).

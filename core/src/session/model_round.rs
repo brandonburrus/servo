@@ -4,6 +4,7 @@ use futures::stream::BoxStream;
 use servo_agent_sdk::ModelRef;
 
 use super::*;
+use crate::changed_messages::{self, logged_view};
 use crate::tree::{Bill, OpenRequest};
 
 struct BuiltRequest {
@@ -121,7 +122,7 @@ impl<'a> ModelRound<'a> {
         }
         // After the hooks and the redaction, so a hook that rewrote the messages is
         // answered for too, and before the request is recorded, so what
-        // `messages_blob` holds is what goes out.
+        // `messages_blob` gives back is what goes out.
         let left_out = self
             .session
             .leave_out_refused_attachments(&mut request.messages);
@@ -137,21 +138,16 @@ impl<'a> ModelRound<'a> {
         // The transcript plus the recorded policy id and edit count reproduce a
         // built-in policy's view on replay. A hook, host redaction, refused
         // attachments, or a custom policy can change what goes out independently
-        // of the log, so those store what was sent in a blob and cite it.
+        // of the log, so those store what differs in a blob and cite it.
         let replayable = context_policy_is_replayable(self.session.context_policy.as_ref());
-        let needs_messages_blob = if !replayable {
-            true
-        } else if messages_changed {
-            let expected = self.session.context_policy.view(&snapshot);
-            request.messages != expected
-        } else {
-            false
-        };
+        let logged = (messages_changed || !replayable)
+            .then(|| logged_view(snapshot, Some(&policy_id)))
+            .filter(|logged| !replayable || request.messages != *logged);
         let (request, thinking_digest) = self.mark_thinking(request).await.map_err(unsent)?;
         let request = Arc::new(request);
         let (messages_blob, tools_blob) = self
             .session
-            .store_request(&request, needs_messages_blob)
+            .store_request(&request, logged)
             .await
             .map_err(unsent)?;
         Ok(BuiltRequest {
@@ -690,17 +686,21 @@ async fn encode(provider: Arc<dyn Provider>, request: Arc<ModelRequest>) -> Resu
 
 /// The blobs a rewritten request's message list and tool list are stored in.
 ///
-/// The message list is stored only when replay cannot recompute it from the
-/// transcript and the recorded context policy; the tool list whenever it is
-/// not the built-in schema.
+/// The messages are stored only when replay cannot recompute them from the
+/// transcript and the recorded context policy, as what differs from the `logged`
+/// ones; the tool list whenever it is not the built-in schema.
 fn rewritten(
     store: &dyn BlobStore,
     request: &ModelRequest,
-    store_messages: bool,
+    logged: Option<&[Message]>,
 ) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
     let mut messages = None;
-    if store_messages {
-        let bytes = listed(&request.messages, "messages")?;
+    if let Some(logged) = logged {
+        let bytes = changed_messages::to_bytes(logged, &request.messages).map_err(|error| {
+            Error::Other(format!(
+                "the messages a hook wrote could not be serialized: {error}"
+            ))
+        })?;
         messages = Some(store.write(&bytes).map_err(|error| {
             Error::Other(format!(
                 "the messages a hook wrote could not be stored: {error}"
@@ -726,7 +726,7 @@ impl Session {
     async fn store_request(
         &self,
         request: &Arc<ModelRequest>,
-        store_messages: bool,
+        logged: Option<Vec<Message>>,
     ) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
         let Some(store) = self.settings.blobs.clone() else {
             return Ok((None, None));
@@ -736,7 +736,7 @@ impl Session {
         // session stored the prompt it started with, not this one. A store that
         // cannot take it fails the round rather than cite what cannot be read.
         let store_prompt = request.system_prompt != self.prompt.text();
-        if !store_prompt && !store_messages && request.tools == ToolDefinition::bash() {
+        if !store_prompt && logged.is_none() && request.tools == ToolDefinition::bash() {
             return Ok((None, None));
         }
         let request = Arc::clone(request);
@@ -750,7 +750,7 @@ impl Session {
                         ))
                     })?;
             }
-            rewritten(&*store, &request, store_messages)
+            rewritten(&*store, &request, logged.as_deref())
         })
         .await
     }
