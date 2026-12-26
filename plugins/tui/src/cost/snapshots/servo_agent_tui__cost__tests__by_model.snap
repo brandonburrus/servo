@@ -4,14 +4,14 @@ expression: surface.wide()
 ---
  ~/src/shop
  ╭ Cost · $1.00 of $5.00 ─────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Cost › By model › anthropic/claude-sonnet-5                                                                        │
+ │ Cost › By model › Sonnet 5                                                                                         │
  │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  │ By agent  By message  By model                                                                                     │
  │                                                                                                                    │
- │ ≡ Whole session                        $1.00 │ anthropic/claude-sonnet-5                                   $0.7000 │
+ │ ≡ Whole session                        $1.00 │ Sonnet 5                                                    $0.7000 │
  │                                              │                                                                     │
- │   anthropic/claude-sonnet-5          $0.7000 │ What it went on                                                     │
- │   anthropic/claude-haiku-5           $0.3000 │ Output        ████████████████████████████████████████   $0.2800    │
+ │   Sonnet 5                           $0.7000 │ What it went on                                                     │
+ │   Haiku 5                            $0.3000 │ Output        ████████████████████████████████████████   $0.2800    │
  │                                              │ Cache reads   ████████████████████                       $0.1400    │
  │                                              │ Cache writes  ██████████████████████████████             $0.2100    │
  │                                              │ New input     ██████████                                 $0.0700    │

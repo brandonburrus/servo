@@ -32,6 +32,7 @@ impl World {
         let mock = Mock::start(replies).reviewing(verdicts);
         let mut config = json!({
             "sandbox": {"mode": "none"},
+            "tui": harness::mode_in_the_status_line(),
             "permissions": {"mode": "auto"},
             "model": {"permissions": "jev/jev-1.13"},
             "providers": {"jev": {

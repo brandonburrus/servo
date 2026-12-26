@@ -683,3 +683,11 @@ fn types(events: &[Value]) -> String {
         .collect();
     format!("[{}]", types.join(", "))
 }
+
+/// The `tui` settings of a surface whose status line says the permission mode, such as
+/// `Manual permissions`.
+pub fn mode_in_the_status_line() -> serde_json::Value {
+    serde_json::json!({"components": {"statusline": {
+        "left": ["{model}", "{permission_mode} permissions"],
+    }}})
+}

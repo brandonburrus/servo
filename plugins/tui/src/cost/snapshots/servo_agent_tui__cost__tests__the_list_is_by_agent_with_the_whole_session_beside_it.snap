@@ -28,8 +28,8 @@ expression: surface.wide()
  │                                              │ Cache saved   $0.5000                                               │
  │                                              │                                                                     │
  │                                              │ Models                                                              │
- │                                              │ $0.7000    anthropic/claude-sonnet-5  6 requests                    │
- │                                              │ $0.3000    anthropic/claude-haiku-5  9 requests, 3 reviews          │
+ │                                              │ $0.7000    Sonnet 5  6 requests                                     │
+ │                                              │ $0.3000    Haiku 5  9 requests, 3 reviews                           │
  │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │

@@ -452,7 +452,7 @@ without a gap. Older ones come from `SessionHandle::history` as the person scrol
   or an agent's answer, waits for the page that has its start, and nothing is guessed. An agent whose
   start is not loaded has the name the session gives it.
 - **What stands for the whole session** comes from the session, not from the log: its model, effort,
-  mode, folder, jobs, agents, and open questions. The tokens on the title row are those of the newest
+  mode, folder, jobs, agents, and open questions. The tokens a line of the screen shows are those of the newest
   reply.
 - **Joining in the middle of a turn** shows the reply, the thought, and the output there is so far,
   and every clock counts from when that began.

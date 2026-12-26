@@ -202,7 +202,8 @@ impl Attended<'_> {
         }
         if name == commands::COST && args.is_empty() {
             let mut app = self.shared.app();
-            app.cost = Some(crate::cost::Screen::new());
+            let names = app.names.clone();
+            app.cost = Some(crate::cost::Screen::new(names));
             app.ended(Work::Command, Ending::Done);
             return;
         }

@@ -92,7 +92,9 @@ can be turned off with `tui.disabled`.
 - A title line and a status line that
   [you arrange](/reference/configuration/config-json/#title-line-and-status-line).
 - A closing row for each turn: `✓ Completed in 2m 14s`, `■ Stopped after 21s`, or
-  `✗ Failed after 8s`.
+  `✗ Failed after 8s`, then what the turn cost and the lines it changed, such as
+  `$0.42   +18 −4`. The cost keeps growing while an agent works for that turn. A cost
+  or a count that Servo does not know is left out.
 - Your question stays on the first row of the conversation, with how many rows up it
   is, while you read an answer longer than the terminal.
 - Scrolling down goes past the end until one row of the conversation is left.

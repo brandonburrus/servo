@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 
 use servo_agent_sdk::{
     AgentState, Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource,
-    BrowserView, EventPayload, InspectedStep, Inspection, PagePart, PriceTable, PromptReport, Role,
-    SentRequests, SessionId, Sheet, StepKind,
+    BrowserView, EventPayload, InspectedStep, Inspection, ModelNames, PagePart, PriceTable,
+    PromptReport, Role, SentRequests, SessionId, Sheet, StepKind,
 };
 
 use super::beside::{blocked, calls};
@@ -95,6 +95,8 @@ pub(super) struct Book {
     pub(super) prompt: Option<PromptReport>,
     /// What each row says, in lower case, for a search.
     said: OnceLock<Vec<String>>,
+    /// What people call the models.
+    pub(super) names: ModelNames,
 }
 
 impl Book {
@@ -183,7 +185,14 @@ impl Book {
             lines,
             prompt,
             said: OnceLock::new(),
+            names: ModelNames::default(),
         }
+    }
+
+    /// Call the models by `names`.
+    pub(super) fn with_names(mut self, names: ModelNames) -> Self {
+        self.names = names;
+        self
     }
 
     pub(super) fn step(&self, row: usize) -> Option<(&Log, &InspectedStep)> {
@@ -284,7 +293,7 @@ impl Book {
                     tally.compactions += 1;
                 }
                 StepKind::End => tally.early += 1,
-                StepKind::Event if told(step).problem => tally.other += 1,
+                StepKind::Event if told(step, &self.names).problem => tally.other += 1,
                 _ => {}
             }
         }
@@ -420,7 +429,7 @@ impl Book {
                 Some(unsent) => {
                     self.unsent_row(row, step, &unsent, vec![EVERYTHING], &mut cells[STATUS])
                 }
-                None => event(told(step)),
+                None => event(told(step, &self.names)),
             },
         };
         let mut made = made

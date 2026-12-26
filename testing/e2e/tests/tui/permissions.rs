@@ -1,6 +1,6 @@
 //! A person answering for a command before it runs, at a real terminal.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{says, to};
 use servo_agent_e2e::common::scenario::ToolCall;
 
@@ -21,7 +21,13 @@ impl World {
     fn new(config: &str, replies: Vec<Reply>) -> Self {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
         std::fs::create_dir_all(scratch.path().join(".servo")).expect("the home");
-        std::fs::write(scratch.path().join(".servo/config.json"), config).expect("the config");
+        let mut config: Value = serde_json::from_str(config).expect("a config");
+        config["tui"] = harness::mode_in_the_status_line();
+        std::fs::write(
+            scratch.path().join(".servo/config.json"),
+            config.to_string(),
+        )
+        .expect("the config");
         Self {
             scratch,
             mock: Mock::start(replies),
@@ -423,14 +429,14 @@ pub(super) fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
 /// A project can ask for a stricter mode, and the owner can still choose another
 /// for their own session.
 #[test]
-fn a_projects_mode_is_named_beside_the_one_the_owner_chose() {
+fn the_owner_can_choose_another_mode_than_their_project() {
     let world = World::new("{\"sandbox\": {\"mode\": \"none\"}}", Vec::new());
     world.write(".servo.json", "{\"permissions\": {\"mode\": \"manual\"}}");
     let mut surface = Surface::start_in(world.path(), world.path(), &[], &world.mock);
     surface.trust_the_project();
     surface.wait_for("Manual permissions");
     surface.type_at("/permissions all\r");
-    surface.wait_for("project: manual");
+    surface.wait_for("All permissions");
     leave(surface);
 }
 

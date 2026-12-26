@@ -212,6 +212,8 @@ fn a_small_terminal_shows_the_session_beside_a_large_one() {
 #[test]
 fn a_terminal_that_stands_still_holds_nobody_up() {
     let home = Home::new();
+    let config = serde_json::json!({"tui": harness::mode_in_the_status_line()});
+    std::fs::write(home.servo().join("config.json"), config.to_string()).expect("a config");
     // More than fits between two processes, and more than a screen can show.
     let floods = calls("seq 1 400000; echo the-end-of-it");
     let mock = Mock::start(vec![says("An answer."), floods, says("It was a lot.")]);

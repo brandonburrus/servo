@@ -28,7 +28,7 @@ expression: surface.wide()
  │                                              │ Cache saved   $0.0600                                               │
  │                                              │                                                                     │
  │                                              │ Models                                                              │
- │                                              │ $0.1200    anthropic/claude-haiku-5  3 requests                     │
+ │                                              │ $0.1200    Haiku 5  3 requests                                      │
  │                                              │                                                                     │
  │                                              │                                                                     │
  │                                              │                                                                     │

@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0106: The title line and the status line are made of templates"
+title: "ADR-0107: The title line and the status line are made of templates"
 description: Config arranges both lines as lists of small templates with named values, or hands them to a program that reads environment variables.
 tags: [spec, adr, tui, config]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 ---
 
-# ADR-0106: The title line and the status line are made of templates
+# ADR-0107: The title line and the status line are made of templates
 
 **Status**: Accepted
 **Date**: 2026-12-26

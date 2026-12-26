@@ -71,6 +71,7 @@ fn each_view_compares_what_it_says() {
     surface.type_at("start\r");
     surface.wait_for("the first is done");
     surface.wait_until_idle();
+    surface.wait_for_row("Completed in", &["+2 \u{2212}0"]);
     surface.type_at("round once at the end\r");
     surface.wait_for("the second is done");
     surface.wait_until_idle();

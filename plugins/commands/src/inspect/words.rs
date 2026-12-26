@@ -2,7 +2,7 @@
 
 use servo_agent_sdk::{
     AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, InspectedStep,
-    PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal, display_safe,
+    ModelNames, PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
@@ -246,7 +246,7 @@ impl Told {
 }
 
 /// What to call a step that is some other record of the log.
-pub(super) fn told(step: &InspectedStep) -> Told {
+pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
     // The last event is what the step is of: a retry has the request it is about before it.
     let own = step
         .events
@@ -274,16 +274,11 @@ pub(super) fn told(step: &InspectedStep) -> Told {
     } = &own.payload
     {
         let outage = error_kind.as_ref().map_or("failed", ErrorKind::outage);
-        let left = &from.provider;
-        return Told::new(format!(
-            "Model changed to {provider}/{model}: {left} {outage}"
-        ))
-        .problem(Role::Warn);
+        let left = names.provider(&from.provider);
+        let to = names.text(&format!("{provider}/{model}"));
+        return Told::new(format!("Model changed to {to}: {left} {outage}")).problem(Role::Warn);
     }
-    if let Some(note) = own
-        .payload
-        .backup_note(None, &servo_agent_sdk::ModelNames::default())
-    {
+    if let Some(note) = own.payload.backup_note(None, names) {
         return Told::new(first(&note)).problem(Role::Warn);
     }
     match &own.payload {
@@ -293,7 +288,10 @@ pub(super) fn told(step: &InspectedStep) -> Told {
         EventPayload::SessionReadOnly {} => Told::new("Read-only from here on"),
         EventPayload::ModelChanged {
             provider, model, ..
-        } => Told::new(format!("Model changed to {provider}/{model}")),
+        } => Told::new(format!(
+            "Model changed to {}",
+            names.text(&format!("{provider}/{model}"))
+        )),
         EventPayload::ReasoningChanged { reasoning_effort } => match reasoning_effort {
             Some(effort) => Told::new(format!("Reasoning effort set to {effort}")),
             None => Told::new("Reasoning effort left to the provider"),

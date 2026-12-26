@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Title line and status line
 
-**Status**: Built, except `cost` and `diff.*`, which wait for their numbers (`S552`) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F155`) · **Decisions**: [ADR-0106](../adr/0106-lines-are-templates.md) · [ADR-0011](../adr/0011-config-shape-and-trust.md) · [ADR-0037](../adr/0037-modular-prompt-adornments.md) · [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)
+**Status**: Built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F155`) · **Decisions**: [ADR-0107](../adr/0107-lines-are-templates.md) · [ADR-0011](../adr/0011-config-shape-and-trust.md) · [ADR-0037](../adr/0037-modular-prompt-adornments.md) · [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)
 
 The first and the last row of the terminal are lists of small templates that config arranges, such as
 `{context.percent} context`. The owner can put a program's output in a list, or hand a whole line to
@@ -139,7 +139,7 @@ Pieces are 2 cells apart, and so are the lists. A piece is drawn whole or not at
 
 | Decision | Why |
 |---|---|
-| Templates, not named components | The owner's choice ([ADR-0106](../adr/0106-lines-are-templates.md)): a name fixes the words around a value |
+| Templates, not named components | The owner's choice ([ADR-0107](../adr/0107-lines-are-templates.md)): a name fixes the words around a value |
 | A program reads environment variables, not JSON | The owner's choice. A shell script reads them with no parser |
 | A project arranges templates, and only user config names a program | The owner's choice. A cloned repository must not start a program on the owner's machine |
 | The list order is the order pieces are given up | One rule and no priority setting |

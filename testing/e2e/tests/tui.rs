@@ -3837,7 +3837,7 @@ fn system_prompt_opens_a_page_the_person_reads_and_closes() {
     // The command index is longer than the screen too, so its name holds the top
     // row while the view is inside it.
     surface.type_at("\u{1b}[F");
-    surface.wait_for("When the task is complete, reply with an overview summary");
+    surface.wait_for("You can reply in GFM markdown (with mermaid).");
     surface.wait_for("[core.index]");
 
     surface.type_at("\u{1b}");
@@ -3889,9 +3889,9 @@ fn the_wheel_moves_a_page_and_a_picker() {
     // Enough to reach the end, in fewer than the 1024 bytes crossterm reads at
     // once: what is left over a read waits for the next byte to arrive.
     surface.type_at(&NOTCH_DOWN.repeat(60));
-    surface.wait_for("When the task is complete, reply with an overview summary");
+    surface.wait_for("You can reply in GFM markdown (with mermaid).");
     surface.type_at("\u{1b}");
-    surface.wait_until_gone("reply with an overview summary");
+    surface.wait_until_gone("You can reply in GFM markdown");
 
     // The list opens on the theme in use, `dark`, and one notch is one row.
     surface.type_at("/theme\r");

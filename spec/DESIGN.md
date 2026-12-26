@@ -770,7 +770,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   turn's time is the readout's.
 
 - **A finished turn closes with one row**: `✓ Completed in 2m 14s` with the mark in `USER`, `■ Stopped after 21s`, or
-  `✗ Failed after 8s` with the mark in `ALERT`, the words in `DIM`. Two blank rows follow it, one more than between other blocks, so a
+  `✗ Failed after 8s` with the mark in `ALERT`, the words in `DIM`. Its cost in `DIM` and the lines it changed, `+18` in
+  `USER` and `−4` in `ALERT`, follow three spaces apart, each left out when it is not known. Two blank rows follow it, one more than between other blocks, so a
   conversation reads as its exchanges.
 
 ### Tips

@@ -28,6 +28,7 @@ impl Moving {
         std::fs::create_dir_all(&project).expect("a folder");
         let config = serde_json::json!({
             "worktree": {"auto": true},
+            "tui": harness::mode_in_the_status_line(),
             "session": {"auto_title": false},
             "hooks": {"handlers": [{
                 "event": "worktree_create",
