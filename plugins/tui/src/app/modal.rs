@@ -75,6 +75,10 @@ impl Aside {
     pub(super) fn draft(&self) -> Draft {
         self.input.draft()
     }
+
+    pub(super) fn field(&mut self) -> &mut Input {
+        &mut self.input
+    }
 }
 
 impl Shown {

@@ -380,7 +380,7 @@ fn files_come_back_with_their_words_and_leave_with_a_clear() {
     // Whatever takes the place of the words leaves the files.
     input.replace("another line");
     assert_eq!(names(&input.files), ["a.pdf", "b.pdf"]);
-    assert_eq!(input.draft(), carries("another line", &[]));
+    assert_eq!(input.draft(), Draft::recalled("another line".to_owned()));
 
     input.clear();
     assert!(input.files.is_empty());

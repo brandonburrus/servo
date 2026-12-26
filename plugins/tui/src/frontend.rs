@@ -50,6 +50,7 @@ use crate::opening::{self, Ended, Ready, Taken};
 use crate::queue::Ticket;
 use crate::surface::{Shared, Signals, terminal_error};
 use crate::trace;
+use attaching::Reading;
 use command::Running;
 use contributed::Contributed;
 use dictation::Listening;
@@ -271,6 +272,7 @@ async fn attend(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        reading: Reading::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
@@ -324,6 +326,8 @@ struct Attended<'a> {
     agents: crate::agents::Watch,
     /// What the command on the line is being asked about its arguments.
     offers: Offers,
+    /// What is being read for the field.
+    reading: Reading,
     /// What the session is being asked about the file that is being named.
     files: Asking,
     /// What the sessions that no terminal shows are being asked for.
@@ -380,6 +384,7 @@ impl Attended<'_> {
             }
             self.answer_leaving();
             self.follow_files();
+            self.follow_reads();
             if self.dirty {
                 self.shared.draw()?;
                 self.dirty = false;
@@ -395,6 +400,7 @@ impl Attended<'_> {
             self.agents.follow(&self.shared.app(), self.session);
             self.follow_offers();
             self.follow_dictation();
+            let holds = self.reading.holds_the_keys(&self.shared.app());
             tokio::select! {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
@@ -406,7 +412,7 @@ impl Attended<'_> {
                         self.over = true;
                     }
                 },
-                event = self.shared.next_key() => match event {
+                event = self.shared.next_key(), if !holds => match event {
                     Some(Input::Key(key)) => {
                         let action = pressed(&self.shared, key);
                         self.act(action).await?;
@@ -456,6 +462,13 @@ impl Attended<'_> {
                 offered = self.offers.landed(), if self.offers.is_waiting() => {
                     self.shared.app().offered = offered;
                     self.dirty = true;
+                }
+                (read, came) = self.reading.landed(), if self.reading.is_waiting() => {
+                    self.dirty = true;
+                    if let Some(came) = came {
+                        let action = self.shared.app().read_came(read, came);
+                        self.act(action).await?;
+                    }
                 }
                 offered = self.files.landed(), if self.files.is_waiting() => {
                     self.dirty |= self.shared.app().files.offer(offered);
@@ -894,17 +907,12 @@ impl Attended<'_> {
         match action {
             Action::None => self.dirty = true,
             Action::Send(line) => {
-                let input = self.shared.app().wire(&line);
-                self.send_placed(Outgoing::Prompt(input));
+                let (input, mentions) = self.shared.app().wire(&line);
+                self.send_with(Outgoing::Prompt(input), mentions);
             }
             Action::Steer(line) => {
-                let input = self.shared.app().wire(&line);
-                let ticket = self.shared.app().handing(&line);
-                self.call(Kind::Ask, |session| async move {
-                    let taken = session.steer(input).await;
-                    Came::Steered { ticket, taken }
-                });
-                self.dirty = true;
+                let (input, mentions) = self.shared.app().wire(&line);
+                self.send_with(Outgoing::Steer(input), mentions);
             }
             Action::Edit => {
                 edit_line(&self.shared).await;
@@ -913,9 +921,8 @@ impl Attended<'_> {
             Action::Shell(command) => self.send_placed(Outgoing::Shell(command)),
             Action::Slash(line) => self.run_slash(line),
             Action::InlineSkills { line, steer } => {
-                let input = self.shared.app().wire(&line);
-                self.shared.app().echoed(&input);
-                self.send_placed(Outgoing::Skills { input, steer });
+                let (input, mentions) = self.shared.app().wire(&line);
+                self.send_with(Outgoing::Skills { input, steer }, mentions);
             }
             Action::Interrupt => {
                 self.stopped = self.shared.app().is_undecided();
@@ -1948,6 +1955,7 @@ pub(crate) fn here() -> Result<PathBuf> {
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
 }
 
+pub(crate) mod attaching;
 pub(crate) mod command;
 mod contributed;
 mod dictation;

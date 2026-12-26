@@ -319,6 +319,10 @@ impl Screen {
             Some(KeyAction::Interrupt) => input.clear(),
             // The editor takes the terminal, which is the session's own line to give.
             Some(KeyAction::Edit) => {}
+            Some(KeyAction::AttachClipboard) => self.refuse(
+                "A message to an agent cannot carry a file: name the file's path in the message"
+                    .to_owned(),
+            ),
             _ => {
                 opened.app.route(keymap, key);
             }

@@ -20,7 +20,7 @@ use super::{Attended, Beside, SEND_AGAIN, STEER_AGAIN, apply_presentation, ended
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
 use crate::files::Asking;
-use crate::held::Work;
+use crate::held::{Line, Work};
 use crate::history::History;
 use crate::joining::join;
 use crate::queue::Ticket;
@@ -39,6 +39,10 @@ const GONE: &str = "run servo again";
 pub(super) enum Outgoing {
     /// A prompt that was typed, and where it names files.
     Prompt(Input),
+    /// Words for the turn that runs.
+    Steer(Input),
+    /// A message that waited, once more, which `line` is shown for.
+    Again { input: Input, line: Line },
     /// A command for the person's shell. One that ran before the session was moved would
     /// leave its output in a session that the prompt after it is not sent to.
     Shell(String),
@@ -52,7 +56,10 @@ impl Outgoing {
     /// The line as the person typed it.
     pub(super) fn typed(&self) -> String {
         match self {
-            Self::Prompt(input) | Self::Skills { input, .. } => input.text.clone(),
+            Self::Prompt(input)
+            | Self::Steer(input)
+            | Self::Again { input, .. }
+            | Self::Skills { input, .. } => input.text.clone(),
             Self::Turns { line, .. } => line.clone(),
             Self::Shell(command) => format!("!{command}"),
         }
@@ -61,8 +68,39 @@ impl Outgoing {
     pub(super) fn work(&self) -> Work {
         match self {
             Self::Shell(_) => Work::Shell,
-            Self::Prompt(_) | Self::Turns { .. } | Self::Skills { .. } => Work::Turn,
+            Self::Prompt(_)
+            | Self::Steer(_)
+            | Self::Again { .. }
+            | Self::Turns { .. }
+            | Self::Skills { .. } => Work::Turn,
         }
+    }
+
+    /// The message it is, but for the ones that a command made.
+    pub(super) fn input(&mut self) -> Option<&mut Input> {
+        match self {
+            Self::Prompt(input)
+            | Self::Steer(input)
+            | Self::Again { input, .. }
+            | Self::Skills { input, .. } => Some(input),
+            Self::Shell(_) | Self::Turns { .. } => None,
+        }
+    }
+
+    /// The words that are shown nowhere yet, to be kept when they will not be sent.
+    pub(super) fn unsaid(&self) -> Option<&str> {
+        match self {
+            Self::Prompt(input) | Self::Steer(input) | Self::Again { input, .. } => {
+                Some(&input.text)
+            }
+            Self::Shell(_) | Self::Turns { .. } | Self::Skills { .. } => None,
+        }
+    }
+
+    /// Whether the person can have it back in the prompt. A message that waited goes to its
+    /// place in the queue, where they can open it again.
+    pub(super) fn comes_back(&self) -> bool {
+        !matches!(self, Self::Again { .. })
     }
 }
 
@@ -316,6 +354,8 @@ impl Attended<'_> {
     ) {
         // What the session on screen says of the others is not heard any more.
         self.give_back_refused();
+        // The clipboard was read for this session, and `Enter` pressed in it.
+        self.shared.app().stop_reading();
         // The theme is the person's and the process's, not the workspace's: a `/theme`
         // typed in this session is still in force in the one that replaces it.
         app.palette = self.shared.app().palette.clone();
@@ -358,13 +398,24 @@ impl Attended<'_> {
     }
 
     /// Send `outgoing` to the session on screen, which is where it belongs.
-    fn send_now(&mut self, outgoing: Outgoing) {
+    pub(super) fn send_now(&mut self, outgoing: Outgoing) {
         self.dirty = true;
         // The session took more since, so it did not go with that command.
         self.fell = None;
         match outgoing {
             Outgoing::Prompt(input) => {
                 let ticket = self.shared.app().sent(&input);
+                self.starts(ticket, input);
+            }
+            Outgoing::Steer(input) => {
+                let ticket = self.shared.app().handing(&input.text);
+                self.call(Kind::Ask, |session| async move {
+                    let taken = session.steer(input).await;
+                    Came::Steered { ticket, taken }
+                });
+            }
+            Outgoing::Again { input, line } => {
+                let ticket = self.shared.app().sent_again(line, &input);
                 self.starts(ticket, input);
             }
             Outgoing::Shell(command) => self.call(Kind::Shell, |session| async move {

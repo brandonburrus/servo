@@ -145,6 +145,7 @@ async fn attended<'a>(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         offers: Offers::default(),
+        reading: super::super::Reading::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),

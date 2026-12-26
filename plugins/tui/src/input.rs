@@ -12,7 +12,13 @@
 //! read for sending.
 //!
 //! An attached file is a placeholder too, `[Image: shot.png]`. It stands for no text: the
-//! line keeps the label, and the file goes to the session beside the line's own words.
+//! line keeps the label, and the file goes to the session beside the line's own words. While
+//! something is still being read, what stands for it has a [`ReadId`], by which it is found
+//! when it came ([`Input::land`]).
+//!
+//! Text that came back to the field, from the history or an editor, is marked too. It is the
+//! person's own and reads as typed, but nobody knows any more what of it was pasted, so a file
+//! named in it is only looked for where the session works.
 //!
 //! With vim editing on, the field also keeps its mode and its undo history, which
 //! [`vim`] reads and writes.
@@ -38,6 +44,9 @@ pub(crate) struct Draft {
     /// Byte ranges of `text` that arrived as a paste, in order. The label of a file is
     /// one of them: it was not typed.
     pub(crate) pasted: Vec<Range<usize>>,
+    /// Byte ranges of `text` that came back from the history, the editor, or the session, in
+    /// order. They count as typed.
+    pub(crate) recalled: Vec<Range<usize>>,
     /// The files the line carries, in order, each where its label is in `text`.
     pub(crate) placed: Vec<Placed>,
     /// The files that go with it and have no label in `text`: those of a message that came
@@ -58,23 +67,124 @@ impl Draft {
         !self.pasted.iter().any(|range| range.contains(&at))
     }
 
-    /// This draft, and `next` on a line of its own under it.
-    pub(crate) fn then(mut self, next: Self) -> Self {
+    /// Whether the byte at `at` was typed here, for this line.
+    pub(crate) fn typed_here_at(&self, at: usize) -> bool {
+        self.typed_at(at) && !self.recalled.iter().any(|range| range.contains(&at))
+    }
+
+    /// `text` as a line that came back, of which nobody knows what was typed.
+    pub(crate) fn recalled(text: String) -> Self {
+        let recalled = match text.is_empty() {
+            true => Vec::new(),
+            false => std::iter::once(0..text.len()).collect(),
+        };
+        Self {
+            text,
+            recalled,
+            ..Self::default()
+        }
+    }
+
+    /// This line, where nobody is known to have typed what was not pasted.
+    pub(crate) fn not_typed_here(mut self) -> Self {
+        self.recalled.clear();
+        let mut at = 0;
+        for pasted in self
+            .pasted
+            .iter()
+            .cloned()
+            .chain(std::iter::once(self.text.len()..self.text.len()))
+        {
+            if at < pasted.start {
+                self.recalled.push(at..pasted.start);
+            }
+            at = pasted.end;
+        }
+        self
+    }
+
+    /// Put `files` in front of the line, each as its placeholder.
+    pub(crate) fn led_by(self, files: Vec<Attachment>) -> Self {
+        let mut lead = Input::default();
+        for file in files {
+            lead.attach(file);
+        }
+        let lead = lead.draft();
+        let from = lead.text.len();
+        let mut line = self;
+        line.name_apart(&lead.placed_labels());
+        Self {
+            text: lead.text + &line.text,
+            pasted: lead.pasted,
+            recalled: Vec::new(),
+            placed: lead.placed,
+            files: Vec::new(),
+        }
+        .joined(line, from)
+    }
+
+    /// Take over the marks and files of `next`, whose text begins at `from` of this one.
+    fn joined(mut self, next: Self, from: usize) -> Self {
+        let moved = |range: Range<usize>| from + range.start..from + range.end;
         self.files.extend(next.files);
+        self.pasted.extend(next.pasted.into_iter().map(moved));
+        self.recalled.extend(next.recalled.into_iter().map(moved));
+        self.placed
+            .extend(next.placed.into_iter().map(|placed| Placed {
+                range: moved(placed.range),
+                ..placed
+            }));
+        self
+    }
+
+    /// The placeholder of each file on the line.
+    fn placed_labels(&self) -> Vec<String> {
+        let labels = self.placed.iter();
+        labels
+            .map(|placed| self.text[placed.range.clone()].to_owned())
+            .collect()
+    }
+
+    /// Give each placeholder another number that reads like one of `taken`, so that the two
+    /// lines can become one and a label still means one file.
+    fn name_apart(&mut self, taken: &[String]) {
+        let mut taken: Vec<String> = taken.to_vec();
+        for at in 0..self.placed.len() {
+            let range = self.placed[at].range.clone();
+            let label = self.text[range.clone()].to_owned();
+            if !taken.contains(&label) {
+                taken.push(label);
+                continue;
+            }
+            let mut others = self.placed_labels();
+            others.extend(taken.iter().cloned());
+            let new = label_of(&self.placed[at].file, |label| {
+                others.iter().any(|other| other == label)
+            });
+            self.text.replace_range(range.clone(), &new);
+            let end = |at: usize| match at >= range.end {
+                true => at - range.len() + new.len(),
+                false => at,
+            };
+            let moved = |range: &mut Range<usize>| *range = end(range.start)..end(range.end);
+            self.pasted.iter_mut().for_each(moved);
+            self.recalled.iter_mut().for_each(moved);
+            self.placed
+                .iter_mut()
+                .for_each(|placed| moved(&mut placed.range));
+            taken.push(new);
+        }
+    }
+
+    /// This draft, and `next` on a line of its own under it.
+    pub(crate) fn then(mut self, mut next: Self) -> Self {
+        next.name_apart(&self.placed_labels());
         if !self.text.is_empty() && !next.text.is_empty() {
             self.text.push('\n');
         }
         let from = self.text.len();
         self.text.push_str(&next.text);
-        let moved = next.pasted.into_iter();
-        self.pasted
-            .extend(moved.map(|range| from + range.start..from + range.end));
-        let moved = next.placed.into_iter();
-        self.placed.extend(moved.map(|placed| Placed {
-            range: from + placed.range.start..from + placed.range.end,
-            ..placed
-        }));
-        self
+        self.joined(next, from)
     }
 
     /// The line's own words, without the label of each file and one space after it: what
@@ -125,12 +235,24 @@ impl Draft {
     }
 }
 
-/// One paste in the field: where it sits in the text, and what a placeholder there
-/// stands for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Names something that is being read for the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ReadId(pub(crate) u64);
+
+/// What stands for the clipboard while it is read. The space is part of it, so that nothing is
+/// left when there was no image.
+const READING: &str = "[Reading the clipboard] ";
+
+/// One stretch of the field that was not typed there: where it sits in the text, and what a
+/// placeholder there stands for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Paste {
     range: Range<usize>,
     held: Option<Behind>,
+    /// Whether it came back to the field instead of being pasted.
+    recalled: bool,
+    /// What is being read that may take its place.
+    read: Option<ReadId>,
 }
 
 /// What a placeholder stands for, shared with the undo steps and the register that name the
@@ -141,6 +263,8 @@ enum Behind {
     Text(Arc<str>),
     /// An attached file.
     File(Arc<Attachment>),
+    /// The clipboard, which is being read.
+    Clipboard,
 }
 
 impl Behind {
@@ -149,24 +273,63 @@ impl Behind {
         match self {
             Self::Text(text) => text.as_bytes(),
             Self::File(file) => file.bytes(),
+            Self::Clipboard => &[],
         }
     }
 }
 
-/// The pastes of `draft`: written out, but for the files.
+/// The marks of `draft`: its pastes written out, but for the files.
 fn pastes_of(draft: &Draft) -> Vec<Paste> {
-    draft
-        .pasted
-        .iter()
-        .map(|range| Paste {
-            range: range.clone(),
-            held: draft
-                .placed
-                .iter()
-                .find(|placed| placed.range == *range)
-                .map(|placed| Behind::File(Arc::clone(&placed.file))),
-        })
-        .collect()
+    let pasted = draft.pasted.iter().map(|range| Paste {
+        range: range.clone(),
+        held: draft
+            .placed
+            .iter()
+            .find(|placed| placed.range == *range)
+            .map(|placed| Behind::File(Arc::clone(&placed.file))),
+        ..Paste::default()
+    });
+    let recalled = draft.recalled.iter().map(|range| Paste {
+        range: range.clone(),
+        recalled: true,
+        ..Paste::default()
+    });
+    let mut pastes: Vec<Paste> = pasted.chain(recalled).collect();
+    pastes.sort_by_key(|paste| paste.range.start);
+    pastes
+}
+
+/// What the placeholder of `file` reads, unlike every one that is `taken`.
+fn label_of(file: &Attachment, taken: impl Fn(&str) -> bool) -> String {
+    label(
+        file.kind().ok().map(AttachmentKind::media_type),
+        file.name(),
+        taken,
+    )
+}
+
+/// What the placeholder reads of a file called `name`, unlike every one that is `taken`.
+/// `kind` is its media type, when that is known.
+pub(crate) fn label(kind: Option<&str>, name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let kind = match kind.unwrap_or_default().split_once('/') {
+        Some(("image", _)) => "Image",
+        Some(("audio", _)) => "Audio",
+        Some(("application", "pdf")) => "PDF",
+        _ => "File",
+    };
+    let name = display_safe(name);
+    let mut shown: String = name.chars().take(LABEL_NAME).collect();
+    if shown.len() < name.len() {
+        shown.push('…');
+    }
+    let first = format!("[{kind}: {shown}]");
+    if !taken(&first) {
+        return first;
+    }
+    (2..)
+        .map(|number| format!("[{kind}: {shown} {number}]"))
+        .find(|label| !taken(label))
+        .unwrap_or(first)
 }
 
 /// A stretch of a field, with the pastes in it still marked and still standing for
@@ -185,6 +348,40 @@ impl Clip {
         self.pastes
             .extend(next.pastes.iter().map(|paste| paste.moved(from)));
     }
+
+    /// Put `new` where the mark of `read` is, and say where that was.
+    fn land(&mut self, read: ReadId, new: &Self) -> Option<Range<usize>> {
+        let is_it = |paste: &Paste| {
+            let gives_way = !new.text.is_empty() || paste.held == Some(Behind::Clipboard);
+            paste.read == Some(read) && gives_way
+        };
+        let at = self.pastes.iter().position(is_it)?;
+        let range = self.pastes.remove(at).range;
+        self.text.replace_range(range.clone(), &new.text);
+        for paste in &mut self.pastes[at..] {
+            let moved = |at: usize| at - range.len() + new.text.len();
+            paste.range = moved(paste.range.start)..moved(paste.range.end);
+        }
+        let landed = new.pastes.iter().map(|paste| paste.moved(range.start));
+        self.pastes.splice(at..at, landed);
+        Some(range)
+    }
+
+    /// This clip for another place: nothing that is still being read goes there.
+    fn at_rest(mut self) -> Self {
+        let reads = |clip: &Self| {
+            let reading = clip.pastes.iter();
+            let mut reading = reading.filter(|paste| paste.held == Some(Behind::Clipboard));
+            reading.find_map(|paste| paste.read)
+        };
+        while let Some(read) = reads(&self) {
+            self.land(read, &Self::default());
+        }
+        for paste in &mut self.pastes {
+            paste.read = None;
+        }
+        self
+    }
 }
 
 impl Paste {
@@ -192,7 +389,18 @@ impl Paste {
     fn moved(&self, by: usize) -> Self {
         Self {
             range: self.range.start + by..self.range.end + by,
-            held: self.held.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// What is left of this one in `range`, when it was cut or typed into. It stands for
+    /// nothing any more: what is left of a label is plain text, and what was being read was
+    /// not read for this.
+    fn cut(&self, range: Range<usize>) -> Self {
+        Self {
+            range,
+            recalled: self.recalled,
+            ..Self::default()
         }
     }
 }
@@ -222,6 +430,9 @@ pub(crate) struct Input {
     pub(crate) files: Vec<Attachment>,
     /// What the recording that is on, or whose last words are awaited, wrote.
     dictated: Option<Dictated>,
+    /// Every placeholder that a file had on this line, the ones that are gone too: a label
+    /// means one file for as long as the line is written.
+    labels: Vec<String>,
     /// How many times the text has been edited, counted from the first.
     ///
     /// The completion list is read from the text rather than kept beside it, and a
@@ -261,9 +472,11 @@ impl Input {
     ///
     /// Recalled text was sent as it stands, so none of it is a paste any more.
     pub(crate) fn replace(&mut self, text: impl Into<String>) {
-        self.text = text.into();
+        let draft = Draft::recalled(text.into());
+        self.pastes = pastes_of(&draft);
+        self.text = draft.text;
         self.cursor = self.text.len();
-        self.pastes.clear();
+        self.labels.clear();
         self.dictated = None;
         self.edits = self.edits.wrapping_add(1);
         self.replaced();
@@ -277,6 +490,7 @@ impl Input {
     /// the one a person can tell the words of.
     pub(crate) fn restore(&mut self, draft: Draft) {
         self.pastes = pastes_of(&draft);
+        self.labels = draft.placed_labels();
         self.text = draft.text;
         self.dictated = None;
         self.cursor = self.text.len();
@@ -293,6 +507,8 @@ impl Input {
         } else {
             self.files.splice(0..0, std::mem::take(&mut draft.files));
             if !draft.text.is_empty() {
+                draft.name_apart(&self.labels);
+                self.labels.extend(draft.placed_labels());
                 self.prepend(&format!("{}\n", draft.text));
                 self.pastes.splice(0..0, pastes_of(&draft));
             }
@@ -301,24 +517,40 @@ impl Input {
     }
 
     /// Mark each file of `was` where its label still is in the text, after an editor had the
-    /// line. One whose label is gone is dropped.
+    /// line. One whose label is gone is dropped. The rest of the text came back.
     fn mark_files(&mut self, was: Draft) {
+        let mut files: Vec<Paste> = Vec::with_capacity(was.placed.len());
         for placed in was.placed {
             let label = &was.text[placed.range];
-            let taken = |at: usize| self.pastes.iter().any(|paste| paste.range.contains(&at));
-            let found = self
-                .text
-                .match_indices(label)
-                .map(|(at, _)| at)
-                .find(|at| !taken(*at));
-            if let Some(at) = found {
-                self.pastes.push(Paste {
+            let taken = |at: usize| files.iter().any(|file| file.range.contains(&at));
+            let found = self.text.match_indices(label).map(|(at, _)| at);
+            if let Some(at) = found.into_iter().find(|at| !taken(*at)) {
+                files.push(Paste {
                     range: at..at + label.len(),
                     held: Some(Behind::File(placed.file)),
+                    ..Paste::default()
                 });
             }
         }
-        self.pastes.sort_by_key(|paste| paste.range.start);
+        files.sort_by_key(|file| file.range.start);
+        self.pastes.clear();
+        let mut at = 0;
+        for file in files {
+            self.mark_recalled(at..file.range.start);
+            at = file.range.end;
+            self.pastes.push(file);
+        }
+        self.mark_recalled(at..self.text.len());
+    }
+
+    fn mark_recalled(&mut self, range: Range<usize>) {
+        if !range.is_empty() {
+            self.pastes.push(Paste {
+                range,
+                recalled: true,
+                ..Paste::default()
+            });
+        }
     }
 
     /// Take the prompt out, leaving an empty one: what sending does.
@@ -334,32 +566,35 @@ impl Input {
     }
 
     /// What the prompt reads as when it is sent, without taking it. The files that have no
-    /// label stay with it.
+    /// label stay with it, and what is still being read has no part in it.
     pub(crate) fn draft(&self) -> Draft {
         let mut draft = Draft {
             text: String::with_capacity(self.text.len()),
-            pasted: Vec::with_capacity(self.pastes.len()),
             ..Draft::default()
         };
         let mut at = 0;
         for paste in &self.pastes {
             draft.text.push_str(&self.text[at..paste.range.start]);
+            at = paste.range.end;
             let from = draft.text.len();
             match &paste.held {
+                Some(Behind::Clipboard) => continue,
                 Some(Behind::Text(held)) => draft.text.push_str(held),
                 Some(Behind::File(_)) | None => {
                     draft.text.push_str(&self.text[paste.range.clone()]);
                 }
             }
             let range = from..draft.text.len();
-            draft.pasted.push(range.clone());
+            match paste.recalled {
+                true => draft.recalled.push(range.clone()),
+                false => draft.pasted.push(range.clone()),
+            }
             if let Some(Behind::File(file)) = &paste.held {
                 draft.placed.push(Placed {
                     range,
                     file: Arc::clone(file),
                 });
             }
-            at = paste.range.end;
         }
         draft.text.push_str(&self.text[at..]);
         draft
@@ -368,13 +603,15 @@ impl Input {
     /// The field as a draft in its own coordinates, with held text still shown as
     /// its placeholder and every pasted stretch marked.
     pub(crate) fn as_draft(&self) -> Draft {
+        let ranges = |recalled: bool| {
+            let pastes = self.pastes.iter();
+            let pastes = pastes.filter(move |paste| paste.recalled == recalled);
+            pastes.map(|paste| paste.range.clone()).collect()
+        };
         Draft {
             text: self.text.clone(),
-            pasted: self
-                .pastes
-                .iter()
-                .map(|paste| paste.range.clone())
-                .collect(),
+            pasted: ranges(false),
+            recalled: ranges(true),
             ..Draft::default()
         }
     }
@@ -385,6 +622,7 @@ impl Input {
         self.text.clear();
         self.pastes.clear();
         self.files.clear();
+        self.labels.clear();
         self.dictated = None;
         self.edits = self.edits.wrapping_add(1);
         self.start_over();
@@ -418,6 +656,11 @@ impl Input {
     /// `\r\n` and the field only breaks lines on `\n`. A paste too large to read in
     /// the field is held out of it and shown as a placeholder.
     pub(crate) fn paste(&mut self, text: &str) {
+        self.paste_as(text, None);
+    }
+
+    /// [`Input::paste`], where the text gives way to the files it names if `read` says so.
+    pub(crate) fn paste_as(&mut self, text: &str, read: Option<ReadId>) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if text.is_empty() {
             return;
@@ -437,54 +680,90 @@ impl Input {
         } else {
             (text, None)
         };
-        self.hold(&shown, held);
+        self.hold(&shown, held, read);
         self.settle();
     }
 
     /// Attach `file` at the cursor: its placeholder and a space after it, so that what is
     /// typed next stands apart.
     pub(crate) fn attach(&mut self, file: Attachment) {
-        let label = self.label_for(&file);
-        self.hold(&label, Some(Behind::File(Arc::new(file))));
-        self.insert(" ");
+        let at = self.cursor;
+        let clip = self.placeholders(vec![file]);
+        self.put(at..at, &clip);
+        self.cursor = at + clip.text.len();
         self.settle();
     }
 
-    /// What the placeholder of `file` reads: unlike every other in the field, so that a
-    /// label always means one file.
-    fn label_for(&self, file: &Attachment) -> String {
-        let kind = match file.kind() {
-            Ok(AttachmentKind::Pdf) => "PDF",
-            Ok(AttachmentKind::Wav | AttachmentKind::Mp3) => "Audio",
-            Ok(_) => "Image",
-            Err(_) => "File",
-        };
-        let name = display_safe(file.name());
-        let mut shown: String = name.chars().take(LABEL_NAME).collect();
-        if shown.len() < name.len() {
-            shown.push('…');
-        }
-        let taken = |label: &str| {
-            let mut pastes = self.pastes.iter();
-            pastes.any(|paste| paste.held.is_some() && self.text[paste.range.clone()] == *label)
-        };
-        let first = format!("[{kind}: {shown}]");
-        if !taken(&first) {
-            return first;
-        }
-        (2..)
-            .map(|number| format!("[{kind}: {shown} {number}]"))
-            .find(|label| !taken(label))
-            .unwrap_or(first)
+    /// Hold the place at the cursor for the image that `read` finds on the clipboard.
+    pub(crate) fn await_clipboard(&mut self, read: ReadId) {
+        self.hold(READING, Some(Behind::Clipboard), Some(read));
+        self.settle();
     }
 
-    /// Put `shown` at the cursor as something that was not typed, with what it stands for.
-    fn hold(&mut self, shown: &str, held: Option<Behind>) {
+    /// Whether what `read` reads still has its place in the field.
+    pub(crate) fn awaits(&self, read: ReadId) -> bool {
+        self.pastes.iter().any(|paste| paste.read == Some(read))
+    }
+
+    /// Put `files` in the place that was held for `read`. With none the clipboard's place
+    /// goes, and a paste is the text it was.
+    ///
+    /// This is no edit of the person's, so undoing does not go back to before it: the place is
+    /// given up in every step of the history as it is in the field.
+    pub(crate) fn land(&mut self, read: ReadId, files: Vec<Attachment>) {
+        let held = self.pastes.iter().find(|paste| paste.read == Some(read));
+        let is_paste = held.is_some_and(|paste| paste.held != Some(Behind::Clipboard));
+        if files.is_empty() && is_paste {
+            return;
+        }
+        let new = self.placeholders(files);
+        let place = held_place(&self.pastes, read);
+        if let Some(Range { start, end }) = place.clone() {
+            // Out of the way, so that this is no step of its own.
+            let vim = self.vim.take();
+            self.put(start..end, &new);
+            self.vim = vim;
+            if self.cursor >= end {
+                self.cursor = self.cursor - end + start + new.text.len();
+            } else if self.cursor > start {
+                self.cursor = start + new.text.len();
+            }
+        }
+        self.land_in_history(read, &new, place);
+    }
+
+    /// The placeholders of `files` and a space after each.
+    fn placeholders(&mut self, files: Vec<Attachment>) -> Clip {
+        let mut clip = Clip::default();
+        for file in files {
+            let label = label_of(&file, |label| {
+                self.labels.iter().any(|known| known == label)
+            });
+            let from = clip.text.len();
+            clip.text.push_str(&label);
+            clip.pastes.push(Paste {
+                range: from..clip.text.len(),
+                held: Some(Behind::File(Arc::new(file))),
+                ..Paste::default()
+            });
+            clip.text.push(' ');
+            self.labels.push(label);
+        }
+        clip
+    }
+
+    /// Put `shown` at the cursor as something that was not typed, with what it stands for and
+    /// what is read that may take its place.
+    fn hold(&mut self, shown: &str, held: Option<Behind>, read: Option<ReadId>) {
         let at = self.cursor;
-        let range = 0..shown.len();
         let clip = Clip {
             text: shown.to_owned(),
-            pastes: vec![Paste { range, held }],
+            pastes: vec![Paste {
+                range: 0..shown.len(),
+                held,
+                read,
+                recalled: false,
+            }],
         };
         self.put(at..at, &clip);
         self.cursor = at + clip.text.len();
@@ -495,9 +774,12 @@ impl Input {
         let pastes = self.pastes.iter().filter_map(|paste| {
             let start = paste.range.start.max(range.start);
             let end = paste.range.end.min(range.end);
+            let is_whole = (start, end) == (paste.range.start, paste.range.end);
             (start < end).then(|| Paste {
                 range: start - range.start..end - range.start,
-                held: paste.held.clone(),
+                // A part of a path is not what is being read.
+                read: paste.read.filter(|_| is_whole),
+                ..paste.clone()
             })
         });
         Clip {
@@ -534,7 +816,8 @@ impl Input {
 
     /// Whether the byte at `at` was typed rather than pasted.
     pub(crate) fn typed_at(&self, at: usize) -> bool {
-        !self.pastes.iter().any(|paste| paste.range.contains(&at))
+        let mut pasted = self.pastes.iter().filter(|paste| !paste.recalled);
+        !pasted.any(|paste| paste.range.contains(&at))
     }
 
     /// The placeholders in the text, which the view draws apart from what was typed.
@@ -579,29 +862,17 @@ impl Input {
                 // and has no inside, so it could only get here by a bug; it keeps
                 // its label as plain text rather than a label with no text behind
                 // it.
-                kept.push(Paste {
-                    range: from..start,
-                    held: None,
-                });
-                kept.push(Paste {
-                    range: start + added..to + added,
-                    held: None,
-                });
+                kept.push(paste.cut(from..start));
+                kept.push(paste.cut(start + added..to + added));
             } else {
                 // A deletion that reaches into the paste keeps what it did not
                 // reach. A placeholder cut in part is no longer the thing it
                 // stood for, so what is left of its label is plain text.
                 if from < start {
-                    kept.push(Paste {
-                        range: from..start,
-                        held: None,
-                    });
+                    kept.push(paste.cut(from..start));
                 }
                 if to > end {
-                    kept.push(Paste {
-                        range: start + added..moved(to),
-                        held: None,
-                    });
+                    kept.push(paste.cut(start + added..moved(to)));
                 }
             }
         }
@@ -938,6 +1209,12 @@ impl Input {
         self.cursor = at;
         true
     }
+}
+
+/// Where the mark of `read` is among `pastes`.
+fn held_place(pastes: &[Paste], read: ReadId) -> Option<Range<usize>> {
+    let held = pastes.iter().find(|paste| paste.read == Some(read));
+    held.map(|paste| paste.range.clone())
 }
 
 /// How many display cells `text` takes.
