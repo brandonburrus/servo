@@ -39,6 +39,7 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
             "system-prompt",
             "inspect",
             "effort",
+            "provider",
             "plugin",
             "permissions",
             "sandbox",
@@ -49,7 +50,12 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
     );
     for registered in contributions.slash_commands() {
         let entry = registered.item();
-        assert!(!entry.is_for_surface(), "/{}", entry.name());
+        assert_eq!(
+            entry.is_for_surface(),
+            matches!(entry.name(), "model" | "provider"),
+            "/{}",
+            entry.name()
+        );
         assert!(!entry.yields(), "/{}", entry.name());
         assert_eq!(entry.kind(), None, "/{}", entry.name());
     }
@@ -129,6 +135,10 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
             ("system-prompt", "", ""),
             ("inspect", "", ""),
             ("effort", "thinking", "[level]"),
+            ("provider", "", "[add | rm | test]"),
+            ("provider add", "", ""),
+            ("provider rm", "", "<name>"),
+            ("provider test", "", "<name>"),
             ("plugin", "", "[command]"),
             ("plugin ls", "list", ""),
             ("plugin enable", "", "<name>"),
@@ -136,6 +146,7 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
             ("permissions", "", "[command]"),
             ("permissions ls", "list", ""),
             ("permissions all", "", ""),
+            ("permissions auto", "", ""),
             ("permissions manual", "", ""),
             ("permissions forget", "rm remove delete", "<glob> | --all"),
             ("sandbox", "", ""),

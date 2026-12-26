@@ -18,6 +18,10 @@ commands and files, and against the permission mode. The command runs, waits for
 your answer, or is refused. With no entries and the default mode `all`, nothing
 is held.
 
+In the `auto` mode, a second model judges the commands no entry decides. It can be
+wrong, so it takes the place of answering every question yourself and not of the
+sandbox or a `deny` entry. Neither depends on what it says.
+
 This check reads the line. It finds `git push` inside `cd api && git push`, and
 it cannot see what a script or a `make` target will do. The sandbox knows nothing
 about what a command is for, and it stops any program at the boundary, whoever

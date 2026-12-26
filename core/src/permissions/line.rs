@@ -134,4 +134,26 @@ pub(crate) struct Reading {
     pub(crate) assigns: bool,
     /// Why nobody can say everything the line runs.
     pub(crate) unreadable: Option<String>,
+    /// Where its comments are, those in code that the line passes on included.
+    pub(crate) comments: Vec<Span>,
+}
+
+impl Reading {
+    /// `line`, which this was read from, without its comments.
+    pub(crate) fn without_comments(&self, line: &str) -> String {
+        let mut comments = self.comments.clone();
+        comments.sort_unstable();
+        let mut kept = String::new();
+        let mut from = 0;
+        for (start, end) in comments {
+            if start >= from
+                && let Some(before) = line.get(from..start)
+            {
+                kept.push_str(before.trim_end_matches([' ', '\t']));
+                from = end;
+            }
+        }
+        kept.push_str(line.get(from..).unwrap_or_default());
+        kept.trim().to_owned()
+    }
 }

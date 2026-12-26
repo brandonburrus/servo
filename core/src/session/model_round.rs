@@ -116,6 +116,9 @@ impl<'a> ModelRound<'a> {
         {
             return Err(unsent(error));
         }
+        if let Some(effort) = &request.reasoning_effort {
+            self.note_unknown_effort(effort);
+        }
         // After the hooks and the redaction, so a hook that rewrote the messages is
         // answered for too, and before the request is recorded, so what
         // `messages_blob` holds is what goes out.
@@ -237,8 +240,8 @@ impl<'a> ModelRound<'a> {
         request.dialect = profile.dialect;
         request.max_output_tokens = profile.max_output_tokens;
         request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
-        request.cache_key =
-            takes_cache_key(&self.session.settings.api).then(|| self.session.cache_key());
+        request.cache_key = (profile.cache_key || takes_cache_key(&self.session.settings.api))
+            .then(|| self.session.cache_key());
         request
     }
 
@@ -266,6 +269,13 @@ impl<'a> ModelRound<'a> {
         {
             return;
         }
+        let refused = &self.session.settings.reasoning.refused_parts;
+        let listed_without: BTreeSet<_> = left_out
+            .iter()
+            .filter_map(|part| refused.get(part))
+            .map(|source| source.as_str())
+            .collect();
+        let listed_without: Vec<_> = listed_without.into_iter().collect();
         self.session.emitter.commit(CommittedPayload::Warning {
             code: ATTACHMENTS_WARNING.to_owned(),
             message: format!(
@@ -279,11 +289,13 @@ impl<'a> ModelRound<'a> {
                     .join(" and "),
                 self.session.settings.provider,
                 self.session.settings.model,
-                if self.session.settings.reasoning.parts_from_catalog {
-                    "is listed without audio input in the models.dev catalog, and declaring \
-                     capabilities.parts with audio overrides it"
-                } else {
-                    "is declared not to accept them"
+                match listed_without.as_slice() {
+                    [] => "is declared not to accept them".to_owned(),
+                    sources => format!(
+                        "is listed without that input in {}, and naming it in \
+                         capabilities.parts overrides it",
+                        sources.join(" and ")
+                    ),
                 },
             ),
             hint: Some(
@@ -291,6 +303,32 @@ impl<'a> ModelRound<'a> {
                     .to_owned(),
             ),
         });
+    }
+
+    /// Say once per model that nothing lists the levels it takes, so the one that is
+    /// sent may be refused or ignored.
+    fn note_unknown_effort(&self, effort: &ReasoningEffort) {
+        let settings = &self.session.settings;
+        if settings.reasoning.knows_efforts() {
+            return;
+        }
+        let first = self
+            .session
+            .effort_noted
+            .lock()
+            .expect("no holder of the set panics")
+            .insert((settings.provider.clone(), settings.model.clone()));
+        if first {
+            self.session.emitter.commit(CommittedPayload::Warning {
+                code: EFFORT_WARNING.to_owned(),
+                message: format!(
+                    "nothing lists the reasoning levels provider {} model {} takes, so {effort} \
+                     is sent as it is and the endpoint may refuse or ignore it",
+                    settings.provider, settings.model
+                ),
+                hint: Some(REASONING_CAPABILITIES_HINT.to_owned()),
+            });
+        }
     }
 
     /// Send the built request with retries and fold the streamed reply.
@@ -598,10 +636,9 @@ impl<'a> ModelRound<'a> {
         // An endpoint that refuses a request carrying a file, for a model
         // nobody said refuses files, is most likely telling us the model
         // cannot read it. Said once, where the person can act on it. A list
-        // the catalog narrowed counts as nobody saying: it only rules out
-        // audio, which never reaches the request.
-        if (self.session.settings.reasoning.parts.is_none()
-            || self.session.settings.reasoning.parts_from_catalog)
+        // another source narrowed counts as nobody saying: what it rules out
+        // never reaches the request.
+        if !self.session.settings.reasoning.declares_parts()
             && matches!(redacted.status(), Some(400 | 415 | 422))
             && request.messages.iter().any(carries_attachment)
         {

@@ -218,7 +218,7 @@ struct Item {
 /// adds whatever the pieces left out, so an endpoint that sends few pieces or none
 /// reads the same.
 #[derive(Default)]
-pub(super) struct Decoder {
+pub(in crate::provider) struct Decoder {
     items: BTreeMap<u32, Item>,
     refused: bool,
     called: bool,

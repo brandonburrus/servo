@@ -21,7 +21,7 @@ use crate::config::{Endpoint, GENERATE_CONTENT_API};
 use crate::provider::chat_completions::validate_knobs;
 use crate::provider::http::{self, Timeouts, build_headers};
 
-mod decode;
+pub(super) mod decode;
 pub(crate) mod encoder;
 
 /// The headers this provider sets on every request.
@@ -65,7 +65,7 @@ impl GenerateContent {
             secrets: EndpointSecrets::derive(
                 Some(&endpoint.base_url),
                 Some(&api_key),
-                endpoint.headers.values().map(String::as_str),
+                servo_agent_sdk::secret_header_values(&endpoint.headers),
                 &endpoint.extra_body,
             ),
             api_key,
@@ -203,7 +203,7 @@ impl Provider for GenerateContent {
 }
 
 /// Report an unknown key with the status every other endpoint has for it.
-fn name_the_invalid_key(mut error: Error) -> Error {
+pub(super) fn name_the_invalid_key(mut error: Error) -> Error {
     if let Error::Status {
         status, api_error, ..
     } = &mut error

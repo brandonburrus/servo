@@ -28,8 +28,8 @@ use servo_agent_sdk::palette::Palette;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
-    FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, Result, ResumeOpts,
-    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
+    FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, ProviderAdmin, Result,
+    ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
     StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
@@ -46,6 +46,7 @@ use crate::history::{self, History};
 use crate::keymap_file;
 use crate::leaving::{Going, Leaving, Parting};
 use crate::notice;
+use crate::notify::Known;
 use crate::offers::Offers;
 use crate::opening::{self, Ended, Ready, Taken};
 use crate::queue::Ticket;
@@ -54,6 +55,7 @@ use crate::trace;
 use command::Running;
 use contributed::Contributed;
 use dictation::Listening;
+use notifying::Telling;
 use placing::Outgoing;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
@@ -175,6 +177,7 @@ impl Interactive {
             self.adornments.get().cloned().unwrap_or_default(),
             host,
         ));
+        shared.is_in(Known::here());
         shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         shared.replace_dictations(self.dictations.get().cloned().unwrap_or_default());
         show(shared, caps, start, key_warnings, signals).await
@@ -221,6 +224,7 @@ pub(crate) struct Capabilities {
     pub(crate) sessions: Arc<dyn Sessions>,
     pub(crate) control: Option<Arc<dyn SessionControl>>,
     pub(crate) surfaces: Option<Arc<dyn SessionSurfaces>>,
+    pub(crate) providers: Option<Arc<dyn ProviderAdmin>>,
 }
 
 impl Capabilities {
@@ -229,6 +233,7 @@ impl Capabilities {
             sessions: host.sessions(),
             control: host.control(),
             surfaces: host.surfaces(),
+            providers: host.providers(),
         }
     }
 }
@@ -288,6 +293,7 @@ async fn attend(
         stopped: false,
         enter_again: false,
         listening: Listening::default(),
+        telling: Telling::default(),
         dirty: true,
         arrived: false,
         resized: false,
@@ -355,6 +361,7 @@ struct Attended<'a> {
     enter_again: bool,
     /// The recording that fills the prompt field.
     listening: Listening,
+    telling: Telling,
     dirty: bool,
     /// Whether a folded event changed something the screen shows since the last
     /// frame. A burst of deltas folds without drawing; the next tick puts one
@@ -675,6 +682,7 @@ impl Attended<'_> {
     fn fold(&mut self, item: servo_agent_sdk::StreamItem) {
         let refresh = touches_reasoning(&item);
         let mode = permission::touches_mode(&item);
+        self.notify_of(&item);
         let changed = self.shared.fold(item);
         if refresh {
             refresh_reasoning(&self.shared, &**self.session);
@@ -709,6 +717,7 @@ impl Attended<'_> {
     fn tick(&mut self) {
         self.files.again();
         self.elsewhere.follow(self.caps.control.as_ref());
+        self.follow_notices();
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
@@ -896,9 +905,10 @@ impl Attended<'_> {
             }
             Came::Mode {
                 changed,
+                skipped,
                 report,
                 since,
-            } => self.mode_settled(changed, report, since),
+            } => self.mode_settled(changed, skipped, report, since),
             // What went wrong is said where the page would have been.
             Came::Older { before, page } => self.shared.app().older_came(before, page.ok()),
             // Acted on by `finish`, which can wait for what is still awaited in the loop.
@@ -1760,6 +1770,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, wor
     app.transcript = presentation.transcript;
     app.submit_while_running = presentation.submit_while_running;
     app.edit_as(presentation.editing_mode);
+    app.notifications = presentation.notifications;
 }
 
 /// The name and the arguments of a `/name args` line.
@@ -1983,6 +1994,7 @@ mod choosing;
 pub(crate) mod command;
 mod contributed;
 mod dictation;
+mod notifying;
 mod permission;
 mod placing;
 pub(crate) mod queue;

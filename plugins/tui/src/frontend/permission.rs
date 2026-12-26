@@ -30,11 +30,18 @@ pub(super) fn touches_mode(item: &StreamItem) -> bool {
     )
 }
 
-/// Move `session` to the mode after the one it is on, and answer with that.
-async fn cycle(session: &dyn SessionHandle) -> Result<PermissionMode> {
+/// Move `session` to the mode after the one it is on. Answers with that mode, and with
+/// why `auto` was passed over when it cannot start.
+async fn cycle(session: &dyn SessionHandle) -> Result<(PermissionMode, Option<String>)> {
     let next = session.permissions().await?.mode.next();
-    session.set_permission_mode(next).await?;
-    Ok(next)
+    match session.set_permission_mode(next).await {
+        Err(Error::Invalid(problem)) if next == PermissionMode::Auto => {
+            let after = next.next();
+            session.set_permission_mode(after).await?;
+            Ok((after, Some(problem)))
+        }
+        set => set.map(|()| (next, None)),
+    }
 }
 
 /// The mode the person moved a session to while the one that takes its place was on the
@@ -208,8 +215,10 @@ impl Attended<'_> {
         let chosen = self.chosen.clone();
         self.call(kind, |session| async move {
             let _turn = modes.lock().await;
+            let mut skipped = None;
             let changed = match kind {
-                Kind::Mode => cycle(&*session).await.map(|mode| {
+                Kind::Mode => cycle(&*session).await.map(|(mode, passed)| {
+                    skipped = passed;
                     if let Some(chosen) = chosen {
                         chosen.is(mode);
                     }
@@ -218,7 +227,8 @@ impl Attended<'_> {
             };
             Came::Mode {
                 changed,
-                report: session.permissions().await.ok(),
+                skipped,
+                report: session.permissions().await.ok().map(Box::new),
                 since,
             }
         });
@@ -229,12 +239,19 @@ impl Attended<'_> {
     pub(super) fn mode_settled(
         &mut self,
         changed: Result<()>,
-        report: Option<PermissionReport>,
+        skipped: Option<String>,
+        report: Option<Box<PermissionReport>>,
         since: Position,
     ) {
         let mut app = self.shared.app();
         if let Some(report) = report {
             app.permitted(&report);
+        }
+        if let Some(problem) = skipped {
+            app.report(
+                format!("permission mode auto was skipped: {problem}"),
+                "/permissions auto tries it again once that is fixed",
+            );
         }
         if let Err(error) = changed {
             mode_refused(&mut app, &error);

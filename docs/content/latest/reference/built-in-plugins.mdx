@@ -4,10 +4,10 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links seventeen:
+Servo ships its core behavior as plugins. The default build links nineteen:
 `core`, `secrets`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
-`agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`, `mcp`,
-`budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can
+`agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
+`mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can
 link its own frontend in its place.
 
 ## Load order
@@ -24,16 +24,17 @@ explicit priority arrive predictably:
 7. `jobs`
 8. `agents`
 9. `btw`
-10. `voice` (when the `voice` feature is enabled; default builds enable it)
-11. `tui` (when the `tui` feature is enabled; default builds enable it)
-12. `commands` (linked in every build)
-12. `sandbox` (linked in every build; its `macos` executor is available only on
+10. `reviewer`
+11. `voice` (when the `voice` feature is enabled; default builds enable it)
+12. `tui` (when the `tui` feature is enabled; default builds enable it)
+13. `commands` (linked in every build)
+14. `sandbox` (linked in every build; its `macos` executor is available only on
     macOS)
-13. `context_files` (linked in every build)
-14. `skills`
-15. `mcp` (linked in every build)
-16. `budgeting`
-17. `hooks`
+15. `context_files` (linked in every build)
+16. `skills`
+17. `mcp` (linked in every build)
+18. `budgeting`
+19. `hooks`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -75,6 +76,10 @@ screen still lists the agents a session has.
 
 `btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing
 else changes.
+
+`reviewer` is optional: setting `reviewer.disabled` to `true` leaves the `auto`
+permission mode without a reviewer, so starting in it or switching to it is an error.
+The other modes are unaffected.
 
 `voice` is optional: setting `voice.disabled` to `true` removes `/voice`, and the
 `dictate` key then does nothing. What it downloaded stays until you run
@@ -147,7 +152,7 @@ names, and definition directories.
 
 | Plugin | Role |
 |---|---|
-| [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` provider factories, `none` executor factory, `identity` context policy, prompt blocks |
+| [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions`, `messages`, `responses`, `generate_content`, `interactions`, and `systemone` provider factories, `none` executor factory, `identity` context policy, prompt blocks |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, the slash commands that act on it, display settings |
 | [Commands](/reference/built-in-plugins/commands/) | The slash commands that act on the session, such as `/model`, `/fork`, `/config`, and `/reload` |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
@@ -158,6 +163,7 @@ names, and definition directories.
 | [Worktree](/reference/built-in-plugins/worktree/) | A git worktree of its own for a session, `/worktree`, `/branch`, and the `worktree.root` and `worktree.auto` settings |
 | [Checkpoints](/reference/built-in-plugins/checkpoints/) | A restore point for each change a session makes to your git checkout, `/undo`, and the `checkpoints.max_history` setting |
 | [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a box that leaves no trace |
+| [Reviewer](/reference/built-in-plugins/reviewer/) | What a model is asked about a command in the `auto` permission mode, and which answers hold it back |
 | [Voice](/reference/built-in-plugins/voice/) | `/voice`, the source for the `dictate` key, and the `voice.*` settings: speech recognized on your machine and written in the prompt field |
 | [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older work |
 | [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |

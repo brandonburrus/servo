@@ -1024,7 +1024,13 @@ async fn opening_again_starts_over_from_the_new_moment() {
 
 #[tokio::test]
 async fn the_session_refuses_over_the_connection_what_it_refuses_in_process() {
-    let host = Host::start();
+    let host = Host::with(Contributed {
+        reasoning: servo_agent_core::ReasoningProfile {
+            efforts_source: Some(servo_agent_core::FactSource::Declared),
+            ..Default::default()
+        },
+        ..Contributed::default()
+    });
     let surface = host.join().await;
     let client = &surface.client;
     invalid(client.call(RunShell::new("  ")).await, "no command");
@@ -1038,7 +1044,8 @@ async fn the_session_refuses_over_the_connection_what_it_refuses_in_process() {
         reply: QuestionReply::Declined,
     };
     invalid(client.call(stale).await, "no question q_9 is pending");
-    invalid(client.call(Set::Effort(Some("high".to_owned()))).await, "");
+    let effort = client.call(Set::Effort(Some("high".to_owned()))).await;
+    invalid(effort, "declares no reasoning levels");
     assert!(client.call(Set::Model("no/such".to_owned())).await.is_err());
     assert!(client.call(Set::Name(String::new())).await.is_err());
     assert!(client.call(Reload::default()).await.is_err());
@@ -1550,9 +1557,9 @@ impl Raw {
     }
 
     async fn greet(&mut self) {
-        let hello = serde_json::json!({"protocol": 1, "version": "x", "client": "script"});
+        let hello = serde_json::json!({"protocol": 2, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 1, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 2, "{welcome}");
     }
 }
 
@@ -1848,7 +1855,7 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(1, "send", serde_json::json!({"text": "go"})).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     raw.greet().await;
-    let again = serde_json::json!({"protocol": 1, "version": "x", "client": "script"});
+    let again = serde_json::json!({"protocol": 2, "version": "x", "client": "script"});
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
@@ -1929,7 +1936,7 @@ async fn another_protocol_can_only_stop_the_host() {
     host.model.reply(0).await;
 
     let (stream, left) = host.accept();
-    let hello = Hello::new(ClientKind::Surface, "9.0.0").with_protocol(2);
+    let hello = Hello::new(ClientKind::Surface, "9.0.0").with_protocol(1);
     let connected = Client::over(stream, hello).await.expect("it is answered");
     // The client reads its own protocol off the answer, so a host of this build looks
     // the same to it. What the host allows is what is asserted here.
@@ -1943,7 +1950,7 @@ async fn another_protocol_can_only_stop_the_host() {
     assert!(welcome.running.turn, "what stopping it would interrupt");
     let refused = client.call(SendInput::new("hi")).await;
     assert!(
-        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 1")),
+        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 2")),
         "{refused:?}"
     );
     client

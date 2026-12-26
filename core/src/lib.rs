@@ -23,6 +23,7 @@ mod child;
 mod clock;
 mod config;
 pub mod connection;
+mod decision;
 mod dispatch;
 mod durable;
 mod env;
@@ -51,6 +52,7 @@ mod redact;
 mod replay;
 mod response;
 mod retry;
+mod review;
 mod session;
 mod shell;
 mod side_request;
@@ -81,29 +83,31 @@ pub use child::{
 };
 pub use clock::rfc3339_millis;
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CommandRule,
-    Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, CatalogProvider,
+    CommandRule, Config, ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError,
     ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint,
-    GuardedFile, KeySource, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
-    MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
-    ModelFacts, ModelProfile, ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
-    OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, ProjectConfigPolicy,
+    FactSource, GuardedFile, KeySource, KnownFacts, LoadedConfig, LogLevel, LoggingConfig,
+    MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
+    ModelCapabilities, ModelCatalog, ModelFacts, ModelListing, ModelListings, ModelProfile,
+    ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
+    PARTS_CAPABILITIES_HINT, PRESETS, Part, PermissionsConfig, Preset, ProjectConfigPolicy,
     ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
-    RequestParam, ResolvedModel, ResponseFormat, RoleDiagnosis, RuntimeSelection, SandboxConfig,
-    SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
-    TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode, diagnose as diagnose_config,
-    edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
-    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
-    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
-    set_plugin_disabled,
+    RequestParam, ResolvedModel, ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection,
+    SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey,
+    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
+    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
+    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,
+    load_theme, load_tui_config, load_with, load_with_report, project_config_files,
+    refresh_models_dev, set_plugin_disabled,
 };
 pub use config::{
-    KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, Override as ConfigOverride,
-    ResolvedSetting, UserConfig, applies as config_applies, changed_keys as changed_config_keys,
+    KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
+    Override as ConfigOverride, ResolvedSetting, UserConfig, add_provider,
+    applies as config_applies, changed_keys as changed_config_keys, check_provider_name,
     check_user_settings, config_json_schema, key_text as config_key_text,
     locate_key as locate_config_key, parse_key as parse_config_key,
-    parse_value as parse_config_value, read_user_config, replace_user_config_if,
+    parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, set_user_key_if as set_user_config_key_if,
     unset_user_key_if as unset_user_config_key_if,
 };
@@ -135,7 +139,9 @@ pub use prompt::{
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
-    InteractionsFactory, MessagesFactory, ResponsesFactory, create_provider, resolve_key,
+    InteractionsFactory, KeyVerdict, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome,
+    ProbeReport, ProbeSubject, ProviderCheck, ResponsesFactory, SystemOneFactory, check_provider,
+    create_provider, keep_listing, model_list_is_public, resolve_key, running_locally,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,
@@ -143,10 +149,11 @@ pub use recover::{
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
+pub use review::ReviewSource;
 pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    AnswerCheck, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice, Providers,
+    AnswerCheck, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice, OffersAsked, Providers,
     ResumeFindings, SCHEMA_VERSION, Session, SessionRefresh, SessionRefresher, SessionSettings,
     Turn, recorded_read_only,
 };

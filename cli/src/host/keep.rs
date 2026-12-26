@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 };
 use tokio::time::{Instant, MissedTickBehavior};
 
-use super::notify::{Notify, Telling};
+use super::notify::Telling;
 
 /// How often the session is looked at. The file is written only when what it says is no
 /// longer so, which the events of a turn mostly do not change.
@@ -42,14 +42,14 @@ pub(super) struct Beside {
 }
 
 /// Keep `file`, which says `record`, right until `session` is over, with what the host knows
-/// `beside` it. While there is no surface, the owner hears by `notify` of what wants their
+/// `beside` it. While there is no surface, the owner hears by `telling` of what wants their
 /// attention.
 pub(super) async fn keep(
     file: Kept,
     mut record: HostRecord,
     session: Arc<dyn SessionHandle>,
     beside: Beside,
-    notify: Option<Arc<dyn Notify>>,
+    mut telling: Telling,
 ) {
     let Beside {
         surfaces,
@@ -61,7 +61,6 @@ pub(super) async fn keep(
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut from = WatchFrom::Newest(1);
     let mut events: Option<EventStream> = None;
-    let mut telling = Telling::new(notify);
     let mut doing = Doing::default();
     // When the work ended with nobody there, until that is kept.
     let mut over: Option<(String, AttentionKind)> = None;

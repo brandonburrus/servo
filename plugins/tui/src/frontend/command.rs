@@ -228,7 +228,10 @@ impl Attended<'_> {
                 return Ran::Stopped;
             }
             shared.take_warned();
-            let running = seen::watch(caught(&name, command.run(&args, &*shared, session)));
+            let running = seen::watch(seen::acting_on(
+                Arc::clone(&session),
+                caught(&name, command.run(&args, &*shared, session)),
+            ));
             let ran = match cancellable {
                 true => race(running, unless_opening(&shared, stopped)).await,
                 false => Some(running.await),

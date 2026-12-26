@@ -5,11 +5,12 @@ use futures::channel::mpsc::UnboundedSender;
 use servo_agent_core::host::{HostFiles, HostNews, NewsKind};
 use servo_agent_sdk::{
     Activity, AgentLoad, AttentionKind, ChildSpec, CommittedPayload, Error, Escalation,
-    HistoryPage, Input, ModelInfo, Moment, QuestionId, Result, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, Spawned, Standing, TransientPayload, TurnId,
-    TurnOutcome, Watched,
+    HistoryPage, Input, ModelInfo, Moment, Notifications, QuestionId, Result, SessionDriver,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing, TransientPayload,
+    TurnId, TurnOutcome, Watched,
 };
 
+use super::super::notify::Notify;
 use super::*;
 
 /// What a session that does nothing says of itself.
@@ -222,7 +223,7 @@ async fn the_file_says_what_the_session_does_now() {
         record(),
         session.clone(),
         beside(&session),
-        None,
+        Telling::new(None, Notifications::default()),
     ));
 
     // Nothing changed, so it says since when it was so before.
@@ -308,7 +309,7 @@ async fn a_file_that_was_removed_is_not_written_again() {
         record(),
         session.clone(),
         beside(&session),
-        None,
+        Telling::new(None, Notifications::default()),
     ));
     let taken = file.lock().expect("one at a time").take();
     taken.expect("it is there").remove().expect("it goes");
@@ -356,6 +357,11 @@ struct Keeping {
 
 impl Keeping {
     async fn start() -> Self {
+        Self::telling(Notifications::default()).await
+    }
+
+    /// One whose owner wants to be told `of` these.
+    async fn telling(of: Notifications) -> Self {
         let home = tempfile::tempdir().expect("a home");
         let file = HostFiles::new(home.path()).publish(&record());
         let file: Kept = Arc::new(Mutex::new(Some(file.expect("it is published"))));
@@ -368,7 +374,7 @@ impl Keeping {
             record(),
             session.clone(),
             beside(&session),
-            Some(notify),
+            Telling::new(Some(notify), of),
         ));
         looks().await;
         Self {
@@ -436,6 +442,23 @@ async fn an_owner_who_has_the_session_open_is_told_nothing() {
     looks().await;
     assert_eq!(kept.shown.all(), [""; 0]);
     assert_eq!(kept.news(), None);
+}
+
+#[tokio::test]
+async fn an_owner_is_told_only_of_what_they_chose() {
+    let chosen = Notifications::default()
+        .with_error(false)
+        .with_min_work_s(0);
+    let kept = Keeping::telling(chosen).await;
+    kept.session
+        .says(attention(AttentionKind::Error, "Stopped: error"));
+    looks().await;
+    assert_eq!(kept.shown.all(), [""; 0]);
+    assert_eq!(kept.news(), None);
+    kept.session
+        .says(attention(AttentionKind::Finished, "Finished in 0s"));
+    looks().await;
+    assert_eq!(kept.shown.all(), ["Use [redacted]: Finished in 0s"]);
 }
 
 /// Its process ends right after it, and would take along what waits for its turn.

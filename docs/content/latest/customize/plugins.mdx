@@ -27,6 +27,7 @@ The default build includes these plugins:
 | [`jobs`](/reference/built-in-plugins/jobs/) | On | [Background jobs](/docs/use/background-jobs/), `/jobs`, and job records |
 | [`agents`](/reference/built-in-plugins/agents/) | On | [Agents](/docs/use/agents/), `/agents`, and [custom agents](/docs/customize/agents/) |
 | [`btw`](/reference/built-in-plugins/btw/) | On | `/btw`, a side question answered in a box that leaves no trace |
+| [`reviewer`](/reference/built-in-plugins/reviewer/) | On | The questions a model answers about a command in the [`auto` permission mode](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) |
 | [`voice`](/reference/built-in-plugins/voice/) | On | [Voice input](/docs/use/voice/): speech written in the prompt field, and `/voice` |
 | [`compaction`](/reference/built-in-plugins/compaction/) | On | `/compact`, the compaction policy, and optional automatic compaction |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | On | Turn, request, token, and cost limits, and `servo usage` |
@@ -94,6 +95,7 @@ Some plugins change more than one command when disabled:
 - `agents`: the model can no longer start agents, custom agent files are not
   read, and `servo run --agent` is refused. `/agents` in the terminal still shows
   the agents a session has.
+- `reviewer`: the `auto` permission mode stops working, and choosing it is an error.
 - `hooks`: removes your configured handlers while built-in plugin hooks stay
   active.
 

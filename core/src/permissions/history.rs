@@ -1,0 +1,396 @@
+//! What a session and its agents have been told and have tried, which is what a
+//! review is shown and what decides when a flagged command goes to the owner.
+//!
+//! It is folded from events, so a resumed session knows what the live one did. The
+//! contract is `spec/tech/auto-permissions.md`.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use servo_agent_sdk::{
+    ApprovalBy, AssistantBlock, CallId, ContentPart, EarlierCommand, Event, EventPayload,
+    OwnerRefusal, PermissionCause, PermissionDecision, PermissionId, ReviewResult, Said, SessionId,
+    Speaker,
+};
+
+use super::examine::remembered_as;
+
+/// How many flagged reviews in a row send the next one to the owner.
+const IN_A_ROW: u32 = 3;
+/// How many in all since the owner's last message.
+const IN_ALL: u32 = 10;
+/// How many earlier commands and messages are kept. More than any review shows.
+const KEPT: usize = 1_000;
+/// The kind of a line that nobody can read.
+const UNREADABLE: &str = "\n";
+
+/// The reply of a session that a line came from. `reply` is absent for a job, whose
+/// lines are each on their own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Who {
+    pub(crate) session: SessionId,
+    pub(crate) reply: Option<u64>,
+}
+
+impl Who {
+    /// Whether both were written before either could hear of a refusal.
+    fn wrote_together(&self, other: &Self) -> bool {
+        self.reply.is_some() && self == other
+    }
+}
+
+/// What is known about a line that came before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Before {
+    /// The owner said no to it.
+    Refused(Option<String>),
+    /// It was flagged, and the model has read why.
+    Flagged(String),
+    /// It was flagged in the same reply, so the model has not.
+    JustFlagged(String),
+}
+
+/// A line that was flagged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Flag {
+    pub(crate) who: Who,
+    /// Without its comments, and redacted.
+    pub(crate) line: String,
+    /// The globs that would be suggested for its commands.
+    pub(crate) kinds: Vec<String>,
+    pub(crate) reason: String,
+}
+
+impl Flag {
+    /// A line that nobody could read.
+    pub(crate) fn unreadable(who: Who, line: String, reason: String) -> Self {
+        Self {
+            who,
+            line,
+            kinds: vec![UNREADABLE.to_owned()],
+            reason,
+        }
+    }
+}
+
+/// What one session did.
+#[derive(Clone, Debug, Default)]
+struct Own {
+    /// What it was told by the session that started it.
+    tasks: VecDeque<Said>,
+    earlier: VecDeque<EarlierCommand>,
+    /// The calls of its last reply that have not started.
+    waiting: HashMap<CallId, String>,
+    /// How many replies it has had.
+    replies: u64,
+    flagged_in_a_row: u32,
+    flagged: u32,
+    /// The last reply that was counted as flagged.
+    counted: Option<u64>,
+}
+
+/// Everything a session and its agents share about reviews.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct History {
+    /// The session whose messages the owner writes. In a nested run nobody's are.
+    top: Option<SessionId>,
+    said: VecDeque<Said>,
+    sessions: HashMap<SessionId, Own>,
+    flags: Vec<Flag>,
+    refused: Vec<OwnerRefusal>,
+    /// Questions about a reviewed line that wait for the owner.
+    asked: HashMap<PermissionId, String>,
+}
+
+fn push<T>(kept: &mut VecDeque<T>, one: T) {
+    if kept.len() == KEPT {
+        kept.pop_front();
+    }
+    kept.push_back(one);
+}
+
+fn text_of(content: &[ContentPart]) -> String {
+    let texts: Vec<&str> = content
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    texts.join("\n")
+}
+
+impl History {
+    /// Whether an event with this payload changes a history.
+    pub(crate) fn reads(payload: &EventPayload) -> bool {
+        matches!(
+            payload,
+            EventPayload::UserMessage { .. }
+                | EventPayload::ModelResponse { .. }
+                | EventPayload::ToolStarted { .. }
+                | EventPayload::ToolVetoed { .. }
+                | EventPayload::PermissionReviewed { .. }
+                | EventPayload::PermissionRequested { .. }
+                | EventPayload::PermissionResolved { .. }
+        )
+    }
+
+    /// Take the messages of `session` for the owner's from now on.
+    pub(crate) fn belongs_to(&mut self, session: SessionId) {
+        self.top = Some(session);
+    }
+
+    /// Start with what the session that started this run heard and flagged.
+    pub(crate) fn inherit(
+        &mut self,
+        said: Vec<Said>,
+        flags: Vec<Flag>,
+        refused: Vec<OwnerRefusal>,
+    ) {
+        self.said = said.into();
+        self.flags = flags;
+        self.refused = refused;
+    }
+
+    /// Fold the log of `session`, reviews included.
+    pub(crate) fn replay(&mut self, session: &SessionId, events: &[Event]) {
+        // Only what was flagged since the owner last spoke still counts, so the lines
+        // before are not read again.
+        let owners = self.top.as_ref() == Some(session);
+        let last_message = events
+            .iter()
+            .rposition(|event| matches!(event.payload, EventPayload::UserMessage { .. }))
+            .filter(|_| owners)
+            .unwrap_or_default();
+        for (at, event) in events.iter().enumerate() {
+            if let EventPayload::PermissionReviewed {
+                line,
+                result,
+                reason,
+                wording,
+                ..
+            } = &event.payload
+            {
+                if at < last_message {
+                    continue;
+                }
+                let who = self.who(session);
+                let reason = reason.clone().unwrap_or_default();
+                let (bare, kinds) = remembered_as(line);
+                let flag = if *wording == 0 {
+                    Flag::unreadable(who, bare, reason)
+                } else {
+                    Flag {
+                        who,
+                        line: bare,
+                        kinds,
+                        reason,
+                    }
+                };
+                self.reviewed(*result, flag);
+            } else {
+                self.follow(session, &event.payload);
+            }
+        }
+        if let Some(own) = self.sessions.get_mut(session) {
+            own.waiting.clear();
+        }
+    }
+
+    /// The reply `session` is working on.
+    pub(crate) fn who(&self, session: &SessionId) -> Who {
+        Who {
+            session: session.clone(),
+            reply: Some(self.sessions.get(session).map_or(0, |own| own.replies)),
+        }
+    }
+
+    /// Take in one event of `session`. A review is counted by
+    /// [`reviewed`](Self::reviewed) instead.
+    pub(crate) fn follow(&mut self, session: &SessionId, payload: &EventPayload) {
+        match payload {
+            EventPayload::UserMessage { content, typed, .. } => {
+                let text = typed.clone().unwrap_or_else(|| text_of(content));
+                if self.top.as_ref() == Some(session) {
+                    push(&mut self.said, Said::new(Speaker::Owner, text));
+                    self.forget_flags();
+                } else {
+                    push(
+                        &mut self.own(session).tasks,
+                        Said::new(Speaker::Model, text),
+                    );
+                }
+            }
+            EventPayload::ModelResponse { blocks, .. } => {
+                let own = self.own(session);
+                own.replies += 1;
+                own.waiting = blocks
+                    .iter()
+                    .filter_map(|block| match block {
+                        AssistantBlock::ToolCall(call) => {
+                            Some((call.call_id.clone(), command_of(&call.arguments_raw)?))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+            }
+            EventPayload::ToolStarted {
+                call_id, command, ..
+            } => {
+                let own = self.own(session);
+                own.waiting.remove(call_id);
+                push(&mut own.earlier, earlier(command, true));
+            }
+            EventPayload::ToolVetoed { call_id, .. } => {
+                let own = self.own(session);
+                if let Some(line) = own.waiting.remove(call_id) {
+                    push(&mut own.earlier, earlier(&line, false));
+                }
+            }
+            EventPayload::PermissionRequested {
+                permission_id,
+                line,
+                items,
+                unreadable,
+                ..
+            } => {
+                let reviewed =
+                    |cause: &PermissionCause| matches!(cause, PermissionCause::Reviewer { .. });
+                if items.iter().any(|item| reviewed(&item.cause))
+                    || (unreadable.is_some() && self.flagged(line))
+                {
+                    self.asked.insert(permission_id.clone(), line.clone());
+                }
+            }
+            EventPayload::PermissionResolved {
+                permission_id,
+                answer,
+                by,
+                reason,
+            } => {
+                if let Some(line) = self.asked.remove(permission_id)
+                    && *answer == PermissionDecision::Deny
+                    && *by == ApprovalBy::User
+                {
+                    let (line, _) = remembered_as(&line);
+                    self.refused.push(OwnerRefusal::new(line, reason.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn flagged(&self, line: &str) -> bool {
+        let (line, _) = remembered_as(line);
+        self.flags.iter().any(|flag| flag.line == line)
+    }
+
+    fn own(&mut self, session: &SessionId) -> &mut Own {
+        self.sessions.entry(session.clone()).or_default()
+    }
+
+    fn forget_flags(&mut self) {
+        self.flags.clear();
+        self.refused.clear();
+        self.asked.clear();
+        for own in self.sessions.values_mut() {
+            own.flagged = 0;
+            own.flagged_in_a_row = 0;
+            own.counted = None;
+        }
+    }
+
+    /// The owner answered a question that a model asked them.
+    pub(crate) fn answered(&mut self, question: String, answer: String) {
+        push(&mut self.said, Said::answer(question, answer));
+    }
+
+    /// What was said of `line` since the owner's last message.
+    pub(crate) fn before(&self, who: &Who, line: &str) -> Option<Before> {
+        if let Some(refused) = self.refused.iter().rfind(|refused| refused.line == line) {
+            return Some(Before::Refused(refused.reason.clone()));
+        }
+        let mut same = self.flags.iter().filter(|flag| flag.line == line);
+        let first = same.next()?;
+        Some(if first.who.wrote_together(who) {
+            Before::JustFlagged(first.reason.clone())
+        } else {
+            Before::Flagged(first.reason.clone())
+        })
+    }
+
+    /// Count a review, and say whether the owner is asked about the line.
+    pub(crate) fn reviewed(&mut self, result: ReviewResult, flag: Flag) -> bool {
+        match result {
+            ReviewResult::Allow => {
+                self.own(&flag.who.session).flagged_in_a_row = 0;
+                false
+            }
+            ReviewResult::Flag => {
+                let kinds: HashSet<&String> = flag.kinds.iter().collect();
+                let same_kind = self.flags.iter().any(|other| {
+                    !other.who.wrote_together(&flag.who)
+                        && other.kinds.iter().any(|kind| kinds.contains(kind))
+                });
+                let own = self.own(&flag.who.session);
+                // What one reply holds was written before any of it was refused.
+                if flag.who.reply.is_none() || own.counted != flag.who.reply {
+                    own.flagged += 1;
+                    own.flagged_in_a_row += 1;
+                    own.counted = flag.who.reply;
+                } else {
+                    own.flagged_in_a_row = own.flagged_in_a_row.max(1);
+                }
+                let often = own.flagged_in_a_row >= IN_A_ROW || own.flagged >= IN_ALL;
+                self.flags.push(flag);
+                same_kind || often
+            }
+            // It says nothing about the line, so it neither counts nor clears.
+            _ => true,
+        }
+    }
+
+    /// How many lines were flagged since the owner's last message.
+    pub(crate) fn flags(&self) -> u32 {
+        u32::try_from(self.flags.len()).unwrap_or(u32::MAX)
+    }
+
+    /// What `session` may be judged by: what the owner said, then what it was told.
+    pub(crate) fn said(&self, session: &SessionId) -> Vec<Said> {
+        let tasks = self.sessions.get(session).map(|own| own.tasks.iter());
+        self.said
+            .iter()
+            .chain(tasks.into_iter().flatten())
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn earlier(&self, session: &SessionId) -> Vec<EarlierCommand> {
+        self.sessions
+            .get(session)
+            .map(|own| own.earlier.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn refused(&self) -> Vec<OwnerRefusal> {
+        self.refused.clone()
+    }
+
+    /// Every flag that still counts.
+    pub(crate) fn all_flags(&self) -> Vec<Flag> {
+        self.flags.clone()
+    }
+}
+
+/// `line` as a later review shows it: without its comments, which can argue for it.
+fn earlier(line: &str, ran: bool) -> EarlierCommand {
+    EarlierCommand::new(remembered_as(line).0, ran)
+}
+
+/// The command in the arguments of a `bash` call.
+fn command_of(arguments: &str) -> Option<String> {
+    let arguments: serde_json::Value = serde_json::from_str(arguments).ok()?;
+    Some(arguments.get("command")?.as_str()?.to_owned())
+}
+
+#[cfg(test)]
+mod tests;

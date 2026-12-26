@@ -204,6 +204,8 @@ one:
   only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion),
   `files.rs` (the files the session offers), `mention.rs` (where a line names something),
   `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
+- `notify.rs`: whether the person is at the terminal, and what it is sent to tell them
+  something. `frontend/notifying.rs`: what the session on screen has to tell.
 - `elsewhere.rs`: what sessions that no terminal shows have to tell, asked of the host
   every five seconds.
 - `held.rs`: lines sent ahead of the session. `seen.rs`: what a running command did.

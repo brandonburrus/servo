@@ -121,7 +121,11 @@ fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() 
             .into_iter()
             .collect(),
         ),
-        parts_from_catalog: true,
+        refused_parts: [(
+            servo_agent_core::Part::Audio,
+            servo_agent_core::FactSource::Catalog,
+        )]
+        .into(),
         ..Default::default()
     };
 
@@ -134,7 +138,7 @@ fn audio_the_catalog_rules_out_is_refused_naming_the_catalog_and_the_override() 
     assert!(said.contains("without audio input"), "{said}");
     assert!(said.contains("models.dev catalog"), "{said}");
     assert!(said.contains("capabilities.parts"), "{said}");
-    assert!(said.contains("overrides the catalog"), "{said}");
+    assert!(said.contains("overrides the models.dev catalog"), "{said}");
 }
 
 #[test]
@@ -349,6 +353,7 @@ fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::pa
             1,
             "2026-12-09T10:00:00.000Z",
             servo_agent_sdk::CommittedPayload::UserMessage {
+                typed: None,
                 msg_id: servo_agent_sdk::MsgId::from("msg_1"),
                 content: vec![servo_agent_sdk::ContentPart::Text {
                     text: "hello".to_owned(),

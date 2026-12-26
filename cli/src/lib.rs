@@ -28,6 +28,8 @@ mod out;
 mod permissions_cmd;
 mod plan;
 mod plugins;
+mod provider_cmd;
+mod providers;
 mod refused;
 mod relay;
 mod run;
@@ -169,7 +171,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         return usage(fail);
     }
     let args::Invocation {
-        overrides,
+        mut overrides,
         command,
         verb,
         ..
@@ -185,7 +187,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Run(run_args) => run_task(*run_args, needs, access, verb, overrides),
+        Command::Run(run_args) => {
+            overrides.extend(run_args.model.as_deref().map(ConfigOverride::model_flag));
+            run_task(*run_args, needs, access, verb, overrides)
+        }
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
             inspect_prompt(json, needs, &overrides)
         }
@@ -277,6 +282,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         }
         Command::Permissions(permissions_args) => {
             match permissions_cmd::run(permissions_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Provider(provider_args) => {
+            match provider_cmd::run(provider_args, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),
                 Err(fail) => usage(fail),
             }
@@ -633,6 +644,7 @@ fn surface(
             "servo session ls prints it",
         ));
     }
+    overrides.extend(terminal.model.as_deref().map(ConfigOverride::model_flag));
     let mut start = match started(&terminal) {
         Ok(start) => start,
         Err(fail) => {
@@ -837,6 +849,7 @@ fn frontend_host(
         .with_plugins(plugins)
         .with_worktrees(worktrees)
         .with_storage(Arc::new(storage))
+        .with_providers(Arc::new(providers::admin::Admin::of(manager)))
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

@@ -9,15 +9,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::{ConfigScope, PermissionMode};
 
 use super::files::{self, Origins};
 use super::model::ResolvedModel;
 use super::{
-    ConfigError, KeySource, OVERRIDE_SOURCE, PermissionsConfig, ProjectConfigPolicy,
-    ProjectTrustGate, ProviderConfig, Sources, env_model, extract, leaf_paths, model,
-    narrow_project_bash, narrow_project_permissions, narrow_project_sandbox, overridden_keys,
-    override_layer, trust_error,
+    ConfigError, KeySource, OVERRIDE_SOURCE, PermissionsConfig, Preset, ProjectConfigPolicy,
+    ProjectTrustGate, ProviderConfig, ReviewerModel, Sources, env_model, extract, leaf_paths,
+    loaded, model, narrow_project_bash, narrow_project_permissions, narrow_project_sandbox,
+    overridden_keys, override_layer, trust_error,
 };
 
 /// What became of one candidate configuration source.
@@ -65,7 +65,8 @@ pub struct ProviderDiagnosis {
 /// The key source effective for one model role.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleDiagnosis {
-    /// `default`, `summarizer`, or `decision`.
+    /// `default`, `summarizer`, or `decision`, and `permissions` when a model reviews
+    /// commands.
     pub role: String,
     /// Resolved provider name.
     pub provider: String,
@@ -87,6 +88,8 @@ pub struct ConfigDiagnosisSettings {
     /// The permission mode, entries, and their sources, as a session starts with
     /// them.
     pub permissions: PermissionsConfig,
+    /// Who reviews commands in the permission mode `auto`.
+    pub reviewer: Option<ReviewerModel>,
 }
 
 /// The result of reading configuration without resolving any credential.
@@ -261,7 +264,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
 
-    if !sources.overrides.is_empty() {
+    if sources.overrides.iter().any(|item| !item.key.is_empty()) {
         let path = PathBuf::from(OVERRIDE_SOURCE);
         match override_layer(&sources.overrides) {
             Ok((layer, layer_origins)) => {
@@ -290,17 +293,6 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         }
     };
     let providers = extracted.providers.clone();
-    // The one refusal a load makes that extraction does not: a request knob the
-    // cached catalog says its model cannot take.
-    let cache = super::catalog_cache(&sources.env);
-    if let Err(error) = extract::check_request_against_catalog(
-        &providers,
-        &super::read_catalog(cache.as_deref()),
-        cache.as_deref(),
-        &origins,
-    ) {
-        diagnosis.errors.push(error);
-    }
     let overridden = overridden_keys(&origins);
     let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
         sources
@@ -319,11 +311,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
     {
         super::resolve_file_role("default", value, &origins, &providers, env_provides, None)
     } else {
-        Err(ConfigError::global(
-            "model is not set",
-            "set model.default in ~/.servo/config.json or a .servo.json, set $SERVO_MODEL, \
-             or pass -m <provider>/<model-id>",
-        ))
+        Err(super::loaded::no_model(providers.is_empty()))
     };
 
     let default = match default {
@@ -333,7 +321,38 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             None
         }
     };
+    // The one refusal a load makes that extraction does not: a request knob its model
+    // is listed as not taking.
+    let cache = super::catalog_cache(&sources.env);
+    let catalog = super::read_catalog(cache.as_deref());
+    let listings = super::ModelListings::under_home(&sources.env);
+    if let Err(error) = extract::check_request_against_facts(
+        &providers,
+        |provider, model| {
+            let session_provider = default
+                .as_ref()
+                .is_some_and(|model| model.provider == provider);
+            let endpoint = extract::endpoint_for(
+                (provider, Some(model)),
+                &mut providers.clone(),
+                &sources.env,
+                session_provider,
+                &overridden,
+            )
+            .ok();
+            let entry = (provider, &providers[provider]);
+            super::facts::known(&catalog, &listings, entry, endpoint.as_ref(), model)
+        },
+        !catalog.is_empty(),
+        cache.as_deref(),
+        &origins,
+    ) {
+        diagnosis.errors.push(error);
+    }
     if let Some(model) = &default {
+        if let Err(error) = loaded::refuse_decision_model("default", model, &providers, &origins) {
+            diagnosis.errors.push(error);
+        }
         diagnosis.model = Some(model.clone());
         let default_key = endpoint_key(
             &model.provider,
@@ -373,6 +392,12 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                 Some(&model.provider),
             ) {
                 Ok(role) => {
+                    if role_name == "summarizer"
+                        && let Err(error) =
+                            loaded::refuse_decision_model(role_name, &role, &providers, &origins)
+                    {
+                        diagnosis.errors.push(error);
+                    }
                     let key = if role.provider == model.provider {
                         default_key.clone()
                     } else {
@@ -404,6 +429,42 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         }
     }
 
+    let owners = loaded::owners(&layer_sources);
+    let reviewer = match loaded::reviewer(sources, &owners, &origins, &providers) {
+        Ok(reviewer) => reviewer,
+        Err(error) => {
+            diagnosis.errors.push(error);
+            None
+        }
+    };
+    let auto = extracted.permissions.mode == PermissionMode::Auto;
+    match &reviewer {
+        // The key of the model that the mode falls back to is needed only in it.
+        Some(chosen) if auto || chosen.chosen_by == "model.permissions" => {
+            let model = &chosen.model;
+            let on_default = diagnosis.model.as_ref().map(|default| &default.provider);
+            let key = endpoint_key(
+                &model.provider,
+                &providers,
+                &sources.env,
+                on_default == Some(&model.provider),
+                &overridden,
+                &origins,
+                &mut diagnosis.errors,
+            );
+            diagnosis.roles.push(RoleDiagnosis {
+                role: "permissions".to_owned(),
+                provider: model.provider.clone(),
+                model: model.id.clone(),
+                key,
+            });
+        }
+        None if auto && diagnosis.errors.is_empty() => {
+            diagnosis.errors.push(loaded::no_reviewer());
+        }
+        _ => {}
+    }
+
     diagnosis.settings = Some(ConfigDiagnosisSettings {
         plugins: extracted.plugins,
         providers: providers
@@ -416,6 +477,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             .collect(),
         sandbox_mode: extracted.sandbox.mode,
         permissions: extracted.permissions,
+        reviewer,
     });
     diagnosis
 }
@@ -447,6 +509,7 @@ fn mark_invalid(layer: &mut ConfigLayerDiagnosis, error: &ConfigError) {
 
 fn declared_key(provider: &ProviderConfig) -> Option<KeySource> {
     match (&provider.api_key_env, &provider.api_key_secret) {
+        (None, None) if provider.preset.is_some_and(Preset::is_local) => Some(KeySource::Unneeded),
         (Some(env), None) => Some(KeySource::Env(env.clone())),
         (None, Some(secret)) => Some(KeySource::Secret(secret.clone())),
         (None, None) => None,

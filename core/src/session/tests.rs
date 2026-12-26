@@ -1288,6 +1288,157 @@ async fn a_hook_cannot_smuggle_an_unsupported_effort_into_a_request() {
     );
 }
 
+fn rejecting_effort() -> Vec<super::Result<ModelDelta>> {
+    vec![Err(super::Error::Status {
+        status: 400,
+        message: "output_config.effort: this model does not support the requested level".to_owned(),
+        retry_after_ms: None,
+        api_error: None,
+    })]
+}
+
+fn effort_warnings(keeps: &Keeps) -> Vec<String> {
+    committed_of(keeps, on_warning)
+        .into_iter()
+        .filter_map(|payload| match payload {
+            servo_agent_sdk::EventPayload::Warning { code, message, .. }
+                if code == super::EFFORT_WARNING =>
+            {
+                Some(message)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn asked_efforts(provider: &Plays) -> Vec<Option<String>> {
+    provider
+        .asked()
+        .iter()
+        .map(|request| {
+            request
+                .reasoning_effort
+                .as_ref()
+                .map(|effort| effort.as_str().to_owned())
+        })
+        .collect()
+}
+
+/// With nothing listing the model's levels, any is sent, and that is said once.
+#[tokio::test]
+async fn a_level_nothing_lists_is_sent_with_one_warning() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+    ]);
+    let mut session = session_with_settings(&cwd, &keeps, settings(&cwd), provider.clone());
+    session
+        .set_reasoning(Some("warp"))
+        .expect("unknown is sent");
+
+    for text in ["a", "b"] {
+        session
+            .send(text, &CancellationToken::new())
+            .await
+            .expect("answered");
+    }
+
+    assert_eq!(
+        asked_efforts(&provider),
+        [Some("warp".to_owned()), Some("warp".to_owned())]
+    );
+    let warnings = effort_warnings(&keeps);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("nothing lists"), "{}", warnings[0]);
+}
+
+/// A level the endpoint rejects is given up for the last one it answered, however
+/// many were chosen in between, and the log says so for a resume.
+#[tokio::test]
+async fn a_rejected_level_goes_back_to_the_one_before_it() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        saying("fine", FinishReason::STOP),
+        rejecting_effort(),
+        saying("fine again", FinishReason::STOP),
+    ]);
+    let mut set = settings(&cwd);
+    set.reasoning = reasoning_profile(None, &["low", "high", "max"]);
+    set.reasoning.efforts_source = Some(crate::config::FactSource::Catalog);
+    let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+    session.set_reasoning(Some("low")).expect("listed");
+    let _ = session.send("a", &CancellationToken::new()).await;
+    session.set_reasoning(Some("high")).expect("listed");
+    session.set_reasoning(Some("max")).expect("listed");
+    session
+        .send("b", &CancellationToken::new())
+        .await
+        .expect_err("the endpoint rejects max");
+
+    assert_eq!(session.reasoning_info().effort.as_deref(), Some("low"));
+    let warnings = effort_warnings(&keeps);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    for part in ["max", "models.dev catalog", "asks for low"] {
+        assert!(warnings[0].contains(part), "{part}: {}", warnings[0]);
+    }
+    let changed = committed_of(&keeps, |payload| {
+        matches!(
+            payload,
+            servo_agent_sdk::EventPayload::ReasoningChanged { .. }
+        )
+    });
+    assert!(
+        matches!(
+            changed.last(),
+            Some(servo_agent_sdk::EventPayload::ReasoningChanged {
+                reasoning_effort: Some(effort)
+            }) if effort.as_str() == "low"
+        ),
+        "{changed:?}"
+    );
+
+    let _ = session.send("c", &CancellationToken::new()).await;
+    assert_eq!(
+        asked_efforts(&provider),
+        ["low", "max", "low"].map(|level| Some(level.to_owned()))
+    );
+}
+
+/// The configured default has no level before it, so it stays and the warning
+/// names the key. Another failure touches no level.
+#[tokio::test]
+async fn a_rejected_default_is_named_and_another_failure_changes_nothing() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let mut set = settings(&cwd);
+    set.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+    let other = vec![Err(super::Error::Status {
+        status: 400,
+        message: "messages: too many".to_owned(),
+        retry_after_ms: None,
+        api_error: None,
+    })];
+    let provider = Plays::new([other, rejecting_effort()]);
+    let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+    let _ = session.send("a", &CancellationToken::new()).await;
+    assert!(effort_warnings(&keeps).is_empty());
+    let _ = session.send("b", &CancellationToken::new()).await;
+
+    let warnings = effort_warnings(&keeps);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("default_reasoning_effort"),
+        "{}",
+        warnings[0]
+    );
+    assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
+}
+
 fn marked_by(profile_mode: crate::config::CacheMode) -> SessionSettings {
     let mut set = settings(&std::env::temp_dir());
     set.reasoning.caching = profile_mode;
@@ -7755,6 +7906,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         1,
         "2026-12-09T10:00:00.000Z",
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
@@ -9816,7 +9968,8 @@ async fn a_catalog_narrowed_model_leaves_audio_out_naming_the_catalog() {
         provider.clone(),
         Some(&[super::Part::Image, super::Part::Pdf]),
     );
-    session.settings.reasoning.parts_from_catalog = true;
+    session.settings.reasoning.refused_parts =
+        [(super::Part::Audio, crate::config::FactSource::Catalog)].into();
     let earlier = MsgId::from("msg_1");
     session.transcript.push((
         earlier.clone(),
@@ -9871,7 +10024,8 @@ async fn an_endpoint_refusal_for_a_catalog_narrowed_model_asks_for_a_declaration
             provider,
             Some(&[super::Part::Image, super::Part::Pdf]),
         );
-        session.settings.reasoning.parts_from_catalog = true;
+        session.settings.reasoning.refused_parts =
+            [(super::Part::Audio, crate::config::FactSource::Catalog)].into();
 
         session
             .send_with(
@@ -10061,6 +10215,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         slash_commands: Vec::new(),
         approval: None,
         permissions: None,
+        review: None,
         warnings: Vec::new(),
         ignored: Vec::new(),
         on_commit: None,

@@ -107,7 +107,7 @@ async fn a_call_is_read_back_with_its_parameters() {
 #[tokio::test]
 async fn a_notification_is_read_back_with_its_parameters() {
     let sent = Hello::new(ClientKind::Script, "1.2.3");
-    let line = r#"{"jsonrpc":"2.0","method":"hi","params":{"protocol":1,"version":"1.2.3","client":"script"}}"#;
+    let line = r#"{"jsonrpc":"2.0","method":"hi","params":{"protocol":2,"version":"1.2.3","client":"script"}}"#;
 
     let Incoming::Tell { method, params } = read_one(line).await else {
         panic!("a notification");
