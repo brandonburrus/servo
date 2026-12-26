@@ -1,0 +1,146 @@
+//! What is not committed, what a branch changed, and what an agent changed in its own
+//! worktree, for a screen that shows it.
+
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    ChangeSet, ChangeSource, ChangeView, Error, FileDiff, Result, SessionCtx, SessionEndAnswer,
+    SessionEndHook, SessionEndInput, SessionOps,
+};
+
+use crate::ID;
+use crate::git::Refusal;
+use crate::git::compared::{Compared, Difference, From, forget};
+
+/// The source of the views that git's history gives.
+pub(crate) struct Commits {
+    /// Where worktrees are made, when that is known.
+    pub(crate) root: Option<PathBuf>,
+}
+
+/// Run `work` off the caller's thread.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::result::Result<T, Refusal> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| Error::Other(format!("comparing the files stopped: {error}")))?
+        .map_err(|refusal| Error::Other(refusal.to_string()))
+}
+
+fn compared(session: &dyn SessionOps) -> Option<Compared> {
+    Compared::at(&session.cwd()?, &session.plugin_dir(ID)?)
+}
+
+/// What is compared, in one sentence for the person. `agent` is what they know it by.
+fn about(from: &From, agent: &str) -> String {
+    match from {
+        From::Nothing => "This repository has no commit yet, so every file is new.".to_owned(),
+        From::Commit(subject) => format!("Since the last commit, \u{201c}{subject}\u{201d}."),
+        From::Branch { branch, default } => match branch {
+            Some(branch) => format!("Since {branch} left {default}."),
+            None => format!("Since this checkout left {default}."),
+        },
+        From::Agent { there: true } => {
+            format!("Agent {agent} works in its own copy. None of this is in your folder yet.")
+        }
+        From::Agent { there: false } => {
+            format!("Agent {agent}'s copy is gone. This is what it left on its branch.")
+        }
+    }
+}
+
+#[async_trait]
+impl ChangeSource for Commits {
+    fn id(&self) -> &str {
+        "commits"
+    }
+
+    async fn views(&self, session: &dyn SessionOps) -> Vec<ChangeView> {
+        let Some(compared) = compared(session) else {
+            return Vec::new();
+        };
+        let mut views = vec![ChangeView::Uncommitted];
+        if let Ok(Some(_)) = blocking(move || compared.default_branch()).await {
+            views.push(ChangeView::Branch);
+        }
+        views
+    }
+
+    async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool {
+        matches!(
+            view,
+            ChangeView::Uncommitted | ChangeView::Branch | ChangeView::Agent { .. }
+        ) && compared(session).is_some()
+    }
+
+    async fn files(&self, session: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet> {
+        let compared = compared(session)
+            .ok_or_else(|| Error::Invalid("this folder is not in a git checkout".to_owned()))?;
+        let mut agent = String::new();
+        let Difference { files, from } = match view {
+            ChangeView::Uncommitted => blocking(move || compared.uncommitted()).await?,
+            ChangeView::Branch => {
+                blocking(move || {
+                    let default = compared.default_branch()?.ok_or_else(|| {
+                        Refusal::new("there is no other branch to compare this one with")
+                    })?;
+                    compared.branch(&default)
+                })
+                .await?
+            }
+            ChangeView::Agent { id } => {
+                let info = match session.agent(id).await? {
+                    Some(agent) => agent.info().await,
+                    None => {
+                        return Err(Error::Invalid(format!("this session has no agent {id}")));
+                    }
+                };
+                let branch = info.branch.ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "agent {id} works in the same files as this session"
+                    ))
+                })?;
+                agent = info.label;
+                let root = self.root.clone();
+                blocking(move || compared.agent(&branch, root.as_deref())).await?
+            }
+            _ => return Err(Error::Invalid("worktree has no such view".to_owned())),
+        };
+        Ok(ChangeSet::new(view.clone(), about(&from, &agent), files))
+    }
+
+    async fn hunks(
+        &self,
+        session: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+    ) -> Result<FileDiff> {
+        let file = set
+            .files
+            .get(file)
+            .cloned()
+            .ok_or_else(|| Error::Invalid("there is no such file in the set".to_owned()))?;
+        let compared = compared(session)
+            .ok_or_else(|| Error::Invalid("this folder is not in a git checkout".to_owned()))?;
+        blocking(move || compared.hunks(&file)).await
+    }
+}
+
+/// Removes what the comparisons of a session kept when it ends: nobody has a screen open
+/// on them any more.
+pub(crate) struct Tidy;
+
+#[async_trait]
+impl SessionEndHook for Tidy {
+    async fn call(&self, _input: SessionEndInput, ctx: &SessionCtx) -> Result<SessionEndAnswer> {
+        if let Some(dir) = ctx.plugin_dir() {
+            let _ = tokio::task::spawn_blocking(move || forget(&dir)).await;
+        }
+        Ok(SessionEndAnswer::Continue)
+    }
+}
+
+#[cfg(test)]
+mod tests;

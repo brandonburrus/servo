@@ -1,4 +1,4 @@
-use servo_agent_sdk::Contributions;
+use servo_agent_sdk::{Contributions, HookPoint};
 
 use super::*;
 
@@ -35,7 +35,19 @@ fn it_adds_the_two_slash_commands_and_nothing_the_model_can_run() {
         .collect();
     assert_eq!(statuses, ["activity"]);
     assert!(contributions.commands().is_empty());
-    assert!(contributions.hooks().is_empty());
+    // What `/diff` compares, and the hook that takes its files away with the session.
+    let sources: Vec<&str> = contributions
+        .change_sources()
+        .iter()
+        .map(|registered| registered.item().id())
+        .collect();
+    assert_eq!(sources, ["commits"]);
+    let points: Vec<_> = contributions
+        .hooks()
+        .iter()
+        .map(|hook| hook.point())
+        .collect();
+    assert_eq!(points, [HookPoint::SessionEnd]);
 }
 
 #[test]

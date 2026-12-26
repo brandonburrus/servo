@@ -309,7 +309,9 @@ port, reason, and the session and command ids when known. Host, reason, and
 command id are redacted with the session's redactor before the event or audit
 line is written. Paths, query strings, headers, and bodies are never recorded.
 Audit lines live at `<servo_home>/logs/network-denials.jsonl` in a real `0700`
-directory, opened as a `0600` file without following symlinks.
+directory, opened as a `0600` file without following symlinks. When the file
+reaches 5 MiB it becomes `network-denials.jsonl.1`, in place of the one before it,
+so the two take at most 10 MiB.
 
 A failed append emits a `warning` event with code `sandbox.audit`; a sink-less
 executor prints the redacted warning to stderr.

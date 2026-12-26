@@ -8,13 +8,14 @@ use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ApprovalRecord, ApprovalReport, ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, CreateOpts,
-    EndReason, Error, EventStream, ForkOpts, FrontendServices, Inspection, ListFilter, ModelInfo,
-    ModelOffers, ModelPick, NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion,
-    PermissionCheck, PermissionMode, PermissionReport, PickItem, PluginAdmin, PriceTable,
-    PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport,
-    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps,
-    SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry,
-    Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
+    EndReason, Error, Event, EventPayload, EventStream, ForkOpts, FrontendServices, HistoryPage,
+    Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick, NoticeKind, OpenPage, Page, PageAct,
+    PageAnswer, PageQuestion, PermissionCheck, PermissionMode, PermissionReport, PickItem,
+    PluginAdmin, PriceTable, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp,
+    ReasoningInfo, ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle,
+    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommand,
+    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, TurnId, TurnOutcome,
+    TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -71,6 +72,8 @@ pub(crate) struct Fake {
     pub(crate) prompt: Option<PromptReport>,
     /// What the session says it has committed.
     pub(crate) inspection: Option<Inspection>,
+    /// The events the session has committed, when a test reads them.
+    pub(crate) log: Vec<Event>,
     /// The models it offers.
     pub(crate) offers: Option<ModelOffers>,
     /// What decides its commands, which can be changed.
@@ -298,6 +301,18 @@ impl SessionDriver for Fake {
                 Some(TurnReason::Completed),
             ));
         }
+        for event in &self.log {
+            match &event.payload {
+                EventPayload::TurnStarted { turn_id } => snapshot
+                    .turns
+                    .push(servo_agent_sdk::TurnRecord::new(turn_id.clone(), None)),
+                EventPayload::TurnFinished { reason, .. } => {
+                    let last = snapshot.turns.last_mut().expect("a turn that started");
+                    last.reason = Some(*reason);
+                }
+                _ => {}
+            }
+        }
         Ok(snapshot)
     }
 
@@ -338,6 +353,15 @@ impl SessionDriver for Fake {
             servo_agent_sdk::Sha256Hex::new(hash.clone()),
             servo_agent_sdk::BlobRef::new(format!("sha256:{hash}")),
         )))
+    }
+
+    /// Three events at most, so that every test reads more than one page.
+    async fn history(&self, before: u64, _limit: usize) -> Result<HistoryPage> {
+        let end = usize::try_from(before.saturating_sub(1))
+            .unwrap_or(usize::MAX)
+            .min(self.log.len());
+        let start = end.saturating_sub(3);
+        Ok(HistoryPage::new(self.log[start..end].to_vec(), start > 0))
     }
 
     async fn interrupt(&self) -> Result<()> {

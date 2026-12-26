@@ -14,13 +14,13 @@ use futures::stream::{Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash,
+    ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
     CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
     ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
-    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadData, ReadDetail, ReadModels, Reload,
-    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded,
-    SlashOutcome, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken,
-    UNKNOWN_METHOD, Welcome,
+    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges, ReadData,
+    ReadDetail, ReadFileChanges, ReadModels, Reload, RunShell, RunSlash, Running, SendInput,
+    SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, StagedFile, State, SteerInput,
+    Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost, Input, Moment,
@@ -1085,6 +1085,15 @@ impl Served {
             }
             ReadData::METHOD => self.run(id, params, |asked: ReadData| async move {
                 read_data(session, asked).await
+            }),
+            ReadChangeViews::METHOD => self.run(id, params, |_: ReadChangeViews| async move {
+                Ok(ChangeViews::new(session.change_views().await?))
+            }),
+            ReadChanges::METHOD => self.run(id, params, |asked: ReadChanges| async move {
+                session.changes(&asked.view).await
+            }),
+            ReadFileChanges::METHOD => self.run(id, params, |asked: ReadFileChanges| async move {
+                session.file_changes(&asked.set, 0).await
             }),
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await

@@ -949,6 +949,7 @@ pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 pub(crate) enum Front {
     Startup,
     Modal,
+    Diff,
     Approval,
     Leaving,
     Permission,
@@ -1508,6 +1509,10 @@ pub(crate) struct App {
     pub(crate) leaving: Option<Leaving>,
     /// The `/agents` screen, while it is over the surface.
     pub(crate) agents: Option<crate::agents::Screen>,
+    /// The `/diff` screen, while it is over the surface.
+    pub(crate) diff: Option<crate::diff::Screen>,
+    /// Whether `/diff` fills changed lines with a color.
+    pub(crate) diff_tint: bool,
     /// The `/sessions` screen, while it is over the surface.
     pub(crate) sessions: Option<crate::sessions::Screen>,
     /// The transcript as the view last drew it.
@@ -1659,6 +1664,8 @@ impl App {
             leave: false,
             leaving: None,
             agents: None,
+            diff: None,
+            diff_tint: true,
             sessions: None,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
@@ -1957,6 +1964,9 @@ impl App {
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
         }
+        if let Some(screen) = &mut self.diff {
+            changed |= screen.spin(crate::agents::now_ms());
+        }
         if let Some(screen) = &mut self.sessions {
             changed |= screen.spin(crate::agents::now_ms());
         }
@@ -2048,6 +2058,8 @@ impl App {
             () if self.held_back => Front::Prompt,
             () if self.startup.is_some() => Front::Startup,
             () if self.modal.is_some() => Front::Modal,
+            // It holds every key, so nothing typed at it answers a question that comes up.
+            () if self.diff.is_some() && self.leaving.is_none() => Front::Diff,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
@@ -2106,7 +2118,11 @@ impl App {
     /// Whether an owner question took the keyboard from the prompt, so that what was typed
     /// before it was there is the line's.
     fn covers_the_prompt(&self) -> bool {
-        self.agents.is_none() && self.sessions.is_none() && !self.force_stop && self.aside.is_none()
+        self.agents.is_none()
+            && self.sessions.is_none()
+            && self.diff.is_none()
+            && !self.force_stop
+            && self.aside.is_none()
     }
 
     /// Nothing waits to be read, so what is read from now on was typed at what is on
@@ -2200,6 +2216,11 @@ impl App {
         }
         if let Some(moved) = self.modal_wheel(event) {
             return moved;
+        }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            return screen.wheel(event);
         }
         // A question goes over a screen and gives the place back.
         let asked = self.startup.is_some()
@@ -2361,6 +2382,12 @@ impl App {
             Some(false) if self.modal_follows() => return,
             Some(false) => return self.beneath_modal(|app| app.paste(text)),
             None => {}
+        }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            screen.paste(text);
+            return;
         }
         if self.approval.is_some() || self.leaving.is_some() {
             return;
@@ -2856,6 +2883,7 @@ impl App {
             || !self.permissions.is_empty()
             || self.question.is_some()
             || self.agents.is_some()
+            || self.diff.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
             || self.force_stop;
@@ -3126,6 +3154,14 @@ impl App {
             // It was typed at what was there before.
             Some(false) => return self.beneath_modal(|app| app.handle(key)),
             None => {}
+        }
+        if self.front() == Front::Diff
+            && let Some(screen) = &mut self.diff
+        {
+            if screen.key(&keymap, &key) == crate::diff::Outcome::Close {
+                self.diff = None;
+            }
+            return Action::None;
         }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
         // what it does not take is dropped rather than passed to the view behind it.
@@ -3531,6 +3567,7 @@ impl App {
         }
         let (picked, first) = match self.walk {
             Some((at, from, picked, first)) if at == self.input.edits() && from == anchor => {
+                menu.marked = true;
                 (picked, first)
             }
             _ => (0, 0),
@@ -3558,7 +3595,10 @@ impl App {
             picked: menu.picked,
             first: menu.first,
         };
-        window.step(menu.rows.len(), menu.height(), down);
+        // With no row marked yet, the first one down is the first there is.
+        if menu.marked || !down {
+            window.step(menu.rows.len(), menu.height(), down);
+        }
         self.walk = Some((
             self.input.edits(),
             menu.range.start,
@@ -3829,6 +3869,18 @@ impl App {
             | KeyAction::AgentsOpen
             | KeyAction::AgentsStop
             | KeyAction::AgentsClose
+            | KeyAction::DiffPrevious
+            | KeyAction::DiffNext
+            | KeyAction::DiffOpen
+            | KeyAction::DiffNextView
+            | KeyAction::DiffPreviousView
+            | KeyAction::DiffPreviousFile
+            | KeyAction::DiffNextFile
+            | KeyAction::DiffPreviousChange
+            | KeyAction::DiffNextChange
+            | KeyAction::DiffFind
+            | KeyAction::DiffRefresh
+            | KeyAction::DiffClose
             | KeyAction::SessionsPrevious
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen
