@@ -2,8 +2,9 @@
 
 ## 2026-12-26
 
-- `servo session search` is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`).
-  Searching in `/sessions` waits for the owner's review of a mock.
+- Searching is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`): `servo session
+  search`, and `/` or `/sessions search` in the [sessions screen](tech/sessions-screen.md), which opens a session at the match. The
+  owner approved a mock of all of the library's screens, with the shapes it adds to `SessionLibrary` and what `--json` prints.
 - The owner approved how the [sessions screen](tech/sessions-screen.md) is built: a lighter layout, a `SessionLibrary` for
   surfaces, and `ended.json` and `seen` in a session's folder, so that finished work stays listed after its process is gone.
   The list and switching are built (`S581`, `S582`). `tui.start` moved to the part that starts sessions (`S584`).

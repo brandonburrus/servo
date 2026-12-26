@@ -82,8 +82,26 @@ Sessions that run are listed whatever project they work in, and the ones that wa
 come first. `Finished` holds work that ended while you were not there. Below that are the
 saved sessions of this project, worktrees included. `Tab` shows those of every project.
 
-Move with the arrow keys, or with `j` and `k`, and press `Enter` to go to a session. To find
-one by title or folder, press `/` and type a few letters. `Esc` takes you back to where you were. From the shell, `servo -s` opens the same list.
+Move with the arrow keys, or with `j` and `k`, and press `Enter` to go to a session.
+`Esc` takes you back to where you were. From the shell, `servo -s` opens the same list.
+
+### Search your sessions
+
+Press `/` in the list and type the words you remember:
+
+```text
+token bucket                                    Every project
+
+Titles
+  Token bucket limiter                                 Dec 22
+
+In conversations
+  Fix flaky login test    ~/api                        Dec 19
+  Swap the token bucket for a sliding window          +2 more
+```
+
+`Enter` opens the session where the words were said. Press `Right` first to read what is around
+them. `/sessions search token bucket` starts the same search from the prompt.
 
 ### Answer a session from the list
 
@@ -160,9 +178,9 @@ afterwards. See
 [Run without keeping a session](/reference/commands/run/#run-without-keeping-a-session)
 for what happens to worktrees and to a run that is killed.
 
-## Find a session by what was said
+## Search from the shell
 
-When you remember a few words but not the session, search for them:
+`servo session search` finds the same as [a search in `/sessions`](#search-your-sessions):
 
 ```sh
 servo session search token bucket
