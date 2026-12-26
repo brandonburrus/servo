@@ -197,7 +197,10 @@ fn a_small_terminal_shows_the_session_beside_a_large_one() {
         terminal.wait_for("w60");
         terminal.wait_until_idle();
     }
-    assert!(large.text().contains(&words.join(" ")), "{}", large.text());
+    // It is on two rows, at the most columns that the conversation has.
+    let shown = large.text();
+    let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(shown.contains(&words.join(" ")), "{shown}");
     let shown = small.text();
     assert!(shown.lines().count() <= 14, "{shown}");
     assert!(
@@ -212,7 +215,7 @@ fn a_small_terminal_shows_the_session_beside_a_large_one() {
 #[test]
 fn a_terminal_that_stands_still_holds_nobody_up() {
     let home = Home::new();
-    let config = serde_json::json!({"tui": harness::mode_in_the_status_line()});
+    let config = serde_json::json!({"tui": harness::mode_in_the_title_line()});
     std::fs::write(home.servo().join("config.json"), config.to_string()).expect("a config");
     // More than fits between two processes, and more than a screen can show.
     let floods = calls("seq 1 400000; echo the-end-of-it");
@@ -239,6 +242,7 @@ fn a_terminal_that_stands_still_holds_nobody_up() {
 fn what_one_terminal_changes_shows_in_the_other() {
     let home = Home::new();
     let config = serde_json::json!({
+        "tui": harness::mode_in_the_title_line(),
         "session": {"auto_title": false},
         "providers": {"mock": {
             "capabilities": {"reasoning": {"efforts": ["low", "medium", "high"]}},

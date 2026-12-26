@@ -5879,6 +5879,13 @@
             "null"
           ]
         },
+        "display_name": {
+          "description": "What a person calls it, when something says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "effort": {
           "description": "The level it would be asked for: the one last used with it, or its default.",
           "type": [
@@ -7080,6 +7087,25 @@
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
         },
+        "max_completions": {
+          "default": 8,
+          "description": "The most options a completion list shows at once, or 0 for no list.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_width": {
+          "default": 120,
+          "description": "The most columns the conversation takes, or `None` for all there are.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "notifications": {
           "$ref": "#/$defs/Notifications",
           "default": {
@@ -7094,6 +7120,16 @@
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
+        },
+        "thinking": {
+          "$ref": "#/$defs/ThinkingVerbosity",
+          "default": "line",
+          "description": "How much of a thought the surface shows while the model has it."
+        },
+        "tips": {
+          "default": true,
+          "description": "Whether an empty conversation shows a tip.",
+          "type": "boolean"
         },
         "transcript": {
           "$ref": "#/$defs/TranscriptVerbosity",
@@ -7366,6 +7402,13 @@
     "ProviderOffers": {
       "description": "One provider and what it offers.",
       "properties": {
+        "display_name": {
+          "description": "What a person calls it, when something says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "listed_at": {
           "description": "When it last listed its models, in seconds since 1970.",
           "format": "uint64",
@@ -9680,6 +9723,21 @@
         "text"
       ],
       "type": "object"
+    },
+    "ThinkingVerbosity": {
+      "description": "How much of a thought the terminal surface shows while the model has it.",
+      "oneOf": [
+        {
+          "const": "line",
+          "description": "The start of its newest line, on one row.",
+          "type": "string"
+        },
+        {
+          "const": "block",
+          "description": "All of it as it arrives, in a block of limited height.",
+          "type": "string"
+        }
+      ]
     },
     "ToolCall": {
       "description": "A tool call the assistant made, with its arguments unparsed on purpose: a\nparse failure is reported back to the model instead of failing the turn.",

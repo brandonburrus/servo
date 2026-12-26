@@ -2833,8 +2833,11 @@ impl App {
     ///
     /// The line is already in recall from [`App::slashed`], and what the session
     /// receives can be far longer than anything typed (a whole skill), so the dock
-    /// names the command and the transcript shows the turn once it starts.
+    /// names the command. The turn is what the command leaves in the transcript, so its line
+    /// goes there.
     pub(crate) fn sent_by_command(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
+        self.put_startup_warnings_away();
+        self.show_command();
         self.enqueue(self.typed(line), input)
     }
 

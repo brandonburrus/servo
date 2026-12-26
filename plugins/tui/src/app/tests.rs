@@ -10052,3 +10052,23 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
     app.page_told("Copied 2 lines".to_owned());
     assert!(drawn(&mut app, 120, 24).contains("Copied 2 lines"));
 }
+
+/// The turn is what the command leaves in the transcript, so its line is there to read.
+#[test]
+fn a_command_that_sends_a_turn_shows_its_line() {
+    let mut app = app();
+    app.begin_command(Some("/demo fix the bug".to_owned()));
+    let shown = |app: &App| {
+        app.blocks
+            .iter()
+            .filter(
+                |block| matches!(block, Block::User { text, .. } if text == "/demo fix the bug"),
+            )
+            .count()
+    };
+    assert_eq!(shown(&app), 0, "it has said nothing yet");
+    app.sent_by_command("/demo fix the bug", &"the whole skill".into());
+    assert_eq!(shown(&app), 1);
+    app.sent_by_command("/demo fix the bug", &"and its notes".into());
+    assert_eq!(shown(&app), 1, "it is one line however much it sends");
+}

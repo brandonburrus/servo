@@ -21,13 +21,15 @@ impl World {
     fn new(config: &str, replies: Vec<Reply>) -> Self {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
         std::fs::create_dir_all(scratch.path().join(".servo")).expect("the home");
-        let mut config: Value = serde_json::from_str(config).expect("a config");
-        config["tui"] = harness::mode_in_the_status_line();
-        std::fs::write(
-            scratch.path().join(".servo/config.json"),
-            config.to_string(),
-        )
-        .expect("the config");
+        // One with comments in it is left as it is.
+        let config = match serde_json::from_str::<Value>(config) {
+            Ok(mut read) => {
+                read["tui"] = harness::mode_in_the_title_line();
+                read.to_string()
+            }
+            Err(_) => config.to_owned(),
+        };
+        std::fs::write(scratch.path().join(".servo/config.json"), config).expect("the config");
         Self {
             scratch,
             mock: Mock::start(replies),
@@ -418,7 +420,7 @@ pub(super) fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
     surface.type_at("go\r");
     surface.wait_for("Command: touch made");
     assert_eq!(worktrees_of(world.path()).len(), 1);
-    surface.wait_for("Manual permissions");
+    surface.wait_for("Asked by permission mode manual");
     surface.type_at(ESC);
     surface.wait_for("answered in the worktree");
     surface.wait_until_idle();
