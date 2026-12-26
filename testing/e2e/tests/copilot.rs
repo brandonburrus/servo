@@ -138,13 +138,19 @@ fn a_session_on_copilot_runs_commands_and_goes_on_in_a_new_process() {
     let first = succeeds(home, &["run", "list something"]);
     assert!(first.contains("It said from-servo"), "{first}");
     let made = asked(home, "session.create");
-    // The title of the session is asked for beside it, and nobody chose a tier for that.
-    let mut tiers: Vec<&str> = made
+    let tier = |setup: &Value| setup["github"]["capi"]["fusionTier"].clone();
+    let turns = made
         .iter()
-        .filter_map(|setup| setup["github"]["capi"]["fusionTier"].as_str())
-        .collect();
-    tiers.sort_unstable();
-    assert_eq!(tiers, ["high", "standard"]);
+        .filter(|setup| setup["tools"]["availableTools"] == json!(["custom:bash"]));
+    assert_eq!(turns.map(tier).collect::<Vec<_>>(), ["high"]);
+    // The title is asked for beside the turn, so it may not have been by the time that ends.
+    let title = made
+        .iter()
+        .find(|setup| setup["tools"]["availableTools"] == json!([]));
+    assert!(
+        title.is_none_or(|setup| tier(setup) == "standard"),
+        "{made:?}"
+    );
 
     let second = succeeds(home, &["run", "-r", "and now?"]);
     // The prompt, the call, the command it started and finished, and the answer.
@@ -158,10 +164,10 @@ fn a_session_on_copilot_runs_commands_and_goes_on_in_a_new_process() {
             .contains("from-servo")
     );
 
-    // What Copilot says it charged is the cost: 25 credits for each of two replies and a title.
+    // What Copilot says it charged is the cost: 25 credits for each of two replies. A title is in no figure.
     let usage: Value =
         serde_json::from_str(&succeeds(home, &["usage", "--json"])).expect("a report");
-    assert_eq!(usage["total"]["cost_usd"], 0.75, "{usage}");
+    assert_eq!(usage["total"]["cost_usd"], 0.5, "{usage}");
 }
 
 #[test]
