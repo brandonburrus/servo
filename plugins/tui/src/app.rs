@@ -2202,6 +2202,9 @@ impl App {
 
     /// Where the draw left the transcript, and that the lines it shows are current.
     pub(crate) fn settle(&mut self, settled: crate::view::Settled) {
+        // What arrived has filled the room. A field that grew over it gives it back.
+        let filled = settled.top <= settled.bottom && settled.window == self.window;
+        self.past_end &= settled.follow && !filled;
         self.scroll = settled.top;
         self.bottom = settled.bottom;
         self.window = settled.window;

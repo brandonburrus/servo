@@ -195,6 +195,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         scroll: 0,
         window: 0,
         follow: true,
+        past_end: false,
         above: Above::Nothing,
         frozen: None,
         frozen_high: 0,

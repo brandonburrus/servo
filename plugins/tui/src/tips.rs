@@ -132,6 +132,7 @@ const fn tip(id: &'static str, says: &'static str) -> Tip {
 /// The tips, from a person's first steps to what few know.
 const TIPS: &[Tip] = &[
     // The first time.
+    tip("help", "{/help} explains everything by topic"),
     tip("done", "Say what you want and how you will know it is done"),
     tip(
         "error",
@@ -141,7 +142,6 @@ const TIPS: &[Tip] = &[
     tip("commands", "Type {/} to see every command"),
     tip("files", "Type {@} to put a file in your message"),
     tip("stop", "Press {cancel} to stop Servo while it works"),
-    tip("help", "{/help} explains everything by topic"),
     // Beginner.
     tip("goal", "State the goal, and let Servo find the steps"),
     tip("plan", "Big task? Ask for a plan first, then say go"),
@@ -347,8 +347,13 @@ fn works(part: Part, app: &App) -> bool {
     }
 }
 
+/// Whether there is such a command. While a start loads nobody knows, and all but the one of
+/// an optional plugin are taken to be there.
 fn offers(app: &App, command: &str) -> bool {
-    app.candidates.iter().any(|offered| offered.name == command)
+    match app.candidates.is_empty() {
+        true => command != "voice",
+        false => app.candidates.iter().any(|offered| offered.name == command),
+    }
 }
 
 /// Whether the person has used what `part` names, by what they typed before.
@@ -401,19 +406,27 @@ impl App {
     }
 
     /// Choose the tip of a conversation that begins, right before it is drawn.
+    ///
+    /// One that the start chose before the commands were known makes way when it names one
+    /// that is not there.
     pub(crate) fn choose_tip(&mut self) {
         // The commands arrive a moment after the first frame.
-        if !self.look.tips
-            || self.tips.chosen.is_some()
-            || !self.is_empty()
-            || self.candidates.is_empty()
-        {
+        if self.candidates.is_empty() {
             return;
         }
-        let works = |tip: &&Tip| {
-            let steers = self.submit_while_running == SubmitWhileRunning::Steer;
-            (tip.id != "steer" || steers) && parts(tip.says).iter().all(|part| works(*part, self))
-        };
+        let gone = |tip: &Option<&'static Tip>| tip.is_some_and(|tip| !self.can_show(tip));
+        if self.tips.chosen.as_ref().is_some_and(gone) {
+            self.tips.chosen = None;
+        }
+        self.choose_early_tip();
+    }
+
+    /// Choose the tip while the project still loads, when no command is known yet.
+    pub(crate) fn choose_early_tip(&mut self) {
+        if !self.look.tips || self.tips.chosen.is_some() || !self.is_empty() {
+            return;
+        }
+        let works = |tip: &&Tip| self.can_show(tip);
         let new = |tip: &&Tip| {
             // One with two keys is still news to a person who used one of them.
             let named = parts(tip.says);
@@ -432,6 +445,12 @@ impl App {
         if let Some(tip) = next {
             self.tips.learn(tip.id.to_owned());
         }
+    }
+
+    /// Whether what `tip` names is there to be used.
+    fn can_show(&self, tip: &Tip) -> bool {
+        let steers = self.submit_while_running == SubmitWhileRunning::Steer;
+        (tip.id != "steer" || steers) && parts(tip.says).iter().all(|part| works(*part, self))
     }
 
     /// The words of the tip, for a conversation that has one.

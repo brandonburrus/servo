@@ -339,6 +339,49 @@ fn a_person_can_scroll_past_the_end() {
     );
 }
 
+/// Sending a message keeps the room that the person scrolled up for it.
+#[test]
+fn the_room_past_the_end_stays_when_a_message_is_sent() {
+    let mut app = plain();
+    for line in 0..40 {
+        app.apply(asked(&format!("message {line}")));
+    }
+    frame(&mut app, 80, 24);
+    for _ in 0..60 {
+        wheel(&mut app, MouseEventKind::ScrollDown);
+        frame(&mut app, 80, 24);
+    }
+    let first = |rows: &[String]| {
+        let row = conversation(rows).into_iter().find(|row| row.contains('◆'));
+        row.map(str::to_owned)
+    };
+    assert_eq!(
+        first(&frame(&mut app, 80, 24)).as_deref(),
+        Some(" ◆ message 39")
+    );
+    // The field grows by two rows and shrinks again, and the queue comes and goes.
+    let words = "one\ntwo\nthree";
+    app.paste(words);
+    let mut seen = vec![first(&frame(&mut app, 80, 24))];
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    seen.push(first(&frame(&mut app, 80, 24)));
+    app.sent(&servo_agent_sdk::Input::new(words));
+    seen.push(first(&frame(&mut app, 80, 24)));
+    app.apply(asked(words));
+    seen.push(first(&frame(&mut app, 80, 24)));
+    for row in seen {
+        assert_eq!(row.as_deref(), Some(" ◆ message 39"));
+    }
+
+    // Once what arrives has filled the room, the view goes on with the newest row.
+    for line in 0..40 {
+        app.apply(asked(&format!("later {line}")));
+        frame(&mut app, 80, 24);
+    }
+    assert!(!app.past_end);
+    row_with(&frame(&mut app, 80, 24), "later 39");
+}
+
 /// A conversation shorter than the screen moves up the same way.
 #[test]
 fn a_short_conversation_scrolls_up_too() {

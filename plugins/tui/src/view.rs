@@ -150,6 +150,8 @@ pub(crate) struct View<'a> {
     pub(crate) window: usize,
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
+    /// Whether the person made room under the end of it.
+    pub(crate) past_end: bool,
     /// What there is above the first of `blocks`.
     pub(crate) above: Above,
     /// The turns sent that have not started, oldest first, and the lines after them that
@@ -409,6 +411,7 @@ impl<'a> From<&'a App> for View<'a> {
             scroll: app.scroll,
             window: app.window,
             follow: app.follow,
+            past_end: app.past_end,
             above: app.above(),
             queued: app
                 .queue
@@ -1977,8 +1980,9 @@ fn place<'a>(
         };
         let live_bottom = live.bottom(height);
         // A viewport change rebases it because the old height's row no longer
-        // sits at the bottom.
-        let top = if view.window != 0 && view.window != height {
+        // sits at the bottom. A person who made room under the end keeps it though: the
+        // field and the queue change their height as a message is sent.
+        let top = if view.window != 0 && view.window != height && !view.past_end {
             live_bottom
         } else {
             live_bottom.max(held.min(live.back(live.end(), 1)))

@@ -478,7 +478,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   half, the anchor normally leaves room for the compact result.
 - **It scrolls past its end.** Scrolling down goes on until one row of the conversation is left at the top, so a person
   can start on a clear screen. New rows fill the space from there, and the view follows again once they reach the bottom.
-  `Ctrl+End` puts the newest row back at the bottom.
+  Sending a message keeps the space. `Ctrl+End` puts the newest row back at the bottom.
 - **The question stays in view.** While the message that a person reads an answer to is above the window, its first words
   stand on the transcript's first row behind their `◆`, with how far up it is at the right: `↑ 42 rows`. More than 400 blocks
   up only the arrow is drawn, because counting would lay out every row between.
@@ -778,8 +778,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **An empty conversation has one tip**, on the row where the first reply will start: `⟡ Tip:` in `DIM` and the tip in `DIM`,
   with what a person can type in its own tone, as it is drawn elsewhere: a key in `PROSE`, a slash command or a shell command
-  in `ACCENT`, `@` in `STEER`, and `!` in `SHELL`. The first message takes it away.
-- **They go from first steps to advanced ones**, and after the last to any of them. Each is shown once. One about something
+  in `ACCENT`, `@` in `STEER`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
+  first message takes it away.
+- **They go from first steps to advanced ones**, `/help` first, and after the last to any of them. Each is shown once. One about something
   that the person has used, or that this Servo does not have, is passed over.
 - `tui.tips` turns them off.
 

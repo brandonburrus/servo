@@ -191,6 +191,9 @@ pub(crate) async fn begin(
 ) -> Result<Ended> {
     // The first frame goes up before anything else is begun: neither what a terminal
     // takes to say what it can do, nor what the host is asked for, holds it up.
+    if start.resume.is_none() && start.task.is_none() {
+        shared.app().choose_early_tip();
+    }
     if let Err(error) = shared.draw() {
         shared.give_back().await;
         return Err(error);

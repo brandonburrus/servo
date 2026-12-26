@@ -112,6 +112,25 @@ fn a_tip_about_what_is_not_there_is_not_shown() {
     assert!(!works(Part::Typed("/worktree new"), &app));
 }
 
+/// The first one of all is up while the project loads, before any command is known.
+#[test]
+fn a_tip_is_there_before_the_commands_are() {
+    let mut app = surface(Tips::default());
+    let offered = std::mem::take(&mut app.candidates);
+    app.choose_early_tip();
+    let first = app.tip().expect("a tip");
+    assert_eq!(first, "{/help} explains everything by topic");
+    app.choose_tip();
+    assert_eq!(app.tip(), Some(first));
+    app.candidates = offered;
+    app.choose_tip();
+    assert_eq!(app.tip(), Some(first), "it stays once they are");
+    app.candidates.retain(|command| command.name != "help");
+    app.choose_tip();
+    let other = app.tip().expect("a tip");
+    assert_ne!(other, first, "it names what is not there");
+}
+
 #[test]
 fn tips_can_be_turned_off_and_leave_with_the_first_message() {
     let mut app = surface(Tips::default());
