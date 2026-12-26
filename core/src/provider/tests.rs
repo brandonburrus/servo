@@ -873,8 +873,11 @@ async fn a_key_that_is_read_after_the_last_wait_for_it_is_kept() {
 #[tokio::test]
 async fn a_refusal_is_for_all_who_waited_and_for_nobody_after() {
     let (provider, _, keychain, owner) = behind_a_keychain();
-    owner.send(None).expect("the prompt is answered");
     let waited = async { tokio::join!(provider.prepare(), provider.prepare()) };
+    let mut waited = std::pin::pin!(waited);
+    assert!(waited.as_mut().now_or_never().is_none(), "both wait");
+    keychain.asked(1).await;
+    owner.send(None).expect("the prompt is answered");
     let (first, second) = soon(waited).await;
     let refused = first.expect_err("the owner refused");
     assert!(refused.to_string().contains("refused"), "{refused}");

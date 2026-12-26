@@ -1,0 +1,98 @@
+---
+title: Installing Servo
+description: "Install the servo binary with Cargo on macOS or Linux, check that it runs, and update it later."
+order: 10
+---
+
+Install Servo with Cargo, then confirm the `servo` command works. Servo runs on
+macOS and Linux.
+
+## Before you start
+
+You need the Rust toolchain, version 1.94 or newer, with Cargo. If you do not
+have it, install `rustup` from [rustup.rs](https://rustup.rs/), then check that
+Cargo is ready:
+
+```sh
+cargo --version
+```
+
+If your terminal reports that `cargo` is not found, open a new terminal window
+before continuing.
+
+## Install Servo
+
+1. Install the package from [crates.io](https://crates.io):
+
+   ```sh
+   cargo install servo-agent
+   ```
+
+2. Confirm that the binary is on your path and report its version:
+
+   ```sh
+   command -v servo
+   servo --version
+   ```
+
+`command -v servo` prints the path to the binary, and `servo --version` prints a
+version number.
+
+`servo docs` lists the manual built into the version you installed, and
+`servo docs <page>` prints one page. It needs no network.
+
+## Complete commands with Tab
+
+For zsh, add this line to `~/.zshrc` and open a new terminal:
+
+```sh
+eval "$(servo completions zsh)"
+```
+
+Tab then completes commands, flags, and names such as your sessions. The
+[completions reference](/reference/commands/completions/) has the lines for bash
+and fish.
+
+## If `servo` is not found
+
+Cargo installs binaries into `~/.cargo/bin`. If your shell cannot find `servo`,
+add that directory to your shell profile:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+```
+
+Open a new terminal and run `servo --version` again.
+
+## Install without the terminal interface
+
+On a server or in a container that only runs `servo run`, you can leave out the
+interactive interface and OpenTelemetry trace export:
+
+```sh
+cargo install servo-agent --no-default-features
+```
+
+Pass the same flag when you update, or the next install brings both back.
+
+## Update Servo
+
+Install again with `--force` to replace the binary with the latest release:
+
+```sh
+cargo install servo-agent --force
+```
+
+## If the build fails
+
+A compile error during install usually means your Rust toolchain is older than
+1.94. Update the toolchain, open a new terminal, and retry:
+
+```sh
+rustup update
+```
+
+## Next
+
+- [Set Up a Model Provider](/docs/setup-provider/)
+- [Starting Your First Session](/docs/first-session/)
