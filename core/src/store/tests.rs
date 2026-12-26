@@ -8,6 +8,7 @@ use crate::events::DiscardEvents;
 use crate::title::TITLE_CHARS;
 
 mod deleting;
+mod ending;
 mod unsaved;
 
 fn store() -> (tempfile::TempDir, SessionStore) {

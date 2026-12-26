@@ -11,6 +11,8 @@
 //!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
 //!   unsaved                # only in a run that is not saved: the id of its top session
+//!   ended.json             # how the last work ended while no surface showed the session
+//!   seen                   # when the owner last saw the session
 //!   blobs/<sha256>         # content-addressed payloads
 //!   outputs/bash-<n>.txt   # full bash output the log truncated
 //! <home>/deleted/<ulid>/   # a session on its way out, which nothing lists
@@ -54,12 +56,13 @@ pub(crate) use servo_agent_sdk::SESSION_TMP_DIR;
 pub use servo_agent_sdk::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
 };
-pub(crate) use servo_agent_sdk::{DELETED_DIR, UNSAVED_FILE};
+pub(crate) use servo_agent_sdk::{DELETED_DIR, ENDED_FILE, SEEN_FILE, UNSAVED_FILE};
 
 mod blobs;
 mod catalog;
 mod codec;
 mod deleting;
+mod ending;
 mod files;
 mod forking;
 mod locking;

@@ -88,6 +88,13 @@ impl SessionStore {
         Ok(self.root.join(id.as_str()))
     }
 
+    /// The folder that session `id` works in, when its index can say so.
+    #[must_use]
+    pub fn cwd_of(&self, id: &SessionId) -> Option<PathBuf> {
+        let meta = read_meta(&self.dir(id).ok()?).ok()?;
+        (meta.id == *id).then(|| PathBuf::from(meta.cwd))
+    }
+
     /// Make a session directory and take its lock.
     ///
     /// No index entry is written here. A session becomes discoverable when its
