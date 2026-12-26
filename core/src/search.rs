@@ -152,7 +152,7 @@ pub fn search(
     if query.limit == 0 {
         return Ok(skipped);
     }
-    let redactions = Redactions::new(&query.secrets);
+    let redactions = Redactions::new(&query.secrets).with_links();
     let next = AtomicUsize::new(0);
     // Set when there is enough, which is not for the caller to see.
     let enough = AtomicBool::new(false);

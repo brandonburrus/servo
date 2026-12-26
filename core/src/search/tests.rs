@@ -324,6 +324,15 @@ fn what_is_found_holds_no_secret_and_nothing_a_terminal_acts_on() {
 }
 
 #[test]
+fn a_link_is_found_and_shown() {
+    let home = Home::new();
+    let text = "look at https://example.com/issues/7 first";
+    home.session(20, "/work", &[prompt("Start"), prompt(text)]);
+    let (found, _) = home.all(&query("example.com/issues"));
+    assert_eq!(lines(&found[0]), [(Kind::Prompt, Some(3), text)]);
+}
+
+#[test]
 fn a_search_ends_when_nobody_waits_for_it() {
     let home = Home::new();
     for day in 1..=9 {
