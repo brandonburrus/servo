@@ -264,3 +264,99 @@ fn the_terminal_shows_trims_and_keeps() {
 fn text(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
+
+/// The restore points of the session in `dir`, oldest first.
+fn restore_points(dir: &Path) -> Vec<String> {
+    let refs = std::process::Command::new("git")
+        .arg("--git-dir")
+        .arg(dir.join("plugins/checkpoints/repo"))
+        .args([
+            "for-each-ref",
+            "--format=%(subject)",
+            "refs/servo/checkpoints",
+        ])
+        .output()
+        .expect("git runs");
+    out(&refs).lines().map(str::to_owned).collect()
+}
+
+/// Files that compress to nothing less than their size.
+const DATA: &str = "head -c 600000 /dev/urandom > data.bin";
+
+/// An open session stays within its own limit. Its oldest restore points go, those of the
+/// turn that runs stay, and when that is not enough no more are made and it says so.
+#[test]
+fn an_open_session_drops_its_oldest_restore_points_at_its_limit() {
+    let work = Workspace::repo();
+    let turn = || [runs(DATA), says("written")];
+    let mut replies: Vec<Reply> = (0..6).flat_map(|_| turn()).collect();
+    replies.extend([
+        runs(DATA),
+        runs(DATA),
+        runs(DATA),
+        runs(DATA),
+        says("a lot"),
+    ]);
+    let mock = Mock::start(replies);
+    let limit = "session.storage.session_limit=2MB";
+    worked(servo(&work, &mock, false, &["-c", limit, "run", "write"]));
+    let id = work.session_of("write");
+    let dir = work.home.join("sessions").join(&id);
+    let again = ["-c", limit, "run", "--resume", &id, "again"];
+    for turns in 2..=6 {
+        let run = worked(servo(&work, &mock, false, &again));
+        assert!(!err(&run).contains("checkpoints"), "{run:?}");
+        let points = restore_points(&dir).len();
+        assert!((1..=4).contains(&points), "{points} after {turns}");
+    }
+    assert!(dir.join("plugins/checkpoints/history-removed").exists());
+
+    let run = worked(servo(&work, &mock, false, &again));
+    assert!(
+        err(&run).contains("checkpoints have stopped, because this session has reached the limit"),
+        "{run:?}"
+    );
+    assert!(!restore_points(&dir).is_empty());
+}
+
+/// Over the limit, what an agent that has ended saved goes too, and the conversation of
+/// both stays.
+#[test]
+fn an_open_session_drops_the_saved_output_of_agents_that_have_ended() {
+    let work = Workspace::new();
+    let count = |lines: u32| runs(&format!("seq 1 {lines}"));
+    let mock = Mock::start(vec![
+        runs("agent run 'count one'"),
+        count(60_000),
+        says("counted one"),
+        runs("agent run 'count two'"),
+        count(60_001),
+        says("counted two"),
+        runs("true"),
+        says("all counted"),
+    ]);
+    let limit = "session.storage.session_limit=500KB";
+    worked(servo(&work, &mock, false, &["-c", limit, "run", "lead"]));
+    let output = |task: &str| {
+        let dir = work.home.join("sessions").join(work.session_of(task));
+        text(&dir.join("outputs/bash-1.txt")).lines().count()
+    };
+    let left = [output("count one"), output("count two")];
+    assert!(left.contains(&1), "one of them made room: {left:?}");
+}
+
+/// A file over the size that a checkpoint captures is left alone by an undo, and the run
+/// says so.
+#[test]
+fn a_file_that_is_too_large_is_not_captured() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![runs(DATA), says("written")]);
+    let largest = "checkpoints.max_file_size=100KB";
+    let run = worked(servo(&work, &mock, false, &["-c", largest, "run", "write"]));
+    assert!(
+        err(&run).contains("checkpoints leave out files larger than 98 KiB"),
+        "{run:?}"
+    );
+    let dir = work.home.join("sessions").join(work.session_of("write"));
+    assert_eq!(restore_points(&dir), Vec::<String>::new());
+}
