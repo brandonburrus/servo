@@ -18,6 +18,7 @@ mod commands;
 mod compose;
 mod diagram;
 mod dictation;
+mod diff;
 mod editor;
 mod elsewhere;
 mod error_hint;

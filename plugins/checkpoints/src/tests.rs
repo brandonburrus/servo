@@ -47,6 +47,7 @@ fn it_adds_undo_and_one_hook_at_each_point_it_watches_and_no_model_command() {
         HookPoint::ToolAfter,
         HookPoint::ToolBefore,
         HookPoint::TurnStart,
+        HookPoint::TurnEnd,
         HookPoint::UserMessage,
     ];
     expected.sort_by_key(|point| point.as_str());

@@ -168,6 +168,14 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
+        if name == commands::DIFF
+            && let Some(view) = crate::diff::view_named(args)
+        {
+            let mut app = self.shared.app();
+            app.diff = Some(crate::diff::Screen::new(&app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
         let Some(command) = self.shared.find(&name) else {
             let mut app = self.shared.app();
             app.command_failed(

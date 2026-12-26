@@ -11,6 +11,7 @@
 //!
 //! See `spec/adr/0034-checkpoints-plugin.md`.
 
+mod changes;
 mod git;
 mod hooks;
 mod settings;
@@ -63,7 +64,7 @@ impl Plugin for Checkpoints {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Checkpoints: a shadow git repository of each tool call's changes, and /undo",
+            "Checkpoints: a shadow git repository of each tool call's changes, for /undo and /diff",
         )
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
         // The other files here say whose history it was, and that it is gone.
@@ -77,6 +78,7 @@ impl Plugin for Checkpoints {
             registry.register(hook);
         }
         registry.slash_command(Arc::new(Undo));
+        registry.change_source(Arc::new(changes::Turns));
         Ok(())
     }
 

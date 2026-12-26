@@ -56,6 +56,8 @@ pub(crate) enum Context {
     ForceStop,
     /// The list of agents `/agents` opens.
     Agents,
+    /// The changed files `/diff` opens.
+    Diff,
 }
 
 impl Context {
@@ -71,6 +73,7 @@ impl Context {
             Self::Question => "question",
             Self::ForceStop => "force_stop",
             Self::Agents => "agents",
+            Self::Diff => "diff",
         }
     }
 
@@ -85,6 +88,7 @@ impl Context {
             Self::Question,
             Self::ForceStop,
             Self::Agents,
+            Self::Diff,
         ]
         .into_iter()
         .find(|context| context.id() == id)
@@ -111,7 +115,7 @@ impl Context {
     pub(crate) fn binds_characters(self) -> bool {
         matches!(
             self,
-            Self::Picker | Self::Aside | Self::ForceStop | Self::Agents
+            Self::Picker | Self::Aside | Self::ForceStop | Self::Agents | Self::Diff
         )
     }
 }
@@ -219,6 +223,18 @@ actions! {
     AgentsOpen, Agents, "open", "Open agent", ["enter"], true;
     AgentsStop, Agents, "stop", "Stop agent", ["x"], false;
     AgentsClose, Agents, "close", "Close", ["esc", "ctrl+c"], true;
+    DiffPrevious, Diff, "previous", "Previous row or line", ["up", "k"], false;
+    DiffNext, Diff, "next", "Next row or line", ["down", "j"], false;
+    DiffOpen, Diff, "open", "Open file", ["enter"], true;
+    DiffNextView, Diff, "next_view", "Next view", ["tab"], false;
+    DiffPreviousView, Diff, "previous_view", "Previous view", ["shift+tab"], false;
+    DiffPreviousFile, Diff, "previous_file", "Previous file", ["left"], false;
+    DiffNextFile, Diff, "next_file", "Next file", ["right"], false;
+    DiffPreviousChange, Diff, "previous_change", "Previous change", ["["], false;
+    DiffNextChange, Diff, "next_change", "Next change", ["]"], false;
+    DiffFind, Diff, "find", "Find", ["/"], false;
+    DiffRefresh, Diff, "refresh", "Show the files as they are now", ["ctrl+r"], false;
+    DiffClose, Diff, "close", "Close", ["esc", "ctrl+c"], true;
 }
 
 impl KeyAction {
@@ -764,6 +780,12 @@ impl Keymap {
     /// either.
     pub(crate) fn agents(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Agents], Key::of(event), false)
+    }
+
+    /// What a key does to the changed files, which have nothing to type into except
+    /// what is looked for, and that is read before this.
+    pub(crate) fn diff(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::Diff], Key::of(event), false)
     }
 
     /// The key a hint names for closing the floated answer: the first of the keys

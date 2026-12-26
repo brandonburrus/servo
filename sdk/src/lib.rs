@@ -46,6 +46,8 @@ mod attention;
 #[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
+pub mod changes;
+#[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
@@ -151,6 +153,11 @@ pub use background::{
     BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
+pub use changes::{
+    ChangeCause, ChangeSet, ChangeSource, ChangeStatus, ChangeView, ChangedFile, DiffLine,
+    FileDiff, Hunk, LineCounts, LineSide,
+};
+#[cfg(feature = "plugin")]
 pub use command::{
     CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
     TimeoutPaused,
@@ -191,8 +198,9 @@ pub use hooks::{
     ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
     ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnStartAnswer, TurnStartHook,
-    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
+    ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
+    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
 pub use manager::{
@@ -228,11 +236,11 @@ pub use permissions::{
 #[cfg(feature = "plugin")]
 pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredCommand,
-    RegisteredContextPolicy, RegisteredDictation, RegisteredExecutor, RegisteredExternalCommand,
-    RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider,
-    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, Registry,
-    SettingsLayer,
+    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredDictation, RegisteredExecutor,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt, RegisteredPromptAdornment,
+    RegisteredProvider, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand,
+    RegisteredStatus, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};

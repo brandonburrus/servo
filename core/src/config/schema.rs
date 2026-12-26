@@ -552,6 +552,17 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["default", "vim"]),
     ),
     entry(
+        "diff_tint",
+        UserOnly,
+        NextSession,
+        doc(
+            Json("true"),
+            "Whether `/diff` fills added and removed lines with a color. It does only where \
+             the terminal has full color. Read when a session opens.",
+        ),
+        Node::Bool,
+    ),
+    entry(
         "notifications",
         UserOnly,
         NextSession,

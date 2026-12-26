@@ -289,7 +289,7 @@
     },
     "checkpoints": {
       "additionalProperties": false,
-      "description": "Checkpoints: a shadow git repository of each tool call's changes, and /undo",
+      "description": "Checkpoints: a shadow git repository of each tool call's changes, for /undo and /diff",
       "properties": {
         "disabled": {
           "default": false,
@@ -1675,6 +1675,11 @@
           ],
           "type": "string"
         },
+        "diff_tint": {
+          "default": true,
+          "description": "Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens.",
+          "type": "boolean"
+        },
         "disabled": {
           "default": false,
           "description": "Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings.",
@@ -1782,7 +1787,7 @@
     },
     "worktree": {
       "additionalProperties": false,
-      "description": "Git worktrees: /worktree, /branch, and a checkout of its own per session",
+      "description": "Git worktrees: /worktree, /branch, and what is not committed for /diff",
       "properties": {
         "auto": {
           "default": false,

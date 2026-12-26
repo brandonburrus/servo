@@ -10,6 +10,8 @@ mod agent_questions;
 mod agents;
 #[path = "connection/attendance.rs"]
 mod attendance;
+#[path = "connection/changes.rs"]
+mod changes;
 #[path = "connection/commands.rs"]
 mod commands;
 #[path = "connection/completing.rs"]
@@ -443,6 +445,8 @@ struct Contributed {
     /// What decides the commands, for a session whose owner is asked.
     permissions: Option<PermissionsConfig>,
     config: Option<Arc<dyn ConfigAdmin>>,
+    /// Who compares the files.
+    changes: servo_agent_core::ChangeSources,
 }
 
 impl Host {
@@ -512,6 +516,7 @@ impl Host {
             listing: Arc::clone(&listing),
         });
         session.share_context(&servo_agent_core::SharedContext::default());
+        session.share_change_sources(&contributed.changes);
         session.set_slash_commands(contributed.commands.clone());
         if let Some(first) = contributed.first {
             session.set_first_names(first);

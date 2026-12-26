@@ -15,8 +15,8 @@ use servo_agent_sdk::{
     ModelResponseHook, ModelResponseInput, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer,
     ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, UserMessagePatch,
+    TurnEndAnswer, TurnEndHook, TurnEndInput, TurnReason, TurnStartAnswer, TurnStartHook,
+    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
 fn phase(value: i32) -> servo_agent_sdk::HookPhase {
@@ -152,6 +152,12 @@ read_only_probe!(
     SessionEndAnswer::Continue
 );
 read_only_probe!(
+    TurnEndHook,
+    TurnEndInput,
+    TurnEndAnswer,
+    TurnEndAnswer::Continue
+);
+read_only_probe!(
     ModelResponseHook,
     ModelResponseInput,
     ModelResponseAnswer,
@@ -261,6 +267,7 @@ fn registered(plugin: &'static str, probe: Arc<Probe>) -> RegisteredHook {
         HookPoint::SessionStart => RegisteredHook::session_start(plugin, probe),
         HookPoint::SessionEnd => RegisteredHook::session_end(plugin, probe),
         HookPoint::TurnStart => RegisteredHook::turn_start(plugin, probe),
+        HookPoint::TurnEnd => RegisteredHook::turn_end(plugin, probe),
         HookPoint::UserMessage => RegisteredHook::user_message(plugin, probe),
         HookPoint::ModelRequest => RegisteredHook::model_request(plugin, probe),
         HookPoint::ModelResponse => RegisteredHook::model_response(plugin, probe),
@@ -342,6 +349,11 @@ async fn at(chain: &HookChain, point: HookPoint) -> Verdict {
             chain
                 .run_turn_start(TurnStartInput::new(turn, Vec::new()), None)
                 .await
+        }
+        HookPoint::TurnEnd => {
+            let turn = TurnId::from("turn_1");
+            let reason = TurnReason::Completed;
+            chain.run_turn_end(TurnEndInput::new(turn, reason)).await
         }
         HookPoint::UserMessage => {
             chain
@@ -825,6 +837,24 @@ async fn a_fail_open_fault_disables_only_that_hook() {
     assert_eq!(faults.len(), 1);
     assert_eq!(faults[0].0, "both");
     assert_eq!(faults[0].1, HookPoint::UserMessage);
+}
+
+/// A turn is over whatever a hook says of it, so nothing that goes wrong there stops
+/// anything.
+#[tokio::test]
+async fn every_hook_hears_that_a_turn_ended_whatever_another_does() {
+    let broken = Probe::new(HookPoint::TurnEnd, 0, Answer::Raise);
+    let after = Probe::new(HookPoint::TurnEnd, 1, Answer::Raise);
+    let (chain, log) = chain(
+        vec![
+            ("broken", Arc::clone(&broken)),
+            ("after", Arc::clone(&after)),
+        ],
+        BTreeMap::new(),
+    );
+    assert_eq!(at(&chain, HookPoint::TurnEnd).await, Verdict::Continue);
+    assert_eq!((broken.asked(), after.asked()), (1, 1));
+    assert_eq!(log.faults().len(), 2);
 }
 
 #[tokio::test]

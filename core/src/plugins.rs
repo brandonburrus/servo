@@ -367,6 +367,12 @@ impl PluginSet {
         hooks
     }
 
+    /// The sources of what changed in the files, in registration order.
+    #[must_use]
+    pub fn change_sources(&self) -> &[servo_agent_sdk::RegisteredChangeSource] {
+        self.contributions.change_sources()
+    }
+
     /// The spend limits the config sets, and `None` when no enabled plugin keeps a
     /// session to any.
     #[must_use]

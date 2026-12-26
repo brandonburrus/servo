@@ -7502,3 +7502,23 @@ fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
         assert!(list.starts_with("hooks.handlers, "), "{list}");
     }
 }
+
+#[test]
+fn changed_lines_are_tinted_until_the_user_config_says_no() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let off = r#"{"tui": {"diff_tint": false}}"#;
+    assert!(read("{}", "{}").expect("the default").diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    let error = read("{}", off).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.diff_tint, which only user config may set"),
+        "{}",
+        error.problem()
+    );
+}

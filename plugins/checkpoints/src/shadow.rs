@@ -37,8 +37,9 @@ const SETTINGS: [(&str, &str); 9] = [
 const CONFIGURED: &str = "servo.configured";
 
 /// The attributes the shadow applies to every path, in place of the checkout's:
-/// none of the conversions git can make between a file and its blob.
-const NEUTRAL_ATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding\n";
+/// none of the conversions git can make between a file and its blob, and nothing that
+/// says a file has no lines to compare.
+const NEUTRAL_ATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding !diff\n";
 
 /// Where the settings are kept in the shadow's config, for an opener that has
 /// none of its own.
@@ -469,6 +470,10 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
     let checkout = fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
     fs::write(marker, checkout.as_os_str().as_encoded_bytes())
 }
+
+mod compared;
+
+pub(crate) use compared::{Compared, Since};
 
 /// The restore points of one checkout, kept in a shadow git repository.
 #[derive(Debug)]

@@ -14,8 +14,9 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
-    ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput,
-    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
+    ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
+    TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
+    UserMessagePatch,
 };
 
 use crate::git::Refusal;
@@ -27,7 +28,7 @@ use crate::summary::Notes;
 pub(crate) const OUTSIDE_LABEL: &str = "Changes since the last checkpoint";
 
 /// The longest a prompt or a call's label is kept: it is one line of a picker.
-const LABEL_CHARS: usize = 60;
+pub(crate) const LABEL_CHARS: usize = 60;
 
 /// The checkout a session's snapshots are of: the nearest ancestor of its working
 /// directory that holds a `.git` entry, or the directory itself when none does.
@@ -74,8 +75,16 @@ struct State {
     shadow: Slot,
     /// The first line of the message that opened this turn.
     prompt: Option<String>,
+    /// Whether that message came from somewhere else, and not from the person.
+    outside: bool,
+    /// Whether a turn runs. The message that opens one comes before its start, and a
+    /// message steered into it comes after.
+    running: bool,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
+    /// Keeping the files as they were when the turn started, which its first command
+    /// waits for and its first request does not.
+    starting: Option<tokio::task::JoinHandle<()>>,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
 }
@@ -209,7 +218,8 @@ impl Shared {
 /// The hooks one plugin registers, in the order it registers them.
 pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     vec![
-        RegisteredHook::turn_start(crate::ID, Arc::new(Reset)),
+        RegisteredHook::turn_start(crate::ID, Arc::new(Reset(shared.clone()))),
+        RegisteredHook::turn_end(crate::ID, Arc::new(TurnEnd(shared.clone()))),
         RegisteredHook::user_message(crate::ID, Arc::new(Prompt)),
         RegisteredHook::tool_before(crate::ID, Arc::new(Before(shared.clone()))),
         RegisteredHook::tool_after(crate::ID, Arc::new(After(shared.clone()))),
@@ -217,8 +227,17 @@ pub(crate) fn all(shared: &Arc<Shared>) -> Vec<RegisteredHook> {
     ]
 }
 
-/// A new turn forgets the last one's prompt and calls.
-struct Reset;
+/// Wait until the files are kept as they were when the turn started. A command would
+/// change them under it.
+pub(crate) async fn started(ctx: &SessionCtx) {
+    let starting = ctx.with_state(|state: &mut State| state.starting.take());
+    if let Some(starting) = starting {
+        let _ = starting.await;
+    }
+}
+
+/// A new turn forgets the last one's calls, and keeps the files as they are.
+struct Reset(Arc<Shared>);
 
 #[async_trait]
 impl TurnStartHook for Reset {
@@ -227,11 +246,54 @@ impl TurnStartHook for Reset {
     }
 
     async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
-        ctx.with_state(|state: &mut State| {
-            state.prompt = None;
+        let prompt = ctx.with_state(|state: &mut State| {
+            state.running = true;
             state.calls.clear();
+            state.prompt.clone().filter(|_| !state.outside)
         });
+        started(ctx).await;
+        // A command says that there is no checkout. A turn may run none.
+        if !checkout_root(ctx.cwd()).join(".git").exists() {
+            return Ok(TurnStartAnswer::Continue);
+        }
+        // The first one reads every file of the checkout, so the model is asked meanwhile.
+        if let Some(shadow) = self.0.shadow(ctx).await {
+            // One line about a comparison, which reads without it.
+            let _ = shadow.asked(prompt.as_deref());
+            let (shared, own) = (Arc::clone(&self.0), ctx.clone());
+            let starting = tokio::spawn(async move {
+                shared
+                    .work(&own, shadow, "recording the start of a turn", |shadow| {
+                        shadow.turn_started()
+                    })
+                    .await;
+            });
+            ctx.with_state(|state: &mut State| state.starting = Some(starting));
+        }
         Ok(TurnStartAnswer::Continue)
+    }
+}
+
+/// Keep the files as the turn left them.
+struct TurnEnd(Arc<Shared>);
+
+#[async_trait]
+impl TurnEndHook for TurnEnd {
+    async fn call(&self, _input: TurnEndInput, ctx: &SessionCtx) -> Result<TurnEndAnswer> {
+        started(ctx).await;
+        // One that was stopped before it started has no start to compare its end with.
+        let kept = ctx.with_state(|state: &mut State| {
+            state.prompt = None;
+            std::mem::take(&mut state.running) && matches!(state.shadow, Slot::On(..))
+        });
+        if kept && let Some(shadow) = self.0.shadow(ctx).await {
+            self.0
+                .work(ctx, shadow, "recording the end of a turn", |shadow| {
+                    shadow.turn_ended()
+                })
+                .await;
+        }
+        Ok(TurnEndAnswer::Continue)
     }
 }
 
@@ -256,12 +318,14 @@ impl UserMessageHook for Prompt {
         ctx.with_state(|state: &mut State| {
             // Only the message that opened the turn: a line steered in after it is
             // not what the turn was asked.
-            if state.prompt.is_none() {
-                state.prompt = match &input.from {
-                    Some(from) => first_line(&format!("from {from}: {}", text.trim_start())),
-                    None => first_line(&text),
-                };
+            if state.running {
+                return;
             }
+            state.outside = input.from.is_some();
+            state.prompt = match &input.from {
+                Some(from) => first_line(&format!("from {from}: {}", text.trim_start())),
+                None => first_line(&text),
+            };
         });
         // Text from somewhere else is shown to the model as nobody's here, so a note in it
         // would not be believed: it waits for the owner's next message.
@@ -307,6 +371,7 @@ impl ToolBeforeHook for Before {
         let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
         ctx.with_state(|state: &mut State| state.calls.insert(id, label));
+        started(ctx).await;
         if let Some(shadow) = self.0.shadow(ctx).await {
             let prompt = ctx.with_state(|state: &mut State| state.prompt.clone());
             // The first snapshot of a session is its baseline, and a later one is a

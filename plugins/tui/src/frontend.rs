@@ -270,6 +270,7 @@ async fn attend(
         running: None,
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
+        diff: crate::diff::Watch::default(),
         offers: Offers::default(),
         files: Asking::default(),
         elsewhere: Elsewhere::default(),
@@ -322,6 +323,8 @@ struct Attended<'a> {
     reply: Reply,
     /// What the open `/agents` screen is waiting on.
     agents: crate::agents::Watch,
+    /// What the open `/diff` screen is waiting on.
+    diff: crate::diff::Watch,
     /// What the command on the line is being asked about its arguments.
     offers: Offers,
     /// What the session is being asked about the file that is being named.
@@ -393,6 +396,7 @@ impl Attended<'_> {
                 continue;
             }
             self.agents.follow(&self.shared.app(), self.session);
+            self.diff.follow(&mut self.shared.app(), self.session);
             self.follow_offers();
             self.follow_dictation();
             tokio::select! {
@@ -474,6 +478,9 @@ impl Attended<'_> {
                 () = self.shared.frame_asked() => self.arrived = true,
                 news = self.agents.next() => {
                     self.arrived |= self.agents.heard(&mut self.shared.app(), news);
+                }
+                news = self.diff.next() => {
+                    self.arrived |= crate::diff::heard(&mut self.shared.app(), news);
                 }
                 // A termination signal the process was sent rather than
                 // typed: raw mode turns a typed Ctrl-C into a keypress. A
@@ -1729,6 +1736,7 @@ fn apply_presentation(app: &mut App, surfaces: Option<&dyn SessionSurfaces>, wor
     app.transcript = presentation.transcript;
     app.submit_while_running = presentation.submit_while_running;
     app.edit_as(presentation.editing_mode);
+    app.diff_tint = presentation.diff_tint;
 }
 
 /// The name and the arguments of a `/name args` line.
