@@ -4229,7 +4229,7 @@ ever asked on the terminal, except for the key with --key-stdin.
 Options:
   --name <name>      What to call it (default: the preset's name)
   --api <api>        The API it speaks: chat_completions, messages, responses,
-                     generate_content, or interactions
+                     generate_content, interactions, or systemone
   -m, --model <id>   A model of it to set up
   --default          Start new sessions on that model
   --key-env <var>    Read the key from this environment variable

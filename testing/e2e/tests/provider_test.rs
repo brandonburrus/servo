@@ -217,3 +217,27 @@ fn a_provider_that_refuses_the_key_is_not_added() {
     assert!(stderr(&gone).contains("nothing was written"), "{gone:?}");
     assert_eq!(config(), before);
 }
+
+#[test]
+fn a_decision_model_is_added_but_never_starts_a_session() {
+    let work = Workspace::new();
+    let mock = Mock::start(Vec::new());
+    let add = |extra: &[&str]| {
+        let mut words = vec!["provider", "add", "typesafe", "--no-check"];
+        words.extend(["--key-env", "PATH", "--model", "jev-1.16.0"]);
+        words.extend(extra);
+        work.servo(&mock, &words)
+    };
+    let refused = add(&["--default"]);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        stderr(&refused).contains("cannot hold a conversation"),
+        "{refused:?}"
+    );
+    let added = add(&[]);
+    assert!(added.status.success(), "{added:?}");
+    assert!(
+        stdout(&added).contains("model.permissions to typesafe/jev-1.16.0"),
+        "{added:?}"
+    );
+}

@@ -16,8 +16,8 @@ use servo_agent_sdk::{
     SecretValue,
 };
 
-use super::{chat_completions, http, list, model_list_is_public, wire_endpoint};
-use crate::config::{Endpoint, ModelListing, ModelListings, PRESETS, Preset};
+use super::{chat_completions, http, list, model_list_is_public, systemone, wire_endpoint};
+use crate::config::{Endpoint, ModelListing, ModelListings, PRESETS, Preset, SYSTEMONE_API};
 
 /// How long the question about a key may take.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -62,7 +62,7 @@ pub async fn check_provider(
     endpoint: &Endpoint,
     key: &SecretValue,
 ) -> Result<ProviderCheck> {
-    let factory = factories.get(&endpoint.api).ok_or_else(|| {
+    let factory = lister(factories, &endpoint.api).ok_or_else(|| {
         let known: Vec<&str> = factories.keys().map(String::as_str).collect();
         Error::Invalid(format!(
             "no enabled plugin implements api {} (registered: {})",
@@ -85,6 +85,19 @@ pub async fn check_provider(
         None => KeyVerdict::Accepted,
     };
     Ok(ProviderCheck { listing, key })
+}
+
+/// What asks an endpoint that speaks `api` for its models. A decision model's API has no
+/// provider factory, because nothing converses over it.
+pub(super) fn lister(
+    factories: &BTreeMap<String, Arc<dyn ProviderFactory>>,
+    api: &str,
+) -> Option<Arc<dyn ProviderFactory>> {
+    match factories.get(api) {
+        Some(factory) => Some(Arc::clone(factory)),
+        None if api == SYSTEMONE_API => Some(Arc::new(systemone::SystemOneModels)),
+        None => None,
+    }
 }
 
 /// The models `keyed` lists now, without anything that could carry its key.

@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- The `typesafe` preset, Jev's price, and Jev over `systemone` behind OpenRouter and OpenCode are built (`S820` and part of
+  `S819`, [auto permissions](tech/auto-permissions.md#systemone)). TypeSafe calls its versions `jev-1.13.0` and so on, not
+  `jev-1.13`. Choosing a reviewer waits for the owner's word on its mock.
 - The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
   secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
 - Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first

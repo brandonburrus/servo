@@ -47,6 +47,8 @@ pub(super) enum Publisher {
     OpenAi,
     Anthropic,
     Google,
+    /// Of a decision model's API.
+    TypeSafe,
 }
 
 /// The format of the list at `base_url`, for an endpoint nothing else names one for.
@@ -154,7 +156,7 @@ impl ListRequest<'_> {
                 .headers(headers.clone())
                 .header("accept", "application/json");
             let request = match self.publisher {
-                Publisher::OpenAi => request.headers(super::bearer(key)?),
+                Publisher::OpenAi | Publisher::TypeSafe => request.headers(super::bearer(key)?),
                 Publisher::Anthropic => [
                     ("anthropic-version", messages::API_VERSION),
                     ("x-api-key", key),
@@ -226,7 +228,7 @@ impl ListRequest<'_> {
             let (url, secrets) = (&self.url, &self.secrets);
             let status = status.as_u16();
             return Err(match self.publisher {
-                Publisher::OpenAi => {
+                Publisher::OpenAi | Publisher::TypeSafe => {
                     http::status_error::<D>(status, retry_after_ms, &raw, url, secrets)
                 }
                 Publisher::Anthropic => http::status_error::<messages::decode::Decoder>(
@@ -285,6 +287,8 @@ impl ListRequest<'_> {
     fn model(&self, entry: &Value) -> Option<ListedModel> {
         let named = match self.publisher {
             Publisher::Google => entry.get("name").or_else(|| entry.get("id")),
+            // A gateway or a local server that speaks it can answer as OpenAI does.
+            Publisher::TypeSafe => entry.get("id").or_else(|| entry.get("name")),
             _ => entry.get("id"),
         }?
         .as_str()?;
@@ -301,7 +305,7 @@ impl ListRequest<'_> {
                 .with_max_output_tokens(count(entry.get("outputTokenLimit"))),
             // The API documents an id and who owns it, and nothing about what the
             // model can do.
-            (_, Publisher::OpenAi) => model,
+            (_, Publisher::OpenAi | Publisher::TypeSafe) => model,
         })
     }
 }

@@ -566,6 +566,7 @@ impl ProviderConfig {
             return api;
         }
         match self.preset {
+            Some(preset) if !self.api_stated && preset.decides(model) => SYSTEMONE_API,
             Some(preset) if !self.api_stated => self
                 .cataloged_apis
                 .get(model)
