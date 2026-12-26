@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-26
+
+- Drafted [agent mentions](tech/agent-mentions.md) (`F178`, proposed). The owner decided that a line goes straight to an
+  agent only when it starts with that mention and names no other agent; the main session handles the rest.
+
 ## 2026-12-25
 
 - Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model

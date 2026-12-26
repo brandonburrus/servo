@@ -131,6 +131,7 @@ Every open feature, by priority, with deferred ones last:
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
 | [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
 | [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
+| [F178](roadmap/open/e05-plugins.md) | Agent mentions (proposed) | P3 | M12 | `F54`, `S229` |
 | [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
 | [F177](roadmap/open/e05-plugins.md) | Trust covers whole skills | P3 | M13 | `F37`, `F49` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
@@ -185,7 +186,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [7](roadmap/open/e02-cli.md) | [17](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [8](roadmap/open/e03-tui.md) | [19](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [8](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
