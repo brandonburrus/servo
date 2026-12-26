@@ -562,7 +562,7 @@ fn a_git_command_that_does_not_finish_times_out() {
     command.args(["-c", "exec sleep 30"]);
     let started = Instant::now();
     let outcome =
-        run_command_limited(&mut command, Duration::from_millis(100), None).expect("spawn");
+        run_command_limited(&mut command, Duration::from_millis(100), None, b"").expect("spawn");
     assert!(matches!(outcome, RunOutcome::TimedOut));
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -576,7 +576,7 @@ fn command_output_larger_than_a_pipe_buffer_is_read_without_deadlock() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "yes x | head -c 200000"]);
     let RunOutcome::Completed { output, truncated } =
-        run_command_limited(&mut command, Duration::from_secs(5), None).expect("spawn")
+        run_command_limited(&mut command, Duration::from_secs(5), None, b"").expect("spawn")
     else {
         panic!("a command that writes and finishes timed out");
     };
@@ -592,7 +592,7 @@ fn command_output_over_a_limit_is_capped_and_reports_truncation() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "yes x | head -c 200000"]);
     let RunOutcome::Completed { output, truncated } =
-        run_command_limited(&mut command, Duration::from_secs(5), Some(1_000)).expect("spawn")
+        run_command_limited(&mut command, Duration::from_secs(5), Some(1_000), b"").expect("spawn")
     else {
         panic!("a capped command timed out");
     };

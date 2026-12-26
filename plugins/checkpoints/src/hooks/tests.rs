@@ -57,6 +57,7 @@ async fn changes_made_between_turns_are_found_before_the_next_turns_first_call()
     project.call("Edit a", "x", |p| p.write("a", "1")).await;
     // The person edits a file between turns.
     project.write("mine.txt", "by hand");
+    project.end_turn().await;
     project.turn("second").await;
     project.call("Edit b", "y", |p| p.write("b", "2")).await;
 
@@ -207,6 +208,7 @@ async fn the_next_turn_forgets_the_last_ones_prompt() {
     let project = Project::new();
     project.turn("first").await;
     project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
     project.turn("second").await;
     project.call("two", "y", |p| p.write("b", "2")).await;
     assert_eq!(project.rows()[0].prompt.as_deref(), Some("second"));
@@ -386,12 +388,13 @@ async fn a_session_that_took_no_checkpoint_ends_without_making_a_repository() {
 }
 
 #[test]
-fn the_plugins_five_hooks_are_one_per_point_it_listens_at() {
+fn the_plugins_hooks_are_one_per_point_it_listens_at() {
     let shared = Arc::new(Shared::new(Settings::default()));
     let mut points: Vec<_> = all(&shared).iter().map(|hook| hook.point()).collect();
     points.sort_by_key(|point| point.as_str());
     let mut expected = vec![
         HookPoint::TurnStart,
+        HookPoint::TurnEnd,
         HookPoint::UserMessage,
         HookPoint::ToolBefore,
         HookPoint::ToolAfter,
@@ -471,6 +474,40 @@ fn the_state_directory_is_private_to_its_owner() {
         }
     }
     make_private_dir(&dir).expect("again is fine");
+}
+
+/// The session is not idle before its hooks are done, and a person who undoes the turn the
+/// moment it ends would be told that it still runs.
+#[tokio::test]
+async fn the_end_of_a_turn_holds_nobody_up_and_whoever_reads_it_waits() {
+    let project = Project::new();
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    let kept = project.plugin_dir().join("repo/refs/servo/turn-end");
+    let ctx = project.ctx();
+    let input = TurnEndInput::new(
+        servo_agent_sdk::TurnId::from("turn_1"),
+        servo_agent_sdk::TurnReason::Completed,
+    );
+    let shared = Arc::new(Shared::new(Settings::default()));
+    // Nothing else runs on this thread until something waits.
+    TurnEnd(shared).call(input, &ctx).await.expect("hook");
+    assert!(!kept.exists());
+    ended(&project.plugin_dir()).await;
+    assert!(kept.exists());
+}
+
+/// A turn that runs no command needs no checkpoint, so it does not say why there is none.
+#[tokio::test]
+async fn a_checkout_that_cannot_be_kept_is_named_by_the_first_command() {
+    let project = Project::new();
+    std::fs::remove_dir_all(project.root.join(".git/objects")).expect("removed");
+    project.turn("hello").await;
+    project.end_turn().await;
+    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    assert_eq!(project.warnings().len(), 1);
 }
 
 #[tokio::test]

@@ -11,6 +11,7 @@
 mod catalog;
 mod command;
 mod definition;
+mod help;
 mod limits;
 mod prompt;
 mod render;
@@ -23,7 +24,10 @@ mod transcript;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{ChildSpec, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    ChildSpec, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+    SlashCommandOptions,
+};
 
 use crate::catalog::Catalog;
 use crate::command::AgentCommand;
@@ -101,7 +105,10 @@ impl Plugin for AgentsPlugin {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let agents = Arc::new(Agents::load(config)?);
         // Kept when agents are off, so the ones a stored session has stay readable.
-        registry.slash_command(Arc::new(AgentsSlash::new(Arc::clone(&agents))));
+        registry.slash_command_with(
+            Arc::new(AgentsSlash::new(Arc::clone(&agents))),
+            SlashCommandOptions::new().topic(HelpTopic::Background),
+        );
         if agents.settings.max_depth == 0 {
             return Ok(());
         }

@@ -1567,6 +1567,11 @@ fn extract_tui(
             )
         })?;
     }
+    if let Some(block) = merged.get("tui")
+        && let Some(tinted) = bool_field(block, "diff_tint", origins, &key("tui.diff_tint"))?
+    {
+        tui.diff_tint = tinted;
+    }
     Ok(tui)
 }
 

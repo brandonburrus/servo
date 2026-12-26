@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults, Hosting,
-    Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
+    BlobStore, ChangeSources, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults,
+    Hosting, Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
     ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
     Shell, StoredLog,
 };
@@ -262,6 +262,7 @@ pub(crate) struct SessionPlan {
     pub(crate) reasoning_selector: ReasoningSelector,
     pub(crate) identity: Identity,
     pub(crate) context: SharedContext,
+    changes: ChangeSources,
     pub(crate) hosting: Hosting,
     pub(crate) handle: Arc<dyn SessionOps>,
     pub(crate) shadowed: Vec<Warning>,
@@ -481,6 +482,7 @@ impl SessionPlan {
             selector,
             reasoning_selector,
             identity,
+            changes: ChangeSources::new(prepared.plugins.change_sources()),
             context,
             hosting,
             handle,
@@ -545,6 +547,7 @@ impl SessionPlan {
         session.share_model(&self.selector);
         session.share_reasoning(&self.reasoning_selector);
         session.share_context(&self.context);
+        session.share_change_sources(&self.changes);
         if self.role.no_tools() {
             session.disable_tools();
         }
@@ -556,6 +559,7 @@ impl SessionPlan {
         session.set_context_policy(self.context_policy.clone());
         session.set_refresher(Arc::new(CliRefresher {
             installed: Arc::clone(&self.installed),
+            changes: self.changes.clone(),
             policy: self.policy,
             overrides: self.overrides.clone(),
             open: Arc::clone(&self.open),

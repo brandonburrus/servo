@@ -186,10 +186,7 @@ fn a_session_that_is_left_is_said_to_go_on_with_what_it_does() {
     };
     assert_eq!(
         left(going, Some("Rate limiter"), false, false).as_deref(),
-        Some(
-            "Rate limiter goes on: 1 turn, 1 command, 2 agents, 1 job. /resume ses_1 goes back \
-             to it."
-        )
+        Some("Rate limiter goes on: 1 turn, 1 command, 2 agents, 1 job. /sessions shows it.")
     );
     // The command has said the rest.
     assert_eq!(

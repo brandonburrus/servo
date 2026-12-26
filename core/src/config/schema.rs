@@ -608,6 +608,17 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["default", "vim"]),
     ),
     entry(
+        "diff_tint",
+        UserOnly,
+        NextSession,
+        doc(
+            Json("true"),
+            "Whether `/diff` fills added and removed lines with a color. It does only where \
+             the terminal has full color. Read when a session opens.",
+        ),
+        Node::Bool,
+    ),
+    entry(
         "notifications",
         UserOnly,
         NextSession,
@@ -1076,9 +1087,10 @@ const SESSION: Node = Node::Object(&[
              when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it \
              open that long and then refuses it. It counts from when the last terminal went, or \
              from the question if that came later. A terminal that comes back stops it, and it \
-             starts over when that one goes. The time a computer sleeps does not count. The \
-             model is told that nobody is there to answer, and goes on without it. A script that \
-             is connected is no terminal.",
+             starts over when that one goes. The time a computer sleeps does not count, and it \
+             does not run out while you preview the session in `/sessions`. The model is told \
+             that nobody is there to answer, and goes on without it. A script that is connected \
+             is no terminal.",
         ),
         Node::OneOfOrTime(&["wait", "refuse"]),
     ),

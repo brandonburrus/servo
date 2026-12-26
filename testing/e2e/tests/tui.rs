@@ -22,6 +22,8 @@ use servo_agent_e2e::common::screen::Screen;
 
 #[path = "tui/auto.rs"]
 mod auto;
+#[path = "tui/diff.rs"]
+mod diff;
 #[path = "tui/permissions.rs"]
 mod permissions;
 #[path = "tui/providers.rs"]
@@ -2769,13 +2771,14 @@ fn a_skill_typed_by_name_is_sent_to_the_model_as_the_turn() {
     surface.type_at("\u{7f}\u{7f}\u{7f}");
     surface.wait_until_gone("[Skill] Demonstrates a skill.");
 
-    // `/help` lists skills in a table of their own, where the heading says what
-    // they are and the rows need not.
+    // `/help` lists the skills last, under a heading that says what they are.
     surface.type_at("/help\r");
-    surface.wait_for("Demonstrates a skill.");
-    let help = surface.screen.text();
-    surface.page_up_to("Skills");
     surface.wait_for("Skills");
+    surface.type_at("\x1b[F");
+    surface.take_the_row("Demonstrates a skill.");
+    let help = surface.screen.text();
+    surface.press_until_gone("\u{1b}", "Skills");
+    surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "listing skills is not a turn");
     assert!(
         !help.contains("[args]"),
@@ -2909,33 +2912,25 @@ fn skill_frontmatter_decides_what_can_be_typed_and_what_help_shows() {
     surface.wait_until_ready();
 
     surface.type_at("/help\r");
-    surface.wait_for("/fix [issue-number]");
-    // Follow the listing to its end and let the frame finish before reading it:
-    // the skills table is the last section, so it is wholly on screen there.
-    surface.follow_newest();
+    surface.wait_for("Skills");
+    surface.type_at("\x1b[F");
+    surface.take_the_row("The fix skill.");
     // Each skill is one row of the list, its description cut where the row ends.
     let help = surface.screen.text();
-    assert!(
-        !help.contains("[args]"),
-        "no placeholder is made up:\n{help}"
-    );
+    assert!(!help.contains("/quiet"), "only the model loads it:\n{help}");
     let rows: Vec<&str> = help.lines().collect();
-    for command in ["/deploy", "/fix [issue-number]"] {
-        let at = rows
-            .iter()
-            .position(|row| row.contains(&format!("│ {command} ")))
-            .unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
+    for command in ["/deploy", "/fix"] {
+        let row = rows.iter().find(|row| row.contains(command));
+        let row = row.unwrap_or_else(|| panic!("`{command}` has a row:\n{help}"));
         assert!(
-            rows[at].contains("│ The ") && rows[at].contains('…') && !rows[at].contains("[Skill]"),
-            "{command} is cut and not tagged: {}",
-            rows[at]
-        );
-        let next = rows[at + 1].trim_start();
-        assert!(
-            next.starts_with("│ /") || next.starts_with('╰'),
-            "{command} stays on one line, but the next row is {next:?}:\n{help}"
+            row.contains("The ") && row.contains('…') && !row.contains("[Skill]"),
+            "{command} is cut and not tagged: {row}"
         );
     }
+    surface.type_at("/fix");
+    surface.take_the_row("/fix [issue-number]");
+    surface.press_until_gone("\u{1b}", "Skills");
+    surface.wait_for(SETTLED);
     surface.type_at("/quiet\r");
     surface.wait_for("there is no /quiet");
     surface.wait_for(SETTLED);
@@ -3076,10 +3071,9 @@ fn a_panic_and_the_end_turn_the_reports_of_focus_off() {
     let off = surface.raw.find(NO_FOCUS).expect("the panic turned it off");
     let on = surface.raw.find(FOCUS).expect("it is on again");
     assert!(off < on, "{:?}", surface.raw);
-    // It asks where the cursor is before it draws in full.
-    surface.wait_for_paint("\u{1b}[6n");
-    surface.type_at("\u{1b}[1;1R");
     surface.wait_for("panicked");
+    // Asking where the cursor is races the reader of the keys for the answer.
+    assert!(!surface.raw.contains("\u{1b}[6n"), "{:?}", surface.raw);
 
     surface.raw.clear();
     surface.type_at("\u{3}");
@@ -3101,7 +3095,7 @@ fn a_warning_from_a_command_is_drawn_as_a_warning() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
 
-    surface.type_at("/resume\r");
+    surface.type_at("/resume anything\r");
     surface.wait_for("skipped 20260101-120000-dead");
     let screen = surface.screen.text();
     let row = screen
@@ -3138,7 +3132,8 @@ fn a_skill_named_like_a_command_does_not_take_its_name() {
     surface.wait_until_ready();
 
     surface.type_at("/help\r");
-    surface.wait_for("Show this help message");
+    surface.wait_for("Background work");
+    surface.press_until_gone("\u{1b}", "Background work");
     surface.wait_for(SETTLED);
     assert_eq!(mock.received(), 0, "/help is still the help command");
 
@@ -3942,16 +3937,16 @@ fn a_commands_arguments_are_completed_as_they_are_typed() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
 
-    // `resu` begins `resume`. A line no row begins with would only complete if Tab
+    // `renam` begins `rename`. A line no row begins with would only complete if Tab
     // landed before its own, empty answer replaced the rows for a shorter one.
-    surface.type_at("/help resu");
-    surface.wait_for("/help resu");
+    surface.type_at("/help renam");
+    surface.wait_for("/help renam");
     surface.wait_for("Arguments");
     surface.type_at("\t");
-    surface.wait_for("/help resume");
+    surface.wait_for("/help rename");
     surface.wait_until_gone("Arguments");
     surface.type_at("\r");
-    surface.wait_for("Opens an earlier session of this repository");
+    surface.wait_for("Names this session for");
     surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");
@@ -3959,11 +3954,11 @@ fn a_commands_arguments_are_completed_as_they_are_typed() {
     assert_eq!(mock.received(), 0, "completing asks the model nothing");
 }
 
-/// `/inspect` lists every message the session committed, opens the records behind one
-/// exactly as the log stores them, and backs out a step at a time. Like any page it
+/// `/inspect` lists every step of the session, opens what became of one, its records and
+/// the request it came from, and backs out a step at a time. Like any page it
 /// spends no turn, and it answers a session that has not said anything yet.
 #[test]
-fn inspect_lists_the_messages_and_opens_the_records_behind_one() {
+fn inspect_lists_the_steps_and_opens_what_is_behind_one() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![running("echo from-the-tool"), saying("all done")]);
     let mut surface = Surface::start(scratch.path(), &mock);
@@ -3978,33 +3973,48 @@ fn inspect_lists_the_messages_and_opens_the_records_behind_one() {
     let spent = mock.received();
     assert_eq!(spent, 2, "the command's turn took two requests");
 
-    // The person's line, and the model's two replies: the one that ran the command
-    // and the one that answered.
+    // One message, with the command it ran and the reply under it. The page opens on the
+    // last step.
     surface.type_at("/inspect\r");
-    surface.wait_for("Session · 3 messages");
-    surface.wait_for("Commands");
-    surface.wait_for("user.message");
-    surface.wait_for("model.response");
-    surface.wait_for("echo from-the-tool");
+    surface.wait_for("Inspect · 1 message · ");
+    surface.wait_for("System prompt");
+    surface.wait_for("run it");
+    surface.wait_for("all done");
     surface.wait_for("Esc Close");
 
-    // The model's first reply made the call: opening it shows the records of the call
-    // as the log stores them.
-    surface.type_at("j");
+    // The next view has only the command.
+    surface.type_at("\t");
     surface.type_at("\r");
-    surface.wait_for("Session · 3 messages · msg_");
-    surface.wait_for("tool.started");
-    surface.wait_for("tool.finished");
-    surface.wait_for(r#""type":"tool.started""#);
+    surface.wait_for("$ echo from-the-tool");
+    surface.wait_for("Worked");
     surface.wait_for("Esc Back");
 
-    // Esc goes back to the table, and the next one closes the page.
+    // Its records are laid out, and then are the lines of the log.
+    surface.type_at("r");
+    surface.wait_for("› Records");
+    surface.wait_for("model.request");
+    surface.type_at("\u{1b}[F");
+    surface.wait_for("tool.finished");
+    surface.type_at("r");
+    surface.wait_for("› Exact lines");
+    surface.wait_for(r#""type":"model.request""#);
+    surface.type_at("r");
+
+    // What the model was sent for it can be shown to be what was sent.
+    surface.type_at("m");
+    surface.wait_for("› Sent to the model");
+    surface.wait_for("matches the hash");
+    surface.type_at("r");
+    surface.wait_for("› Exact body");
+    surface.type_at("m");
+
+    // Esc goes back to the list, and the next one closes the page.
     surface.type_at("\u{1b}");
     surface.wait_until_gone("Esc Back");
     surface.wait_for("Esc Close");
     surface.type_at("\u{1b}");
     surface.wait_for(SETTLED);
-    surface.wait_until_gone("Session · 3 messages");
+    surface.wait_until_gone("Inspect · 1 message");
     assert_eq!(mock.received(), spent, "a page spends no turn");
 
     surface.type_at("\u{3}");
@@ -4047,12 +4057,17 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
 
     // The records of the turn that ran behind the page are all there.
     surface.type_at("/inspect\r");
-    surface.wait_for("Session · 3 messages");
-    surface.wait_for("sleep 2");
+    surface.wait_for("Inspect · 1 message");
+    surface.wait_for("finished behind the page");
+    surface.type_at("\t");
+    surface.type_at("\r");
+    surface.wait_for("$ sleep 2");
+    surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
     surface.type_at("\u{1b}");
     // The status row stays visible under a page, so `SETTLED` alone would let
     // the interrupt below reach the page and close it instead of quitting.
-    surface.wait_until_gone("Session · 3 messages");
+    surface.wait_until_gone("Inspect · 1 message");
     surface.wait_for(SETTLED);
     surface.wait_until_idle();
 
@@ -4061,30 +4076,49 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// `/help` is answered from the registry, so what it lists is what can be typed —
-/// including the commands other plugins contributed.
+/// `/help` is answered from the registry, so what it lists is what can be typed,
+/// including the commands other plugins contributed, and choosing one writes it in the
+/// prompt and runs nothing.
 #[test]
-fn help_lists_the_commands_this_build_has() {
+fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let agents = scratch.path().join(".servo/agents");
+    std::fs::create_dir_all(&agents).expect("an agents directory");
+    std::fs::write(
+        agents.join("checker.md"),
+        "---\nname: checker\ndescription: Checks the work.\n---\n\nCheck it twice.\n",
+    )
+    .expect("an agent file");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start_fixture(scratch.path(), &mock);
     surface.wait_until_ready();
 
     surface.type_at("/help\r");
-    // The listing draws whole, already scrolled to its last rows: the
-    // shortcuts list at the end, past the plugin commands and the built-ins
-    // (`/help` included) above it.
-    surface.wait_for("for file mentions");
-    surface.page_up_to("Shortcuts");
-    surface.page_up_to("/fixture-thing");
-    // Page up to the first of the built-ins, then further to an alias suffix in
-    // the table's second column.
-    surface.page_up_to("/worktree [command]");
-    surface.page_up_to("alias:");
+    // The topics, each with its commands.
+    surface.wait_for("Files and git");
+    surface.wait_for("/worktree");
+
+    // A search finds what a plugin of this build added, which names no topic.
+    surface.type_at("/fixture-thing");
+    surface.wait_for("1 found");
+    surface.wait_for("Other › /fixture-thing");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("1 found");
+
+    // An agent of the person's own shows its instructions, and is written ready for a task.
+    surface.type_at("/checker");
+    surface.wait_for("1 found");
+    surface.take_the_row("Check it twice.");
+    surface.type_at("\r");
+    surface.wait_until_gone("Check it twice.");
+    surface.wait_for("/agents start --agent checker");
+    surface.wait_until_gone("Running /help");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
-    // `/exit` is the other name `/quit` answers to.
-    surface.type_at("/exit\r");
+    // The first takes the line away, and the second leaves.
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("/agents start");
+    surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
@@ -4156,14 +4190,12 @@ fn a_switched_surface_still_completes() {
 
     surface.type_at("/new\r");
     surface.wait_for(SETTLED);
-    // The first Enter finishes the name, the second runs it. The listing draws
-    // scrolled to its last rows, so wait for the shortcuts there, then page up to
-    // `/quit` and the alias column of a built-in's row.
+    // The first Enter finishes the name, the second runs it.
     surface.type_at("/he\r\r");
-    surface.wait_for("for file mentions");
-    surface.page_up_to("/quit");
-    surface.page_up_to("/mcp [command]");
-    surface.page_up_to("alias:");
+    surface.wait_for("Background work");
+    surface.wait_for("/mcp");
+    surface.press_until_gone("\u{1b}", "Background work");
+    surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
@@ -5573,12 +5605,59 @@ fn a_failed_compaction_changes_nothing_and_says_so() {
         !surface.screen.text().contains("Compaction is running"),
         "the warning took the running line's place"
     );
+    surface.type_at("/inspect\r");
+    surface.wait_for("▲ Compaction");
+    surface.type_at("\r");
+    surface.wait_for("Nothing changed. The model still gets every message.");
+    let shown = surface.screen.text();
+    assert!(shown.contains("the summarizer failed"), "{shown}");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("Nothing changed. The model");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("▲ Compaction");
 
     turn(&mut surface, "third question", "third answer");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
-    assert!(!session_log(scratch.path()).contains("context.edit"));
+    let log = session_log(scratch.path());
+    assert!(!log.contains("context.edit"));
+    assert_eq!(log.matches("compaction failed").count(), 1, "{log}");
+}
+
+/// A turn that a refused request ended is one step of `/inspect` that says so, with what the
+/// provider said and what to do, and the warning of it is not a second one.
+#[test]
+fn inspect_says_why_a_turn_ended_early() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let refused = Reply {
+        status: Some(400),
+        text: None,
+        ..says("")
+    };
+    let mock = Mock::start(vec![refused]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("first question\r");
+    surface.wait_for("the model failed");
+    surface.type_at("/inspect\r");
+    surface.wait_for("✗ A failed request ended it here");
+    surface.type_at("\r");
+    surface.wait_for("How to go on");
+    let shown = surface.screen.text();
+    assert!(
+        shown.contains("Try 1") && shown.contains("gave up"),
+        "{shown}"
+    );
+    assert!(shown.contains("1 ended early"), "{shown}");
+    surface.type_at("\u{1b}");
+    surface.wait_for("✗ A failed request ended it here");
+    assert!(!surface.screen.text().contains("▲"), "one row says it");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("ended it here");
+    surface.type_at("\u{3}");
+    // The last turn failed, and so does the program.
+    assert_eq!(surface.wait_for_exit(), 1);
 }
 
 /// A scripted reply that runs a command whose output is long enough to be worth

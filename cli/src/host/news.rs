@@ -14,8 +14,13 @@ pub(super) struct Told {
 
 impl Told {
     /// What is new in `hosts` since the last look, a line for each session that no surface
-    /// shows. The first look finds nothing new.
-    pub(super) fn look(&mut self, hosts: Vec<HostRecord>) -> Vec<String> {
+    /// shows. The first look finds nothing new, and `looked_at` is on screen in this terminal,
+    /// although it is not open here.
+    pub(super) fn look(
+        &mut self,
+        hosts: Vec<HostRecord>,
+        looked_at: Option<&SessionId>,
+    ) -> Vec<String> {
         let first = self.at.is_none();
         let told = self.at.get_or_insert_default();
         let mut lines = Vec::new();
@@ -27,7 +32,7 @@ impl Told {
                 continue;
             }
             told.insert(host.session.clone(), news.at);
-            if !first {
+            if !first && looked_at != Some(&host.session) {
                 let id = host.session;
                 let title = host.title.unwrap_or_else(|| id.to_string());
                 let line = news.line;

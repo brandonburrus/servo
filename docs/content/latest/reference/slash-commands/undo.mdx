@@ -118,7 +118,7 @@ before that undo. The same applies to the changes Servo saved first.
   failed (the `plugin.error` event says why). The note that tells the model what
   an undo moved is delivered by a hook, so `/undo` refuses while any checkpoint
   hook is off, even though other hooks and plugins stay active. Nothing is
-  changed. Resume the session with `/resume`, or start a new one, to switch
+  changed. Resume the session with `/sessions`, or start a new one, to switch
   every hook back on;
 - the session has no restore points yet, because no tool call has changed a file
   in it, or because it is not in a git checkout, where checkpoints are off, or
@@ -152,5 +152,6 @@ and the report says so.
 
 - [Checkpoints](/docs/use/checkpoints/) explains the idea and its limits.
 - [Checkpoints plugin](/reference/built-in-plugins/checkpoints/)
+- [`/diff`](/reference/slash-commands/diff/) shows what changed before you undo it.
 - [Slash commands](/reference/slash-commands/)
 - [`/fork`](/reference/slash-commands/fork/)

@@ -604,7 +604,7 @@ impl ProviderConfig {
         let held = EndpointSecrets::derive(
             None,
             None,
-            self.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&self.headers),
             &self.extra_body,
         );
         let in_urls = self.urls().flat_map(|url| {
@@ -799,7 +799,7 @@ impl Default for SandboxConfig {
 /// The one key core reads for a surface, and it reads it because the setting has
 /// to reach both surfaces from one place: what `servo run` prints and what the
 /// TUI draws are the same block at the same level.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TuiConfig {
     /// `description`, `command`, or `output`.
     pub bash_verbosity: CommandLevel,
@@ -810,6 +810,9 @@ pub struct TuiConfig {
     pub submit_while_running: SubmitWhileRunning,
     /// `default` or `vim`. User-only: it is how a person types.
     pub editing_mode: EditingMode,
+    /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
+    /// reads.
+    pub diff_tint: bool,
     /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
     pub notifications: Notifications,
@@ -819,6 +822,21 @@ pub struct TuiConfig {
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.
     pub theme: Theme,
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            bash_verbosity: CommandLevel::default(),
+            transcript_verbosity: TranscriptVerbosity::default(),
+            submit_while_running: SubmitWhileRunning::default(),
+            editing_mode: EditingMode::default(),
+            diff_tint: true,
+            notifications: Notifications::default(),
+            notify_detached: NotifyDetached::default(),
+            theme: Theme::default(),
+        }
+    }
 }
 
 /// `tui.notifications.detached`: how the owner is told about a session that no terminal
@@ -1839,13 +1857,13 @@ impl Config {
             }
         };
         push(&mut values, &self.endpoint.base_url);
-        for value in self.endpoint.headers.values() {
+        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            self.endpoint.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
@@ -1855,7 +1873,7 @@ impl Config {
             for url in provider.urls() {
                 push(&mut values, url);
             }
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
             for value in provider.secrets() {
@@ -1910,20 +1928,20 @@ impl Config {
                 values.push(value.to_owned());
             }
         };
-        for value in self.endpoint.headers.values() {
+        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            self.endpoint.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
             push(&mut values, value);
         }
         for provider in self.providers.values() {
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
             for value in provider.secrets() {

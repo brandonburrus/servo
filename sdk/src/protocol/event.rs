@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
 use crate::protocol::{
-    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
+    Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkedFrom,
     HookPoint, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId,
     PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome,
@@ -1549,6 +1549,10 @@ event_payload! {
         timeout_s: u64,
         @serde(default, skip_serializing_if = "Option::is_none")
         shell: Option<String>,
+        /// Why it was let run. Absent when a plugin answered the question about it, and in
+        /// a log that was written before this was recorded.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        allowed: Option<Allowance>,
     },
     ToolFinished("tool.finished") {
         call_id: CallId,

@@ -2033,6 +2033,37 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
 }
 
 #[test]
+fn a_session_header_named_like_the_folder_leaves_the_folder_readable() {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "gateway/model"},
+            "providers": {"gateway": {
+                "base_url": "https://gateway.example/v1",
+                "headers": {
+                    "X-OpenCode-Session": "my-project",
+                    "x-gateway-pass": "gateway-header-secret"
+                }
+            }}
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let config = load(&sources, None).expect("loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
+    for values in [
+        config.sensitive_values_from_env(&sources.env),
+        config.credential_values_from_env(&sources.env),
+        setup.sensitive_values,
+    ] {
+        assert!(!values.iter().any(|value| value == "my-project"));
+        assert!(values.iter().any(|value| value == "gateway-header-secret"));
+    }
+}
+
+#[test]
 fn a_minimal_config_loads_with_every_default() {
     let (_dir, sources) = ready();
     let config = load(&sources, None).expect("loads");
@@ -7558,4 +7589,24 @@ fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
     for list in [&refused, &skipped] {
         assert!(list.starts_with("hooks.handlers, "), "{list}");
     }
+}
+
+#[test]
+fn changed_lines_are_tinted_until_the_user_config_says_no() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let off = r#"{"tui": {"diff_tint": false}}"#;
+    assert!(read("{}", "{}").expect("the default").diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    let error = read("{}", off).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.diff_tint, which only user config may set"),
+        "{}",
+        error.problem()
+    );
 }

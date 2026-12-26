@@ -1,5 +1,5 @@
 use serde_json::json;
-use servo_agent_sdk::ResumeTarget;
+use servo_agent_sdk::{PriceTable, ResumeTarget};
 
 use super::*;
 use crate::builtins;
@@ -11,7 +11,7 @@ use crate::testing::{Fake, Manager, Said, does_its_work, named};
 async fn a_fork_is_made_opened_and_shown() {
     let manager = Arc::new(Manager::opening(&["a plugin had something to say"]));
     let surface = Said::over(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
 
     command
@@ -42,7 +42,7 @@ async fn a_fork_is_made_opened_and_shown() {
 async fn a_session_in_a_process_of_its_own_is_forked_during_a_turn() {
     let manager = Arc::new(Manager::opening(&[]));
     let surface = Said::over(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
     command
         .run("", &surface, Fake::in_a_later_turn(true))
@@ -58,7 +58,7 @@ async fn a_session_in_a_process_of_its_own_is_forked_during_a_turn() {
 async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
     let manager = Arc::new(Manager::opening(&[]));
     let surface = Said::over(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
 
     command
@@ -81,7 +81,7 @@ async fn a_fork_at_a_named_turn_says_how_that_turn_ended() {
 /// a session with no finished turn.
 #[tokio::test]
 async fn a_fork_that_cannot_be_made_here_says_why() {
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
     let usage = "/fork takes a turn counted from 1, or nothing for the latest finished turn";
     let first_turn = Arc::into_inner(Fake::mid_turn()).expect("nobody else has it");
@@ -121,7 +121,7 @@ async fn a_fork_that_cannot_be_made_here_says_why() {
 /// could not open is still named, so it is not lost behind the failure.
 #[tokio::test]
 async fn a_fork_the_store_refuses_or_cannot_open_is_reported() {
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
 
     let refusing = Arc::new(Manager {
@@ -168,7 +168,7 @@ async fn a_working_directory_that_is_gone_makes_no_fork() {
     std::fs::remove_dir(&gone).expect("remove it");
     let manager = Arc::new(Manager::opening(&[]));
     let surface = Said::over(manager.clone());
-    let commands = builtins();
+    let commands = builtins(PriceTable::default());
     let command = named(&commands, "fork").expect("`/fork` is a command");
 
     let result = command.run("", &surface, Fake::worked()).await;

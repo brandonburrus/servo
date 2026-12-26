@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests.rs
+expression: "surface.frame(80, 24)"
+---
+~/src/servo ⤷ main
+╭ Sessions ────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ / to search                                                                  │
+│                                                                              │
+│ Needs you                                                                    │
+│ ? Billing export      Run git push origin main?                           4m │
+│                                                                              │
+│ Running                                                                      │
+│ ◜ Rate limiter        Run╭ Billing export ────────╮                       1h │
+│ ◜ Sessions screen     Ope│ Stop            Ctrl+X │                       1h │
+│   Release notes       The│ Rename                 │                      30m │
+│                          │ Show all projects  Tab │                          │
+│ Finished                 ╰────────────────────────╯                          │
+│ ✓ Flaky upload test   The race was in the cleanup.                        3h │
+│ ✗ Bump the tools      The model could not be reached                      4h │
+│                                                                              │
+│ Saved in /work/servo                                                         │
+│   Theme colors                                                        Dec 25 │
+│   Docs search                                                         Dec 20 │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+/work/billing

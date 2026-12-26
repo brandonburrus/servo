@@ -81,6 +81,7 @@ fn tool_started(description: &str, command: &str) -> EventPayload {
         command: command.to_owned(),
         timeout_s: 30,
         shell: None,
+        allowed: None,
     }
 }
 
