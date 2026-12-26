@@ -1,0 +1,107 @@
+---
+title: Error Handling
+description: "The SDK Error enum, retry classification, and how plugin errors become exit codes and events."
+order: 70
+---
+
+Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant
+tells callers whether a failure is retryable and how the host reports it.
+
+## Errors
+
+```rust
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+pub enum Error {
+    Connect(..), Timeout(..), Status { status, message, retry_after_ms, api_error },
+    Stream(..), Decode(..), Process(..), Invalid(..), Reentrant(..),
+    Locked(..), Secret { .. }, Plugin { .. }, Other(..),
+}
+```
+
+The enum is `#[non_exhaustive]`. Helpers: `retry_after()`, `status()`,
+`error_type()`, `code()`, `param()`, `error_kind()`, `is_quota()`, `is_context_length()`, and
+`is_retryable()` (true for `Connect`, `Timeout`, `Stream`, and statuses `408`,
+`409`, `429`, and `5xx`, except a `429` that is a spent quota). Construct the
+variant you mean, for example `Error::Invalid(...)` for bad arguments and
+`Error::Other(...)` for an unexpected plugin failure.
+
+`api_error` is what the response's `{"error": {"type", "code", "param"}}` object
+said, as an `Option<Box<ApiError>>`. Its fields `kind`, `code`, and `param` are
+optional strings (`code` is read whether the endpoint wrote it as a string or a
+number). They are redacted like `message`, and `error_type()`, `code()`, and
+`param()` read them.
+
+A provider plugin states which kind of failure it is in a fourth field,
+`error_kind`, because only the provider can read its API's own codes. `ApiError` is
+`#[non_exhaustive]`, so start from its default:
+
+```rust
+let mut api_error = ApiError::default();
+api_error.error_kind = Some(ErrorKind::new(ErrorKind::OVERLOADED));
+```
+
+`ErrorKind` has a constant for each kind: `RATE_LIMIT`, `OVERLOADED`, `SERVER`,
+`QUOTA`, `INVALID_KEY`, `CONTEXT_LENGTH`, and `INVALID_REQUEST`. The log records the
+stated kind as [`error_kind`](/reference/servo-events/). A status error with no
+stated kind, `quota`, or `context_length` is recorded as `http_status`. Converting an
+`Error` to a `ProviderError` drops the stated kind.
+
+`is_quota()` is true for a stated `QUOTA`, and for a `402` or `429` whose `code` or
+`type` is `insufficient_quota`. It is permanent and so not retried.
+`is_context_length()` is true for a stated `CONTEXT_LENGTH`, and when `code` or `type`
+is `context_length_exceeded`. That sets the over-limit signal.
+
+`retry_after_ms` is the endpoint's own wait, whether it wrote `retry-after-ms`,
+`Retry-After` in seconds, or `Retry-After` as a date. A hint over the 60s retry
+ceiling is cut to 60s and the request is retried, unless the hint is longer than
+60s for each attempt left. Then the request fails without another attempt, even
+though `is_retryable()` is still true.
+
+`kind()` returns the error's `ErrorCode`: `Connect`, `Timeout`,
+`ProviderStatus`, `ProviderRefused`, `Stream`, `Decode`, `Process`, `Invalid`,
+`Reentrant`, `Locked`, `Secret`, `Plugin`, or `Other`. `envelope()` returns an
+`ErrorEnvelope` of `code`, `message`, `hint`, `retryable`, and `status`, which is
+safe to log.
+
+Narrower types convert into `Error`, so `?` works from them:
+
+| Type | Shape | Becomes |
+|---|---|---|
+| `ProviderError` | `Connect`, `Timeout`, `Status`, `Stream`, `Decode`, `Refused { code, message }` | The variant of the same name. `Refused` becomes a `400` `Status`. |
+| `SecretError` | `new(problem, hint)` | `Error::Secret` |
+| `SessionError` | `Reentrant`, `Locked`, `Refused` | `Reentrant`, `Locked`, `Invalid` |
+| `PluginError` | `new(plugin, message)`, then `with_point` | `Error::Plugin` |
+
+Errors returned from a command become `-32003` and exit `1` at the shim. In a
+hook, an error, panic, timeout, or invalid answer discards the hook's changes to
+a scratch copy and follows its fault policy. Gating points fail closed: the hook
+stays active and the call returns `Stop` or `Deny` with reason
+`the hook faulted: <message>`. Observer and bookkeeping points fail open: only
+that hook is turned off for the session. The first fault from a plugin in a
+session emits `plugin.error`.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Hooks](/reference/plugin-sdk/hooks/)
+- [Commands](/reference/plugin-sdk/commands/)
+
+## Example
+
+Validate an optional numeric argument with `Error::Invalid`:
+
+```rust
+use servo_agent_sdk::{Error, Result};
+
+fn parse_limit(raw: Option<&str>) -> Result<u32> {
+    let raw = raw.ok_or_else(|| Error::Invalid("limit needs a number".to_owned()))?;
+    raw.parse()
+        .map_err(|_| Error::Invalid(format!("not a number: {raw}")))
+}
+```
+
+Calling `parse_limit(None)` returns `Err(Error::Invalid(...))`, which a command
+reports as `-32003` and exit `1` at the shim.
+`Error::Status { status: 429, .. }` and `Error::Timeout(..)` return `true` from
+`is_retryable()`.
