@@ -8,7 +8,7 @@ order: 45
 ran, what went wrong, what it cost, and what the model was sent.
 
 ```text
-/inspect [<call id>]
+/inspect [<call id> | cost [<id>]]
 ```
 
 The list shows the steps in order, under the message each one answers. What is
@@ -18,6 +18,10 @@ shows the list alone, and `Enter` opens the step.
 The page opens on the latest step. With the id of a call, it opens on the command that
 call ran, as it does when you press `i` on a file in
 [`/diff`](/reference/slash-commands/diff/).
+
+`/inspect cost` opens on the **Cost & time** view. Followed by the id of a message or of an
+agent's session, it opens at that one, as `Enter` does in
+[`/cost`](/reference/slash-commands/cost/).
 
 Its top edge gives the totals of the session,
 such as `Inspect · 3 messages · 4m 05s · $0.1520 · 1 failed · 1 ended early`. The line under it

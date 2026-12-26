@@ -471,6 +471,18 @@ The screen that [`/diff`](/reference/slash-commands/diff/) opens has its own key
 | `Esc` / `Ctrl+C` | End a selection, go back one step, then close the screen. |
 | [Scrolling keys](#scrolling-everywhere) | Move by a row, half a page, or a page, or to either end. |
 
+## Cost
+
+The screen that [`/cost`](/reference/slash-commands/cost/) opens has its own keys.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between rows, wrapping at the ends. |
+| `Enter` | Show the steps of the agent or message in `/inspect`. In a narrow terminal it shows the details first. |
+| `Tab` / `Shift+Tab` | Show the next or previous view. |
+| `Esc` / `Ctrl+C` | Go back to the list, or close the screen. |
+| [Scrolling keys](#scrolling-everywhere) | Scroll the details, or move through the list when it is alone on the screen. |
+
 ## Sessions
 
 The list that [`/sessions`](/reference/slash-commands/sessions/) and `servo -s` open. A
@@ -664,7 +676,7 @@ each action is a key or a list of keys:
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
 - The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`,
-  `question`, `aside`, `force_stop`, `agents`, `diff`, and `sessions`. The tables below
+  `question`, `aside`, `force_stop`, `agents`, `diff`, `cost`, and `sessions`. The tables below
   list every action in each.
 
 The status row's hints and the key lines on the top edge of a picker, of the
@@ -844,6 +856,19 @@ The screen `/diff` opens.
 | `refresh` | `ctrl+r` | | Show the files as they are now. |
 | `close` | `esc`, `ctrl+c` | Fixed | Go back one step, or close the screen. |
 
+#### `cost`
+
+The screen `/cost` opens.
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up`, `k` | | Move to the row above. |
+| `next` | `down`, `j` | | Move to the row below. |
+| `open` | `enter` | Fixed | Show the details, then the steps in `/inspect`. |
+| `next_view` | `tab` | | Show the next view. |
+| `previous_view` | `shift+tab` | | Show the previous view. |
+| `close` | `esc`, `ctrl+c` | Fixed | Go back to the list, or close the screen. |
+
 #### `sessions`
 
 The list `/sessions` opens.
@@ -870,7 +895,7 @@ The list `/sessions` opens.
   only `shift`) types text wherever you write or answer a line, so you cannot
   bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`.
   Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
-  `aside`, `force_stop`, `agents`, and `diff`, where nothing is typed, and in `sessions`,
+  `aside`, `force_stop`, `agents`, `diff`, and `cost`, where nothing is typed, and in `sessions`,
   where they are text during a search.
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the

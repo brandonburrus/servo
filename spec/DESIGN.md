@@ -1278,6 +1278,23 @@ the line already ran once and was stopped at a guarded file.
 - **It steps aside for nothing but the question before leaving.** A question that waits behind it is one row
   in `WARN` under the breadcrumbs, `? Servo asks: <what>  Close this screen to answer`.
 
+### The cost screen
+
+- **The frame of the diff screen**, `╭ Cost · $1.84 of $5.00 · still running ─╮`. The amount is `DIM`, and `WARN`
+  when it is `Unknown` or from 80% of the limit. Breadcrumbs, a rule, the row for a question that
+  waits, and the views on one row are the same.
+- **The list** begins with `≡ Whole session` in `ACCENT`, set apart by a blank row. An agent is `◇` in `PASTE`,
+  two cells further in than the one that started it, the session itself `●` in `ACCENT`, and a message
+  `◆` in `USER`. The amount is at the right in `DIM`, or `Unknown` in `WARN`. A long name is cut at its end.
+- **The details beside the list** from 110 columns up, behind a `FAINT` rule. The name and the amount are
+  bold, and each heading is bold in `PROSE` with a blank row before it.
+- **A limit** is a bar of at most 40 cells in `ACCENT` over a `FAINT` track, its percent rounded down, and under it
+  `$1.84 of $5.00` in `DIM`. From 80% the bar and the percent are `WARN`.
+- **What it went on** is a bar for each part against the largest, with no track: output in `USER`, cache reads in
+  `ACCENT`, cache writes in `WARN`, and new input in `STEER`, each with its amount.
+- **The status row teaches** `Enter Steps in /inspect`, `Tab View`, `Esc Close`. In a narrow terminal it is
+  `Enter Details` first, and `Esc Back to list` over the details.
+
 ### Page
 
 A page is what a command shows when the conversation has no room for it: a prompt

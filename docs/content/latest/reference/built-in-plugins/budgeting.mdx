@@ -16,6 +16,9 @@ hook, and message.
 - Contributes no command, prompt block, or slash command to a session. Its
   command line is [`servo usage`](/reference/commands/usage/), which the `servo`
   binary runs over the crate's public `usage` module.
+- Contributes a [spending source](/reference/plugin-sdk/spending/), `logs`, which gives
+  [`/cost`](/reference/slash-commands/cost/) its figures. It reads the logs of the session
+  and of the agents below it.
 
 ## Hooks
 

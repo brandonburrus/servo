@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent visibility
-description: "The /diff screen, and the planned /cost screen and the cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
+description: "The /diff and /cost screens, and the planned cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
 tags: [spec, tech, tui, cli, notifications]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). [`/diff`](#diff) is built without its comments and editor (`S80`). The rest is not (`F125`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). [`/diff`](#diff) and [`/cost`](#cost) are built. The figures in the [title row](#the-title-row) are not (`F125`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -160,43 +160,37 @@ the owner's index.
 
 ## `/cost`
 
-`/cost` opens a screen with what this session and everything below it has spent.
+`/cost` (`S74`) opens a screen with what this session and everything below it has spent. The
+[design](../DESIGN.md#the-cost-screen) owns how it looks.
 
-```
-Cost                                              $1.84 of $5.00
+| View | Rows | Beside a row |
+|---|---|---|
+| By agent | The session itself, then each agent under the one that started it, each with its own cost | An agent's task, its cost with the agents it started, and its models |
+| By message | Each message of the owner's, with the work of agents for it | Who worked on it, when several did |
+| By model | The most expensive first, one with no known price before it | The same |
 
- this session   anthropic/claude-opus-5-6   41 requests   $1.12
- 1 callers      openai/gpt-5-mini            6 requests   $0.0418
- 2 parser       anthropic/claude-opus-5-6   14 requests   $0.6782
-
- requests   61 of 200        tokens   1.9M
- cache      82% of input read from cache, $3.10 saved
-```
-
-- **One row for each session and model.** Agents are indented under the one that started them.
-- **Limits** show what is used of each one that is set, and whose it is when it is an agent's.
+- **`Whole session` is the first row of each view**, and where the cursor starts.
+- **Every row has** what the money went on (output, cache reads, cache writes, new input), its
+  tokens, the share of its input that came from the cache, and what the cache saved.
+- **Limits** show what is used of each one that is set: the session's in `Whole session`, and one
+  an agent was started with in that agent's row. From 80% they take the warning tone.
 - **Cache savings** are what the cached input would have cost at the plain input price, less
   what it did cost, writes included. A negative figure is shown as such.
+- **An agent works for the message that was the last one when it was told.** One that is told more
+  later counts for the later message from then on.
+- **`Enter` goes on to [`/inspect`](surfaces.md)** on its `Cost & time` view, at the message or inside
+  the agent. A model has no place there. Where the details are not beside the list, the first
+  `Enter` shows them.
 - The figures come from the `budgeting` plugin and match `servo usage --session` for each session,
   except where a price is missing. There `servo usage` gives the part it can price. With it
   disabled, `/cost` says that the plugin is needed.
-- The screen updates while it is open.
+- The screen asks again a second after each answer. A row keeps its cursor when others appear.
 
 **A model with no known price makes the total unknown.** A partial sum would look like the
-real cost, so none is given:
-
-```
-Cost                                                    Unknown
-
- this session   anthropic/claude-opus-5-6   41 requests   $1.12
- 1 callers      local/team-finetune          6 requests   Unknown
-
- local/team-finetune has no known price. Set one:
- https://getservo.dev/reference/configuration/config-json/#pricing
-```
-
-Priced rows still show their cost. Requests, tokens, and the cache rate are still given, and
-savings are not. Every model without a price is named. A price of `0` is a known price.
+real cost, so none is given. Priced rows still show their cost. Requests, tokens, and the cache
+rate are still given, and savings are not. Every model without a price is named, with
+https://getservo.dev/reference/configuration/config-json/#pricing. A price of `0` is a known price.
+A log that cannot be read makes the total unknown too, and is named.
 
 ## The `/usage` page
 
@@ -435,10 +429,25 @@ pub struct ChangedFile {
 pub struct ChangeCause { pub label: String, pub at_ms: u64, pub call: Option<String> } // no label: no command
 pub enum FileDiff { Hunks { hunks: Vec<Hunk> }, Binary, Filtered, TooLarge }
 
-// Planned with `/cost`.
 pub trait SpendingSource: Send + Sync {
-    async fn report(&self) -> Result<SpendingReport>;    // rows, limits, unpriced models
+    fn id(&self) -> &str;
+    async fn report(&self, session: &dyn SessionOps) -> Result<SpendingReport>;
 }
+pub struct SpendingReport {
+    pub entries: Vec<SpendingEntry>, pub limits: Vec<SpendingLimit>,
+    pub sessions: Vec<SpendingSession>,                  // the session first, each other after the one above it
+    pub messages: Vec<SpendingMessage>,                  // those the entries name
+    pub unpriced_models: Vec<String>, pub unreadable: Vec<SessionId>,
+}
+pub struct SpendingEntry {                               // one session, message, model, and purpose
+    pub session: SessionId, pub message: Option<MsgId>, pub model: String, pub purpose: Option<String>,
+    pub requests: u64, pub usage: Usage, pub cost: Option<SpendingCost>, // None: no known price
+}
+pub struct SpendingCost { pub input: u64, pub cache_reads: u64, pub cache_writes: u64, pub output: u64, pub saved: i64 }
+pub struct SpendingLimit { pub session: SessionId, pub kind: SpendingLimitKind, pub used: Option<u64>, pub limit: u64 }
+pub enum SpendingLimitKind { Cost, Requests, Tokens, Turns }
+pub struct SpendingSession { pub id: SessionId, pub above: Option<SessionId>, pub label: String, pub task: String }
+pub struct SpendingMessage { pub id: MsgId, pub text: String }
 ```
 
 - `Registry::change_source` registers one, and each view is given by the first source that has it.
@@ -447,6 +456,10 @@ pub trait SpendingSource: Send + Sync {
   [connection](detached-sessions.md) with `changes.views`, `changes`, and `changes.file`. All of them
   answer while a turn runs. A set that comes back from a surface is checked: a name in it that
   git did not give never reaches git.
+- `Registry::spending_source` registers one that keeps count, and the first by plugin priority is asked.
+  A surface reads it with `spending_report` of `SessionDriver`, and over a connection with `spending`.
+  Money is in trillionths of a dollar, and `Pricing::spending_of` splits what a reply cost.
+- `Browser::view` is the view a page to look through opens on, which is how `/inspect cost` does.
 - `Palette::tint(role)` gives the fill of a changed line, and `Presentation::diff_tint` says whether to draw it.
 - A source that cannot give a view returns an error with a reason the screen shows. `notes`
   carries what the screen says once, such as a turn whose end was not seen.
