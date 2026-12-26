@@ -80,10 +80,8 @@ impl Surface {
 
     async fn run_in(&self, session: Arc<FakeSession>, line: &str) -> Result<()> {
         let (name, args) = first_word(line);
-        match name {
-            "storage" => Storage.run(args, self, session).await,
-            _ => Sessions.run(args, self, session).await,
-        }
+        assert_eq!(name, "storage");
+        Storage.run(args, self, session).await
     }
 
     fn asked(&self) -> Vec<String> {
@@ -310,17 +308,6 @@ async fn a_long_trim_names_the_largest_and_counts_the_rest() {
 }
 
 #[tokio::test]
-async fn sessions_keep_acts_on_the_session_on_screen() {
-    for (line, kept) in [("sessions keep", true), ("sessions keep off", false)] {
-        let surface = Surface::picking(host(), []);
-        let here = Arc::new(FakeSession::new(fold));
-        surface.run_in(here.clone(), line).await.expect("done");
-        assert_eq!(surface.asked(), [format!("keep {} {kept}", here.id())]);
-        assert!(surface.done.load(Ordering::SeqCst), "{line}");
-    }
-}
-
-#[tokio::test]
 async fn what_does_not_read_changes_nothing_and_says_what_does() {
     for (line, form) in [
         ("storage clean", "/storage trim"),
@@ -328,8 +315,6 @@ async fn what_does_not_read_changes_nothing_and_says_what_does() {
         ("storage trim --older-than", "/storage trim"),
         ("storage trim --older-than soon", "/storage trim"),
         ("storage trim --yes", "/storage trim"),
-        ("sessions", "/sessions keep"),
-        ("sessions keep on", "/sessions keep off"),
     ] {
         let surface = Surface::picking(host(), [1, 1, 1]);
         surface.run(line).await.expect("said");
@@ -341,16 +326,14 @@ async fn what_does_not_read_changes_nothing_and_says_what_does() {
 
 #[tokio::test]
 async fn a_refusal_is_a_warning_with_something_to_do() {
-    for line in ["storage trim", "sessions keep"] {
-        let mut refusing = host();
-        refusing.refuses = Some("the session is open");
-        let surface = Surface::picking(refusing, [1]);
-        surface.run(line).await.expect("said");
-        let said = surface.said();
-        assert!(
-            said.contains("the session is open") && said.contains("Hint: "),
-            "{said}"
-        );
-    }
+    let mut refusing = host();
+    refusing.refuses = Some("the session is open");
+    let surface = Surface::picking(refusing, [1]);
+    surface.run("storage trim").await.expect("said");
+    let said = surface.said();
+    assert!(
+        said.contains("the session is open") && said.contains("Hint: "),
+        "{said}"
+    );
     assert!(Surface::default().run("storage").await.is_err(), "no host");
 }

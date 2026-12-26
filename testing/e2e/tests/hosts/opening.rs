@@ -14,7 +14,7 @@ pub(crate) fn saved(home: &Home, mock: &Mock) -> String {
 }
 
 /// [`saved`], of a session that works in `folder`.
-fn saved_in(folder: &Path, home: &Home, mock: &Mock) -> String {
+pub(crate) fn saved_in(folder: &Path, home: &Home, mock: &Mock) -> String {
     let ran = harness::command(home.path(), &mock.base_url())
         .current_dir(folder)
         .args(["run", "say something"])
@@ -140,7 +140,7 @@ fn two_terminals_show_the_same_messages_waiting() {
 }
 
 /// A project of `home` that holds a skill, and that nobody was asked about yet.
-fn project(home: &Home) -> PathBuf {
+pub(crate) fn project(home: &Home) -> PathBuf {
     let project = home.path().join("project");
     let skill = project.join(".servo/skills/from-project");
     std::fs::create_dir_all(project.join(".git")).expect("a repository");

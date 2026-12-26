@@ -32,9 +32,7 @@ fn a_person_goes_to_another_session_and_back_while_the_first_one_works() {
     let id = &host.session;
 
     terminal.type_at("/new\r");
-    terminal.wait_for(&format!(
-        "goes on: 1 turn, 1 agent, 1 job. /resume {id} goes back to it."
-    ));
+    terminal.wait_for("goes on: 1 turn, 1 agent, 1 job. /sessions shows it.");
     let (_, new) = both(&home, &host);
     assert!(at_work());
 

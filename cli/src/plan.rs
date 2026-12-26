@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults, Hosting,
-    Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
+    BlobStore, ChangeSources, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults,
+    Hosting, Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
     ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
     Shell, StoredLog,
 };
@@ -26,8 +26,8 @@ use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
-    CliRefresher, Installed, effective_approval, effective_hook_timeouts, held::RunApproval,
-    ignored_effort_warnings, store_prompt, validate_reasoning,
+    CliRefresher, Installed, config_warnings, effective_approval, effective_hook_timeouts,
+    held::RunApproval, store_prompt, validate_reasoning,
 };
 use crate::child::HeadlessPolicy;
 
@@ -262,6 +262,7 @@ pub(crate) struct SessionPlan {
     pub(crate) reasoning_selector: ReasoningSelector,
     pub(crate) identity: Identity,
     pub(crate) context: SharedContext,
+    changes: ChangeSources,
     pub(crate) hosting: Hosting,
     pub(crate) handle: Arc<dyn SessionOps>,
     pub(crate) shadowed: Vec<Warning>,
@@ -337,7 +338,7 @@ impl SessionPlan {
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
         // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared.providers();
+        let providers = prepared.providers().for_session(open.meta().id.as_str());
         let redaction = providers.redaction();
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
@@ -364,7 +365,7 @@ impl SessionPlan {
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
         warnings.extend(app::budget_warning(&prompt));
-        warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+        warnings.extend(config_warnings(&prepared.config));
         store_prompt(&open, prompt.text())?;
         let provider = prepared.lazy_provider(&providers)?;
         if let Some(effort) = &effort {
@@ -482,6 +483,7 @@ impl SessionPlan {
             selector,
             reasoning_selector,
             identity,
+            changes: ChangeSources::new(prepared.plugins.change_sources()),
             context,
             hosting,
             handle,
@@ -546,6 +548,7 @@ impl SessionPlan {
         session.share_model(&self.selector);
         session.share_reasoning(&self.reasoning_selector);
         session.share_context(&self.context);
+        session.share_change_sources(&self.changes);
         if self.role.no_tools() {
             session.disable_tools();
         }
@@ -557,6 +560,7 @@ impl SessionPlan {
         session.set_context_policy(self.context_policy.clone());
         session.set_refresher(Arc::new(CliRefresher {
             installed: Arc::clone(&self.installed),
+            changes: self.changes.clone(),
             policy: self.policy,
             overrides: self.overrides.clone(),
             open: Arc::clone(&self.open),
@@ -633,7 +637,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         permissions,
         read_only,
     } = input;
-    let providers = prepared.providers();
+    let providers = prepared.providers().for_session(open.meta().id.as_str());
     let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
@@ -667,7 +671,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
     warnings.extend(app::budget_warning(&prompt));
-    warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+    warnings.extend(config_warnings(&prepared.config));
     let provider = prepared
         .lazy_provider(&providers)
         .map_err(|fail| Error::Other(fail.message()))?;

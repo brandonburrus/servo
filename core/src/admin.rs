@@ -124,6 +124,14 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .push(provider.item().api().to_owned());
         }
     }
+    for provider in contributions.decision_providers() {
+        if let Some(index) = row_for(&mut rows, provider.plugin()) {
+            rows[index]
+                .contributions
+                .providers
+                .push(provider.item().api().to_owned());
+        }
+    }
     for policy in contributions.context_policies() {
         if let Some(index) = row_for(&mut rows, policy.plugin()) {
             rows[index]
@@ -148,6 +156,14 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             rows[index]
                 .contributions
                 .dictations
+                .push(source.item().id().to_owned());
+        }
+    }
+    for source in contributions.change_sources() {
+        if let Some(index) = row_for(&mut rows, source.plugin()) {
+            rows[index]
+                .contributions
+                .change_sources
                 .push(source.item().id().to_owned());
         }
     }

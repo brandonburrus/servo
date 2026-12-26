@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use servo_agent_sdk::REVIEW_PURPOSE;
 use servo_agent_sdk::protocol::{EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage};
 
 use crate::usage::Day;
@@ -29,6 +30,9 @@ pub(crate) struct RequestRecord {
     pub turn_id: Option<TurnId>,
     /// The first attempt's id, which names the round.
     pub req_id: ReqId,
+    /// Whether it counts as a request. A review of a command does not: what it used
+    /// and cost does.
+    pub counted: bool,
     pub provider: String,
     pub model: String,
     /// The UTC day the round was sent, as `YYYY-MM-DD`.
@@ -315,6 +319,7 @@ impl Parser {
                         RequestRecord {
                             turn_id: Some(turn_id),
                             req_id,
+                            counted: true,
                             provider,
                             model,
                             day: String::new(),
@@ -327,6 +332,7 @@ impl Parser {
             }
             EventPayload::ModelSideRequest {
                 req_id,
+                purpose,
                 provider,
                 model,
                 usage,
@@ -335,6 +341,7 @@ impl Parser {
                 RequestRecord {
                     turn_id: None,
                     req_id,
+                    counted: purpose != REVIEW_PURPOSE,
                     provider,
                     model,
                     day: String::new(),

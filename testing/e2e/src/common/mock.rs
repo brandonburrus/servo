@@ -32,6 +32,7 @@ pub mod generate_content;
 pub mod interactions;
 pub mod messages;
 pub mod responses;
+pub mod reviewer;
 
 /// A running fake endpoint. Dropping it stops the server.
 #[derive(Debug)]
@@ -77,6 +78,7 @@ impl Mock {
                     .route("/v1/models", get(models))
                     .route("/v1/models/{*call}", post(generate_content::serve))
                     .route("/v1/interactions", post(interactions::serve))
+                    .route("/v1/systemone", post(reviewer::serve))
                     .with_state(serving);
                 axum::serve(listener, app)
                     .with_graceful_shutdown(async {
@@ -188,6 +190,9 @@ struct Script {
     /// What a title request is answered with, when a test wants one.
     title: Option<String>,
     titles: Vec<Value>,
+    /// How reviews are answered.
+    verdicts: Vec<reviewer::Verdict>,
+    reviews: Vec<reviewer::Review>,
     /// The models it lists, when a test gives it a list.
     models: Option<Value>,
     asked_for_models: usize,
@@ -300,6 +305,16 @@ async fn handle(
     body: String,
     answer: Answer,
 ) -> Response {
+    if let Ok(request) = serde_json::from_str::<Value>(&body)
+        && let Some(review) = reviewer::asked_of_a_chat_model(&request)
+    {
+        let streamed = request["stream"].as_bool().unwrap_or(false);
+        return respond(
+            &reviewer::as_a_chat_model(script, review).await,
+            streamed,
+            answer,
+        );
+    }
     let (reply, request) = {
         let mut state = script.lock().expect("the mock's lock");
         let number = state.requests.len() + 1;

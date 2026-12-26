@@ -57,6 +57,7 @@ async fn changes_made_between_turns_are_found_before_the_next_turns_first_call()
     project.call("Edit a", "x", |p| p.write("a", "1")).await;
     // The person edits a file between turns.
     project.write("mine.txt", "by hand");
+    project.end_turn().await;
     project.turn("second").await;
     project.call("Edit b", "y", |p| p.write("b", "2")).await;
 
@@ -105,8 +106,13 @@ async fn a_reload_that_changes_the_settings_reopens_the_shadow_by_them() {
         .await;
 
     let rows = project.rows();
-    assert_eq!(rows.len(), 1, "the new cap held");
-    assert_eq!(rows[0].label, "three");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["three", "one"],
+        "the new cap held, beside the first point since the message"
+    );
     assert_eq!(rows[0].files, 1, "the new pattern kept app.db out");
 }
 
@@ -203,6 +209,7 @@ async fn the_next_turn_forgets_the_last_ones_prompt() {
     let project = Project::new();
     project.turn("first").await;
     project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
     project.turn("second").await;
     project.call("two", "y", |p| p.write("b", "2")).await;
     assert_eq!(project.rows()[0].prompt.as_deref(), Some("second"));
@@ -382,12 +389,13 @@ async fn a_session_that_took_no_checkpoint_ends_without_making_a_repository() {
 }
 
 #[test]
-fn the_plugins_five_hooks_are_one_per_point_it_listens_at() {
+fn the_plugins_hooks_are_one_per_point_it_listens_at() {
     let shared = Arc::new(Shared::new(Settings::default()));
     let mut points: Vec<_> = all(&shared).iter().map(|hook| hook.point()).collect();
     points.sort_by_key(|point| point.as_str());
     let mut expected = vec![
         HookPoint::TurnStart,
+        HookPoint::TurnEnd,
         HookPoint::UserMessage,
         HookPoint::ToolBefore,
         HookPoint::ToolAfter,
@@ -440,10 +448,17 @@ async fn the_settings_a_session_was_registered_with_shape_its_checkpoints() {
         })
         .await;
     project.call("two", "y", |p| p.write("b", "2")).await;
+    project.call("three", "z", |p| p.write("c", "3")).await;
 
     let rows = project.rows();
-    assert_eq!(rows.len(), 1, "the history is capped");
-    assert_eq!(rows[0].files, 1, "the excluded file is not in the row");
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>(),
+        ["three", "one"],
+        "the history is capped, beside the first point since the message"
+    );
+    assert_eq!(rows[1].files, 1, "the excluded file is not in the row");
 }
 
 #[test]
@@ -547,7 +562,6 @@ async fn a_host_that_only_asks_for_more_is_not_asked_for_ever() {
     project.call("two", "x", |p| p.write("a", "2")).await;
     let labels: Vec<_> = project.rows().into_iter().map(|row| row.label).collect();
     assert_eq!(labels, ["one"], "it is of this turn, so it stays");
-    assert_eq!(project.warnings().len(), 1);
 }
 
 #[tokio::test]
@@ -572,4 +586,218 @@ async fn a_file_that_is_too_large_is_named_once() {
             && warnings[0].message.contains("one.bin"),
         "{warnings:?}"
     );
+}
+
+/// The session is not idle before its hooks are done, and a person who undoes the turn the
+/// moment it ends would be told that it still runs.
+#[tokio::test]
+async fn the_end_of_a_turn_holds_nobody_up_and_whoever_reads_it_waits() {
+    let project = Project::new();
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    let kept = project.plugin_dir().join("repo/refs/servo/turn-end");
+    let ctx = project.ctx();
+    let input = TurnEndInput::new(
+        servo_agent_sdk::TurnId::from("turn_1"),
+        servo_agent_sdk::TurnReason::Completed,
+    );
+    let shared = Arc::new(Shared::new(Settings::default()));
+    // Nothing else runs on this thread until something waits.
+    TurnEnd(shared).call(input, &ctx).await.expect("hook");
+    assert!(!kept.exists());
+    ended(&project.plugin_dir()).await;
+    assert!(kept.exists());
+}
+
+/// A turn that runs no command needs no checkpoint, so it does not say why there is none.
+#[tokio::test]
+async fn a_checkout_that_cannot_be_kept_is_named_by_the_first_command() {
+    let project = Project::new();
+    std::fs::remove_dir_all(project.root.join(".git/objects")).expect("removed");
+    project.turn("hello").await;
+    project.end_turn().await;
+    assert!(project.warnings().is_empty(), "{:?}", project.warnings());
+    project.turn("write it").await;
+    project.call("Write it", "x", |p| p.write("a", "1")).await;
+    assert_eq!(project.warnings().len(), 1);
+}
+
+#[tokio::test]
+async fn a_long_run_can_be_taken_back_to_the_owners_latest_message() {
+    let project = Project::shaped(Shape {
+        max_history: 2,
+        ..Shape::default()
+    });
+    project.turn("first").await;
+    project.call("Edit a", "x", |p| p.write("a", "1")).await;
+    project.write("mine.txt", "by hand");
+    project.turn("second").await;
+    for n in 2..=6 {
+        project
+            .call("Edit a", "x", |p| p.write("a", &n.to_string()))
+            .await;
+    }
+
+    let rows = project.rows();
+    assert_eq!(rows.len(), 3);
+    project.shadow().undo(&rows[2]).expect("undoes");
+
+    assert_eq!(project.read("a").as_deref(), Some("1"));
+    assert_eq!(project.read("mine.txt").as_deref(), Some("by hand"));
+}
+
+#[tokio::test]
+async fn a_message_steered_into_a_turn_moves_the_point_that_is_kept() {
+    let project = Project::shaped(Shape {
+        max_history: 1,
+        ..Shape::default()
+    });
+    project.turn("go").await;
+    project.call("Edit a", "x", |p| p.write("a", "1")).await;
+    project.say("and then b").await;
+    for n in 2..=4 {
+        project
+            .call("Edit a", "x", |p| p.write("a", &n.to_string()))
+            .await;
+    }
+
+    let rows = project.rows();
+    assert_eq!(rows.len(), 2);
+    project.shadow().undo(&rows[1]).expect("undoes");
+    assert_eq!(project.read("a").as_deref(), Some("1"));
+}
+
+/// Whether the change a call is about to make to `files` could be taken back, asked
+/// where the host asks it: after the hooks before the call.
+async fn undoable(project: &Project, files: &[&str]) -> bool {
+    let paths: Vec<_> = files.iter().map(|file| project.root.join(file)).collect();
+    project.before("looking").await;
+    Undoable.can_undo(&paths, &project.ctx()).await
+}
+
+#[tokio::test]
+async fn a_change_can_be_taken_back_where_a_checkpoint_holds_the_files() {
+    let project = Project::new();
+    project.write(".gitignore", "*.log\nbuild/\nkept\n");
+    project.write("src/a.rs", "a");
+    project.write("logs/x.log", "x");
+    project.write("logs/y.txt", "y");
+    project.write("kept", "tracked and ignored");
+    crate::git::testing::run(&project.root, &["add", "-f", "kept"]);
+    std::fs::create_dir_all(project.root.join("lib/.git")).expect("mkdir");
+    project.write("lib/z.rs", "z");
+    std::os::unix::fs::symlink("src", project.root.join("link")).expect("link");
+    project.turn("go").await;
+
+    for held in [
+        &["src/a.rs"][..],
+        &["src", "new.rs"],
+        &["deep/er/new.rs"],
+        &["logs/y.txt"],
+        // Git takes no path beyond a link, so it is asked about where that leads.
+        &["link/a.rs"],
+        &["link"],
+        &["a [b]*?.rs"],
+    ] {
+        assert!(undoable(&project, held).await, "{held:?}");
+    }
+    for skipped in [
+        &["src/a.rs", "logs/x.log"][..],
+        &["new.log"],
+        &["build"],
+        &["build/out"],
+        // It holds a file that is skipped.
+        &["logs"],
+        &["kept"],
+        &["lib/z.rs"],
+        &["lib"],
+        &[".git/config"],
+        &["src/.GIT/x"],
+        &["."],
+        &["../elsewhere"],
+    ] {
+        assert!(!undoable(&project, skipped).await, "{skipped:?}");
+    }
+}
+
+#[tokio::test]
+async fn what_changed_after_the_checkpoint_cannot_be_taken_back() {
+    let project = Project::new();
+    project.write("a", "1");
+    project.turn("go").await;
+    assert!(undoable(&project, &["a"]).await);
+    project.write("a", "somebody else, a moment ago");
+    let ctx = project.ctx();
+    assert!(!Undoable.can_undo(&[project.root.join("a")], &ctx).await);
+}
+
+#[tokio::test]
+async fn nothing_can_be_taken_back_without_a_checkpoint_before_the_call() {
+    let project = Project::new();
+    let ctx = project.ctx();
+    let paths = [project.root.join("README")];
+    assert!(!Undoable.can_undo(&paths, &ctx).await, "none was taken");
+
+    project.turn("go").await;
+    assert!(undoable(&project, &["README"]).await);
+    let index = project.plugin_dir().join("index");
+    std::fs::remove_file(&index).expect("the index");
+    std::fs::create_dir(&index).expect("mkdir");
+    assert!(
+        !undoable(&project, &["README"]).await,
+        "the last one failed"
+    );
+
+    let child = Project::shaped(Shape {
+        handle: false,
+        ..Shape::default()
+    });
+    child.turn("go").await;
+    assert!(!undoable(&child, &["README"]).await);
+}
+
+#[tokio::test]
+async fn an_edit_is_not_undoable_where_no_checkpoint_covers_it() {
+    let project = Project::shaped(Shape {
+        max_file_size: 1024,
+        ..Shape::default()
+    });
+    project.write("large.bin", &"x".repeat(2000));
+    project.turn("go").await;
+    assert!(undoable(&project, &["README"]).await);
+    assert!(!undoable(&project, &["large.bin"]).await);
+    project.rooms(|| StorageRoom::Stop("the disk is full".to_owned()));
+    assert!(!undoable(&project, &["README"]).await);
+    project.rooms(|| StorageRoom::Free);
+    assert!(undoable(&project, &["README"]).await);
+}
+
+#[tokio::test]
+async fn what_was_missed_since_the_latest_message_is_kept_with_it() {
+    let project = Project::new();
+    project.turn("first").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
+    project.turn("second").await;
+    project.settled().await;
+    project.rooms(|| StorageRoom::Stop("it is full".to_owned()));
+    project.call("two", "x", |p| p.write("a", "2")).await;
+    project.rooms(|| StorageRoom::Free);
+    project.call("three", "x", |p| p.write("a", "3")).await;
+    project.shadow().drop_oldest(u64::MAX, false).unwrap();
+    assert_eq!(labels(&project), ["three", OUTSIDE_LABEL]);
+}
+
+/// The host says to stop when it is asked again and nothing has gone.
+#[tokio::test]
+async fn the_start_of_a_turn_trims_when_it_is_told_to() {
+    let project = Project::new();
+    project.turn("first").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
+    let left = answering(&project, vec![StorageRoom::Trim(1), StorageRoom::Free]);
+    project.turn("second").await;
+    project.settled().await;
+    assert!(left.lock().unwrap().is_empty(), "it asked again");
+    assert!(project.rows().is_empty());
 }

@@ -37,8 +37,9 @@ const SETTINGS: [(&str, &str); 9] = [
 const CONFIGURED: &str = "servo.configured";
 
 /// The attributes the shadow applies to every path, in place of the checkout's:
-/// none of the conversions git can make between a file and its blob.
-const NEUTRAL_ATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding\n";
+/// none of the conversions git can make between a file and its blob, and nothing that
+/// says a file has no lines to compare.
+const NEUTRAL_ATTRIBUTES: &str = "* -text -ident -filter -working-tree-encoding !diff\n";
 
 /// Where the settings are kept in the shadow's config, for an opener that has
 /// none of its own.
@@ -76,7 +77,6 @@ fn create_private_dir(path: &Path) -> Result<(), Refusal> {
         .map_err(|error| io_refusal("create", path, &error))
 }
 
-/// Write `contents` to `path` unless it already holds exactly that.
 /// Write `contents` unless `path` already holds them. Whether it wrote.
 fn write_if_changed(path: &Path, contents: &[u8]) -> Result<bool, Refusal> {
     if fs::read(path).is_ok_and(|existing| existing == contents) {
@@ -253,7 +253,7 @@ pub(crate) struct Taken {
     /// The restore point it made. `None` when nothing changed since the last snapshot, or
     /// when this is the first one, which is the baseline and not a restore point.
     pub(crate) row: Option<Row>,
-    /// Files that are left out from here on, because they are too large.
+    /// Files that are left out, because they are too large.
     pub(crate) too_large: Vec<String>,
 }
 
@@ -266,6 +266,11 @@ const ROWS_REF: &str = "refs/servo/checkpoints";
 /// The marker `prune_if_due` looks for: rows were dropped, and what only they
 /// held can go.
 pub(crate) const PRUNE_DUE: &str = "prune-due";
+
+/// The file in the shadow that holds the number of the last row recorded before
+/// the owner's latest message. It is in the repository so that a history that
+/// starts over takes it along.
+const MESSAGE_FILE: &str = "servo-message";
 
 /// What a label becomes when nothing is left of it.
 const UNLABELLED: &str = "(unlabelled)";
@@ -443,7 +448,7 @@ fn unix_now() -> i64 {
 struct Captured {
     tree: String,
     recorded: Option<(Row, Vec<Change>)>,
-    /// Files that are left out from here on.
+    /// Files that are left out, because they are too large.
     too_large: Vec<String>,
 }
 
@@ -526,6 +531,10 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
     let checkout = fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
     fs::write(marker, checkout.as_os_str().as_encoded_bytes())
 }
+
+mod compared;
+
+pub(crate) use compared::{Compared, Since};
 
 /// The restore points of one checkout, kept in a shadow git repository.
 #[derive(Debug)]
@@ -695,8 +704,15 @@ impl Shadow {
             .collect()
     }
 
+    /// Bring the ignore rules up to date before a capture, with what is too large for
+    /// one. The files that are too large, by path. The caller holds the lock.
+    fn sync(&self) -> Result<Vec<String>, Refusal> {
+        self.sync_rules()?;
+        self.leave_out_too_large()
+    }
+
     /// Leave out what has grown past the size a checkpoint captures, and answer which
-    /// files that is from now on. The caller holds the lock and has synced the rules.
+    /// files are that large. The caller holds the lock and has synced the rules.
     ///
     /// One that shrinks again stays out: captured anew, it would look like a file that a
     /// call made, and undoing that call would remove it. Only when it is gone is a file of
@@ -704,13 +720,16 @@ impl Shadow {
     ///
     /// A `!` rule in a `.gitignore` that names such a file still has it captured.
     fn leave_out_too_large(&self) -> Result<Vec<String>, Refusal> {
-        let path_of = |path: &[u8]| {
+        let meta_of = |path: &[u8]| {
             let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
-            fs::symlink_metadata(self.root.join(path))
+            fs::symlink_metadata(self.root.join(path)).ok()
+        };
+        let is_large = |path: &[u8]| {
+            meta_of(path).is_some_and(|meta| meta.is_file() && meta.len() > self.max_file_size)
         };
         let before = self.too_large();
         let mut listed = before.clone();
-        listed.retain(|path| path_of(path).is_ok());
+        listed.retain(|path| meta_of(path).is_some());
         // Exactly what a capture would read and store.
         let candidates = self
             .repo
@@ -725,16 +744,15 @@ impl Shadow {
                 b"",
             )?
             .bytes()?;
-        let mut found = BTreeSet::new();
         for path in candidates.split(|byte| *byte == 0) {
-            let large =
-                path_of(path).is_ok_and(|meta| meta.is_file() && meta.len() > self.max_file_size);
             // A rule is one line, so a name with a line break in it cannot have one.
-            if large && !path.contains(&b'\n') {
-                found.insert(path.to_vec());
+            if is_large(path)
+                && !path.contains(&b'\n')
+                && !listed.iter().any(|listed| listed == path)
+            {
+                listed.push(path.to_vec());
             }
         }
-        listed.extend(found.iter().cloned());
         if listed != before {
             let mut text = listed.join(&0);
             text.push(0);
@@ -742,8 +760,9 @@ impl Shadow {
             fs::write(&file, text).map_err(|error| io_refusal("write", &file, &error))?;
             self.sync_rules()?;
         }
-        Ok(found
+        Ok(listed
             .iter()
+            .filter(|path| is_large(path))
             .map(|path| String::from_utf8_lossy(path).into_owned())
             .collect())
     }
@@ -860,9 +879,10 @@ impl Shadow {
         })
     }
 
-    /// Drop the oldest restore points, but none from `keep_from` on, until about `bytes`
-    /// are free or there are no more to drop. The space that freed.
-    pub(crate) fn drop_oldest(&self, bytes: u64, keep_from: Option<u64>) -> Result<u64, Refusal> {
+    /// Drop the oldest restore points until about `bytes` are free or there are no more to
+    /// drop. The ones since the owner's latest message stay, unless they `spoke` after all
+    /// of them. The space that freed.
+    pub(crate) fn drop_oldest(&self, bytes: u64, spoke: bool) -> Result<u64, Refusal> {
         let _guard = self.guard();
         let git_dir = self.plugin_dir.join("repo");
         let before = space(&git_dir);
@@ -872,6 +892,10 @@ impl Shadow {
         let mut count = 1;
         while freed < bytes {
             let refs = self.row_refs()?;
+            let keep_from = match spoke {
+                true => None,
+                false => self.first_since_message(&refs),
+            };
             let old = refs
                 .iter()
                 .take_while(|(seq, _)| keep_from.is_none_or(|keep| *seq < keep));
@@ -893,6 +917,10 @@ impl Shadow {
             // First, so that a crash cannot leave a shorter history that says nothing.
             let removed = self.plugin_dir.join(REMOVED_FILE);
             fs::write(&removed, "").map_err(|error| io_refusal("write", &removed, &error))?;
+            // Rows are numbered from 1 again, and all of those come after the message.
+            if old.len() == refs.len() && self.message_file().exists() {
+                write_if_changed(&self.message_file(), b"0")?;
+            }
             self.update_refs(&commands)?;
             let _ = fs::write(self.plugin_dir.join(PRUNE_DUE), b"");
             self.prune_locked()?;
@@ -900,6 +928,28 @@ impl Shadow {
             count *= 2;
         }
         Ok(freed)
+    }
+
+    /// Note that the owner has just spoken: the next row recorded is the way back
+    /// to here, and it is kept until they speak again.
+    pub(crate) fn mark_message(&self) -> Result<(), Refusal> {
+        let _guard = self.guard();
+        let last = self.row_refs()?.last().map_or(0, |(seq, _)| *seq);
+        write_if_changed(&self.message_file(), last.to_string().as_bytes()).map(drop)
+    }
+
+    fn message_file(&self) -> PathBuf {
+        self.plugin_dir.join("repo").join(MESSAGE_FILE)
+    }
+
+    /// The first of `refs` recorded since the owner's latest message.
+    fn first_since_message(&self, refs: &[(u64, String)]) -> Option<u64> {
+        let last: u64 = fs::read_to_string(self.message_file())
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        refs.iter().map(|(seq, _)| *seq).find(|seq| *seq > last)
     }
 
     /// The kept restore points, newest first.
@@ -1065,8 +1115,7 @@ impl Shadow {
     /// Record the work tree's state as a row when it differs from the newest
     /// state. The caller holds the lock.
     fn snapshot_locked(&self, spec: &RowSpec<'_>) -> Result<Captured, Refusal> {
-        self.sync_rules()?;
-        let too_large = self.leave_out_too_large()?;
+        let too_large = self.sync()?;
         let tree = self.capture()?;
         let Some(head) = self.head()? else {
             let baseline = self.commit(&tree, None, "baseline", unix_now())?;
@@ -1151,6 +1200,84 @@ impl Shadow {
         Ok(self.repo.run(&["write-tree"])?.trim().to_owned())
     }
 
+    /// Whether the newest state holds each of `paths` as it is now, and the next one
+    /// would hold what is written there: none is skipped by a rule, in a nested
+    /// repository, or a folder with something in it that is.
+    ///
+    /// It asks git and does not repeat its rules, except that a tracked file an ignore
+    /// rule also names counts as skipped, as it is by [`Shadow::capture`].
+    pub(crate) fn holds(&self, paths: &[PathBuf]) -> Result<bool, Refusal> {
+        let _guard = self.guard();
+        let mut args = vec!["ls-files", "--others", "--modified", "-z", "--"];
+        let mut specs = Vec::new();
+        let mut ruled = Vec::new();
+        for path in paths {
+            let Some(name) = self.name_in_root(path) else {
+                return Ok(false);
+            };
+            // A path that is not there yet may become a folder, and some rules are
+            // for folders alone.
+            let absent = self.root.join(&name).symlink_metadata().is_err();
+            for ending in ["\0", "/\0"].iter().take(1 + usize::from(absent)) {
+                ruled.extend_from_slice(name.as_bytes());
+                ruled.extend_from_slice(ending.as_bytes());
+            }
+            specs.push(format!(":(literal){name}"));
+        }
+        args.extend(specs.iter().map(String::as_str));
+        // A command waits for this, so git is asked for everything at once.
+        let (head, changed, matched) = std::thread::scope(|scope| {
+            let head = scope.spawn(|| self.head());
+            let changed = scope.spawn(|| self.repo.output(&args, b""));
+            let matched = self
+                .repo
+                .output(&["check-ignore", "--no-index", "-z", "--stdin"], &ruled);
+            (head.join(), changed.join(), matched)
+        });
+        let broken = |_| Refusal::new("asking git broke down");
+        if head.map_err(broken)??.is_none() || !changed.map_err(broken)??.bytes()?.is_empty() {
+            return Ok(false);
+        }
+        // It fails when no rule matches, and says why only when something is wrong.
+        let matched = matched?;
+        Ok(!matched.success && matched.stdout.is_empty() && matched.stderr.trim().is_empty())
+    }
+
+    /// `path` from the root, with the links before its last part followed. `None` for
+    /// the root itself, for what is outside it, and for what git keeps to itself.
+    fn name_in_root(&self, path: &Path) -> Option<String> {
+        let mut parent = path.parent()?;
+        let mut missing = vec![path.file_name()?];
+        let real = loop {
+            match fs::canonicalize(parent) {
+                Ok(real) => break real,
+                // A link to nothing is not a folder still to be made.
+                Err(_) if parent.symlink_metadata().is_ok() => return None,
+                Err(_) => {
+                    missing.push(parent.file_name()?);
+                    parent = parent.parent()?;
+                }
+            }
+        };
+        let mut at = real;
+        at.extend(missing.into_iter().rev());
+        let name = at.strip_prefix(&self.root).ok()?.to_owned();
+        let inner = |part: std::path::Component<'_>| match part {
+            std::path::Component::Normal(part) => !part.eq_ignore_ascii_case(".git"),
+            _ => false,
+        };
+        if name.as_os_str().is_empty() || !name.components().all(inner) {
+            return None;
+        }
+        let nested = at
+            .ancestors()
+            .take_while(|folder| *folder != self.root)
+            .any(|folder| folder.join(".git").symlink_metadata().is_ok());
+        (!nested)
+            .then(|| name.to_str().map(str::to_owned))
+            .flatten()
+    }
+
     fn head(&self) -> Result<Option<Head>, Refusal> {
         let line = self
             .repo
@@ -1225,7 +1352,9 @@ impl Shadow {
 
     /// Make a row whose before state is `before_tree` and after state is
     /// `after_tree`, move the newest state to it, and drop the oldest rows
-    /// beyond the history this shadow keeps.
+    /// beyond the history this shadow keeps. The first row since the owner's
+    /// latest message stays beside them, so a long run can always be taken back
+    /// to where they left it.
     ///
     /// A row is two commits, the before state with no parent and the after state
     /// on top of it, and the ref names the second. Dropping a row deletes its ref
@@ -1274,12 +1403,17 @@ impl Shadow {
             row_ref(seq),
             head.commit
         );
-        let dropped = (refs.len() + 1).saturating_sub(self.max_history.max(1));
-        for (old_seq, commit) in refs.iter().take(dropped) {
-            commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+        let beyond = (refs.len() + 1).saturating_sub(self.max_history.max(1));
+        let kept = self.first_since_message(&refs);
+        let mut dropped = false;
+        for (old_seq, commit) in refs.iter().take(beyond) {
+            if Some(*old_seq) != kept {
+                commands.push_str(&format!("delete {} {commit}\n", row_ref(*old_seq)));
+                dropped = true;
+            }
         }
         self.update_refs(&commands)?;
-        if dropped > 0 {
+        if dropped {
             // The refs have moved, so the row stands whatever happens here. A
             // marker that cannot be written only leaves the dropped rows' content
             // on disk until a later drop writes it.

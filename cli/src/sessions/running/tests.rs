@@ -178,7 +178,7 @@ fn the_others_that_run_are_counted_in_one_line() {
     let said = line(vec![own(), titled("a", HostState::Idle), unused]);
     assert_eq!(
         said.as_deref(),
-        Some("1 other session is running: servo session ls --running")
+        Some("1 other session is running: /sessions")
     );
     let said = line(vec![
         titled("a", HostState::Working),
@@ -186,11 +186,11 @@ fn the_others_that_run_are_counted_in_one_line() {
     ]);
     assert_eq!(
         said.as_deref(),
-        Some("2 other sessions are running, 1 needs you: servo session ls --running")
+        Some("2 other sessions are running, 1 needs you: /sessions")
     );
     let waiting = ["a", "b", "c"].map(|id| titled(id, HostState::NeedsYou));
     assert_eq!(
         line(waiting.into()).as_deref(),
-        Some("3 other sessions are running, 3 need you: servo session ls --running")
+        Some("3 other sessions are running, 3 need you: /sessions")
     );
 }

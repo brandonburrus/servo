@@ -25,6 +25,7 @@ sessions/<ulid>/
   unsaved                # only with `servo run --no-session`: the run's first session id
   storage.json           # what was trimmed to free disk space, and whether you keep it
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
+  reviews/<req_id>.json  # what the permission reviewer was asked, without secrets
   outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
   outputs/agent-<n>.txt  # an agent's answer too long to show whole
   tmp/                   # private scratch directory, TMPDIR for bash commands; emptied at the end

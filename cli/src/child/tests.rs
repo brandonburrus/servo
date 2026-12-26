@@ -348,6 +348,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
             });
             for (msg, text) in [("msg_1", "the plan is to split"), ("msg_2", "go on then")] {
                 emitter.commit(CommittedPayload::UserMessage {
+                    typed: None,
                     msg_id: servo_agent_sdk::MsgId::from(msg),
                     content: vec![servo_agent_sdk::ContentPart::Text {
                         text: text.to_owned(),
@@ -857,6 +858,7 @@ fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
     let root = Emitter::resume_from(open.sink(Arc::new(DiscardEvents)), 2);
     let turn = servo_agent_sdk::TurnId::from("turn_1");
     root.commit(CommittedPayload::UserMessage {
+        typed: None,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: "hello".to_owned(),

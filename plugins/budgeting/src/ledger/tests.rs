@@ -24,6 +24,7 @@ fn a_request_and_its_reply_make_one_record_with_the_usage_the_reply_reported() {
         [RequestRecord {
             turn_id: Some(TurnId::from("turn_1")),
             req_id: ReqId::from("req_1"),
+            counted: true,
             provider: "openai".to_owned(),
             model: "gpt-5".to_owned(),
             day: "2026-12-18".to_owned(),
@@ -607,6 +608,26 @@ fn a_side_request_is_counted_with_its_usage_and_no_turn() {
 
     let tally = crate::usage::Tally::from_ledger(&ledger, &servo_agent_sdk::PriceTable::default());
     assert_eq!((tally.turns(), tally.requests()), (1, 2));
+    assert_eq!((tally.input_tokens(), tally.output_tokens()), (1000, 50));
+}
+
+/// What a review of a command used counts, and the review is no request of the
+/// session's own work.
+#[test]
+fn a_review_is_counted_with_its_usage_and_not_as_a_request() {
+    let mut review = Log::default().side("side_1", 900, 40).0.remove(0);
+    review["purpose"] = serde_json::json!(REVIEW_PURPOSE);
+    let ledger = Log::default()
+        .created()
+        .turn("turn_1")
+        .request("turn_1", "req_1", 1)
+        .push(review)
+        .reply("req_1", 100, 10)
+        .parsed()
+        .expect("a readable log");
+
+    let tally = crate::usage::Tally::from_ledger(&ledger, &servo_agent_sdk::PriceTable::default());
+    assert_eq!((tally.turns(), tally.requests()), (1, 1));
     assert_eq!((tally.input_tokens(), tally.output_tokens()), (1000, 50));
 }
 

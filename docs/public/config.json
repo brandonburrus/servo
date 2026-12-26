@@ -289,7 +289,7 @@
     },
     "checkpoints": {
       "additionalProperties": false,
-      "description": "Checkpoints: a shadow git repository of each tool call's changes, and /undo",
+      "description": "Checkpoints: a shadow git repository of each tool call's changes, for /undo and /diff",
       "properties": {
         "disabled": {
           "default": false,
@@ -928,11 +928,15 @@
       "description": "Which model each role uses.",
       "properties": {
         "decision": {
-          "description": "Lightweight decision calls. Default: the default model.",
+          "description": "Lightweight decision calls. It takes a decision model too, which is one whose provider `api` is `systemone`. Default: the default model.",
           "type": "string"
         },
         "default": {
           "description": "The session's primary work.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "The model that reviews commands when `permissions.mode` is `auto`. It takes a decision model too. What a project file sets for the other roles is not used for this. Default: your own `model.decision`, then your default model.",
           "type": "string"
         },
         "summarizer": {
@@ -970,6 +974,39 @@
             "roots": {
               "default": [],
               "description": "Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "auto": {
+          "additionalProperties": false,
+          "description": "How commands are reviewed when `mode` is `auto`.",
+          "properties": {
+            "allow": {
+              "default": [],
+              "description": "What is fine, in plain words, such as `Pushing to feature branches`. It is advice the reviewer interprets. At most 50 entries of 500 characters.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "context": {
+              "default": "commands",
+              "description": "What the reviewing model sees. `minimal` is the command, what you typed, and facts about the project. `commands` adds the earlier commands of the session, and `scripts` adds the text of a script the command runs.",
+              "enum": [
+                "minimal",
+                "commands",
+                "scripts"
+              ],
+              "type": "string"
+            },
+            "flag": {
+              "default": [],
+              "description": "What to be careful about, in plain words. It wins over `allow`. A project can add entries. To stop a command whatever the reviewer says, use `deny` in `permissions.commands`. At most 50 entries of 500 characters.",
               "items": {
                 "type": "string"
               },
@@ -1034,16 +1071,17 @@
         },
         "mode": {
           "default": "all",
-          "description": "What happens to a command no entry decides. `all` runs it, and `manual` asks you first. A project can choose `manual`, but not `all` when you chose `manual`.",
+          "description": "What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else.",
           "enum": [
             "all",
+            "auto",
             "manual"
           ],
           "type": "string"
         },
         "read_only_commands": {
           "default": true,
-          "description": "Whether `manual` runs a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on.",
+          "description": "Whether `auto` and `manual` run a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on.",
           "type": "boolean"
         }
       },
@@ -1057,21 +1095,36 @@
         "additionalProperties": false,
         "properties": {
           "api": {
-            "default": "chat_completions",
-            "description": "The encoder that speaks this endpoint's dialect.",
+            "description": "The encoder that speaks this endpoint's dialect. Default: What the built-in provider prefers, else `chat_completions`.",
             "type": "string"
+          },
+          "api_by_model": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The API of the models a pattern matches, over `api`. `*` is any run of characters, `/` included, and the pattern with the most other characters wins.",
+            "type": "object"
           },
           "api_key_env": {
             "description": "The environment variable holding the key.",
             "type": "string"
           },
           "api_key_secret": {
-            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too.",
+            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too, and no key for a built-in provider on this machine.",
             "type": "string"
           },
           "base_url": {
-            "description": "The endpoint root, including its API prefix.",
+            "description": "The endpoint root, including its API prefix. Default: The built-in provider's, when `preset` names one.",
             "type": "string"
+          },
+          "base_url_by_api": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The endpoint root of one API, for a provider that serves each at its own.",
+            "type": "object"
           },
           "caching": {
             "additionalProperties": false,
@@ -1294,6 +1347,11 @@
                   "description": "The reasoning level asked for unless a session picks one.",
                   "type": "string"
                 },
+                "flag_above": {
+                  "description": "For a decision model that reviews commands: the probability from which its answer counts as a risk, above 0 and at most 0.5. An answer that excuses something counts from one minus it. Default: `0.22` for Jev and `0.2` for any other decision model.",
+                  "minimum": 0,
+                  "type": "number"
+                },
                 "pricing": {
                   "additionalProperties": false,
                   "description": "What this model charges, over the provider's.",
@@ -1395,6 +1453,10 @@
             "description": "Per-model profiles keyed by model id.",
             "type": "object"
           },
+          "preset": {
+            "description": "The built-in provider this entry takes its API, address, and caching from. Any key beside it wins. `servo provider add` lists the names. Default: The built-in provider at `base_url`, when `api` is unset too and Servo has one there.",
+            "type": "string"
+          },
           "pricing": {
             "additionalProperties": false,
             "description": "What every model of this provider charges.",
@@ -1423,6 +1485,23 @@
       "type": "object"
     },
     "reasoning": false,
+    "reviewer": {
+      "additionalProperties": false,
+      "description": "Command review: what a model is asked about a command in permission mode auto",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "sandbox": {
       "additionalProperties": false,
       "description": "How confined a command runs.",
@@ -1521,7 +1600,7 @@
         },
         "on_ask_detached": {
           "default": "wait",
-          "description": "What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal.",
+          "description": "What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count, and it does not run out while you preview the session in `/sessions`. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal.",
           "pattern": "^(wait|refuse|0*[1-9][0-9]*[smh])$",
           "type": "string"
         },
@@ -1688,6 +1767,11 @@
           ],
           "type": "string"
         },
+        "diff_tint": {
+          "default": true,
+          "description": "Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens.",
+          "type": "boolean"
+        },
         "disabled": {
           "default": false,
           "description": "Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings.",
@@ -1720,6 +1804,39 @@
                 "off"
               ],
               "type": "string"
+            },
+            "method": {
+              "default": "auto",
+              "description": "How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing.",
+              "enum": [
+                "auto",
+                "bell",
+                "off"
+              ],
+              "type": "string"
+            },
+            "min_work_s": {
+              "default": 30,
+              "description": "Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "on": {
+              "default": [
+                "needs_you",
+                "error",
+                "finished"
+              ],
+              "description": "What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done.",
+              "items": {
+                "enum": [
+                  "needs_you",
+                  "error",
+                  "finished"
+                ],
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "type": "object"
@@ -1795,7 +1912,7 @@
     },
     "worktree": {
       "additionalProperties": false,
-      "description": "Git worktrees: /worktree, /branch, and a checkout of its own per session",
+      "description": "Git worktrees: /worktree, /branch, and what is not committed for /diff",
       "properties": {
         "auto": {
           "default": false,

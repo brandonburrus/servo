@@ -173,6 +173,9 @@ const ECHOES: &[&str] = &[
     "none",
 ];
 
+/// What `tui.notifications.on` can name.
+pub(super) const NOTIFIED_OF: &[&str] = &["needs_you", "error", "finished"];
+
 /// The `caching.mode` tokens, held to [`CacheMode`](super::CacheMode) by a test.
 const CACHE_MODES: &[&str] = &["prefix", "markers", "none"];
 
@@ -390,25 +393,75 @@ const MODEL_PROFILE: Node = Node::Object(&[
         ),
         CACHING,
     ),
+    entry(
+        "flag_above",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`0.22` for Jev and `0.2` for any other decision model"),
+            "For a decision model that reviews commands: the probability from which its \
+             answer counts as a risk, above 0 and at most 0.5. An answer that excuses \
+             something counts from one minus it.",
+        ),
+        Node::Number,
+    ),
 ]);
 
 const PROVIDER: Node = Node::Object(&[
+    entry(
+        "preset",
+        UserOnly,
+        Reload,
+        doc(
+            Text(
+                "The built-in provider at `base_url`, when `api` is unset too and Servo has \
+                 one there",
+            ),
+            "The built-in provider this entry takes its API, address, and caching from. \
+             Any key beside it wins. `servo provider add` lists the names.",
+        ),
+        Node::String,
+    ),
     entry(
         "api",
         UserOnly,
         Reload,
         doc(
-            Json(r#""chat_completions""#),
+            Text("What the built-in provider prefers, else `chat_completions`"),
             "The encoder that speaks this endpoint's dialect.",
         ),
         Node::String,
     ),
     entry(
+        "api_by_model",
+        UserOnly,
+        Reload,
+        doc(
+            Json("{}"),
+            "The API of the models a pattern matches, over `api`. `*` is any run of \
+             characters, `/` included, and the pattern with the most other characters wins.",
+        ),
+        Node::Map(&Node::String),
+    ),
+    entry(
         "base_url",
         UserOnly,
         Reload,
-        doc(Unset, "The endpoint root, including its API prefix."),
+        doc(
+            Text("The built-in provider's, when `preset` names one"),
+            "The endpoint root, including its API prefix.",
+        ),
         Node::String,
+    ),
+    entry(
+        "base_url_by_api",
+        UserOnly,
+        Reload,
+        doc(
+            Json("{}"),
+            "The endpoint root of one API, for a provider that serves each at its own.",
+        ),
+        Node::Map(&Node::String),
     ),
     entry(
         "api_key_env",
@@ -422,7 +475,10 @@ const PROVIDER: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(
-            Text("`provider/<name>` when `api_key_env` is unset too"),
+            Text(
+                "`provider/<name>` when `api_key_env` is unset too, and no key for a \
+                 built-in provider on this machine",
+            ),
             "The secret name holding the key.",
         ),
         Node::String,
@@ -552,6 +608,17 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["default", "vim"]),
     ),
     entry(
+        "diff_tint",
+        UserOnly,
+        NextSession,
+        doc(
+            Json("true"),
+            "Whether `/diff` fills added and removed lines with a color. It does only where \
+             the terminal has full color. Read when a session opens.",
+        ),
+        Node::Bool,
+    ),
+    entry(
         "notifications",
         UserOnly,
         NextSession,
@@ -559,19 +626,55 @@ const TUI: Node = Node::Object(&[
             Unset,
             "How you are told that a session wants you while you look elsewhere.",
         ),
-        Node::Object(&[entry(
-            "detached",
-            UserOnly,
-            NextSession,
-            doc(
-                Json(r#""system""#),
-                "What tells you that a session that no terminal shows needs you, stopped \
-                 with an error, or finished. `system` shows a notification of the \
-                 system, with `osascript` on macOS and `notify-send` on Linux; `off` \
-                 shows none.",
+        Node::Object(&[
+            entry(
+                "method",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#""auto""#),
+                    "How the terminal tells you while it is not in front. `auto` shows a \
+                     notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell \
+                     in any other; `bell` always rings the bell; `off` does nothing.",
+                ),
+                Node::OneOf(&["auto", "bell", "off"]),
             ),
-            Node::OneOf(&["system", "off"]),
-        )]),
+            entry(
+                "on",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#"["needs_you", "error", "finished"]"#),
+                    "What you are told of: that something waits for your answer, that a turn \
+                     failed or was stopped, or that the work is done.",
+                ),
+                Node::StringsOf(NOTIFIED_OF),
+            ),
+            entry(
+                "min_work_s",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json("30"),
+                    "Seconds the work has to take for `finished` to tell you. Work in which \
+                     an agent ran always does.",
+                ),
+                Node::Integer,
+            ),
+            entry(
+                "detached",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#""system""#),
+                    "What tells you that a session that no terminal shows needs you, stopped \
+                     with an error, or finished. `system` shows a notification of the \
+                     system, with `osascript` on macOS and `notify-send` on Linux; `off` \
+                     shows none.",
+                ),
+                Node::OneOf(&["system", "off"]),
+            ),
+        ]),
     ),
     entry(
         "disabled",
@@ -615,7 +718,23 @@ const MODEL: Node = Node::Object(&[
         "decision",
         Project,
         Reload,
-        doc(Text("the default model"), "Lightweight decision calls."),
+        doc(
+            Text("the default model"),
+            "Lightweight decision calls. It takes a decision model too, which is one whose \
+             provider `api` is `systemone`.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "permissions",
+        UserOnly,
+        Reload,
+        doc(
+            Text("your own `model.decision`, then your default model"),
+            "The model that reviews commands when `permissions.mode` is `auto`. It takes a \
+             decision model too. What a project file sets for the other roles is not used \
+             for this.",
+        ),
         Node::String,
     ),
 ]);
@@ -981,9 +1100,10 @@ const SESSION: Node = Node::Object(&[
              when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it \
              open that long and then refuses it. It counts from when the last terminal went, or \
              from the question if that came later. A terminal that comes back stops it, and it \
-             starts over when that one goes. The time a computer sleeps does not count. The \
-             model is told that nobody is there to answer, and goes on without it. A script that \
-             is connected is no terminal.",
+             starts over when that one goes. The time a computer sleeps does not count, and it \
+             does not run out while you preview the session in `/sessions`. The model is told \
+             that nobody is there to answer, and goes on without it. A script that is connected \
+             is no terminal.",
         ),
         Node::OneOfOrTime(&["wait", "refuse"]),
     ),
@@ -1015,11 +1135,11 @@ const PERMISSIONS: Node = Node::Object(&[
         Reload,
         doc(
             Json(r#""all""#),
-            "What happens to a command no entry decides. `all` runs it, and `manual` asks \
-             you first. A project can choose `manual`, but not `all` when you chose \
-             `manual`.",
+            "What happens to a command no entry decides. `all` runs it, `auto` \
+             has a model review it, and `manual` asks you first. A project can choose \
+             `manual`, and nothing else.",
         ),
-        Node::OneOf(&["all", "manual"]),
+        Node::OneOf(&["all", "auto", "manual"]),
     ),
     entry(
         "commands",
@@ -1073,11 +1193,54 @@ const PERMISSIONS: Node = Node::Object(&[
         Reload,
         doc(
             Json("true"),
-            "Whether `manual` runs a short built-in list of commands that cannot change \
+            "Whether `auto` and `manual` run a short built-in list of commands that cannot change \
              anything, such as `ls` and `git status`, without asking. A project can turn it \
              off, but not back on.",
         ),
         Node::Bool,
+    ),
+    entry(
+        "auto",
+        Project,
+        Reload,
+        doc(Unset, "How commands are reviewed when `mode` is `auto`."),
+        Node::Object(&[
+            entry(
+                "context",
+                UserOnly,
+                Reload,
+                doc(
+                    Json(r#""commands""#),
+                    "What the reviewing model sees. `minimal` is the command, what you typed, \
+                     and facts about the project. `commands` adds the earlier commands of the \
+                     session, and `scripts` adds the text of a script the command runs.",
+                ),
+                Node::OneOf(&["minimal", "commands", "scripts"]),
+            ),
+            entry(
+                "allow",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "What is fine, in plain words, such as `Pushing to feature branches`. It is \
+                     advice the reviewer interprets. At most 50 entries of 500 characters.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "flag",
+                Project,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "What to be careful about, in plain words. It wins over `allow`. A project \
+                     can add entries. To stop a command whatever the reviewer says, use `deny` \
+                     in `permissions.commands`. At most 50 entries of 500 characters.",
+                ),
+                Node::Strings,
+            ),
+        ]),
     ),
     entry(
         "approval",

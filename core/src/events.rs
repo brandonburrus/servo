@@ -109,7 +109,13 @@ struct EmitterInner {
     /// of the session's record goes through this emitter, and not every sink
     /// keeps what it was given.
     history: Mutex<SessionSnapshot>,
+    /// Told each committed payload after it is written, in the order of the log.
+    follower: Mutex<Option<Follower>>,
 }
+
+/// Hears what a session commits. It runs while the commit is held, so it may not
+/// commit anything itself.
+pub(crate) type Follower = Arc<dyn Fn(&EventPayload) + Send + Sync>;
 
 #[derive(Clone)]
 struct TraceAttachment {
@@ -159,6 +165,7 @@ impl Emitter {
                 trace: Mutex::new(None),
                 logging: Mutex::new(None),
                 history: Mutex::new(SessionSnapshot::default()),
+                follower: Mutex::new(None),
             }),
         }
     }
@@ -176,6 +183,16 @@ impl Emitter {
     /// earlier number can only be a mistake.
     pub fn adopt_seq(&self, last: u64) {
         self.inner.next_seq.fetch_max(last + 1, Ordering::Relaxed);
+    }
+
+    /// Tell `follower` everything that is committed from now on, in place of any
+    /// other.
+    pub(crate) fn follow(&self, follower: Follower) {
+        *self
+            .inner
+            .follower
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(follower);
     }
 
     /// Take up the history of a resumed log, ahead of anything committed here.
@@ -261,12 +278,20 @@ impl Emitter {
             .clone();
         let attachment = self.trace_attachment();
         let logging = self.log_attachment();
+        let follower = self
+            .inner
+            .follower
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         // One conversion serves both the observers and the history, and only
         // events that need either pay for it; the history takes its own clone
         // only when it keeps the payload.
-        let observed =
-            (attachment.is_some() || logging.is_some() || is_history_committed(&payload))
-                .then(|| EventPayload::from(payload.clone()));
+        let observed = (attachment.is_some()
+            || logging.is_some()
+            || follower.is_some()
+            || is_history_committed(&payload))
+        .then(|| EventPayload::from(payload.clone()));
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
@@ -276,6 +301,9 @@ impl Emitter {
             return false;
         }
         if let Some(payload) = observed {
+            if let Some(follower) = follower {
+                follower(&payload);
+            }
             if is_history(&payload) {
                 record(&mut self.history_guard(), payload.clone());
             }
@@ -761,25 +789,8 @@ impl Record {
     }
 
     /// Where a page of about `limit` events that ends at index `end` starts.
-    ///
-    /// A page is folded on its own, so it may not start inside a call. It starts at a
-    /// turn or a person's command where one is near enough, and otherwise, in a turn
-    /// longer than a page, at one of its requests: by then every call before it has its
-    /// result.
     fn page_start(&self, end: usize, limit: usize) -> usize {
-        let target = end.saturating_sub(limit.max(1));
-        let far = target.saturating_sub(limit);
-        let nearest = |from: usize, starts: fn(&EventPayload) -> bool| {
-            (from..=target)
-                .rev()
-                .find(|at| starts(&self.committed[*at].event.payload))
-        };
-        if target == 0 {
-            return 0;
-        }
-        nearest(far, opens_work)
-            .or_else(|| nearest(0, |payload| opens_work(payload) || asks_anew(payload)))
-            .unwrap_or(0)
+        page_start(|at| &self.committed[at].event.payload, end, limit)
     }
 
     /// The committed events in the slots `(first, last]`, which are the ones a
@@ -800,6 +811,34 @@ impl Record {
             .map(|recorded| (*recorded.event).clone())
             .collect()
     }
+}
+
+/// Where a page of about `limit` events that ends at index `end` starts, `at` being what is
+/// at an index.
+///
+/// A page is folded on its own, so it may not start inside a call. It starts at a turn or a
+/// person's command where one is near enough, and otherwise, in a turn longer than a page,
+/// at one of its requests: by then every call before it has its result.
+fn page_start<'a>(at: impl Fn(usize) -> &'a EventPayload, end: usize, limit: usize) -> usize {
+    let target = end.saturating_sub(limit.max(1));
+    let far = target.saturating_sub(limit);
+    let nearest = |from: usize, starts: fn(&EventPayload) -> bool| {
+        (from..=target).rev().find(|index| starts(at(*index)))
+    };
+    if target == 0 {
+        return 0;
+    }
+    nearest(far, opens_work)
+        .or_else(|| nearest(0, |payload| opens_work(payload) || asks_anew(payload)))
+        .unwrap_or(0)
+}
+
+/// The page of about `limit` of the newest `events`, or fewer that are long, which are all
+/// that a log holds.
+pub(crate) fn newest_page(mut events: Vec<Event>, limit: usize) -> HistoryPage {
+    let start = page_start(|at| &events[at].payload, events.len(), limit);
+    let events: Vec<_> = events.drain(start..).map(Arc::new).collect();
+    page_of(&events, start > 0)
 }
 
 /// Whether this event opens a turn or a person's command, so nothing before it is

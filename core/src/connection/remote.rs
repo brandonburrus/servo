@@ -18,18 +18,20 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Attach, AttachmentId, Call, Complete, Data, DeliveryKind, DropQueued, History,
-    Interrupt, Leave, Moved, Open, Phase, Place, ReadData, Reload, RunShell, SendInput, SendUnsent,
-    Set, Settled, State, SteerInput, Stop, TakeQueued,
+    Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges, ReadData,
+    ReadFileChanges, ReadModels, Reload, RunShell, SendInput, SendUnsent, Set, Settled, State,
+    SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
-    BackgroundProcesses, CallId, ChildHandle, ChildSpec, CommittedPayload, Completions, Delivery,
-    Error, Event, EventPayload, EventSink as _, EventStream, HistoryPage, Input, ModelInfo,
-    PermissionAnswer, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
-    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
-    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredSession, StreamItem, SwitchTo,
-    Switched, TurnId, TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
+    BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
+    Completions, Delivery, Error, Event, EventPayload, EventSink as _, EventStream, FileDiff,
+    HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionId, PermissionMode,
+    PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
+    QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, Standing,
+    StatusContribution, StoredSession, StreamItem, SwitchTo, Switched, TurnId, TurnOutcome,
+    TurnReason, WarnParams, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -784,7 +786,8 @@ impl SessionDriver for RemoteSession {
             .with_attachments(files)
             .with_expand(input.expand)
             .with_front(input.front)
-            .with_from(input.from);
+            .with_from(input.from)
+            .with_typed(input.typed);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
         Ok(sent.turn_id)
     }
@@ -796,7 +799,8 @@ impl SessionDriver for RemoteSession {
         let steered = SteerInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
-            .with_from(input.from);
+            .with_from(input.from)
+            .with_typed(input.typed);
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;
@@ -954,6 +958,10 @@ impl SessionDriver for RemoteSession {
         ))
     }
 
+    async fn models(&self, refresh: bool) -> Result<ModelOffers> {
+        self.call(ReadModels::new(refresh)).await
+    }
+
     async fn reload(&self) -> Result<ReloadReport> {
         self.call(Reload::default()).await
     }
@@ -961,6 +969,23 @@ impl SessionDriver for RemoteSession {
     async fn run_shell(&self, command: &str) -> Result<CallId> {
         self.typed_in().take();
         Ok(self.call(RunShell::new(command)).await?.shell_id)
+    }
+
+    async fn change_views(&self) -> Result<Vec<ChangeView>> {
+        Ok(self.call(ReadChangeViews::default()).await?.views)
+    }
+
+    async fn changes(&self, view: &ChangeView) -> Result<ChangeSet> {
+        self.call(ReadChanges::new(view.clone())).await
+    }
+
+    async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+        let Some(set) = set.only(file) else {
+            return Err(Error::Invalid(
+                "there is no such file in the set".to_owned(),
+            ));
+        };
+        self.call(ReadFileChanges::new(set)).await
     }
 
     async fn system_prompt(&self) -> Result<PromptReport> {

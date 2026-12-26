@@ -30,11 +30,18 @@ pub(super) fn touches_mode(item: &StreamItem) -> bool {
     )
 }
 
-/// Move `session` to the mode after the one it is on, and answer with that.
-async fn cycle(session: &dyn SessionHandle) -> Result<PermissionMode> {
+/// Move `session` to the mode after the one it is on. Answers with that mode, and with
+/// why `auto` was passed over when it cannot start.
+async fn cycle(session: &dyn SessionHandle) -> Result<(PermissionMode, Option<String>)> {
     let next = session.permissions().await?.mode.next();
-    session.set_permission_mode(next).await?;
-    Ok(next)
+    match session.set_permission_mode(next).await {
+        Err(Error::Invalid(problem)) if next == PermissionMode::Auto => {
+            let after = next.next();
+            session.set_permission_mode(after).await?;
+            Ok((after, Some(problem)))
+        }
+        set => set.map(|()| (next, None)),
+    }
 }
 
 /// The mode the person moved a session to while the one that takes its place was on the
@@ -82,7 +89,7 @@ const NOT_PENDING: &str =
 /// once the question is this answer's: here, or by its host when it runs in another
 /// process. A write that fails still lets the line run, and the answer holds for this
 /// session only.
-async fn always(
+pub(super) async fn always(
     session: Arc<dyn SessionHandle>,
     config: Option<Arc<dyn ConfigAdmin>>,
     id: PermissionId,
@@ -114,6 +121,20 @@ async fn always(
     let refused = taken.err();
     let refused = refused.map(|error| Warning::new(error.to_string(), NOT_PENDING));
     failed.into_iter().chain(refused).collect()
+}
+
+/// Answer question `id` of a session that is not the one on screen, and say what went wrong.
+pub(crate) async fn settle(
+    session: Arc<dyn SessionHandle>,
+    config: Option<Arc<dyn ConfigAdmin>>,
+    id: PermissionId,
+    answer: PermissionAnswer,
+) -> Result<Vec<Warning>> {
+    if let PermissionAnswer::Always(patterns) = answer {
+        return Ok(always(session, config, id, patterns).await);
+    }
+    let taken = session.resolve_permission(&id, answer).await;
+    or_refuse(&*session, &id, taken).await.map(|()| Vec::new())
 }
 
 /// Add each pattern to the user config, counting the ones that are there.
@@ -208,8 +229,10 @@ impl Attended<'_> {
         let chosen = self.chosen.clone();
         self.call(kind, |session| async move {
             let _turn = modes.lock().await;
+            let mut skipped = None;
             let changed = match kind {
-                Kind::Mode => cycle(&*session).await.map(|mode| {
+                Kind::Mode => cycle(&*session).await.map(|(mode, passed)| {
+                    skipped = passed;
                     if let Some(chosen) = chosen {
                         chosen.is(mode);
                     }
@@ -218,7 +241,8 @@ impl Attended<'_> {
             };
             Came::Mode {
                 changed,
-                report: session.permissions().await.ok(),
+                skipped,
+                report: session.permissions().await.ok().map(Box::new),
                 since,
             }
         });
@@ -229,12 +253,19 @@ impl Attended<'_> {
     pub(super) fn mode_settled(
         &mut self,
         changed: Result<()>,
-        report: Option<PermissionReport>,
+        skipped: Option<String>,
+        report: Option<Box<PermissionReport>>,
         since: Position,
     ) {
         let mut app = self.shared.app();
         if let Some(report) = report {
             app.permitted(&report);
+        }
+        if let Some(problem) = skipped {
+            app.report(
+                format!("permission mode auto was skipped: {problem}"),
+                "/permissions auto tries it again once that is fixed",
+            );
         }
         if let Err(error) = changed {
             mode_refused(&mut app, &error);

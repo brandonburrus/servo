@@ -24,6 +24,7 @@ use servo_agent_sdk::{PriceCatalog, Pricing, Rates, ReasoningEcho, ReasoningEffo
 
 use super::files::replace_cache;
 use super::source::published_level;
+use super::{DEFAULT_API, MESSAGES_API};
 
 /// Where the catalog is fetched from unless `SERVO_MODELS_DEV_URL` says otherwise.
 pub const DEFAULT_URL: &str = "https://models.dev/api.json";
@@ -38,14 +39,32 @@ pub const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long one fetch may take, connection and body together.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A provider the catalog lists, with what it takes to set it up. It is downloaded, so a
+/// person has to agree to where a key would go before one is sent there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogProvider {
+    /// What it calls itself.
+    pub title: String,
+    /// Where it is, which can hold blanks such as `${ACCOUNT}`. `None` when the catalog
+    /// does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// The variables that set it up. Not all of them hold a key.
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// The API it speaks.
+    pub api: String,
+}
+
 /// The largest catalog body read. The real one is about 7 MB (2026-12), so the cap
 /// leaves it a little over twice that to grow into.
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// Which facts a cache holds. One written with a lower number lacks some, and is
 /// stale until a refresh writes them: 2 added the effort levels and the image and
-/// PDF inputs.
-const FACTS_VERSION: u64 = 2;
+/// PDF inputs, and 3 the release date, the API a gateway serves the model over, and what
+/// it takes to set a provider up.
+const FACTS_VERSION: u64 = 3;
 
 /// The cache's file name under the servo home.
 const CACHE_FILE: &str = "models-dev.json";
@@ -85,6 +104,13 @@ pub struct ModelFacts {
     /// The most tokens the model can write in one reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
+    /// When the model came out, as `2026-12-01` or `2026-12`, which sorts by date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released: Option<String>,
+    /// The API this provider serves the model over, when that is recorded for the model
+    /// itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
 }
 
 impl ModelFacts {
@@ -116,6 +142,12 @@ impl ModelFacts {
             pdf_input: takes("pdf"),
             audio_input: takes("audio"),
             max_output_tokens: None,
+            released: model
+                .get("release_date")
+                .and_then(Value::as_str)
+                .filter(|date| is_date(date))
+                .map(str::to_owned),
+            api: model.get("provider").and_then(api_from).map(str::to_owned),
         }
     }
 
@@ -141,7 +173,50 @@ impl ModelFacts {
             pdf_input: same(listings, |facts| facts.pdf_input),
             audio_input: same(listings, |facts| facts.audio_input),
             max_output_tokens: same(listings, |facts| facts.max_output_tokens),
+            released: same(listings, |facts| facts.released.clone()),
+            // What one provider serves a model over says nothing about another.
+            api: None,
         }
+    }
+}
+
+/// Whether `date` is a year and a month, and maybe a day, in digits.
+fn is_date(date: &str) -> bool {
+    let shape: String = date
+        .chars()
+        .map(|character| {
+            if character.is_ascii_digit() {
+                '0'
+            } else {
+                character
+            }
+        })
+        .collect();
+    matches!(shape.as_str(), "0000-00-00" | "0000-00")
+}
+
+/// The API of a model's own `provider` record, which names the package that speaks it
+/// and, where that speaks two, which one.
+fn api_from(provider: &Value) -> Option<&'static str> {
+    let text = |key: &str| provider.get(key).and_then(Value::as_str);
+    let responses = match text("shape") {
+        Some("responses") => Some(true),
+        Some("completions") => Some(false),
+        _ => None,
+    };
+    let chat = |by_default: bool| {
+        Some(if responses.unwrap_or(by_default) {
+            super::RESPONSES_API
+        } else {
+            super::DEFAULT_API
+        })
+    };
+    match text("npm")? {
+        "@ai-sdk/anthropic" => Some(super::MESSAGES_API),
+        "@ai-sdk/google" => Some(super::GENERATE_CONTENT_API),
+        "@ai-sdk/openai" | "@ai-sdk/xai" => chat(true),
+        "@ai-sdk/openai-compatible" => chat(false),
+        _ => None,
     }
 }
 
@@ -195,10 +270,19 @@ pub struct ModelCatalog {
     /// The [`FACTS_VERSION`] of the build that wrote the facts, or 0 for a cache
     /// file that carries none.
     facts_version: u64,
+    /// The providers that can be set up, by id.
+    providers: Arc<BTreeMap<String, CatalogProvider>>,
     prices: PriceCatalog,
 }
 
 impl ModelCatalog {
+    /// The catalog kept under the servo home that `env` names, or an empty one when none
+    /// is kept there or it cannot be read.
+    #[must_use]
+    pub fn kept(env: &BTreeMap<String, String>) -> Self {
+        super::load::read_catalog(super::load::catalog_cache(env).as_deref())
+    }
+
     /// The cache file under `home`.
     #[must_use]
     pub fn cache_path(home: &Path) -> PathBuf {
@@ -235,9 +319,13 @@ impl ModelCatalog {
         })?;
         let mut windows = BTreeMap::new();
         let mut facts = BTreeMap::new();
+        let mut services = BTreeMap::new();
         let mut prices = BTreeMap::new();
         for (provider, entry) in providers {
             let Some(entry) = entry else { continue };
+            if let Some(known) = entry.known(&provider) {
+                services.insert(provider.clone(), known);
+            }
             let Some(models) = entry.models else { continue };
             let listed: BTreeMap<String, ModelFacts> = models
                 .iter()
@@ -285,6 +373,7 @@ impl ModelCatalog {
             windows: Arc::new(windows),
             facts: Arc::new(facts),
             facts_version: FACTS_VERSION,
+            providers: Arc::new(services),
             prices: PriceCatalog::new(prices),
         })
     }
@@ -312,6 +401,12 @@ impl ModelCatalog {
                 None => 0,
             },
             facts: Arc::new(facts.unwrap_or_default()),
+            providers: Arc::new(
+                cache
+                    .providers
+                    .and_then(|providers| serde_json::from_value(providers).ok())
+                    .unwrap_or_default(),
+            ),
             prices: cache.prices.0,
         }
     }
@@ -341,9 +436,20 @@ impl ModelCatalog {
                 "facts".to_owned(),
                 serde_json::to_value(self.facts.as_ref()).unwrap_or_default(),
             );
+            cache.insert(
+                "providers".to_owned(),
+                serde_json::to_value(self.providers.as_ref()).unwrap_or_default(),
+            );
         }
         cache.insert("prices".to_owned(), saved_prices_value(&self.prices));
         replace_cache(path, Value::Object(cache).to_string().as_bytes())
+    }
+
+    /// The providers that can be set up from what the catalog says of them, by id.
+    pub fn providers(&self) -> impl Iterator<Item = (&str, &CatalogProvider)> {
+        self.providers
+            .iter()
+            .map(|(id, provider)| (id.as_str(), provider))
     }
 
     /// The window of `model` served by the provider named `provider`.
@@ -389,8 +495,31 @@ impl ModelCatalog {
         ModelFacts::agreed(&listings)
     }
 
+    /// The API of each model the provider the catalog calls `provider` records one for.
+    pub(crate) fn apis(&self, provider: &str) -> BTreeMap<String, String> {
+        let models = self
+            .facts
+            .get(provider)
+            .into_iter()
+            .flat_map(|own| own.iter());
+        models
+            .filter_map(|(id, facts)| Some((id.clone(), facts.api.clone()?)))
+            .collect()
+    }
+
+    /// Every model the provider the catalog calls `provider` serves, with its facts.
+    pub fn models(&self, provider: &str) -> impl Iterator<Item = (&str, &ModelFacts)> {
+        let models = self
+            .facts
+            .get(provider)
+            .into_iter()
+            .flat_map(|own| own.iter());
+        models.map(|(id, facts)| (id.as_str(), facts))
+    }
+
     /// Whether it lists no model, as before the first refresh.
-    pub(crate) fn is_empty(&self) -> bool {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
         self.facts.is_empty()
     }
 
@@ -468,6 +597,35 @@ impl<'de> Deserialize<'de> for Providers {
 #[derive(Default)]
 struct RawProvider {
     models: Option<BTreeMap<String, RawModel>>,
+    /// Its `name`, `api`, `env`, and `npm`, as the catalog wrote them.
+    said: Map<String, Value>,
+}
+
+impl RawProvider {
+    /// What it takes to set the provider `id` up. One whose package is its own is taken to
+    /// speak what most do, and its address is asked for when the catalog has none.
+    fn known(&self, id: &str) -> Option<CatalogProvider> {
+        let text = |key: &str| self.said.get(key).and_then(Value::as_str);
+        let shown = |text: &&str| !text.is_empty() && !text.chars().any(char::is_control);
+        let base_url = text("api").filter(shown);
+        let api = match text("npm")? {
+            "@ai-sdk/anthropic" => MESSAGES_API,
+            _ => DEFAULT_API,
+        };
+        let env = self.said.get("env").and_then(Value::as_array);
+        Some(CatalogProvider {
+            title: text("name").filter(shown).unwrap_or(id).to_owned(),
+            base_url: base_url.map(str::to_owned),
+            env: env
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(shown)
+                .map(str::to_owned)
+                .collect(),
+            api: api.to_owned(),
+        })
+    }
 }
 
 impl<'de> Deserialize<'de> for RawProvider {
@@ -494,6 +652,8 @@ impl<'de> Deserialize<'de> for RawProvider {
                                     .map(|(id, model)| (id, model.0))
                                     .collect()
                             });
+                    } else if matches!(key.as_str(), "name" | "api" | "env" | "npm") {
+                        provider.said.insert(key, map.next_value::<Value>()?);
                     } else {
                         let _ = map.next_value::<IgnoredAny>()?;
                     }
@@ -536,7 +696,7 @@ impl<'de> Deserialize<'de> for RawModel {
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "interleaved" | "tool_call" | "structured_output" | "modalities"
-                        | "reasoning_options" => {
+                        | "reasoning_options" | "release_date" | "provider" => {
                             model.facts.insert(key, map.next_value::<Value>()?);
                         }
                         "limit" => {
@@ -1069,6 +1229,7 @@ struct RawCache {
     windows: Value,
     facts: Option<Value>,
     facts_version: LenientU64,
+    providers: Option<Value>,
     prices: SavedPrices,
 }
 
@@ -1095,6 +1256,7 @@ impl<'de> Deserialize<'de> for RawCache {
                         "facts_version" => cache.facts_version = map.next_value()?,
                         "windows" => cache.windows = map.next_value()?,
                         "facts" => cache.facts = Some(map.next_value()?),
+                        "providers" => cache.providers = Some(map.next_value()?),
                         "prices" => cache.prices = map.next_value()?,
                         _ => {
                             let _ = map.next_value::<IgnoredAny>()?;

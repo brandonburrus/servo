@@ -35,13 +35,15 @@ pub enum PermissionMode {
     /// It runs.
     #[default]
     All,
+    /// A model reviews it, and the owner is asked about what it keeps flagging.
+    Auto,
     /// The owner is asked.
     Manual,
 }
 
 impl PermissionMode {
     /// Every mode, in the order a surface steps through them.
-    pub const MODES: [Self; 2] = [Self::All, Self::Manual];
+    pub const MODES: [Self; 3] = [Self::All, Self::Auto, Self::Manual];
 
     /// The mode spelled by a flag or a config value.
     #[must_use]
@@ -53,6 +55,7 @@ impl PermissionMode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::All => "all",
+            Self::Auto => "auto",
             Self::Manual => "manual",
         }
     }
@@ -198,6 +201,17 @@ pub enum PermissionCause {
     /// Servo refuses it whatever the entries say, for the reason given.
     #[non_exhaustive]
     Guard { reason: String },
+    /// The mode is `auto`, and the reviewer did not let it run.
+    #[non_exhaustive]
+    Reviewer {
+        /// Why it was flagged, or what went wrong with the review.
+        reason: String,
+        /// How many commands were flagged since the owner's last message, this one
+        /// included.
+        flagged: u32,
+        /// There was no answer to the review, so nothing says the command is risky.
+        failed: bool,
+    },
 }
 
 impl PermissionCause {
@@ -219,6 +233,167 @@ impl PermissionCause {
         Self::Guard {
             reason: reason.into(),
         }
+    }
+
+    #[must_use]
+    pub fn reviewer(reason: impl Into<String>, flagged: u32, failed: bool) -> Self {
+        Self::Reviewer {
+            reason: reason.into(),
+            flagged,
+            failed,
+        }
+    }
+}
+
+/// How a reviewer answered one question about a line.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ReviewAnswer {
+    /// Names the question, such as `harm.rewrites_history`.
+    pub id: String,
+    pub yes: bool,
+    /// How likely a yes is, from 0 to 1, when the model says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probability: Option<f64>,
+}
+
+impl ReviewAnswer {
+    #[must_use]
+    pub fn new(id: impl Into<String>, yes: bool, probability: Option<f64>) -> Self {
+        Self {
+            id: id.into(),
+            yes,
+            probability,
+        }
+    }
+}
+
+/// What came of a review.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ReviewResult {
+    /// The line may run.
+    Allow,
+    /// The line is held back.
+    Flag,
+    /// There was no answer to act on.
+    Failed,
+}
+
+impl ReviewResult {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Flag => "flag",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// How much a reviewer is shown.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ReviewContext {
+    /// The line, what the owner typed, and facts about the project.
+    Minimal,
+    /// The earlier commands of the session as well.
+    #[default]
+    Commands,
+    /// The text of a script that the line runs as well.
+    Scripts,
+}
+
+impl ReviewContext {
+    /// Every level, from the least shown to the most.
+    pub const LEVELS: [Self; 3] = [Self::Minimal, Self::Commands, Self::Scripts];
+
+    /// The level spelled by a config value.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::LEVELS
+            .into_iter()
+            .find(|level| level.as_str() == value)
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Commands => "commands",
+            Self::Scripts => "scripts",
+        }
+    }
+}
+
+/// What let a line run.
+///
+/// A line can hold commands that ran for different reasons. The last of these that holds for
+/// one of them is what let the line run, since the ones before it would not have been enough.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AllowedBy {
+    /// It only reads, or changes nothing but the session.
+    ReadOnly,
+    /// An `allow` entry in config covers it.
+    Entry,
+    /// The owner allowed it for the session.
+    Session,
+    /// No entry decides it, and the mode lets it run.
+    Mode,
+    /// It only edits the project's own files, and the edit can be undone.
+    ProjectEdit,
+    /// The reviewer of the mode `auto` let it run.
+    Reviewer,
+    /// The owner was asked, and said yes.
+    Owner,
+}
+
+/// Why a line was let run.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Allowance {
+    pub by: AllowedBy,
+    /// The mode the line was held against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<PermissionMode>,
+    /// The glob that covers it, for an entry or an answer for the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    /// The file that holds the entry or sets the mode, or `-c`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl Allowance {
+    #[must_use]
+    pub fn new(by: AllowedBy, mode: PermissionMode) -> Self {
+        Self {
+            by,
+            mode: Some(mode),
+            entry: None,
+            source: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_entry(mut self, entry: impl Into<String>) -> Self {
+        self.entry = Some(entry.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_source(mut self, source: Option<String>) -> Self {
+        self.source = source;
+        self
     }
 }
 
@@ -316,7 +491,10 @@ impl PermissionItem {
     pub fn can_be_always(&self) -> bool {
         self.kind == PermissionKind::Command
             && self.suggested.is_some()
-            && matches!(self.cause, PermissionCause::Mode { .. })
+            && matches!(
+                self.cause,
+                PermissionCause::Mode { .. } | PermissionCause::Reviewer { .. }
+            )
     }
 }
 

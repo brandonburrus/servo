@@ -103,7 +103,15 @@ fn manager_types_are_built_from_their_required_fields() {
 
     let presentation = Presentation::default()
         .with_submit_while_running(SubmitWhileRunning::default())
-        .with_editing_mode(servo_agent_sdk::EditingMode::default());
+        .with_editing_mode(servo_agent_sdk::EditingMode::default())
+        .with_notifications(
+            servo_agent_sdk::Notifications::default()
+                .with_method(servo_agent_sdk::NotifyMethod::Auto)
+                .with_needs_you(true)
+                .with_error(true)
+                .with_finished(true)
+                .with_min_work_s(30),
+        );
     assert_eq!(presentation, Presentation::default());
 
     let answer = StartupAnswer::proceed()

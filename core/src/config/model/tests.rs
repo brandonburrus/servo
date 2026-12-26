@@ -1,7 +1,4 @@
 use super::*;
-use crate::config::{ModelProfile, ProviderCapabilities};
-use serde_json::Map;
-use servo_agent_sdk::CacheRates;
 
 fn providers(names: &[&str]) -> BTreeMap<String, ProviderConfig> {
     names
@@ -10,18 +7,9 @@ fn providers(names: &[&str]) -> BTreeMap<String, ProviderConfig> {
             (
                 (*name).to_owned(),
                 ProviderConfig {
-                    cache_ttl: None,
-                    api: "chat_completions".to_owned(),
                     base_url: Some(format!("https://{name}.test/v1")),
                     api_key_env: Some("KEY".to_owned()),
-                    api_key_secret: None,
-                    extra_body: Map::new(),
-                    headers: BTreeMap::new(),
-                    capabilities: ProviderCapabilities::default(),
-                    pricing: None,
-                    cache_rates: CacheRates::default(),
-                    models: BTreeMap::<String, ModelProfile>::new(),
-                    caching: None,
+                    ..ProviderConfig::default()
                 },
             )
         })

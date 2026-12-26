@@ -73,6 +73,31 @@ pub fn redacted_url(url: &str) -> String {
     format!("{scheme}{authority}{path}")
 }
 
+/// Request headers whose values name a client, a session, or an API version and
+/// never authenticate anyone. An everyday name in one, such as a project's, stays
+/// readable in the paths and replies that also use it.
+const PUBLIC_HEADERS: [&str; 5] = [
+    "anthropic-beta",
+    "api-revision",
+    "user-agent",
+    "x-opencode-session",
+    "x-title",
+];
+
+/// The values of `headers` that may be credentials: every one, except those of the
+/// few headers known never to carry any.
+#[doc(hidden)]
+pub fn secret_header_values(headers: &BTreeMap<String, String>) -> impl Iterator<Item = &str> {
+    headers
+        .iter()
+        .filter(|(name, _)| {
+            !PUBLIC_HEADERS
+                .iter()
+                .any(|public| name.eq_ignore_ascii_case(public))
+        })
+        .map(|(_, value)| value.as_str())
+}
+
 /// Every credential an endpoint can expose, derived once for error, log, and
 /// session redaction.
 ///
@@ -177,7 +202,7 @@ impl EndpointSecrets {
         Self::derive(
             endpoint.base_url.as_deref(),
             endpoint.api_key.as_deref(),
-            endpoint.headers.values().map(String::as_str),
+            secret_header_values(&endpoint.headers),
             &endpoint.extra_body,
         )
     }

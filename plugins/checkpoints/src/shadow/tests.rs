@@ -1410,6 +1410,53 @@ fn a_history_limit_of_zero_still_keeps_the_newest_row() {
 }
 
 #[test]
+fn the_first_row_since_the_owners_message_outlives_the_history_until_they_speak_again() {
+    let fx = Fixture::new();
+    let (shadow, _) = through_versions(&fx, 3, 2);
+    let kept = |shadow: &Shadow| -> Vec<u64> {
+        let rows = shadow.rows().expect("rows");
+        rows.iter().map(|row| row.seq).collect()
+    };
+    let change = |shadow: &Shadow, n: u32| {
+        write(&fx.root, "f.txt", &format!("v{n}\n"));
+        call(shadow, &format!("change {n}"));
+    };
+    shadow.mark_message().expect("marks");
+    for n in 3..=9 {
+        change(&shadow, n);
+    }
+    assert_eq!(kept(&shadow), [9, 8, 7, 3]);
+
+    // Another process that opens the same history keeps it as well.
+    let shadow = fx.open(3);
+    change(&shadow, 10);
+    assert_eq!(kept(&shadow), [10, 9, 8, 3]);
+    let first = shadow.rows().expect("rows").pop().expect("a row");
+    shadow.undo(&first).expect("undoes");
+    assert_eq!(read(&fx.root, "f.txt"), "v2\n");
+
+    shadow.mark_message().expect("marks");
+    change(&shadow, 12);
+    assert_eq!(
+        kept(&shadow),
+        [12, 11, 10],
+        "the earlier message's is let go"
+    );
+}
+
+#[test]
+fn a_mark_that_cannot_be_read_only_loses_the_extra_row() {
+    let fx = Fixture::new();
+    let (shadow, _) = through_versions(&fx, 2, 1);
+    fs::write(fx.plugin_dir.join("repo").join(MESSAGE_FILE), "x").expect("write");
+    for n in 2..=4 {
+        write(&fx.root, "f.txt", &format!("v{n}\n"));
+        call(&shadow, "change");
+    }
+    assert_eq!(shadow.rows().expect("rows").len(), 2);
+}
+
+#[test]
 fn a_shadow_that_dropped_nothing_has_nothing_to_prune() {
     let fx = Fixture::new();
     let (shadow, _) = through_versions(&fx, 3, 2);
@@ -1993,7 +2040,7 @@ fn the_oldest_go_and_their_space_is_free_at_once() {
     let fx = Fixture::new();
     let shadow = with_noise(&fx, 5);
     let before = space(&fx.plugin_dir.join("repo"));
-    let freed = shadow.drop_oldest(20 * 1024, None).unwrap();
+    let freed = shadow.drop_oldest(20 * 1024, true).unwrap();
     assert!(freed >= 20 * 1024, "{freed}");
     assert_eq!(space(&fx.plugin_dir.join("repo")), before - freed);
     let left = labels(&shadow);
@@ -2008,20 +2055,48 @@ fn the_oldest_go_and_their_space_is_free_at_once() {
 }
 
 #[test]
-fn no_restore_point_goes_from_the_one_to_keep_on() {
+fn no_restore_point_goes_that_was_made_since_the_latest_message() {
     let fx = Fixture::new();
-    let shadow = with_noise(&fx, 4);
-    let keep = shadow.rows().unwrap()[1].seq;
-    shadow.drop_oldest(u64::MAX, Some(keep)).unwrap();
-    assert_eq!(labels(&shadow), ["write 3", "write 2"]);
-    assert_eq!(shadow.drop_oldest(u64::MAX, Some(keep)).unwrap(), 0);
+    let shadow = with_noise(&fx, 3);
+    shadow.mark_message().unwrap();
+    for n in 0..2 {
+        write(&fx.root, "a.txt", &n.to_string());
+        call(&shadow, &format!("since {n}"));
+    }
+    shadow.drop_oldest(u64::MAX, false).unwrap();
+    assert_eq!(labels(&shadow), ["since 1", "since 0"]);
+    assert_eq!(shadow.drop_oldest(u64::MAX, false).unwrap(), 0);
+}
+
+/// The next one is numbered from 1, which is below what the message was marked with.
+#[test]
+fn one_made_after_all_were_dropped_is_still_since_the_message() {
+    let fx = Fixture::new();
+    let shadow = with_noise(&fx, 3);
+    shadow.mark_message().unwrap();
+    shadow.drop_oldest(u64::MAX, false).unwrap();
+    assert!(labels(&shadow).is_empty());
+    write(&fx.root, "a.txt", "since");
+    call(&shadow, "since");
+    assert_eq!(shadow.drop_oldest(u64::MAX, false).unwrap(), 0);
+    assert_eq!(labels(&shadow), ["since"]);
+}
+
+#[test]
+fn what_changed_a_file_is_not_known_once_restore_points_were_dropped() {
+    let fx = Fixture::new();
+    let shadow = with_noise(&fx, 2);
+    let asked = ["other".to_owned()];
+    assert_eq!(shadow.causes(&asked, false).unwrap(), [Some(Vec::new())]);
+    shadow.drop_oldest(u64::MAX, true).unwrap();
+    assert_eq!(shadow.causes(&asked, false).unwrap(), [None]);
 }
 
 #[test]
 fn dropping_every_restore_point_keeps_only_the_newest_state() {
     let fx = Fixture::new();
     let shadow = with_noise(&fx, 3);
-    shadow.drop_oldest(u64::MAX, None).unwrap();
+    shadow.drop_oldest(u64::MAX, true).unwrap();
     assert_eq!(labels(&shadow), Vec::<String>::new());
     assert!(space(&fx.plugin_dir.join("repo/objects")) < 3 * 32 * 1024);
     assert_eq!(

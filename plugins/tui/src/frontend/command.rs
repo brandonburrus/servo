@@ -79,7 +79,7 @@ pub(crate) enum Ran {
 }
 
 impl Ran {
-    fn died(why: String) -> Self {
+    pub(super) fn died(why: String) -> Self {
         Self::refused(Refused {
             problem: format!("the command did not finish: {why}"),
             hint: "reload the plugin or try the command again".to_owned(),
@@ -168,6 +168,22 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
+        if name == commands::DIFF
+            && let Some(view) = crate::diff::view_named(args)
+        {
+            let mut app = self.shared.app();
+            app.diff = Some(crate::diff::Screen::new(&app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
+        if commands::SESSIONS.contains(&&*name) && args.is_empty() && self.show_sessions() {
+            // What was sent behind it was meant for the session that is picked, and it cannot
+            // go to the one that is still here.
+            let mut app = self.shared.app();
+            app.give_back_because(None, "no session has been picked yet");
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
         let Some(command) = self.shared.find(&name) else {
             let mut app = self.shared.app();
             app.command_failed(
@@ -206,6 +222,21 @@ impl Attended<'_> {
             });
             return;
         }
+        // So is the help, which reads every command and runs none.
+        if name == commands::HELP && args.is_empty() {
+            self.begins(Job::command(line, name, false), None);
+            let shared = Arc::clone(&self.shared);
+            self.call(Kind::Command, |session| async move {
+                let shown = shared.help(|text| session.redact_text(text));
+                let ((), saw) = seen::watch(shown).await;
+                Came::Ran(Ran::Finished {
+                    failure: None,
+                    saw,
+                    warned: false,
+                })
+            });
+            return;
+        }
         // A command can want back what a session put away holds until it is closed: its log,
         // or the worktree it works in.
         let closed = (!commands::leaves(&line)).then(|| self.monitor.calls.all_closed());
@@ -220,7 +251,10 @@ impl Attended<'_> {
                 return Ran::Stopped;
             }
             shared.take_warned();
-            let running = seen::watch(caught(&name, command.run(&args, &*shared, session)));
+            let running = seen::watch(seen::acting_on(
+                Arc::clone(&session),
+                caught(&name, command.run(&args, &*shared, session)),
+            ));
             let ran = match cancellable {
                 true => race(running, unless_opening(&shared, stopped)).await,
                 false => Some(running.await),
@@ -563,7 +597,7 @@ fn lowered(label: &str) -> String {
 }
 
 impl Job {
-    fn command(line: String, name: String, cancellable: bool) -> Self {
+    pub(super) fn command(line: String, name: String, cancellable: bool) -> Self {
         Self::Command {
             line,
             name,

@@ -11,12 +11,13 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error, EventStream,
-    FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result, SessionCtx,
-    SessionDriver, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionOps, SessionRef,
-    SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
-    ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnId, TurnOutcome, TurnStartHook,
-    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, Warning,
+    Activity, BashArgs, BashCall, BashOutput, CallId, ChildSpec, CommandDoc, EndReason, Error,
+    EventStream, FrontendServices, HookPoint, ModelInfo, PickItem, RegisteredHook, Result,
+    SessionCtx, SessionDriver, SessionEndHook, SessionEndInput, SessionId, SessionInfo, SessionOps,
+    SessionRef, SessionSnapshot, Sessions, Sha256Hex, Spawned, ToolAfterAnswer, ToolAfterHook,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnEndHook, TurnEndInput,
+    TurnId, TurnOutcome, TurnReason, TurnStartHook, TurnStartInput, UserMessageAnswer,
+    UserMessageHook, UserMessageInput, Warning,
 };
 
 use crate::git::testing::repository;
@@ -52,6 +53,10 @@ impl SessionRef for Handle {
 
     fn dir(&self) -> Option<PathBuf> {
         self.dir.clone()
+    }
+
+    fn activity(&self) -> Activity {
+        Activity::default().with_busy(self.busy.load(Ordering::SeqCst))
     }
 
     fn hooks_active(&self, plugin: &str) -> bool {
@@ -366,6 +371,8 @@ impl Project {
     pub(crate) async fn turn(&self, opening: &str) -> String {
         let ctx = self.ctx();
         let id = TurnId::from("turn_1");
+        // The message comes first, and the turn starts once the hooks let it.
+        let said = self.say(opening).await;
         for hook in self.at(HookPoint::TurnStart) {
             let Some(hook) = hook.turn_start_hook() else {
                 continue;
@@ -378,7 +385,27 @@ impl Project {
             .await
             .expect("hook");
         }
-        self.say(opening).await
+        said
+    }
+
+    /// Wait until the files are kept as they were when the turn started or ended.
+    pub(crate) async fn settled(&self) {
+        hooks::started(&self.ctx()).await;
+    }
+
+    /// End the turn the way the loop does, and wait until its end is kept.
+    pub(crate) async fn end_turn(&self) {
+        let ctx = self.ctx();
+        for hook in self.at(HookPoint::TurnEnd) {
+            let Some(hook) = hook.turn_end_hook() else {
+                continue;
+            };
+            let ended = TurnEndInput::new(TurnId::from("turn_1"), TurnReason::Completed);
+            TurnEndHook::call(hook.as_ref(), ended, &ctx)
+                .await
+                .expect("hook");
+        }
+        self.settled().await;
     }
 
     /// A user message the loop commits: the opening one, or one steered in.
@@ -407,6 +434,11 @@ impl Project {
             }
         }
         input
+    }
+
+    /// The hooks before a call, and nothing after them.
+    pub(crate) async fn before(&self, description: &str) {
+        self.interrupted_call(description, |_| {}).await;
     }
 
     /// One bash call: the hooks before it, `change` as the command's effect on

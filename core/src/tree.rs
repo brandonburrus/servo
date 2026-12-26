@@ -285,6 +285,12 @@ impl Tree {
         }
     }
 
+    /// Count what a review of one of `session`'s commands used. It is not one of the
+    /// session's requests.
+    pub(crate) fn reviewed(&self, session: &SessionId, bill: Bill) {
+        self.state().accounts.reviewed(session, bill);
+    }
+
     /// Count a request made beside `session`'s conversation, such as a compaction
     /// summary, once it is answered. No limit is asked first.
     pub(crate) fn beside(&self, session: &SessionId, bill: Bill) {

@@ -24,6 +24,7 @@ mod record;
 pub use file::{HostError, HostFile, HostFiles, HostList};
 pub use program::{ProgramCopies, ProgramCopy, ProgramError};
 pub use record::{HostNews, HostRecord, HostState, NewsKind};
+pub(crate) use record::{LINE_CHARS, one_line};
 
 /// Where to keep what is on its way to being at `path`, or away from there. Nobody looks for
 /// it under that name but to clear what a crash left.

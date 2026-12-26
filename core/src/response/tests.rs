@@ -249,6 +249,7 @@ fn a_response_lookup_refuses_an_event_that_is_not_a_model_response() {
     let seeded = Seeded::new();
     let seq = seeded.emitter.next_seq();
     seeded.emitter.commit(CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_user"),
         content: Vec::new(),
         steered: false,

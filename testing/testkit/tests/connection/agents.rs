@@ -532,7 +532,7 @@ async fn a_call_that_is_not_for_an_agent_is_refused_when_it_names_one() {
         for agent in [serde_json::json!("1"), serde_json::json!(1)] {
             // Also what each call needs, so that nothing else is wrong with it.
             let params = serde_json::json!({
-                "agent": agent, "protocol": 1, "version": "x", "client": "script",
+                "agent": agent, "protocol": 2, "version": "x", "client": "script",
                 "command": "touch made", "name": "new", "args": "", "source": "prompt",
             });
             let refused = raw.call(2, call, params).await;
