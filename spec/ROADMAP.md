@@ -131,7 +131,7 @@ Every open feature, by priority, with deferred ones last:
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
 | [F155](roadmap/open/e03-tui.md) | Configurable title and status rows | P3 | M12 |  |
 | [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
-| [F178](roadmap/open/e05-plugins.md) | Agent mentions (proposed) | P3 | M12 | `F54`, `S229` |
+| [F178](roadmap/open/e05-plugins.md) | Agent mentions | P3 | M12 | `F54`, `S229` |
 | [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
 | [F177](roadmap/open/e05-plugins.md) | Trust covers whole skills | P3 | M13 | `F37`, `F49` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |

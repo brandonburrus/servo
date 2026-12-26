@@ -2,8 +2,9 @@
 
 ## 2026-12-26
 
-- Drafted [agent mentions](tech/agent-mentions.md) (`F178`, proposed). The owner decided that a line goes straight to an
-  agent only when it starts with that mention and names no other agent; the main session handles the rest.
+- Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
+  agent only when it starts with that mention and names no other agent, and the main session handles the rest.
+  Its contracts and a mock are still to be reviewed.
 
 ## 2026-12-25
 

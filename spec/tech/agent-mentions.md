@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Agent mentions
 
-**Status**: Draft for the owner's review, nothing built. The owner decided [which lines go direct](#which-lines-go-direct); the rest is proposed, and the [open questions](#open-questions) are theirs to settle · **Owner**: @brandonburrus
+**Status**: Planned, nothing built. The owner approved the [decisions](#decisions) on 2026-12-26. The [contracts](#what-it-needs) and a mock of the [prompt field](#in-the-prompt-field) go to them before it is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F178`) · **Builds on**: [Subagents](subagents.md), [names in a message](sessions.md#names-in-a-message)
 
 Today the owner opens `/agents` to message an agent, or types `/agents start --agent reviewer <task>`
@@ -132,15 +132,6 @@ proposed to the owner before they are built:
 
 It is built after image attachments (`S229`), which change how `@` is read.
 
-## Open questions
-
-| Question | Proposed | The other choice |
-|---|---|---|
-| Does "a single mention" count agents only? | Yes: `@reviewer check @src/parser.rs` goes direct | Any second `@`, a file's too, sends the line to the main session |
-| What does a direct line do when that agent already runs? | It messages the running one, and with two or more running the main session decides | It always starts a new one, and messages stay in `/agents` |
-| Who wins when a file has an agent's name? | The agent, and `@./name` is the file | The file, and the agent is reached through `/agents` |
-| What is the main session told of a direct line? | The full line, at its next request | Only that an agent was started or messaged, so its context stays smaller |
-
 ## Testing
 
 End-to-end tests must cover every row. They are the acceptance test for `F178`.
@@ -151,6 +142,16 @@ End-to-end tests must cover every row. They are the acceptance test for `F178`.
 | To the main session | A mention in the middle; two agents; one agent twice; the note names what runs at delivery, after a wait in the queue and when steered; a line taken back leaves none |
 | Names | A file with an agent's name and `@./name`; a quoted name; ending punctuation; another case; a misspelled name; a pasted `@`; a `/` and a `!` line; a conversation with an agent; `servo run`; a label that is no definition; the plugin off; an untrusted project |
 | Field | Agents before files; the top edge; a running agent's row; where the line goes, before `Enter`; a client in another process |
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| Only a line that starts with an agent and names no other goes direct | In any other line it is unclear which words are meant for which agent |
+| Files do not count as a second mention | Only one agent is named, so all the words are for it |
+| One running agent is messaged, not started again, and with two or more the main session decides | The owner is most often steering the agent at work, and Servo should not guess between two |
+| The agent wins over a file of its name | Few files have such a name, and `@./name` still reaches them |
+| The main session gets the full line, with the owner's words in the `user` role, and `/agents` changes to match | It has to know what was asked, and pasted text must not gain developer authority |
 
 ## Out of scope
 
