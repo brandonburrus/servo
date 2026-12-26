@@ -170,6 +170,7 @@ fn base() -> Value {
         "model": {"default": "openai/m"},
         "providers": {"openai": {
             "base_url": "https://api.openai.com/v1",
+            "api": "chat_completions",
             "api_key_env": "K",
             "models": {"m": {}}
         }},

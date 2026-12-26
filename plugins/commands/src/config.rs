@@ -191,4 +191,4 @@ fn first_key(text: &str) -> (&str, &str) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

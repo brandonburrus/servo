@@ -88,7 +88,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M8 | Permissions | delivered | none |
 | M9 | Detached sessions | open | `F139` |
 | M10 | Agent visibility | open | `F125` |
-| M11 | Providers | open | `F9`, `F94`, `F103`, `F127` |
+| M11 | Providers | open | `F9`, `F94`, `F127`, `F179` |
 | M12 | Session management | open | `F8`, `F23`, `F26`, `F135` |
 | M13 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
@@ -112,8 +112,8 @@ Every open feature, by priority, with deferred ones last:
 | [F125](roadmap/open/e03-tui.md) | Agent visibility | P1 | M10 | `F54`, `F136` |
 | [F9](roadmap/open/e01-core.md) | Alternate providers | P2 | M11 | `S129` |
 | [F94](roadmap/open/e03-tui.md) | Session preferences | P2 | M11 | `F87`, `F92` |
-| [F103](roadmap/open/e02-cli.md) | Provider management | P2 | M11 | `F13`, `F89`, `F9`, `F126` |
 | [F127](roadmap/open/e01-core.md) | Backup model | P2 | M11 | `F103` |
+| [F179](roadmap/open/e02-cli.md) | Setting up a permission reviewer | P2 | M11 | `F103`, `F124` |
 | [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
 | [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37`, `F139` |
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M12 |  |
@@ -182,7 +182,7 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [7](roadmap/open/e01-core.md) | [27](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [7](roadmap/open/e02-cli.md) | [17](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [7](roadmap/open/e02-cli.md) | [18](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [7](roadmap/open/e03-tui.md) | [20](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [14](roadmap/delivered/e05-plugins.md) |

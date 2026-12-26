@@ -24,6 +24,8 @@ use servo_agent_e2e::common::screen::Screen;
 mod auto;
 #[path = "tui/permissions.rs"]
 mod permissions;
+#[path = "tui/providers.rs"]
+mod providers;
 #[cfg(target_os = "linux")]
 #[path = "tui/voice.rs"]
 mod voice;
@@ -4769,7 +4771,7 @@ fn held_lines_behind_session_commands_that_did_their_work_are_sent() {
     let lines = [
         "hello there",
         "/rename parser",
-        "/model",
+        "/model mock/scenario",
         "/effort",
         "say it",
     ];

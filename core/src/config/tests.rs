@@ -610,6 +610,7 @@ fn the_prompt_setup_carries_the_same_table_the_config_builds() {
 fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
     let mut openai = json!({
         "base_url": "https://api.openai.com/v1",
+        "api": "chat_completions",
         "api_key_env": "K",
         "models": {"gpt-5": model}
     });
@@ -661,6 +662,7 @@ fn a_model_the_config_does_not_name_inherits_the_endpoints_mode() {
         "model": {"default": "openai/gpt-6"},
         "providers": {"openai": {
             "base_url": "https://api.openai.com/v1",
+            "api": "chat_completions",
             "api_key_env": "K",
             "caching": {"mode": "none"},
             "models": {"gpt-5": {"caching": {"mode": "markers"}}}
@@ -2031,12 +2033,43 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
 }
 
 #[test]
+fn a_session_header_named_like_the_folder_leaves_the_folder_readable() {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "gateway/model"},
+            "providers": {"gateway": {
+                "base_url": "https://gateway.example/v1",
+                "headers": {
+                    "X-OpenCode-Session": "my-project",
+                    "x-gateway-pass": "gateway-header-secret"
+                }
+            }}
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let config = load(&sources, None).expect("loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
+    for values in [
+        config.sensitive_values_from_env(&sources.env),
+        config.credential_values_from_env(&sources.env),
+        setup.sensitive_values,
+    ] {
+        assert!(!values.iter().any(|value| value == "my-project"));
+        assert!(values.iter().any(|value| value == "gateway-header-secret"));
+    }
+}
+
+#[test]
 fn a_minimal_config_loads_with_every_default() {
     let (_dir, sources) = ready();
     let config = load(&sources, None).expect("loads");
     assert_eq!(config.model.provider, "openai");
     assert_eq!(config.model.id, "gpt-5");
-    assert_eq!(config.endpoint.api, DEFAULT_API);
+    assert_eq!(config.endpoint.api, "responses");
     assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
     assert_eq!(config.endpoint.key.env_var(), Some("OPENAI_API_KEY"));
     assert_eq!(config.sandbox.mode, default_sandbox_mode());
@@ -2196,7 +2229,11 @@ fn a_missing_model_is_the_only_error_without_one() {
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let error = error(&sources, None);
     assert_eq!(error.problem(), "model is not set");
-    assert!(error.hint().contains("SERVO_MODEL"), "{}", error.hint());
+    assert!(
+        error.hint().contains("run servo to set a provider up"),
+        "{}",
+        error.hint()
+    );
 }
 
 #[test]
@@ -3689,7 +3726,12 @@ fn a_model_named_later_is_resolved_against_the_same_config() {
 fn no_user_layer_and_no_environment_is_an_error_not_a_default() {
     let dir = tree(&[]);
     let sources = Sources::new(dir.path());
-    assert_eq!(error(&sources, None).problem(), "model is not set");
+    let nothing = error(&sources, None);
+    assert_eq!(nothing.problem(), "model is not set");
+    assert!(
+        nothing.to_string().contains("servo provider add"),
+        "{nothing}"
+    );
     assert!(load(&sources, Some("openai/gpt-5")).is_err());
 }
 
