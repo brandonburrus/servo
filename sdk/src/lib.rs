@@ -82,6 +82,8 @@ mod mention;
 #[cfg(feature = "plugin")]
 mod offers;
 #[cfg(feature = "plugin")]
+mod page_actions;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -245,6 +247,11 @@ pub use mention::{MentionedFile, mention_block, split_mentions};
 pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
 };
+#[cfg(feature = "plugin")]
+pub use page_actions::{
+    OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
+    PageQuestion,
+};
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
@@ -261,8 +268,8 @@ pub use paths::{
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
-    ProjectMode, ReviewedLine, ReviewerReport,
+    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -316,11 +323,11 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, Delivery, EventStream, HistoryPage,
-    InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize,
-    ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef,
-    Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom,
-    Watched,
+    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery, EventStream,
+    HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection,
+    PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
+    SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome,
+    WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

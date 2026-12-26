@@ -607,6 +607,7 @@ pub trait SessionDriver: SessionOps {
         decision: ApprovalDecision,
     ) -> Result<()>;
     async fn permissions(&self) -> Result<PermissionReport>;
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck>;
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()>;
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize>;
     async fn resolve_permission(
@@ -829,6 +830,13 @@ the rebuilt slash commands, prompt adornments, and live statuses from
 `SessionSurfaces`. Build one with `ReloadReport::new(sha256, blob)` followed by
 `with_plugins`, `with_slash_commands`, `with_warnings`, and `with_attention`.
 
+`apply_config` applies a config that your surface just changed, also while a turn is running. It
+returns `ConfigApplied::Now` with the `ReloadReport` when the session was idle, and
+`ConfigApplied::AfterTurn` when the reload waits for the turn to end. Several changes during one turn
+are applied together. New permission rules and modes apply from the next command in either case. An
+invalid config returns an error and changes nothing. If the reload fails after the turn, the session
+keeps its settings and logs a `session.warning` with code `config_not_applied`.
+
 Its default implementation returns an unsupported error so test and custom
 handles need not implement it. A failed reload leaves previous state untouched.
 
@@ -1005,14 +1013,15 @@ cannot approve its own rerun.
 
 #### Permissions
 
-Five `SessionDriver` methods let a frontend show and settle
+Six `SessionDriver` methods let a frontend show and settle
 [command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
 All of them work while a turn runs. The defaults return an error, and all but
-`permissions` refuse a caller running inside the session.
+`permissions` and `check_permissions` refuse a caller running inside the session.
 
 | Method | Purpose |
 |---|---|
 | `permissions` | The `PermissionReport`: what decides the session's commands now. |
+| `check_permissions` | What would happen to a line now, as a `PermissionCheck` with the verdict and cause of each part. Nothing is run and no model is asked. |
 | `set_permission_mode` | Choose `PermissionMode::All`, `Auto`, or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
 | `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
 | `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |

@@ -735,7 +735,8 @@ fn planned_tui_keys_are_rejected_with_their_owner_hint() {
             "hook_timeout_s": 5,
             "submit_while_running": "queue",
             "editing_mode": "vim",
-            "diff_tint": false
+            "diff_tint": false,
+            "start": "sessions"
         } }))
     .expect("current TUI keys are accepted");
 
@@ -925,6 +926,7 @@ fn a_project_tui_rename_or_typo_gets_the_shape_hint_not_user_only() {
         "hook_timeout_s",
         "submit_while_running",
         "editing_mode",
+        "start",
         "notifications",
     ] {
         let error = check(json!({ "tui": { key: true } }))
@@ -1158,6 +1160,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.submit_while_running", json!("x"), UserOnly("tui.submit_while_running"), NextSession),
         ("tui.editing_mode", json!("x"), UserOnly("tui.editing_mode"), NextSession),
         ("tui.diff_tint", json!(false), UserOnly("tui.diff_tint"), NextSession),
+        ("tui.start", json!("x"), UserOnly("tui.start"), NextSession),
         ("tui.notifications", json!({}), UserOnly("tui.notifications"), NextSession),
         ("tui.notifications.method", json!("x"), UserOnly("tui.notifications"), NextSession),
         ("tui.notifications.on", json!([]), UserOnly("tui.notifications"), NextSession),

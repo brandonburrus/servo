@@ -31,3 +31,8 @@ test-group = 'pty'
 [[profile.default.overrides]]
 filter = 'binary_id(servo-agent-e2e::auto) and test(a_plain_project_edit)'
 threads-required = 'num-test-threads'
+
+# `task test:e2e` builds the MCP plugin too, for its fixture server, and runs the
+# suite alone. The settings above apply here as well.
+[profile.e2e]
+default-filter = 'package(servo-agent-e2e)'

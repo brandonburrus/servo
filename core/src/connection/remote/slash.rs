@@ -17,13 +17,15 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_sdk::protocol::connection::{
-    Aside, Call, CancelSlash, CloseAside, Complete, FindInPage, Print, ReadDetail, RunSlash,
-    ShowPage, ShownContent, SlashEnded, SlashOutcome, SlashState,
+    ActOnPage, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, Complete, FindInPage,
+    PageAnswered, PreviewAnswer, Print, ReadDetail, RunSlash, ShownContent, SlashEnded,
+    SlashOutcome, SlashState,
 };
 use servo_agent_sdk::{
-    AskResult, BrowserSource, CommandDoc, CommandSpec, Completion, EmptyResult, Error,
-    FrontendServices, HelpSection, Page, PagePart, PageRow, PickResult, Result, SessionHandle,
-    Sheet, SlashCommand, SlashCommandEntry, SlashCommandOptions, Warning,
+    AskResult, BrowserSource, CancellationToken, CommandDoc, CommandSpec, Completion, EmptyResult,
+    Error, FrontendServices, HelpSection, OpenPage, Page, PageAnswer, PagePart, PagePreview,
+    PageQuestion, PageRow, PickResult, Result, SessionHandle, Sheet, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions, Warning,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
@@ -108,6 +110,9 @@ impl Slash {
             | HostSaid::Ask(..)
             | HostSaid::Pick(..)
             | HostSaid::Page(..)
+            | HostSaid::AskOnPage(..)
+            | HostSaid::ChangePage(_)
+            | HostSaid::SayOnPage(_)
             | HostSaid::Switch(..) => Said::Host(said),
             other => return Some(other),
         };
@@ -257,6 +262,83 @@ impl SlashCommand for StandIn {
     }
 }
 
+/// The pages that are up while the command behind them goes on.
+#[derive(Default)]
+struct Pages(Mutex<HashMap<u64, OnScreen>>);
+
+#[derive(Clone)]
+struct OnScreen {
+    page: Arc<dyn OpenPage>,
+    /// Cancelled once the command is done with the page.
+    left: CancellationToken,
+}
+
+impl Pages {
+    fn get(&self, page_id: u64) -> Option<OnScreen> {
+        lock(&self.0).get(&page_id).cloned()
+    }
+
+    /// Show `page` and give the host what the person does on it, until one of the two has
+    /// closed it.
+    async fn show(
+        &self,
+        session: &Arc<RemoteSession>,
+        services: &dyn FrontendServices,
+        page_id: u64,
+        page: Page,
+    ) {
+        let up = match services.open_page(page).await {
+            Ok(page) => OnScreen {
+                page: Arc::from(page),
+                left: CancellationToken::new(),
+            },
+            // The command hears that nobody looks at the page, so the reason is said here.
+            Err(error) => {
+                let hint = "use a surface that shows pages, such as the terminal's";
+                return services.warn(&Warning::new(error.message(), hint));
+            }
+        };
+        lock(&self.0).insert(page_id, up.clone());
+        let acts = async {
+            while let Some(act) = up.page.next().await {
+                // It is answered once the command has done it.
+                if session
+                    .client
+                    .call(ActOnPage::new(page_id, act))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        };
+        up.left.run_until_cancelled(acts).await;
+        lock(&self.0).remove(&page_id);
+    }
+
+    /// What the person answers, or nothing when the page is gone.
+    async fn ask(&self, page_id: u64, question: PageQuestion) -> Option<PageAnswer> {
+        let up = self.get(page_id)?;
+        up.left
+            .run_until_cancelled(up.page.ask(question))
+            .await
+            .flatten()
+    }
+
+    fn change(&self, session: &Arc<RemoteSession>, change: ChangePage) {
+        let Some(up) = self.get(change.page_id) else {
+            return;
+        };
+        match change.content {
+            Some(content) => {
+                let page = page_of(session, change.page_id, change.title, content);
+                up.page.show(page);
+            }
+            None => up.left.cancel(),
+        }
+    }
+}
+
 /// Run `line` in the host, and do to the surface behind `services` what it asks for.
 ///
 /// Dropping this cancels the command, if it can be cancelled.
@@ -271,6 +353,7 @@ async fn run(
     let (hears, mut said) = mpsc::unbounded_channel();
     *lock(&slash.hears) = Some(hears);
     let heard = Heard(slash);
+    let pages = Pages::default();
     let mut ended = pin!(call(session, line, cancellable, turn));
     // The person has to answer the first, and the second are over when the surface has
     // nothing more to do for them. Neither holds up what else is said.
@@ -279,7 +362,7 @@ async fn run(
         tokio::select! {
             // What came before the answer is served before it.
             biased;
-            Some(said) = said.recv() => serve(session, services, said, &mut asked, &mut floated),
+            Some(said) = said.recv() => serve(session, services, &pages, said, &mut asked, &mut floated),
             Some(()) = asked.next(), if !asked.is_empty() => {}
             Some(()) = floated.next(), if !floated.is_empty() => {}
             ended = &mut ended => break ended,
@@ -287,10 +370,11 @@ async fn run(
     };
     drop(heard);
     while let Ok(said) = said.try_recv() {
-        serve(session, services, said, &mut asked, &mut floated);
+        serve(session, services, &pages, said, &mut asked, &mut floated);
     }
     // The command is over without an answer to these.
     drop(asked);
+    lock(&pages.0).clear();
     let ended = ended?;
     while floated.next().await.is_some() {}
     match ended.outcome {
@@ -361,8 +445,9 @@ async fn call(
 /// Do what the host asks of the surface. What the person has to answer goes on in `asked`,
 /// and a reply that is shown apart in `floated`.
 fn serve<'a>(
-    session: &Arc<RemoteSession>,
+    session: &'a Arc<RemoteSession>,
     services: &'a dyn FrontendServices,
+    pages: &'a Pages,
     said: Said,
     asked: &mut FuturesUnordered<BoxFuture<'a, ()>>,
     floated: &mut FuturesUnordered<BoxFuture<'a, ()>>,
@@ -413,8 +498,33 @@ fn serve<'a>(
             }
         }
         .boxed(),
-        HostSaid::Page(page, answering) => {
-            let page = page_of(session, page);
+        HostSaid::Page(shown, answering) if shown.open => {
+            let page_id = shown.page_id;
+            let page = page_of(session, page_id, shown.title, shown.content);
+            async move {
+                pages.show(session, services, page_id, page).await;
+                answering.answer(&EmptyResult::new());
+            }
+            .boxed()
+        }
+        HostSaid::AskOnPage(asked, answering) => {
+            let question = question_of(session, asked);
+            async move {
+                let (page_id, question) = question;
+                let answer = pages.ask(page_id, question).await;
+                answering.answer(&PageAnswered::new(answer));
+            }
+            .boxed()
+        }
+        HostSaid::ChangePage(change) => return pages.change(session, change),
+        HostSaid::SayOnPage(said) => {
+            if let Some(up) = pages.get(said.page_id) {
+                up.page.say(&said.text);
+            }
+            return;
+        }
+        HostSaid::Page(shown, answering) => {
+            let page = page_of(session, shown.page_id, shown.title, shown.content);
             async move {
                 match services.page(page).await {
                     Ok(()) => answering.answer(&EmptyResult::new()),
@@ -460,21 +570,26 @@ impl Drop for Open {
     }
 }
 
-/// `shown` as a page of this surface, whose rows ask the host what is behind them.
-fn page_of(session: &Arc<RemoteSession>, shown: ShowPage) -> Page {
-    let (columns, rows) = match shown.content {
-        ShownContent::Text { text } => return Page::text(shown.title, text),
-        ShownContent::Parts { parts } => return Page::parts(shown.title, parts),
+/// A page of this surface, whose rows ask the host what is behind them.
+fn page_of(
+    session: &Arc<RemoteSession>,
+    page_id: u64,
+    title: String,
+    content: ShownContent,
+) -> Page {
+    let (columns, rows) = match content {
+        ShownContent::Text { text } => return Page::text(title, text),
+        ShownContent::Parts { parts } => return Page::parts(title, parts),
         ShownContent::Table { columns, rows } => (columns, rows),
         ShownContent::Browser { browser } => {
             let source = Behind {
                 session: Arc::downgrade(session),
                 on: Handle::current(),
-                page_id: shown.page_id,
+                page_id,
             };
-            return Page::browser(shown.title, browser, source);
+            return Page::browser(title, browser, source);
         }
-        _ => return Page::text(shown.title, ""),
+        _ => return Page::text(title, ""),
     };
     let rows = rows.into_iter().enumerate().map(|(at, row)| {
         let has_detail = row.has_detail;
@@ -483,13 +598,35 @@ fn page_of(session: &Arc<RemoteSession>, shown: ShowPage) -> Page {
             return row;
         }
         let (session, on) = (Arc::downgrade(session), Handle::current());
-        let asked = ReadDetail::new(shown.page_id, at);
+        let asked = ReadDetail::new(page_id, at);
         row.with_detail_lazy(move || match ask(&session, &on, asked) {
             Ok(detail) => detail.text,
             Err(error) => unread(&error),
         })
     });
-    Page::table(shown.title, columns, rows.collect())
+    Page::table(title, columns, rows.collect())
+}
+
+/// The question of `asked` and the page it is on. What is typed in answer is shown to the
+/// host when the command has something to say of it.
+fn question_of(session: &Arc<RemoteSession>, asked: AskOnPage) -> (u64, PageQuestion) {
+    let page_id = asked.page_id;
+    let mut question = asked.question;
+    if let Some(field) = question.field.as_mut().filter(|_| asked.previews) {
+        let (session, on) = (Arc::downgrade(session), Handle::current());
+        let preview = move |text: &str| {
+            let asked = PreviewAnswer::new(page_id, text);
+            match ask(&session, &on, asked) {
+                Ok(said) => said.parts,
+                Err(error) => vec![PagePart::note(format!(
+                    "This could not be read: {}",
+                    error.message()
+                ))],
+            }
+        };
+        field.preview = Some(PagePreview::new(preview));
+    }
+    (page_id, question)
 }
 
 /// What the host has behind the rows of a browser.

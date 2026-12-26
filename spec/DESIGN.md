@@ -1376,6 +1376,24 @@ its rules hold here, with these of its own:
   `│`.
 - **What is behind a row is asked for, not waited for.** It is empty until it is there, and
   every key works meanwhile.
+- **A label names a group of rows.** It is no stop for the cursor, is not counted, and goes when
+  no row under it is shown.
+- **A page with one view has no line of views.** An empty one says why in the command's words, or
+  `There is nothing here`.
+
+##### Acting on a page
+
+- **The status row teaches the actions of the row and of the page**, four at most, after moving and
+  `Enter`. `Ctrl+K More` lists all of them with their keys, when some are not taught.
+- **`Enter` does the row's own action.** Where the details have no room beside the list, the first
+  press opens them and the next one acts, so nothing is changed unread.
+- **A choice about one row is a small list** under that row, or over it at the foot of the screen.
+- **A question is a box over the page.** One step of several has the whole page, with the path to
+  it on the first line, and `Esc` goes back one step.
+- **What was typed before a question was drawn answers nothing.**
+- **An answer that is refused stays in the field**, with the reason in the `ALERT` tone under it until
+  the next key.
+- **While the command is at work the page can still be read**, and takes no other action.
 
 ### Help screen
 

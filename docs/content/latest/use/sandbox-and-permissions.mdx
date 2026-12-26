@@ -43,7 +43,10 @@ You can add an entry from your shell too. Quote the part that holds a space:
 servo config set 'permissions.commands."git push"' ask
 ```
 
-Run `/reload` to apply a config change to a session that is already open.
+You can also add and change rules in a session: `/permissions` opens a page with
+all of them, and `a` adds one. A change there applies from the next command. After
+editing the file yourself, run `/reload` to apply it to a session that is already
+open.
 
 | Value | Effect |
 |---|---|
@@ -124,7 +127,7 @@ In `manual`, allow the commands you never want to be asked about:
 
 In `manual` and `auto`, a short built-in list of commands that only read runs at
 once: `ls`, `cat`, `grep`, `rg`, `find`, `git status`, `git diff`, and similar.
-`/permissions` prints the whole list.
+`/permissions` has the whole list, under Rules.
 
 The list accepts known options only, so `sort` runs and `sort -o out.txt` does not.
 These are not covered either:
@@ -292,7 +295,7 @@ easiest level to mislead. Text you paste into a message counts as yours.
 |---|---|
 | Servo does not start in `auto`, or refuses to switch to it | The error names the cause, such as a missing key, or a cost limit with no known price for the reviewer. Fix it, or start with `--permissions manual`. |
 | Harmless commands are held back | Describe them in `auto.allow`, or add an `allow` entry for the command. |
-| You want to know why a command was flagged | `/permissions` lists the last 20 reviews with their answers. |
+| You want to know why a command was flagged | `/permissions` has the last 20 reviews, with what the reviewer noticed. `Enter` on one makes a rule for its command. |
 | Every edit is reviewed | Look for the sandbox in `/sandbox` and for restore points in `/undo`. Both have to be on. |
 
 ## Answer a permission question
@@ -329,9 +332,9 @@ scrolled to its end with `PageDown` before any answer but `No` is offered.
 
 ### See and take back answers
 
-`/permissions` lists the mode, every entry with the file it came from, and what
-you allowed for this session. Take back one answer, spelled as it is listed, or
-all of them:
+`/permissions` lists every rule and what you allowed for this session. `Enter` on
+an answer takes it back, or keeps it for good as a rule in your config. To take
+back one from the prompt, spell it as it is listed:
 
 ```text
 /permissions forget cargo test
@@ -343,7 +346,8 @@ it starts and are still in force after you quit and resume. A new session or a f
 without them. An answer beats an `ask` entry, and a `deny` entry beats an answer,
 even a `deny` you add later.
 
-To undo `Always`, remove the entry from your config, then run `/reload`:
+To undo `Always`, choose `Remove the rule` on its row in `/permissions`. From a
+shell, remove the entry from your config:
 
 ```sh
 servo config unset 'permissions.commands."cargo test"'
@@ -594,32 +598,21 @@ without opening a session. It reports the executor, whether it is available, the
 network policy, writable and protected paths, and whether hosted plugin commands
 run outside containment. Add `--json` for a machine-readable report.
 
-Inside a session, `/sandbox` reports the running session's actual executor and
-posture:
+Inside a session, `/sandbox` shows the limits of the running session:
 
-<TuiMock
-  cwd="~/projects/todo-api"
-  branch="main"
-  label="A completed /sandbox command showing the session's containment posture"
-  caption="The /sandbox command echoes the line it ran and prints a read-only posture table without starting a model turn."
->
-  <TuiTurn>/sandbox</TuiTurn>
-  <TuiOutput>
+```text
+Permissions › Sandbox
 
-    | | |
-    | - | - |
-    | Executor | `macos` |
-    | Containment | macOS seatbelt: workspace, scratch, and linked history writes only |
-    | Network | `off` |
-    | Writable | `/Users/you/projects/todo-api`, `/Users/you/.servo/sessions/01J.../tmp` |
-    | Protected | `/Users/you/.ssh`, `/Users/you/.gnupg`, `/Users/you/Library/Keychains`, `/Users/you/.servo/config.json`, `/Users/you/.servo/keybinds.json`, `/Users/you/.servo/secrets.json`, `/Users/you/.servo/credentials.json`, `/Users/you/.servo/trust.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/deleted`, `/Users/you/.servo/history`, `/Users/you/.servo/logs`, `/Users/you/.servo/run`, `/Users/you/.servo/locks` |
-    | Hosted commands outside containment | yes |
+› Files                    Can change this project and 1 other folder
+  Network                  Off
+  When it stops a command  Asks you, for one run
+  Outside the sandbox      MCP servers and plugins
+```
 
-  </TuiOutput>
-</TuiMock>
+`Enter` on a row lists the folders or hosts it is about.
 
-Both checks are read-only. To change the policy, edit configuration and start or
-resume the session.
+Both checks are read-only. To change the limits, edit your config, then run
+`/reload`.
 
 ## Try it in a session
 
@@ -753,8 +746,8 @@ that is steered into asking can write anywhere inside it, though never to a
 protected path and never with an open network.
 </Callout>
 
-`/permissions` also shows who is asked about a rerun, the headless policy, its
-folders and hosts, and every rerun the session was allowed.
+`/sandbox` shows who is asked about a rerun, the headless policy, its folders and
+hosts, and every rerun the session was allowed.
 
 If Servo cannot read sandbox refusals from the macOS log, the session warns
 once and offers no rerun for file or direct network refusals. Commands stay
@@ -846,8 +839,8 @@ attempt is a configuration error naming the file and key.
   review it; `Ctrl+P` or `/permissions` switches modes.
 - In `auto`, a risky command is refused first, and you are asked if the model keeps
   trying or the review fails.
-- `/permissions` shows what decides a command and takes back what you allowed for
-  the session.
+- `/permissions` shows what decides a command. You can add and change rules there,
+  and check what would happen to a command.
 - Agents ask in the session you have open, and `Ctrl+Y` opens what they ask.
 - `servo run` refuses what it cannot ask about and lists it on stderr;
   `--on-ask fail` exits `5` instead.
