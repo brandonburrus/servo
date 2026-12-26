@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
+  points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
+  has too, which the checkout may delete.
 - `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
   `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under

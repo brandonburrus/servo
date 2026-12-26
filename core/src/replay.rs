@@ -4,8 +4,8 @@
 //! so the only honest way to show what a request was is to encode it again from
 //! the inputs the record names and check the bytes against the fingerprint it
 //! stored. The inputs are the prompt the blob store holds under
-//! `system_prompt_sha256`, the messages — the list `messages_blob` cites when a
-//! hook rewrote one, and otherwise the transcript `message_ids` names — the tool
+//! `system_prompt_sha256`, the messages (the transcript the record names, with the
+//! changes `messages_blob` cites when what was sent differs from it), the tool
 //! list `tools_blob` cites or else the built-in `bash` schema, and the `params`
 //! the event carries.
 //!
@@ -24,11 +24,11 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    BlobRef, CacheTtl, ContentPart, ContextPolicy, Dialect, Event, EventPayload, Message,
-    ModelRequest, MsgId, ReasoningEffort, ReqId, SentRequest, SessionId, Sha256Hex, ToolDefinition,
-    TurnId,
+    BlobRef, CacheTtl, ContentPart, Dialect, Event, EventPayload, Message, ModelRequest, MsgId,
+    ReasoningEffort, ReqId, SentRequest, SessionId, Sha256Hex, ToolDefinition, TurnId,
 };
 
+use crate::changed_messages;
 use crate::hash::sha256_hex;
 use crate::provider::{EncodeError, FrozenEncoders, frozen_encoders};
 use crate::session::thinking::{Recipient, ThinkingMemory};
@@ -575,9 +575,8 @@ impl<'a> Recipe<'a> {
         // transcript the ids cite is what the round was built from, not what was sent
         // if a hook rewrote it, and a tool list a hook emptied or replaced is not the
         // built-in schema. Absent, the record carries no rewrite to replay.
-        match self.messages_blob {
-            Some(blob) => blob_json(dir, blob, seq, "messages"),
-            None => transcript(
+        let logged = || {
+            transcript(
                 events,
                 self.message_ids,
                 self.message_count,
@@ -585,8 +584,19 @@ impl<'a> Recipe<'a> {
                 self.context_policy,
                 self.context_edits,
                 seq,
-            ),
-        }
+            )
+        };
+        let Some(blob) = self.messages_blob else {
+            return logged();
+        };
+        let field = "messages";
+        let bytes = blob_bytes(dir, blob, seq, field)?;
+        changed_messages::from_bytes(&bytes, logged, |reason| ReplayError::UnreadableBlob {
+            seq,
+            field,
+            blob: blob.clone(),
+            reason,
+        })
     }
 
     /// The request as the session gave it to its provider, from what the record cites.
@@ -826,25 +836,16 @@ fn transcript(
         });
     }
     let snapshot = transcript.into_snapshot();
-    match context_policy {
-        None => Ok(snapshot.messages),
-        Some(policy) => {
-            if snapshot.edits.len() as u64 != context_edits {
-                return Err(ReplayError::Transcript {
-                    seq,
-                    reason: format!(
-                        "the request records {context_edits} context edit(s), and the log holds {} before it",
-                        snapshot.edits.len()
-                    ),
-                });
-            }
-            if policy == servo_agent_sdk::IDENTITY_CONTEXT_POLICY_ID {
-                Ok(snapshot.messages)
-            } else {
-                Ok(servo_agent_sdk::EditContextPolicy.view(&snapshot))
-            }
-        }
+    if context_policy.is_some() && snapshot.edits.len() as u64 != context_edits {
+        return Err(ReplayError::Transcript {
+            seq,
+            reason: format!(
+                "the request records {context_edits} context edit(s), and the log holds {} before it",
+                snapshot.edits.len()
+            ),
+        });
     }
+    Ok(changed_messages::logged_view(snapshot, context_policy))
 }
 
 #[cfg(test)]

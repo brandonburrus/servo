@@ -52,6 +52,8 @@ struct Recipe {
     /// Store the sent messages in a blob and cite it, the way the loop records
     /// a list a `ModelRequest` hook rewrote.
     messages_blob: bool,
+    /// The blob instead, when it holds only what differs.
+    changes: Option<Vec<u8>>,
     /// Store the sent tools in a blob and cite it.
     tools_blob: bool,
 }
@@ -73,6 +75,7 @@ impl Recipe {
             encoder_version: encoder().encoder_version(),
             prompt_hash: None,
             messages_blob: false,
+            changes: None,
             tools_blob: false,
         }
     }
@@ -264,7 +267,11 @@ impl Seeded {
             });
         let messages_blob = recipe
             .messages_blob
-            .then(|| self.put_list(&recipe.messages));
+            .then(|| self.put_list(&recipe.messages))
+            .or_else(|| {
+                let changes = recipe.changes.as_ref()?;
+                Some(BlobRef::new(format!("sha256:{}", self.put_blob(changes))))
+            });
         let tools_blob = recipe.tools_blob.then(|| self.put_list(&recipe.tools));
         let seq = self.emitter.next_seq();
         self.record_at(seq, recipe, messages_blob, tools_blob, &wire.body);
@@ -1017,6 +1024,41 @@ fn a_hook_rewritten_message_list_replays_from_the_blob_its_record_cites() {
             "a hook added this message after the transcript was read"
         ]
     );
+}
+
+/// What a session writes now: only the message that a secret was taken out of, however
+/// long the conversation is.
+#[test]
+fn a_request_that_cites_only_its_changes_replays() {
+    let seeded = Seeded::new();
+    let mut ids = Vec::new();
+    let mut logged = Vec::new();
+    for n in 0..50 {
+        ids.push(format!("msg_{n}"));
+        logged.push(format!("message {n}"));
+        seeded.say(&ids[n], &logged[n]);
+    }
+    let logged: Vec<Message> = logged.iter().map(|text| user(text)).collect();
+    let mut sent = logged.clone();
+    sent[20] = user("message ***");
+    let bytes = changed_messages::to_bytes(&logged, &sent).expect("serializes");
+    assert!(bytes.len() < 200, "{}", String::from_utf8_lossy(&bytes));
+
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let seq = seeded.record(Recipe {
+        changes: Some(bytes),
+        ..Recipe::new(PROMPT, sent, &ids)
+    });
+    let replayed = seeded.replay(seq).expect("the record replays");
+    assert!(replayed.verified());
+
+    let past_the_end = br#"{"changes":[{"at":51,"removed":0,"messages":[]}]}"#;
+    let seq = seeded.record(Recipe {
+        changes: Some(past_the_end.to_vec()),
+        ..Recipe::new(PROMPT, logged, &ids)
+    });
+    let error = seeded.replay(seq).expect_err("it does not fit the log");
+    assert!(error.to_string().contains("do not fit"), "{error}");
 }
 
 /// The same for the tool list: a hook that empties it sends a body with no

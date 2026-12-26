@@ -125,8 +125,9 @@ are, and there is nothing to undo until a call changes one.
 The plugin keeps at most `checkpoints.max_history` restore points, 50 by
 default. When a new one is recorded past the cap, the oldest are dropped: they
 leave the `/undo` list at once, and the space only they used is reclaimed when
-the session ends. A session that was killed reclaims it at the end of its next
-run. The oldest point that is kept still restores in full. An undo is a point
+the session ends. The points that stay are packed then too, which takes much less
+space after a long session. A session that was killed does both at the end of its
+next run. The oldest point that is kept still restores in full. An undo is a point
 like any other and counts toward the cap.
 
 The first point after your latest message is kept as well, even past the cap. You
@@ -138,7 +139,8 @@ Only your own config can set the cap. A project file that sets it is refused.
 Space is bounded too. A session and its agents may store 1 GiB of restore points,
 saved output, and job logs, which
 [`session.storage.session_limit`](/reference/configuration/config-json/#session)
-changes. Over that, the oldest points are dropped and their space is free at once.
+changes. Over that, the points are packed first. If that is not enough, the oldest
+are dropped and their space is free at once.
 The title of the `/undo` list then says that older points were removed.
 
 Points made since your latest message are never dropped for space. If there is
