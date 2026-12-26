@@ -83,7 +83,7 @@ pub(super) struct Changed {
 
 /// The parts of a sheet, made ready to lay out. It is made where the parts are read, because
 /// colouring a long file takes longer than a frame has.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Read {
     pub(super) parts: Vec<PagePart>,
     /// The changed lines of the files among them, by their place.
@@ -95,6 +95,10 @@ impl Read {
         let mut bodies = HashMap::new();
         let parts = ready(parts, &mut Vec::new(), &mut bodies);
         Self { parts, bodies }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.parts.is_empty()
     }
 }
 

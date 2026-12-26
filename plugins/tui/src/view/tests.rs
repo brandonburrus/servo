@@ -3388,7 +3388,8 @@ fn the_view_of_an_app_holds_the_page_the_app_has_open() {
     assert!(View::from(&app).page.is_none());
     let (heard, closed) = tokio::sync::mpsc::unbounded_channel();
     app.show_modal(crate::app::modal::Shown::Page {
-        pager: inspected(),
+        id: crate::app::modal::PageId::next(),
+        pager: Box::new(inspected()),
         heard,
     });
     assert!(View::from(&app).page.is_some());

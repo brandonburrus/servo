@@ -1159,6 +1159,7 @@ pub(super) fn toned(text: impl Into<String>, tone: Role) -> PagePart {
         text: text.into(),
         note: None,
         tone,
+        counts: None,
     }
 }
 
