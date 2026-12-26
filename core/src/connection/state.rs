@@ -224,6 +224,9 @@ fn writable(posture: &SandboxPosture) -> bool {
 /// events, since a client goes by them. The title is clean already.
 pub(super) fn redacted(mut state: State, clean: impl Fn(&str) -> String) -> State {
     let clean = &clean;
+    if let Some(session) = &mut state.session {
+        session.title = session.title.as_deref().map(clean);
+    }
     if let Some(agents) = &mut state.agents {
         let list = std::mem::take(&mut agents.list);
         let list = list.into_iter().map(|agent| redacted_agent(agent, clean));

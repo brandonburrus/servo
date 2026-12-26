@@ -2261,6 +2261,20 @@ fn a_walk_that_fails_in_several_places_names_the_same_one_every_time() {
     }
 }
 
+/// Which takes longest, and there is no directory to name.
+#[test]
+fn a_project_that_is_too_large_is_not_walked_twice() {
+    let roots = AtomicUsize::new(0);
+    let walked = files_below(Path::new("/large"), 2, SEVERAL, &|directory, _| {
+        if directory.parent.is_none() {
+            roots.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(vec![imagined(directory, "a"), imagined(directory, "b")])
+    });
+    assert!(walked.is_err(), "it has no end");
+    assert_eq!(roots.into_inner(), 1);
+}
+
 /// The second walk is there to name a directory, not to make up for the first.
 #[test]
 fn a_failure_that_a_second_walk_does_not_meet_still_fails_the_walk() {

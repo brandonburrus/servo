@@ -166,6 +166,33 @@ impl Terminal {
         }
     }
 
+    /// Say that the window is in front, or that another one is, as a terminal that was asked
+    /// to report it does.
+    pub(crate) fn comes_to_front(&mut self, is: bool) {
+        let written = String::from_utf8_lossy(&self.written);
+        assert!(written.contains("\u{1b}[?1004h"), "nobody asked");
+        self.type_at(if is { "\u{1b}[I" } else { "\u{1b}[O" });
+    }
+
+    /// Each notification that Ghostty was asked to show, as `title: line`.
+    pub(crate) fn notified(&self) -> Vec<String> {
+        let written = String::from_utf8_lossy(&self.written);
+        let asked = written.split("\u{1b}]777;notify;").skip(1);
+        let asked = asked.filter_map(|asked| asked.split_once("\u{1b}\\"));
+        asked.map(|(said, _)| said.replacen(';', ": ", 1)).collect()
+    }
+
+    /// Wait until it was asked to show `times` of them.
+    pub(crate) fn until_notified(&mut self, times: usize) {
+        let give_up = Instant::now() + PATIENCE;
+        while self.notified().len() < times {
+            assert!(Instant::now() < give_up, "never told:\n{}", self.text());
+            if let Ok(more) = self.seen.recv_timeout(Duration::from_millis(50)) {
+                self.written.extend(more);
+            }
+        }
+    }
+
     /// Read until `so` is true of the screen.
     pub(crate) fn until(&mut self, what: &str, so: impl Fn(&str) -> bool) {
         let give_up = Instant::now() + PATIENCE;

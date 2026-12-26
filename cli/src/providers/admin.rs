@@ -1,0 +1,377 @@
+//! What the terminal surface sets providers up through.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use async_trait::async_trait;
+use servo_agent_core::{
+    Config, ConfiguredProviders, KeyVerdict, LoadedConfig, ModelCatalog, NewProvider, PRESETS,
+    PluginSet, Preset, PromptSetup, ProviderCheck, ResolvedModel, Sources, parse_config_key,
+    read_user_config, running_locally,
+};
+use servo_agent_sdk::{
+    ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
+    ProviderChoices, ProviderRemoved, ProviderSetup, Result, SetupKey,
+};
+
+use super::{Adding, api_text, key_state, stored_names, unanswered, variables_set};
+use crate::app::Given;
+use crate::args::Fail;
+use crate::assemble::due;
+use crate::manager::{Manager, facts, failed, finished};
+use crate::verbs::Load;
+use crate::{app, provider_cmd};
+
+/// Sets providers up in the user config.
+#[derive(Clone)]
+pub(crate) struct Admin {
+    /// Where the config is read from now.
+    sources: Arc<dyn Fn() -> std::result::Result<Sources, Fail> + Send + Sync>,
+    /// What the command line says of every config read.
+    given: Given,
+    /// Told of a provider that was added.
+    added: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Admin {
+    pub(crate) fn of(manager: &Arc<Manager>) -> Self {
+        let (reads, opens) = (Arc::clone(manager), Arc::clone(manager));
+        Self {
+            sources: Arc::new(move || {
+                let dir = reads.surface_dir();
+                app::sources_at(dir.as_deref(), reads.policy(), reads.given())
+            }),
+            given: manager.given().clone(),
+            // What was read of the config before the first session does not have it.
+            added: Arc::new(move || {
+                opens.take_startup();
+            }),
+        }
+    }
+
+    /// Do `what`, which reads files and may wait for the keychain.
+    async fn beside<T: Send + 'static>(
+        &self,
+        what: &str,
+        work: impl FnOnce(&Self) -> std::result::Result<T, Fail> + Send + 'static,
+    ) -> Result<T> {
+        let admin = self.clone();
+        let work = tokio::task::spawn_blocking(move || work(&admin).map_err(failed));
+        finished(what, work).await
+    }
+
+    fn load(&self) -> std::result::Result<(Sources, PromptSetup, PluginSet), Fail> {
+        app::load_from(&(self.sources)()?, Load::Listing)
+    }
+
+    /// Run `work` on what the config and the plugins say now.
+    async fn loaded<T: Send + 'static>(
+        &self,
+        what: &str,
+        work: impl FnOnce(&Sources, &PromptSetup, &PluginSet) -> std::result::Result<T, Fail>
+        + Send
+        + 'static,
+    ) -> Result<T> {
+        self.beside(what, move |admin| {
+            let (sources, setup, plugins) = admin.load()?;
+            work(&sources, &setup, &plugins)
+        })
+        .await
+    }
+}
+
+/// `setup` as it is written to the config, with the key to store.
+fn adding(setup: &ProviderSetup) -> std::result::Result<Adding, Fail> {
+    let preset = setup
+        .preset
+        .as_deref()
+        .map(|name| {
+            Preset::named(name).ok_or_else(|| {
+                Fail::new(
+                    format!("there is no built-in provider called {name}"),
+                    "choose one that is listed",
+                )
+            })
+        })
+        .transpose()?;
+    let (api_key_env, key) = match &setup.key {
+        SetupKey::Env(variable) => (Some(variable.clone()), None),
+        SetupKey::Given(key) => (None, Some(key.clone())),
+        _ => (None, None),
+    };
+    Ok(Adding {
+        provider: NewProvider {
+            name: setup.name.clone(),
+            preset,
+            api: setup.api.clone(),
+            base_url: setup.base_url.clone(),
+            api_key_env,
+            model: setup.default_model.clone(),
+            default: setup.default_model.is_some(),
+            effort: setup.default_effort.clone(),
+        },
+        key,
+    })
+}
+
+/// A name for a provider that would be called `name`, which nothing in `taken` is.
+fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
+    std::iter::once(name.to_owned())
+        .chain((2..).map(|count| format!("{name}-{count}")))
+        .find(|name| !taken.contains(name))
+        .unwrap_or_default()
+}
+
+/// Whether a key can be stored. The keychain is asked for one that is not there, because a
+/// machine without a desktop often has none, and that is better known before a key is typed
+/// than after.
+fn keeps_keys(plugins: &PluginSet) -> bool {
+    crate::secrets::store_of(plugins).is_ok_and(|store| store.get("setup/none").is_ok())
+}
+
+/// Whether nobody on the way to `url`, which is from the catalog, can read a key that is
+/// sent there.
+fn is_private(url: &str) -> bool {
+    let here = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+    url.starts_with("https://")
+        || url.starts_with("${")
+        || here.iter().any(|host| {
+            url.strip_prefix(host)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+        })
+}
+
+/// Fetch the public catalog when this machine has none.
+async fn first_catalog(sources: &Sources) {
+    let kept = ModelCatalog::kept(&sources.env);
+    let home = sources.servo_home();
+    if kept.is_empty()
+        && let Some((url, path)) = due(&sources.env, home.as_deref(), &kept, SystemTime::now())
+    {
+        let _ = facts::fetched(url, path, facts::FIRST_CATALOG).await;
+    }
+}
+
+/// What to tell the person of a provider that answered.
+fn note(check: &ProviderCheck) -> Option<String> {
+    let said = match check.key {
+        KeyVerdict::Accepted | KeyVerdict::Unneeded => return None,
+        KeyVerdict::NoCredit => "The key works, but the account has no credit left.",
+        _ => "This provider has no free way to check a key, so it was not checked.",
+    };
+    Some(said.to_owned())
+}
+
+/// What is known of the models a provider listed, before the config names it.
+fn offered(
+    sources: &Sources,
+    adding: &Adding,
+    check: &ProviderCheck,
+) -> std::result::Result<Vec<servo_agent_sdk::OfferedModel>, Fail> {
+    let provider = &adding.provider;
+    let endpoint = provider.endpoint()?;
+    // A cache. Without it only less is known of each model.
+    let _ = servo_agent_core::keep_listing(&sources.env, &endpoint, &check.listing);
+    let any = ResolvedModel {
+        provider: provider.name.clone(),
+        id: "any".to_owned(),
+    };
+    let sources = sources.clone().with_overrides(&[provider.as_override()]);
+    let config: Config =
+        servo_agent_core::load(&sources, Some(&format!("{}/{}", any.provider, any.id)))?;
+    let offers = ConfiguredProviders::new(config, sources.env.clone(), None)
+        .offered_by(&provider.name, &check.listing);
+    // The model that stands in for one that has not been chosen.
+    Ok(offers
+        .models
+        .into_iter()
+        .filter(|model| model.id != any.id)
+        .collect())
+}
+
+#[async_trait]
+impl ProviderAdmin for Admin {
+    async fn providers(&self) -> Result<Vec<ConfiguredProvider>> {
+        self.loaded("the provider listing", |sources, setup, plugins| {
+            let runtime = &setup.runtime;
+            let stored = stored_names(plugins);
+            let default = runtime.default_model();
+            Ok(runtime
+                .named_providers()
+                .filter_map(|name| Some((name, runtime.provider_config(name)?)))
+                .map(|(name, provider)| {
+                    let key =
+                        key_state(&provider.key_source(name), &sources.env, stored.as_deref());
+                    let said = match key.state {
+                        "" => key.source,
+                        state => format!("{} ({state})", key.source),
+                    };
+                    let default = default.filter(|model| model.provider == name);
+                    ConfiguredProvider::new(name, api_text(provider), said)
+                        .with_default_model(default.map(|model| model.id.clone()))
+                })
+                .collect())
+        })
+        .await
+    }
+
+    async fn needs_setup(&self) -> Result<bool> {
+        self.loaded("the look at the config", |sources, setup, _| {
+            if setup.runtime.default_model().is_some() {
+                return Ok(false);
+            }
+            // One that the person named and that does not resolve is theirs to put right. One
+            // that a project names counts for nothing until its provider is set up.
+            let key = parse_config_key("model.default")?;
+            let named = sources
+                .env
+                .get("SERVO_MODEL")
+                .is_some_and(|model| !model.is_empty())
+                || sources.overrides.iter().any(|set| set.key == key)
+                || read_user_config(sources)?.get(&key).is_some();
+            Ok(!named)
+        })
+        .await
+    }
+
+    async fn choices(&self) -> Result<ProviderChoices> {
+        let listed = self.loaded("the provider choices", |sources, setup, plugins| {
+            let runtime = &setup.runtime;
+            let mut taken: BTreeSet<String> =
+                runtime.named_providers().map(str::to_owned).collect();
+            let mut choices: Vec<ProviderChoice> = PRESETS
+                .iter()
+                .map(|preset| {
+                    let set = variables_set(Some(preset), &sources.env);
+                    ProviderChoice::new(free_name(preset.name, &taken), preset.title)
+                        .with_preset(Some(preset.name.to_owned()))
+                        .with_base_url(preset.base_url.to_owned())
+                        .with_key_env(preset.key_env.iter().map(|&name| name.to_owned()).collect())
+                        .with_key_env_set(set.into_iter().map(str::to_owned).collect())
+                        .with_local(preset.is_local())
+                })
+                .collect();
+            taken.extend(PRESETS.iter().map(|preset| preset.name.to_owned()));
+            let catalog = ModelCatalog::kept(&sources.env);
+            let built_in: BTreeSet<&str> = PRESETS
+                .iter()
+                .flat_map(|preset| [Some(preset.name), preset.catalog])
+                .flatten()
+                .collect();
+            let others = catalog.providers().filter(|(id, provider)| {
+                let usable = |url: &String| Preset::at(url).is_none() && is_private(url);
+                !built_in.contains(id) && provider.base_url.as_ref().is_none_or(usable)
+            });
+            choices.extend(others.map(|(id, provider)| {
+                let set = |name: &&String| {
+                    sources
+                        .env
+                        .get(*name)
+                        .is_some_and(|value| !value.is_empty())
+                };
+                ProviderChoice::new(free_name(id, &taken), &provider.title)
+                    .with_base_url(provider.base_url.clone().unwrap_or_default())
+                    .with_api(Some(provider.api.clone()))
+                    .with_key_env(provider.env.clone())
+                    .with_key_env_set(provider.env.iter().filter(set).cloned().collect())
+                    .with_untested(true)
+            }));
+            Ok((choices, keeps_keys(plugins)))
+        });
+        let (choices, running) = tokio::join!(listed, running_locally());
+        let (mut choices, keeps_keys) = choices?;
+        for choice in &mut choices {
+            choice.running = running
+                .iter()
+                .any(|(preset, _)| choice.preset.as_deref() == Some(preset.name));
+        }
+        Ok(ProviderChoices::new(choices, keeps_keys))
+    }
+
+    async fn check(&self, setup: &ProviderSetup) -> Result<ProviderChecked> {
+        let setup = setup.clone();
+        let (sources, plugins, adding, endpoint) = self
+            .beside("the look at the config", move |admin| {
+                let (sources, _, plugins) = admin.load()?;
+                let adding = adding(&setup)?;
+                let endpoint = super::refuse(&sources, &plugins, &adding.provider)?;
+                Ok((sources, plugins, adding, endpoint))
+            })
+            .await?;
+        // Prices, windows, and effort levels are not on a provider's own list, and a first
+        // setup is where they are first shown.
+        let (checked, ()) = tokio::join!(
+            super::check(&sources, &plugins, &adding),
+            first_catalog(&sources)
+        );
+        let check = match checked {
+            Ok(check) => check,
+            Err(error) => {
+                let name = &adding.provider.name;
+                let fail = unanswered(name, &endpoint.key, false, &error);
+                return Err(failed(fail.unwrap_or_else(|fail| fail)));
+            }
+        };
+        self.beside("the look at its models", move |_| {
+            let models = offered(&sources, &adding, &check)?;
+            Ok(ProviderChecked::new(models, note(&check)))
+        })
+        .await
+    }
+
+    async fn add(&self, setup: &ProviderSetup) -> Result<ProviderAdded> {
+        let setup = setup.clone();
+        let added = self
+            .loaded("adding the provider", move |sources, _, plugins| {
+                let adding = adding(&setup)?;
+                let added = super::add(sources, plugins, &adding, None)?;
+                Ok(ProviderAdded::new(adding.provider.name, added.path))
+            })
+            .await?;
+        (self.added)();
+        Ok(added)
+    }
+
+    async fn remove(&self, name: &str) -> Result<ProviderRemoved> {
+        let name = name.to_owned();
+        self.loaded("removing the provider", move |sources, setup, plugins| {
+            let removed = super::remove(sources, &setup.runtime, plugins, &name)?;
+            Ok(ProviderRemoved::new(removed.path, removed.secret))
+        })
+        .await
+    }
+
+    async fn test(&self, name: &str) -> Result<String> {
+        let wanted = name.to_owned();
+        let prepared = self
+            .beside("the look at the config", move |admin| {
+                let loaded = LoadedConfig::read(&(admin.sources)()?).map_err(app::fail_from)?;
+                provider_cmd::prepared_for(&loaded, &admin.given, &wanted)
+            })
+            .await?;
+        let config = &prepared.config;
+        let endpoint = config
+            .provider_endpoint(name, &prepared.env)
+            .map_err(|error| failed(app::fail_from(error)))?;
+        let listing = match prepared.providers().list_models(name).await {
+            Ok(listing) => listing,
+            Err(error) => {
+                let fail = unanswered(name, &endpoint.key, true, &error);
+                return Err(failed(fail.unwrap_or_else(|fail| fail)));
+            }
+        };
+        let mut said = provider_cmd::said_of_list(name, &endpoint.base_url, &listing);
+        let facts: Vec<String> = provider_cmd::named_models(config, name)
+            .iter()
+            .map(|model| provider_cmd::facts(config, model, &listing))
+            .collect();
+        if !facts.is_empty() {
+            said.push_str(&format!("\n\n```\n{}```\n", facts.join("\n")));
+        }
+        Ok(said)
+    }
+}
+
+#[cfg(test)]
+mod tests;

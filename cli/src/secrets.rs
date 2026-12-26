@@ -44,7 +44,7 @@ pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -
 
 /// The registered store, or a two-line error for a build that links none. A
 /// disabled plugin is refused before this, by the loader.
-fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
+pub(crate) fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
     set.secret_store().ok_or_else(|| {
         Fail::new(
             "this build has no secrets plugin, so no secret store is available",
@@ -53,7 +53,7 @@ fn store_of(set: &PluginSet) -> Result<Arc<dyn SecretStore>, Fail> {
     })
 }
 
-fn store_error(error: SdkError) -> Fail {
+pub(crate) fn store_error(error: SdkError) -> Fail {
     match servo_agent_sdk::SecretError::try_from(error) {
         Ok(secret) => Fail::new(secret.problem, secret.hint),
         Err(other) => Fail::new(
@@ -233,6 +233,12 @@ fn write_error(error: io::Error) -> Fail {
         format!("the output could not be written: {error}"),
         "redirect stdout to a file or pipe",
     )
+}
+
+/// Read a value from stdin to keep under `name`, unseen on a terminal.
+pub(crate) fn read_secret(name: &str) -> Result<SecretValue, Fail> {
+    let (raw, _guard) = read_value(name)?;
+    trim_value(raw).map(SecretValue::new)
 }
 
 /// Read the value from stdin. On a terminal the prompt goes to stderr and echo

@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostNews, NewsKind};
-use servo_agent_sdk::{AttentionKind, OwnerNotice, OwnerNotices, SessionHandle, TransientPayload};
+use servo_agent_sdk::{
+    AttentionKind, Notifications, OwnerNotice, OwnerNotices, SessionHandle, TransientPayload,
+};
 use tokio::process::Command;
 use tokio::task::JoinSet;
 
@@ -21,6 +23,8 @@ pub(super) const PATIENCE: Duration = Duration::from_secs(10);
 pub(super) struct Telling {
     /// How it is shown, unless the owner turned that off.
     by: Option<Arc<dyn Notify>>,
+    /// What they want to be told of.
+    of: Notifications,
     notices: OwnerNotices,
     news: Option<HostNews>,
     /// The notifications that are on their way.
@@ -28,9 +32,10 @@ pub(super) struct Telling {
 }
 
 impl Telling {
-    pub(super) fn new(by: Option<Arc<dyn Notify>>) -> Self {
+    pub(super) fn new(by: Option<Arc<dyn Notify>>, of: Notifications) -> Self {
         Self {
             by,
+            of,
             notices: OwnerNotices::default(),
             news: None,
             sending: JoinSet::new(),
@@ -39,7 +44,7 @@ impl Telling {
 
     /// Take in something that happened in `session` while no surface showed it.
     pub(super) fn happened(&mut self, session: &dyn SessionHandle, what: &TransientPayload) {
-        let Some(notice) = OwnerNotice::of(what, OwnerNotice::MIN_WORK) else {
+        let Some(notice) = self.of.notice(what) else {
             return;
         };
         let kind = match notice.kind {

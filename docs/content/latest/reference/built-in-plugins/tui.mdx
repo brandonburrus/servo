@@ -129,6 +129,9 @@ then `Opening the session`. An untrusted project gets the
 [trust question](/reference/commands/trust/#prompts-and-denial) in place of the
 prompt.
 
+`Ctrl+C` quits while Servo waits, however long the wait is. If you have typed
+something, the first press clears it and the second quits.
+
 Until the session opens, the slash commands, prompt adornments, and live statuses
 are those your user config enables. The project's own arrive with the session.
 
@@ -240,6 +243,9 @@ validation rules.
 | `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, the background jobs those calls started, the questions those calls asked, loaded skills, MCP tool calls, and the agents that were started or completed into one summary row (`Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call likewise counts as a called MCP tool instead of a command; listing, `--grep`, and `--help` are not calls. A successful `agent start` counts as a started agent, and a successful `agent run` and the answer of an agent that finished count as a completed one; an agent that ended any other way stays visible. `Ctrl+O` expands one group and `Esc` closes it. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
+| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/config-json/#notifications). User-only. |
+| `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
+| `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |
 | `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |

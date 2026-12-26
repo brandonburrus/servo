@@ -74,6 +74,11 @@ fn told_everything() -> State {
     let spans = vec![PromptAdornmentSpan::new(SECRET, Role::Prose)];
     let adornment = Adornment::new(NAME, PromptAdornmentSlot::AboveLeft, 0, spans);
     State::default()
+        .with_session(Some(
+            SessionState::new("session".into())
+                .with_title(Some(SECRET.to_owned()))
+                .with_branch(Some(NAME.to_owned())),
+        ))
         .with_agents(Some(AgentsState::new(AgentLoad::default(), vec![agent])))
         .with_permissions(Some(permissions))
         .with_activity(Some(ActivityState::new(Phase::Idle, Some((&turn).into()))))
@@ -104,7 +109,7 @@ fn every_text_somebody_wrote_is_redacted_and_the_names_are_not() {
     let state = redacted(told_everything(), |text| text.replace(SECRET, "[redacted]"));
     let told = serde_json::to_string(&state).unwrap();
     assert_eq!(told, written.replace(SECRET, "[redacted]"));
-    assert_eq!(told.matches("[redacted]").count(), 15, "{told}");
+    assert_eq!(told.matches("[redacted]").count(), 16, "{told}");
 }
 
 #[test]
