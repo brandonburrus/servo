@@ -2010,7 +2010,7 @@ impl App {
             ..
         } = &mut self.conversation;
         let startup = self.startup.is_some().then_some(&mut self.startup_standing);
-        let modal = self.modal.as_mut().map(|up| &mut up.standing);
+        let modal = self.modal.as_mut().map(Modal::standing_mut);
         let force_stop = self.force_stop.then_some(&mut self.force_stop_standing);
         [
             (Front::Startup, startup),

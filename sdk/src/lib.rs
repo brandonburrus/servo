@@ -78,6 +78,8 @@ mod mention;
 #[cfg(feature = "plugin")]
 mod offers;
 #[cfg(feature = "plugin")]
+mod page_actions;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -234,6 +236,11 @@ pub use mention::{MentionedFile, mention_block, reference_block, split_mentions}
 #[cfg(feature = "plugin")]
 pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
+};
+#[cfg(feature = "plugin")]
+pub use page_actions::{
+    OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
+    PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;

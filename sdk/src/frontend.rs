@@ -23,6 +23,7 @@ use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
+use crate::page_actions::OpenPage;
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
@@ -1554,6 +1555,17 @@ pub trait FrontendServices: Send + Sync {
     /// logged. The default refuses, for a surface with nowhere to show one, and the
     /// command's own error is then what the person is told.
     async fn page(&self, page: Page) -> Result<()> {
+        let _ = page;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a page".to_owned(),
+        ))
+    }
+
+    /// Show `page` and go on, to hear what the person does on it.
+    ///
+    /// The page is up until the person closes it or the answer is dropped. Like
+    /// [`page`](Self::page) otherwise, and refused by default like it.
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
         let _ = page;
         Err(crate::Error::Invalid(
             "this surface cannot show a page".to_owned(),
