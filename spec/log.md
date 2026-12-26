@@ -5,6 +5,8 @@
 - The owner chooses the permission reviewer with `r` on Auto in `/permissions`, or with `servo provider add --reviewer`, and
   is told who receives the commands first (`F179`, [auto permissions](tech/auto-permissions.md#choosing-the-reviewer)). They approved
   the mock with Jev 1.16 as the one offered, and the SDK's `ProviderAdmin::reviewers`.
+- A held-back command [names what the reviewer is surest of](tech/auto-permissions.md#when-a-command-is-flagged), not the first
+  kind of harm in the list: a forced push read as losing work at 49% while rewriting history stood at 97%.
 - The `typesafe` preset, Jev's price, and Jev over `systemone` behind OpenRouter and OpenCode are built (`S820` and part of
   `S819`, [auto permissions](tech/auto-permissions.md#systemone)). TypeSafe calls its versions `jev-1.13.0` and so on, not
   `jev-1.13`.
