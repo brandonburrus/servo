@@ -382,7 +382,7 @@ fn another_session_keeps_the_register_and_says_whether_vim_is_on() {
 fn the_agents_list_has_no_mode_of_its_own() {
     let mut app = app();
     keys(&mut app, "dd");
-    app.agents = Some(Screen::new(&app));
+    app.agents = Some(Screen::new(&app, Vec::new()));
     assert_eq!(app.editing_label(), Some("INSERT"));
     esc(&mut app);
     assert!(app.agents.is_none(), "Esc is the list's");
