@@ -24,6 +24,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
 use unicode_width::UnicodeWidthChar;
 
+use crate::keymap::{KeyAction, Keymap};
+
 /// A paste of more lines than this is held as a placeholder.
 const HELD_LINES: usize = 10;
 /// A paste of more characters than this is held as a placeholder.
@@ -406,6 +408,21 @@ impl Input {
             && !key.modifiers.contains(KeyModifiers::CONTROL)
         {
             self.insert(&ch.to_string());
+        }
+    }
+
+    /// Edit a field that has one line with a key of the prompt.
+    pub(crate) fn edit_line(&mut self, keymap: &Keymap, key: &KeyEvent) {
+        match keymap.focus(key) {
+            Some(KeyAction::CursorLeft) => drop(self.left()),
+            Some(KeyAction::CursorRight) => drop(self.right()),
+            Some(KeyAction::LineStart) => drop(self.line_start()),
+            Some(KeyAction::LineEnd) => drop(self.line_end()),
+            Some(KeyAction::DeleteBackward) => drop(self.backspace()),
+            Some(KeyAction::DeleteForward) => drop(self.delete()),
+            Some(KeyAction::DeleteWord) => drop(self.delete_word()),
+            Some(_) => {}
+            None => self.type_key(key),
         }
     }
 

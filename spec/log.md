@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `Ctrl+R` lists the prompts typed before, in any session, to put one in the prompt field (`S580`,
+  [session library](tech/session-library.md#recalling-a-prompt)). In vim's NORMAL mode it stays redo.
 - Searching is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`): `servo session
   search`, and `/` or `/sessions search` in the [sessions screen](tech/sessions-screen.md), which opens a session at the match. The
   owner approved a mock of all of the library's screens, with the shapes it adds to `SessionLibrary` and what `--json` prints.

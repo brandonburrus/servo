@@ -24,6 +24,7 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status row names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
 | `Up` / `Down` | Move through earlier prompts when the cursor is on the first or last line; otherwise move between lines in the draft. |
+| `Ctrl+R` | [Search earlier prompts](#earlier-prompts), from every session. In [vim mode](#vim-editing), in INSERT. |
 | `Left` / `Right` | Move the cursor one character. |
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
@@ -46,6 +47,21 @@ A key held with more modifiers than a binding names does what the nearest
 binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up`
 scrolls like `Shift+Up`. `Enter` is the exception: a modified `Enter` that is
 not listed above, such as `Ctrl+Shift+Enter`, does nothing.
+
+### Earlier prompts
+
+`Ctrl+R` lists the prompts you sent before, in any session, with the newest first. Type words to
+narrow the list.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between prompts. The selected one shows all of its lines. |
+| `Ctrl+R` | Move to the next older one. |
+| `PgUp` / `PgDn` | Move by a page. |
+| `Enter` / `Tab` | Put the prompt in the field. It is not sent. |
+| `Esc` / `Ctrl+C` | Close the list. The draft is as it was. |
+
+After you pick one, `Down` on its last line brings back what you were typing.
 
 ## Vim editing
 
@@ -117,8 +133,9 @@ then the character. That `Esc` never stops a turn or closes anything. `Ctrl+[` i
 `Esc` unless you bind it.
 
 The vim commands are fixed, and `/keybinds` does not list them. Every key that is
-not a plain character keeps its binding in both modes. `Ctrl+R` is redo only
-while no action is bound to it.
+not a plain character keeps its binding in both modes. `Ctrl+R` is redo in
+NORMAL and [searches earlier prompts](#earlier-prompts) in INSERT. Bind another
+action to it, and it does that in both.
 
 ## Transcript
 
@@ -661,6 +678,7 @@ changed: naming it in the file is a warning.
 | `edit` | `ctrl+e` | | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) between turns. |
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `dictate` | `ctrl+t` | | Start or stop [dictation](/reference/slash-commands/voice/), when a plugin provides it. |
+| `search_prompts` | `ctrl+r` | | List [earlier prompts](#earlier-prompts) to use one again. In vim's NORMAL mode the default key is redo. |
 | `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
 | `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |
 | `edit_last_queued` | `alt+down` | | Open the newest waiting message in the prompt. |

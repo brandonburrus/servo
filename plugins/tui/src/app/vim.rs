@@ -87,6 +87,11 @@ impl App {
                 }
                 (!self.input.drop_command()).then_some(key)
             }
+            // In NORMAL it is vim's redo, unless the person gave the key to something else.
+            Some(KeyAction::SearchPrompts) if normal && is_redo(&key) => {
+                self.input.redo();
+                None
+            }
             Some(_) => {
                 self.input.drop_command();
                 Some(key)
@@ -95,7 +100,7 @@ impl App {
             None => {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                 match key.code {
-                    KeyCode::Char('r' | 'R') if ctrl => self.input.redo(),
+                    _ if is_redo(&key) => self.input.redo(),
                     KeyCode::Char(ch) if !ctrl => {
                         if let Pressed::Walk { up, count } = self.input.press(ch)
                             && field != Field::Beneath
@@ -168,6 +173,10 @@ impl App {
             (false, false) => Caret::Bar,
         })
     }
+}
+
+fn is_redo(key: &KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('r' | 'R'))
 }
 
 #[cfg(test)]

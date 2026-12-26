@@ -1405,6 +1405,8 @@ pub(crate) struct App {
     pub(crate) reading: Reading,
     /// What the view goes to on its own, and marks.
     aim: Option<aim::Aim>,
+    /// The list of earlier prompts, while one is looked for.
+    recall: Option<recall::Recall>,
     /// How many rows of transcript the last draw showed.
     ///
     /// A page key moves by a page, and the draw is the only thing that knows how
@@ -1664,6 +1666,7 @@ impl App {
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
             aim: None,
+            recall: None,
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
@@ -2385,7 +2388,7 @@ impl App {
             screen.paste(text);
         } else if let Some(screen) = &mut self.sessions {
             screen.paste(text);
-        } else if self.aside.is_none() && !self.force_stop {
+        } else if self.aside.is_none() && !self.force_stop && !self.recall_paste(text) {
             self.stop_dictation();
             self.input.paste(text);
         }
@@ -2860,6 +2863,7 @@ impl App {
             || self.agents.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
+            || self.recall.is_some()
             || self.force_stop;
         let listed = self.list().is_some_and(|menu| !menu.rows.is_empty());
         if covered || listed || !self.input.on_first_line() || self.history.walking() {
@@ -3509,7 +3513,7 @@ impl App {
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
         // Nothing is typed in NORMAL, whose keys the list would compete with.
-        if self.input.normal() == Some(true) {
+        if self.input.normal() == Some(true) || self.recalling().is_some() {
             return None;
         }
         let menu = Menu::of(
@@ -3583,6 +3587,10 @@ impl App {
     /// What a key of the field or the transcript does, once nothing in front of
     /// them has taken it.
     pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        if self.recalling().is_some() {
+            self.recall_prompts_key(keymap, key);
+            return Action::None;
+        }
         let Some(key) = &self.vim_key(keymap, key, Field::Prompt) else {
             return Action::None;
         };
@@ -3755,6 +3763,7 @@ impl App {
             KeyAction::CyclePermissions => return Action::CyclePermissions,
             KeyAction::Dictate => return Action::Dictate,
             KeyAction::Sessions => return Action::ShowSessions,
+            KeyAction::SearchPrompts => self.recall_prompts(),
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
@@ -4238,6 +4247,7 @@ pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
 mod queue;
+pub(crate) mod recall;
 mod reviewing;
 pub(crate) mod vim;
 
