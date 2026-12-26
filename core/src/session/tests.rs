@@ -2523,6 +2523,40 @@ async fn cancelling_while_the_provider_prepares_leaves_no_user_message() {
     );
 }
 
+/// Whoever changes the files from outside is let finish before the model is asked, and a
+/// person who does not want to wait can interrupt.
+#[tokio::test]
+async fn a_turn_waits_while_its_files_are_changed_from_outside() {
+    let temp = tempfile::tempdir().expect("temp");
+    let answer = || saying("done", FinishReason::STOP);
+    let provider = Plays::new([answer(), answer()]);
+    let mut session = session_with(temp.path(), &Keeps::default(), provider.clone());
+    session.settings.session_dir = Some(temp.path().to_path_buf());
+    let take = || crate::store::TurnLock::take(temp.path()).expect("a lock");
+    let waits = std::time::Duration::from_millis(200);
+
+    let held = take().expect("no turn runs");
+    let cancel = CancellationToken::new();
+    {
+        let mut sending = Box::pin(session.send("hello", &cancel));
+        let early = tokio::time::timeout(waits, &mut sending).await;
+        assert!(early.is_err(), "the turn did not wait");
+        assert!(provider.asked().is_empty());
+        cancel.cancel();
+        let turn = sending.await.expect("interrupted");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+    }
+
+    let cancel = CancellationToken::new();
+    let mut sending = Box::pin(session.send("again", &cancel));
+    let early = tokio::time::timeout(waits, &mut sending).await;
+    assert!(early.is_err(), "the turn did not wait");
+    drop(held);
+    let turn = sending.await.expect("a turn");
+    assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+    assert!(take().is_some(), "it is free once the turn is over");
+}
+
 /// Asking for the model already in use is not a change, so it costs no event
 /// and no new provider.
 #[tokio::test]

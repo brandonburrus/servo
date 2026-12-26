@@ -2405,6 +2405,53 @@
         },
         {
           "properties": {
+            "files": {
+              "description": "The files that were changed, by their paths in it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "snapshot": {
+              "description": "The commit that holds the files of the fork as they were.",
+              "type": "string"
+            },
+            "to": {
+              "description": "The top of the checkout they went into, absolute.",
+              "type": "string"
+            },
+            "type": {
+              "const": "fork.taken",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "snapshot",
+            "to",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "snapshot": {
+              "description": "The commit that take had.",
+              "type": "string"
+            },
+            "type": {
+              "const": "fork.untaken",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "snapshot"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "type": {
               "const": "session.read_only",
               "type": "string"

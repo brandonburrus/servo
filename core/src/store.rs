@@ -8,6 +8,7 @@
 //!   meta.json              # the index: what `session ls` reads
 //!   events.jsonl           # append-only event log, the source of truth
 //!   lock                   # flock held by the one process that may write
+//!   turn.lock              # flock held while a turn runs, or its files are changed from outside
 //!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
 //!   unsaved                # only in a run that is not saved: the id of its top session
@@ -32,6 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
@@ -57,7 +59,9 @@ pub(crate) use servo_agent_sdk::SESSION_TMP_DIR;
 pub use servo_agent_sdk::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
 };
-pub(crate) use servo_agent_sdk::{DELETED_DIR, ENDED_FILE, SEEN_FILE, UNSAVED_FILE};
+pub(crate) use servo_agent_sdk::{
+    DELETED_DIR, ENDED_FILE, SEEN_FILE, TURN_LOCK_FILE, UNSAVED_FILE,
+};
 
 mod blobs;
 mod catalog;
@@ -99,7 +103,7 @@ use forking::publish_fork;
 pub use forking::{ForkPlace, ForkPoint};
 pub(crate) use locking::is_at;
 use locking::{Discard, SessionLock, claim, held_by};
-pub use locking::{LockedDir, OpenSession};
+pub use locking::{LockedDir, OpenSession, TurnLock};
 use projection::{activity_ts, apply, read_meta, rebuild_meta, scan, write_meta, write_meta_cache};
 use sidecars::{
     DroppedRecord, clear_dropped, clear_reaped, read_dropped, read_pid, read_reaped, write_dropped,

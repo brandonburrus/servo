@@ -268,6 +268,11 @@ pub(super) fn told(step: &InspectedStep) -> Told {
         EventPayload::SessionResumed { .. } => Told::new("The session was resumed"),
         EventPayload::SessionReloaded { .. } => Told::new("Plugins and config were loaded again"),
         EventPayload::SessionMoved { to, .. } => Told::new(format!("Moved to {to}")),
+        EventPayload::ForkTaken { to, files, .. } => Told::new(match files.len() {
+            1 => format!("1 file was taken into {to}"),
+            count => format!("{count} files were taken into {to}"),
+        }),
+        EventPayload::ForkUntaken { .. } => Told::new("The last take was reversed"),
         EventPayload::SessionReadOnly {} => Told::new("Read-only from here on"),
         EventPayload::ModelChanged {
             provider, model, ..

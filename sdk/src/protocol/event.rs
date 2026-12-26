@@ -1262,6 +1262,21 @@ event_payload! {
         @serde(default, skip_serializing_if = "Option::is_none")
         fork: Option<ForkWorkspace>,
     },
+    /// What was new in the worktree of this fork went into the files of the checkout it was
+    /// forked from, uncommitted. What is new after it is what `snapshot` does not have.
+    ForkTaken("fork.taken") {
+        /// The commit that holds the files of the fork as they were.
+        snapshot: String,
+        /// The top of the checkout they went into, absolute.
+        to: String,
+        /// The files that were changed, by their paths in it.
+        files: Vec<String>,
+    },
+    /// The last take that still stood was reversed, so its changes can be taken again.
+    ForkUntaken("fork.untaken") {
+        /// The commit that take had.
+        snapshot: String,
+    },
     /// The session was started, or resumed, as one that may not write to its project, and a
     /// resume keeps it to that. The sandbox enforces it where it can. One a fork copied from
     /// its source says nothing of the fork.

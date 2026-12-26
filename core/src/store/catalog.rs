@@ -212,23 +212,13 @@ impl SessionStore {
     /// keeps the date it had, because a name is not activity.
     pub fn rename(&self, id: &SessionId, name: &str) -> Result<String, StoreError> {
         let title = chosen_title(name).map_err(StoreError::Name)?;
-        let open = Arc::new(self.open(id)?);
-        let seq = open
-            .events()
-            .last()
-            .and_then(|event| event.seq())
-            .map_or(1, |seq| seq + 1);
-        let event = Event::committed(
-            seq,
-            utc_now(),
+        self.record(
+            self.open(id)?,
             CommittedPayload::SessionRenamed {
                 title: title.clone(),
                 generated: false,
             },
-        );
-        open.append_only()
-            .write(event)
-            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))?;
+        )?;
         Ok(title)
     }
 
@@ -239,24 +229,38 @@ impl SessionStore {
     /// what was left running. The handle is given up, since the events it read no
     /// longer end the log.
     pub fn record_move(&self, open: OpenSession, to: &str) -> Result<String, StoreError> {
-        let open = Arc::new(open);
-        let events = open.events();
-        let from = super::forking::folder_of(events)
+        let from = super::forking::folder_of(open.events())
             .ok_or_else(|| StoreError::NotInitialized(open.meta().id))?;
-        let seq = events.last().and_then(Event::seq).map_or(1, |seq| seq + 1);
-        let event = Event::committed(
-            seq,
-            utc_now(),
+        self.record(
+            open,
             CommittedPayload::SessionMoved {
                 from: from.clone(),
                 to: to.to_owned(),
                 fork: None,
             },
-        );
+        )?;
+        Ok(from)
+    }
+
+    /// Append `payload` to the log of the session `open` holds, and nothing else. The
+    /// handle is given up, since the events it read no longer end the log.
+    pub fn record(&self, open: OpenSession, payload: CommittedPayload) -> Result<(), StoreError> {
+        let open = Arc::new(open);
+        let last = open.events().last().and_then(Event::seq);
+        let event = Event::committed(last.map_or(1, |seq| seq + 1), utc_now(), payload);
         open.append_only()
             .write(event)
-            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))?;
-        Ok(from)
+            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))
+    }
+
+    /// Keep the session `id` from running a turn for as long as the answer is held, or
+    /// `None` while it runs one. A turn that is started meanwhile waits.
+    pub fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnLock>, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        TurnLock::take(&dir).map_err(|error| StoreError::io(&dir.join(TURN_LOCK_FILE), error))
     }
 
     /// A session's committed events, read without its lock.
