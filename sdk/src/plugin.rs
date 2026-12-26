@@ -145,8 +145,8 @@ pub struct HostContext {
 
 /// What a plugin may know about the host build without reading process globals.
 ///
-/// The version line is the exact line the CLI prints for itself. The embedded
-/// changelog is `None` when this build has no snapshot for its version.
+/// The version line is the exact line the CLI prints for itself. The changelog has the
+/// notes of every release up to this build, and is `None` when the host gave none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuildInfo {
     version_line: Option<String>,
@@ -169,7 +169,8 @@ impl BuildInfo {
         self
     }
 
-    /// Set the embedded changelog snapshot for this build.
+    /// Set the changelog this build ships: every release under a `## [<version>] - <date>`
+    /// heading, the newest first, in the form of Keep a Changelog.
     #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_changelog(mut self, changelog: impl Into<String>) -> Self {
@@ -183,7 +184,7 @@ impl BuildInfo {
         self.version_line.as_deref()
     }
 
-    /// The embedded changelog, when this build shipped one.
+    /// The changelog this build shipped, as Markdown with every release, the newest first.
     #[must_use]
     pub fn changelog(&self) -> Option<&str> {
         self.changelog.as_deref()

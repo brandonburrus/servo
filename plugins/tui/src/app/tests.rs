@@ -9850,7 +9850,8 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
         let mark = BrowserCell::new("·", Role::Dim);
         BrowserRow::new(text, mark, vec![0])
     };
-    let views = vec![BrowserView::new("Everything", Vec::new())];
+    let view = |name: &str| BrowserView::new(name, Vec::new());
+    let views = vec![view("Everything"), view("Problems")];
     let rows = vec![row("the first"), row("the second")];
     let browser = Browser::new(views, Vec::new(), rows);
     let page = Page::browser("Look", browser, Quiet);

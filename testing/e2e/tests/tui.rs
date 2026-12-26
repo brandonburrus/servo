@@ -3949,6 +3949,40 @@ fn inspect_lists_the_steps_and_opens_what_is_behind_one() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// `/changelog` opens on the release that runs, goes into one, and finds a change of the
+/// first release from there. The notes are the binary's own, and no turn is spent.
+#[test]
+fn changelog_has_every_release_and_finds_a_change_in_any() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+
+    surface.type_at("/changelog\r");
+    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
+    surface.wait_for("0.2.0");
+    surface.wait_for("Esc Close");
+    surface.type_at("\r");
+    surface.wait_for("Added");
+    surface.wait_for("Esc Back");
+    surface.type_at("\u{1b}");
+    surface.wait_for("Esc Close");
+
+    surface.type_at("/canonical servo-owned\r");
+    surface.wait_for("0.1.0: Added");
+    surface.type_at("\u{1b}");
+    surface.wait_until_gone("0.1.0: Added");
+    surface.wait_for("Changelog › 0.1.0");
+    surface.wait_for("Esc Close");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_until_gone("Changelog ›");
+    assert_eq!(mock.received(), 0, "a page spends no turn");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A page opens over a turn that is running, and the turn goes on behind it: nothing
 /// it commits while the page is up is lost, and what it said is on screen when the
 /// page closes.

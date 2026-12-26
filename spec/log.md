@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/changelog` is a page of every release with a search through all of them (`S823`, [surfaces](tech/surfaces.md)).
+  The owner approved a bold headline at the start of each new changelog entry, and `PagePart::Markdown` for the pages
+  of any plugin. The build embeds `CHANGELOG.md` itself, so a release no longer writes `cli/changelog/<version>.md`.
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
   model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
   The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys

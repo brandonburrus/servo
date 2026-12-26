@@ -1,63 +1,67 @@
 ---
 title: /changelog
-description: "Show the release notes embedded in this build for the running version, or say that the build has no embedded changelog snapshot."
+description: "Look through what changed in the running version of Servo and every earlier one, and search all of them."
 order: 53
 ---
 
-`/changelog` prints the release notes for the version Servo is running. The
-notes ship inside the binary, so the command works offline and does not read the
-repository or the docs site.
+`/changelog` opens a page with the release notes of the version you are running
+and every earlier one. The notes are part of the `servo` binary, so the page
+works offline.
 
 ```text
 /changelog
 ```
 
 It takes no arguments. Given any, it reports that `/changelog` takes no
-arguments and prints nothing.
+arguments and opens nothing.
 
-## What it prints
+## Releases
 
-The output starts with a level-one heading naming the running version line, the
-same `<version> (<target>)` string as
-[`servo --version`](/reference/commands/#options), followed by that release's
-section of the changelog:
+The page lists the releases with the newest first. It opens on the version you
+are running, which has a `●` before it. Beside the list are the headlines of the
+selected release, under `Added`, `Changed`, `Fixed`, and the other kinds of
+change it has.
+
+`Enter` goes into a release and lists its changes. The full text of the selected
+change is beside the list. An entry with no headline of its own shows its first
+words instead.
+
+A terminal narrower than 110 columns shows the list alone, and `Enter` on a
+change opens it.
+
+## Search
+
+`/` searches the text of every release, which answers questions such as when a
+flag was added. The matching changes are listed under the release they are in. A
+version number such as `0.13` finds the releases themselves.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| `Up`, `Down` | Move through the list, or scroll a change that is open on the whole page |
+| `Enter` | Go into a release, or open a change on the whole page |
+| `/` | Search every release |
+| `g` | From a search result, go to the change in its release |
+| `Left`, `Right` | In a release, fold and unfold a kind of change. In an open change, go to the one before or after |
+| `Esc` | Go back, clear the search, or close the page |
+
+Nothing on the page is sent to the model or added to the session.
+
+## When there are no notes
+
+A host that embeds Servo without a changelog gets a warning that names the
+running version:
 
 ```text
-# Changelog for Servo 0.9.0 (aarch64-apple-darwin)
-
-## [0.9.0] - 2026-12-20
-
-### Added
-
-- ...
+No changelog is installed for Servo 0.9.0 (aarch64-apple-darwin); this build has no embedded changelog.
 ```
 
-Only the running version's section is embedded; older versions are on the
-[changelog page](/changelog/).
-
-The output goes to you in the terminal interface. It is not sent to the model
-and does not change the session transcript.
-
-## When the snapshot is missing
-
-A build with no embedded changelog snapshot, or one whose snapshot is empty or
-does not start with its version heading, still compiles. `/changelog` then
-prints a warning naming the running version instead of an empty view:
-
-```text
-No changelog is installed for Servo 0.9.0 (aarch64-apple-darwin); this build has no embedded changelog snapshot.
-```
-
-A host that supplies no build information, or whose build has no version line,
-receives a different warning:
+A host that supplies no build information gets a different one:
 
 ```text
 No changelog is installed: this host did not provide build information.
 ```
-
-The snapshot for a release is written to `cli/changelog/<version>.md` from
-`CHANGELOG.md` during release preparation and embedded at compile time. An
-unreleased development version without a matching file builds without one.
 
 ## Related
 

@@ -800,6 +800,8 @@ pub enum PagePart {
     },
     /// Words about what is being read, drawn dimmed so they are not taken for it.
     Note { text: String },
+    /// Markdown, drawn as a reply is.
+    Markdown { text: String },
     /// A line across the page.
     Rule,
     /// What the parts after it are about.
@@ -888,6 +890,11 @@ impl PagePart {
     #[must_use]
     pub fn note(text: impl Into<String>) -> Self {
         Self::Note { text: text.into() }
+    }
+
+    #[must_use]
+    pub fn markdown(text: impl Into<String>) -> Self {
+        Self::Markdown { text: text.into() }
     }
 
     /// A heading that says nothing by its tone. A surface draws it apart from the text under

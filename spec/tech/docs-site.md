@@ -64,7 +64,8 @@ changelog has one entry per release. The repository root
 `CHANGELOG.md` mirrors release notes in
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) form for GitHub and
 crates.io readers; each changelog entry here uses the same categories behind
-its frontmatter.
+its frontmatter. An entry begins with a short headline in bold, which
+[`/changelog`](surfaces.md) lists it by; entries before headlines have none.
 
 The reference pages (`architecture`, `configuration`, `built-in-plugins`,
 `commands`, `slash-commands`, `plugin-sdk`, `help`, `session-files`,

@@ -12,6 +12,7 @@ use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 use super::lay::{self, Act, Ink, Layout, Strip, Way};
 use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::list::{GAP, cells, fit, seam};
+use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
 
 /// The fewest rows that leave room for a line between the path and the views.
@@ -39,7 +40,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette
     if height >= ROOMY {
         above.push(vec![pen.span("─".repeat(inner), Role::Faint)]);
     }
-    if !browser.open {
+    if !browser.open && browser.names_views() {
         let y = area.y + 1 + above.len() as u16;
         above.push(pen.views(inner, left, y, &mut spots));
         if height >= ROOMY {
@@ -213,12 +214,14 @@ impl Pen<'_> {
             return Vec::new();
         };
         let root = whole(None);
+        let above = browser.above(browser.at);
+        // With no row for the whole, the way back to the top is to what was gone into there.
         path.push((
             root.map_or_else(|| browser.title.clone(), named),
-            root,
+            root.or(above.first().copied()),
             usize::MAX,
         ));
-        for level in browser.above(browser.at) {
+        for level in above {
             let stands = whole(Some(level)).unwrap_or(level);
             path.push((named(stands), Some(stands), usize::MAX));
         }
@@ -296,6 +299,7 @@ impl Pen<'_> {
             .views
             .iter()
             .enumerate()
+            .filter(|(_, view)| !view.name.is_empty())
             .map(|(at, view)| (at, format!("{} {}", view.name, browser.count(at))))
             .collect();
         let all: usize = names.iter().map(|(_, name)| cells(name) + GAP).sum();
@@ -605,6 +609,9 @@ impl Pen<'_> {
     }
 
     fn inked(&self, ink: Ink) -> Style {
+        if let Some(drawn) = ink.drawn {
+            return drawn;
+        }
         let style = self.palette.style(ink.role);
         match ink.bold {
             true => style.add_modifier(Modifier::BOLD),
@@ -619,10 +626,7 @@ impl Pen<'_> {
         let Some(row) = browser.row(browser.at) else {
             return layout;
         };
-        let faint = Ink {
-            role: Role::Faint,
-            bold: false,
-        };
+        let faint = lay::ink(Role::Faint);
         let title = row.title.as_ref().unwrap_or(&row.text);
         let title = fit(title, width.saturating_sub(cells(&row.at) + GAP));
         let clock = match row.at.as_str() {
@@ -636,10 +640,7 @@ impl Pen<'_> {
         {
             let text = format!("In {}. Go into it ›", browser.page.rows[level].text);
             layout.target(Act::Into);
-            let tone = Ink {
-                role: whose_tone(),
-                bold: false,
-            };
+            let tone = lay::ink(whose_tone());
             layout.push(vec![(fit(&text, width), tone)]);
         }
         layout.push(Vec::new());
@@ -651,6 +652,7 @@ impl Pen<'_> {
             all: browser.all && matches!(browser.sheet(), Sheet::Request | Sheet::Review),
             turned: &browser.turned,
             lines: browser.raw == Raw::Lines,
+            chrome: Chrome::new(self.palette),
         };
         let mut said = Layout::of(parts, &way);
         // The title has the line over a heading that comes first.

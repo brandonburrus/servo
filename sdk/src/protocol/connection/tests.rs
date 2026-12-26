@@ -627,6 +627,7 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
             text: "make".into(),
         },
         PagePart::Output { text: "ok".into() },
+        PagePart::markdown("`make` it"),
         PagePart::Bar {
             name: "Model".into(),
             fill: vec![(0, 500)],
@@ -660,6 +661,7 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
             {"type": "field", "name": "Folder", "value": "/work", "tone": "prose"},
             {"type": "command", "text": "make"},
             {"type": "output", "text": "ok"},
+            {"type": "markdown", "text": "`make` it"},
             {"type": "bar", "name": "Model", "fill": [[0, 500]], "value": "1s", "tone": "accent"},
             {"type": "link", "text": "To it", "row": 1, "sheet": "request"},
             {"type": "record", "seq": 3, "kind": "tool.started", "clock": "10:00:00", "json": "{}"},
