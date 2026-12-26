@@ -56,7 +56,7 @@ no `/config set` clause.
 | `session` | `Reasoning effort is currently set to high for this session. This model supports: low, medium, high. Return to the configured level with /effort clear` |
 | `config` | `Reasoning effort is currently set to medium, from <key> in <file>. This model supports: low, medium, high. Change it for this session with /effort <level>, or the default with /config set` |
 | `model_default` | `No reasoning effort is set, so the model uses its own default. This model supports: low, medium, high. Set one for this session with /effort <level>` |
-| `no_control` | `No reasoning effort is set. This model declares no reasoning levels`, as today |
+| `no_control` | `No reasoning effort is set. This model has no reasoning levels (from your config)`, as today |
 
 - **`/effort <level>`** answers `The reasoning effort is now high for this session, from the next
   turn`.

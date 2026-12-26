@@ -1,7 +1,23 @@
 # Log
 
+## 2026-12-26
+
+- `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
+  model was sent, and records laid out (`S815`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
+  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  and marks the steps of a reply together.
+
 ## 2026-12-25
 
+- Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model
+  list, and names who says each fact (`F126`, [ADR-0053](adr/0053-discover-models-and-capabilities.md),
+  now accepted). `servo provider test <name> [--probe]` is the first `servo provider` command
+  ([provider setup](tech/provider-setup.md#from-a-script)); setup and the model picker stay in `F103`.
+- Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs
+  ([storage](tech/storage.md#order-of-work), `F135`). The daily pass, the settings, `servo storage`, `/storage`,
+  `servo session keep`, and `/sessions keep` are built. The owner decided that core does it and a plugin only lists its files (`Manifest::with_extras`), that the
+  action words go under `/sessions`, and two changes for [workflows](tech/workflows.md#past-runs): files of finished runs can be
+  trimmed, and an open session's limit counts what its agents save.
 - Planned: built-in providers bring a preferred API, `messages` for Anthropic, and a default prompt
   caching strategy (`S798`, [provider setup](tech/provider-setup.md#defaults-by-provider)). The strategy is open.
 - A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,

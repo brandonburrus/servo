@@ -110,7 +110,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - Traces are off by default and turned on by setting an endpoint in configuration.
   - Message contents are excluded from traces unless explicitly enabled.
   - `/system-prompt` in the terminal UI and `servo session inspect --system-prompt` print the exact rendered prompt, with the command index and per-contribution sizes.
-  - `/inspect` in the terminal UI lists every committed message with its role, estimated size, the record it was written from, and the commands it ran, and opens the records about any message exactly as the log stores them, naming one the log cannot give rather than drawing it empty.
+  - `/inspect` in the terminal UI shows every step of a session and of its agents, with what each cost and how long it took, what was asked and allowed, and what was sent to the model for it. The records behind a step are shown laid out and exactly as the log stores them, naming one the log cannot give rather than drawing it empty.
   - `servo session inspect request <session> <seq>` reproduces one stored request byte-for-byte, compares it with the fingerprint recorded when it was sent, and prints the body only when the two agree. It refuses — naming the missing blob, an encoder version this build cannot replay, the event that is not a request, or the fingerprint or length that differs — rather than presenting an unverified body as exact, and it reads a session another process owns without taking its writer lock.
 - Inputs: configuration. Outputs: session log, traces.
 - Business rules: everything stays local unless the owner configures an export endpoint.

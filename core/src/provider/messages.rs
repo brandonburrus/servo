@@ -20,11 +20,11 @@ use crate::config::{Endpoint, MESSAGES_API};
 use crate::provider::chat_completions::validate_knobs;
 use crate::provider::http::{self, Timeouts, build_headers};
 
-mod decode;
+pub(super) mod decode;
 pub(crate) mod encoder;
 
 /// The version of the API this build was written against.
-const API_VERSION: &str = "2026-10-21";
+pub(super) const API_VERSION: &str = "2026-10-21";
 
 /// The headers this provider sets on every request. `anthropic-beta` is not one of
 /// them, so a config can turn a beta on.

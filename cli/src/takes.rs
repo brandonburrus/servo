@@ -15,7 +15,9 @@ pub(crate) enum Value {
     Session,
     /// A model the config names.
     Model,
-    /// A reasoning level the model declares.
+    /// A provider the config names.
+    Provider,
+    /// A reasoning level the model takes.
     Effort,
     /// An agent definition.
     Agent,

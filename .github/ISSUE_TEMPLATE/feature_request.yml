@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest an improvement or new capability for Servo.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Servo is a personal, hobbyist project with a single maintainer. Feature requests are welcome, but opening one does not mean it will be accepted or scheduled. Please describe the problem before the solution.
+
+        For bugs, use the bug report template. For security issues, use [private vulnerability reporting](https://github.com/brandonburrus/servo/security/advisories/new).
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight
+      options:
+        - label: I searched existing issues and the documentation at https://getservo.dev for this request.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what is missing or difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What should Servo do instead? Describe the behavior rather than the implementation when possible.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you have tried.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Examples, related issues, screenshots, or links.

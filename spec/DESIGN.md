@@ -1300,6 +1300,33 @@ at the size of the band, so the two read as one kind of object.
   is still named and no text is ever covered.
 - **It never reaches the model or the log.** A page is looked at and left.
 
+#### A page to look through
+
+`/inspect` is a list with what is behind the chosen row beside it. It is the page's box and
+its rules hold here, with these of its own:
+
+- **The path is the first line:** `Session › Fix the build › Run tests › Records`, in `DIM`
+  with the last part bold. A message and a step give way when it does not fit, down to 12
+  cells. What a person went into is never cut. Each part is a way back.
+- **The views are on a line under it**, each with its count, the one in use bold and
+  underlined. A search stands at the end of that line in the steer tone, and what it found
+  is reversed in the `WARN` tone.
+- **The top edge has the totals** of the level a person is at. The facts before a problem
+  give way first.
+- **110 columns hold both.** The list has five twelfths of the width, or half under
+  headings, and ` │ ` stands between them. A narrower page has the list alone, and `Enter`
+  puts what is behind the row in its place, as it does on a wide page.
+- **A message is bold with a blank row before it**, and its steps are two cells in. An
+  agent's name is in the paste tone, which no other words on the page have.
+- **The status row has the keys**, since the top edge has the totals.
+- **Details read from the top down:** a bold heading, fields with their names in one `FAINT`
+  column, a bar for a share of time, and a link in the accent.
+- **A record is laid out by field:** its type in bold, its time and `seq` at the right, names
+  in `FAINT`, numbers in the accent, hashes in `FAINT`, and text of several lines behind a
+  `│`.
+- **What is behind a row is asked for, not waited for.** It is empty until it is there, and
+  every key works meanwhile.
+
 ### `/help` listing
 
 - **A table with no header.** One row per command: the name in the first cell,

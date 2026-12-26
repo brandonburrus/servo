@@ -23,6 +23,7 @@ sessions/<ulid>/
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
   unsaved                # only with `servo run --no-session`: the run's first session id
+  storage.json           # what was trimmed to free disk space, and whether you keep it
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
   outputs/bash-<n>.txt   # bash output the log truncated, capped at max_output_bytes
   outputs/agent-<n>.txt  # an agent's answer too long to show whole
@@ -109,6 +110,18 @@ The jobs plugin keeps per-job metadata in `plugins/jobs/<id>.json`, while the
 host-owned job logs and guards stay under `jobs/`. Both directories go with the
 session when the session is removed, and a fork does not copy either.
 
+## Trimming
+
+Servo removes some files of closed sessions
+[to free disk space](/reference/commands/storage/): the files in `outputs/`, the
+logs in `jobs/`, and what a plugin's manifest lists. The file with the highest
+number in `outputs/` and in `jobs/` is replaced by a line that says so, because
+new files are numbered after it. `storage.json` records what was removed and
+whether you keep the session. The log, `meta.json`, and `blobs/` are never
+trimmed.
+
+Sizes are cached in `$SERVO_HOME/cache/storage.json`, which can be deleted.
+
 ## Forks
 
 A fork made by `servo session fork` is an ordinary session directory beside its
@@ -123,7 +136,8 @@ copy of a saved output.
 
 The fork holds its own copies of every blob and saved output its log cites, so
 `$SESSION/outputs/bash-<n>.txt` in a copied result reads the fork's file and
-`servo session inspect` verifies copied records. `run/`, `jobs/`, `plugins/`,
+`servo session inspect` verifies copied records. An output that was trimmed from
+the source is missing in the fork too. `run/`, `jobs/`, `plugins/`,
 `dropped`, and `reaped` are not copied, so a fork starts with none of its
 source's plugin state, background jobs, or restore points. The source directory
 is never written, and the log is written whole, so a crash leaves either no fork
@@ -177,7 +191,7 @@ host and takes no lock.
 
 The resume starts with the configuration and surface resolved from the session's
 stored `cwd`, not from wherever the command was typed. The stored
-reasoning-effort override is kept while the resolved model declares that level;
+reasoning-effort override is kept while the resolved model supports that level;
 an explicit `--effort` or `--thinking` replaces it, and an unsupported stored
 override is cleared with `reasoning.changed` so the model's configured default
 applies.

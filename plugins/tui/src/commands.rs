@@ -106,11 +106,12 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 28] = [
+const LISTED: [&str; 30] = [
     "new",
     "resume",
     "fork",
     "rename",
+    "sessions",
     "copy",
     "model",
     "effort",
@@ -127,6 +128,7 @@ const LISTED: [&str; 28] = [
     "sandbox",
     "system-prompt",
     "inspect",
+    "storage",
     "theme",
     "keybinds",
     "config",
@@ -659,11 +661,12 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 20] = [
+const OFFERED: [&str; 22] = [
     "new",
     "resume",
     "fork",
     "rename",
+    "sessions",
     "copy",
     "model",
     "system-prompt",
@@ -672,6 +675,7 @@ const OFFERED: [&str; 20] = [
     "plugin",
     "permissions",
     "sandbox",
+    "storage",
     "theme",
     "keybinds",
     "config",

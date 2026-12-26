@@ -3908,8 +3908,8 @@ fn inspect_lists_the_steps_and_opens_what_is_behind_one() {
     surface.wait_for("all done");
     surface.wait_for("Esc Close");
 
-    // The step before it is the command.
-    surface.type_at("k");
+    // The next view has only the command.
+    surface.type_at("\t");
     surface.type_at("\r");
     surface.wait_for("$ echo from-the-tool");
     surface.wait_for("Worked");
@@ -3918,7 +3918,9 @@ fn inspect_lists_the_steps_and_opens_what_is_behind_one() {
     // Its records are laid out, and then are the lines of the log.
     surface.type_at("r");
     surface.wait_for("› Records");
-    surface.wait_for("tool.started");
+    surface.wait_for("model.request");
+    surface.type_at("\u{1b}[F");
+    surface.wait_for("tool.finished");
     surface.type_at("r");
     surface.wait_for("› Exact lines");
     surface.wait_for(r#""type":"model.request""#);
@@ -3983,7 +3985,7 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
     surface.type_at("/inspect\r");
     surface.wait_for("Inspect · 1 message");
     surface.wait_for("finished behind the page");
-    surface.type_at("k");
+    surface.type_at("\t");
     surface.type_at("\r");
     surface.wait_for("$ sleep 2");
     surface.type_at("\u{1b}");
@@ -4766,6 +4768,14 @@ fn a_held_line_behind_a_session_command_that_refused_comes_back() {
         ("/jobs kill 9", "unknown background job 9"),
     ] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
+        // Only a listed level can be told from one the endpoint may take.
+        let config = scratch.path().join("home/.servo");
+        std::fs::create_dir_all(&config).expect("a config directory");
+        std::fs::write(
+            config.join("config.json"),
+            r#"{"providers": {"mock": {"capabilities": {"reasoning": {"efforts": ["low"]}}}}}"#,
+        )
+        .expect("a config");
         let mock = Mock::start(Vec::new());
         let mut surface = sent_early(scratch.path(), &mock, &[line, "say it"]);
         surface.wait_for(said);

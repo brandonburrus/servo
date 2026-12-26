@@ -1025,7 +1025,13 @@ async fn opening_again_starts_over_from_the_new_moment() {
 
 #[tokio::test]
 async fn the_session_refuses_over_the_connection_what_it_refuses_in_process() {
-    let host = Host::start();
+    let host = Host::with(Contributed {
+        reasoning: servo_agent_core::ReasoningProfile {
+            efforts_source: Some(servo_agent_core::FactSource::Declared),
+            ..Default::default()
+        },
+        ..Contributed::default()
+    });
     let surface = host.join().await;
     let client = &surface.client;
     invalid(client.call(RunShell::new("  ")).await, "no command");
@@ -1039,7 +1045,8 @@ async fn the_session_refuses_over_the_connection_what_it_refuses_in_process() {
         reply: QuestionReply::Declined,
     };
     invalid(client.call(stale).await, "no question q_9 is pending");
-    invalid(client.call(Set::Effort(Some("high".to_owned()))).await, "");
+    let effort = client.call(Set::Effort(Some("high".to_owned()))).await;
+    invalid(effort, "declares no reasoning levels");
     assert!(client.call(Set::Model("no/such".to_owned())).await.is_err());
     assert!(client.call(Set::Name(String::new())).await.is_err());
     assert!(client.call(Reload::default()).await.is_err());

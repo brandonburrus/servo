@@ -211,6 +211,29 @@ Commands that show something to read or look through, such as `/system-prompt` a
 | `Esc` | Leave an opened row and go back to the table. Otherwise close the page. |
 | `Ctrl+C` | Close the page. |
 
+[`/inspect`](/reference/slash-commands/inspect/) has a list with what is behind the selected row beside it, and these keys:
+
+| Key | Action |
+|---|---|
+| `Up` / `k`, `Down` / `j` | Move in the list, or scroll the row you opened. |
+| `PageUp` / `PageDown`, and the other keys that scroll the transcript | Scroll what is beside the list. |
+| `Home` / `End` | Go to the first or last row, or to the top or bottom of the row you opened. |
+| `Enter` | Give the row the whole page. On an agent, go in. In a row you opened, follow the selected link. |
+| `Tab` / `Shift+Tab` | Go to the next or previous view. In a row you opened, select the next or previous link. |
+| `Left` / `Right` | Fold or unfold the steps of a message. In a row you opened, go to the row before or after. |
+| `[` / `]` | Go to the message before or after. |
+| `/` | Find text. `Enter` keeps what you typed and `Esc` clears it. |
+| `m` | Show what the model was sent for the row, or go back. |
+| `r` | Show the records, then their exact lines, then the details again. For what the model was sent, switch to the exact body. |
+| `e` | Open or close every part of what the model was sent. |
+| `c` | Copy the records or the exact body. |
+| `o` | Sort by the next column that can be sorted. |
+| `g` | Go to the agent that a row belongs to. |
+| `Esc` | Go back one step, then close the page. |
+| `Ctrl+C` | Close the page. |
+
+You can also click a row, a view, a link, or a part of the path. The wheel moves the list, or scrolls what is beside it, whichever is under the pointer.
+
 Other keys do nothing while a page is up. The conversation goes on behind it, and a running turn that needs an approval waits for you there.
 
 These keys are fixed. `keybinds.json` has no context for them, and `/keybinds`

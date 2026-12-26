@@ -35,6 +35,7 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
         [
             "fork",
             "rename",
+            "sessions",
             "model",
             "system-prompt",
             "inspect",
@@ -42,6 +43,7 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
             "plugin",
             "permissions",
             "sandbox",
+            "storage",
             "config",
             "reload",
         ]
@@ -124,6 +126,8 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
         [
             ("fork", "", "[turn]"),
             ("rename", "", "<name>"),
+            ("sessions", "", "keep [off]"),
+            ("sessions keep", "", "[off]"),
             ("model", "", "[provider/model]"),
             ("system-prompt", "", ""),
             ("inspect", "", ""),
@@ -138,6 +142,9 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
             ("permissions manual", "", ""),
             ("permissions forget", "rm remove delete", "<glob> | --all"),
             ("sandbox", "", ""),
+            ("storage", "", "[sessions | trim]"),
+            ("storage sessions", "", ""),
+            ("storage trim", "", "[--older-than <days>] [<kind>...]"),
             ("config", "", "[command]"),
             ("config ls", "list", ""),
             ("config get", "", "<key>"),

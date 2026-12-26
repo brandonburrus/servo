@@ -744,6 +744,241 @@
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
     },
+    "Browser": {
+      "description": "What a [`PageContent::Browser`](crate::PageContent::Browser) lists.\n\nRows are named by their place in `rows` everywhere: in [`BrowserRow::under`], in\n[`BrowserRow::within`], in a link, and to [`BrowserSource`].",
+      "properties": {
+        "columns": {
+          "description": "What the cells of a row are, in order.",
+          "items": {
+            "$ref": "#/$defs/BrowserColumn"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/BrowserRow"
+          },
+          "type": "array"
+        },
+        "start": {
+          "default": 0,
+          "description": "The row the page opens on.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "views": {
+          "description": "The ways to look at the rows. The person goes from one to the next, and starts on\nthe first.",
+          "items": {
+            "$ref": "#/$defs/BrowserView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "views",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "BrowserCell": {
+      "description": "A few words in one colour.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "tone": {
+          "$ref": "#/$defs/Role"
+        },
+        "value": {
+          "description": "What the row is sorted by in this column.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tone"
+      ],
+      "type": "object"
+    },
+    "BrowserColumn": {
+      "description": "What one cell of each row is.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sorted": {
+          "description": "What the rows are said to be when the person puts the highest\n[`BrowserCell::value`] of this column first, such as `Slowest`. They cannot when\nthere is none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "BrowserRow": {
+      "description": "One row.",
+      "properties": {
+        "at": {
+          "description": "When it was, as text beside its title.",
+          "type": "string"
+        },
+        "cells": {
+          "description": "One per column. What is left out is empty.",
+          "items": {
+            "$ref": "#/$defs/BrowserCell"
+          },
+          "type": "array"
+        },
+        "facts": {
+          "description": "For a [`Whole`](BrowserRowKind::Whole) row, what the top edge says beside the title.",
+          "items": {
+            "$ref": "#/$defs/BrowserCell"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/BrowserRowKind",
+          "default": "item"
+        },
+        "mark": {
+          "$ref": "#/$defs/BrowserCell",
+          "description": "The sign in front of it, one cell wide."
+        },
+        "name": {
+          "description": "What it is called in the path to where the person is, when `text` is not it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "other": {
+          "description": "What it says in a view with [`BrowserView::other`], when that is something else.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quiet": {
+          "description": "Whether what it says is in the background.",
+          "type": "boolean"
+        },
+        "sheets": {
+          "description": "What there is to read of it, the details first.",
+          "items": {
+            "$ref": "#/$defs/Sheet"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "What it says, on one line.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What stands over the row's details, when `text` is not it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "under": {
+          "description": "The [`Head`](BrowserRowKind::Head) row it belongs to.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "views": {
+          "description": "The views that list it.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "within": {
+          "description": "The row that is opened to see this one. Rows that are within none are what the page\nstarts with.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "mark",
+        "views",
+        "sheets"
+      ],
+      "type": "object"
+    },
+    "BrowserRowKind": {
+      "description": "How a row stands in the list.",
+      "oneOf": [
+        {
+          "enum": [
+            "item"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "whole",
+          "description": "It stands for everything listed with it, such as a whole session. Not counted.",
+          "type": "string"
+        },
+        {
+          "const": "head",
+          "description": "The rows [`under`](BrowserRow::under) it belong to it. Not counted.",
+          "type": "string"
+        }
+      ]
+    },
+    "BrowserView": {
+      "description": "One way to look at the rows.",
+      "properties": {
+        "columns": {
+          "description": "The columns it shows, by their place in [`Browser::columns`]. A cell that is empty\ntakes no room unless `headings` is set.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "headings": {
+          "description": "Whether the columns stand under their names, each as wide as its widest cell.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "other": {
+          "description": "Whether a row says its [`BrowserRow::other`] text here.",
+          "type": "boolean"
+        },
+        "within": {
+          "description": "Whether it also lists the rows within other rows.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "CacheTtl": {
       "description": "How long a provider keeps a prompt cache entry that a request marks.",
       "enum": [
@@ -1368,13 +1603,18 @@
     "DetailText": {
       "description": "The text behind a row.",
       "properties": {
+        "parts": {
+          "description": "What is behind a row of a browser.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
+          },
+          "type": "array"
+        },
         "text": {
+          "description": "What is behind a row of a table.",
           "type": "string"
         }
       },
-      "required": [
-        "text"
-      ],
       "type": "object"
     },
     "Dialect": {
@@ -3914,6 +4154,24 @@
       },
       "type": "object"
     },
+    "FindInPage": {
+      "description": "Look for text in everything behind the rows of a browser.",
+      "properties": {
+        "page_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "text"
+      ],
+      "type": "object"
+    },
     "FinishReason": {
       "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
       "type": "string"
@@ -4161,6 +4419,23 @@
         "session_id",
         "turn",
         "seq"
+      ],
+      "type": "object"
+    },
+    "FoundRows": {
+      "description": "The rows that say it, in ascending order.",
+      "properties": {
+        "rows": {
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
       ],
       "type": "object"
     },
@@ -4709,7 +4984,7 @@
       "type": "object"
     },
     "PagePart": {
-      "description": "One part of a page of [`PageContent::Parts`].",
+      "description": "One part of a page of [`PageContent::Parts`], or of what is behind a row of a\n[`PageContent::Browser`].",
       "oneOf": [
         {
           "description": "What is being read, drawn exactly as given.",
@@ -4762,6 +5037,252 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What the parts after it are about.",
+          "properties": {
+            "note": {
+              "description": "What is said beside it, dimmed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "tone": {
+              "$ref": "#/$defs/Role",
+              "default": "prose"
+            },
+            "type": {
+              "const": "heading",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One thing and what it is, its name in a column of its own.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "tone": {
+              "$ref": "#/$defs/Role",
+              "default": "prose"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A command line, drawn as one the agent runs.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What a command printed, dimmed so that it stands apart from what is said of it.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "output",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How much of a whole something is, or when it was.",
+          "properties": {
+            "fill": {
+              "description": "The filled stretches, each where it begins and how long it is, in thousandths\nof the width.",
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tone": {
+              "$ref": "#/$defs/Role"
+            },
+            "type": {
+              "const": "bar",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "fill",
+            "value",
+            "tone"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words that lead to another row of the browser, to another sheet of this one, or to\na sheet of another row.",
+          "properties": {
+            "row": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sheet": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Sheet"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One record of the log, for a surface to lay out or to show as it is stored.",
+          "properties": {
+            "clock": {
+              "description": "When it was written, as a clock shows it.",
+              "type": "string"
+            },
+            "json": {
+              "description": "The line the log holds for it, or nothing when it holds none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "description": "Its type, such as `tool.finished`.",
+              "type": "string"
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "record",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "seq",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Parts under a line of their own, which the person opens and closes.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "new": {
+              "description": "Whether it is new, which is said beside its size.",
+              "type": "boolean"
+            },
+            "open": {
+              "description": "Whether it starts open.",
+              "type": "boolean"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/PagePart"
+              },
+              "type": "array"
+            },
+            "preview": {
+              "description": "The start of what is inside, for while it is closed.",
+              "type": "string"
+            },
+            "size": {
+              "description": "What is said at the right of the line, such as a size.",
+              "type": "string"
+            },
+            "type": {
+              "const": "fold",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "parts"
           ],
           "type": "object"
         }
@@ -5792,6 +6313,17 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sheet"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which of the things behind a row of a browser. A table has only one."
         }
       },
       "required": [
@@ -5897,8 +6429,15 @@
             "null"
           ]
         },
+        "source": {
+          "description": "Who listed `supported`, in words such as `your config`. Absent when nothing\nlists levels for the model, so that any is sent; with a source, an empty\n`supported` is a model that has none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "supported": {
-          "description": "The levels the model offers, as configured.",
+          "description": "The levels the model offers, as its source lists them.",
           "items": {
             "type": "string"
           },
@@ -6441,6 +6980,31 @@
       "description": "Hex-encoded sha256. A stored hash must keep verifying, so this is only ever\nderived from the bytes themselves.",
       "type": "string"
     },
+    "Sheet": {
+      "description": "One of the things there is to read of a row.",
+      "oneOf": [
+        {
+          "const": "details",
+          "description": "What it is, in words.",
+          "type": "string"
+        },
+        {
+          "const": "records",
+          "description": "The records it was read from, as [`PagePart::Record`]s.",
+          "type": "string"
+        },
+        {
+          "const": "request",
+          "description": "The request that went to the model for it.",
+          "type": "string"
+        },
+        {
+          "const": "request_body",
+          "description": "The body of that request, exactly as it was sent.",
+          "type": "string"
+        }
+      ]
+    },
     "ShellStarted": {
       "description": "The command that started, which its `shell.*` events name.",
       "properties": {
@@ -6537,6 +7101,22 @@
             "type",
             "columns",
             "rows"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "browser": {
+              "$ref": "#/$defs/Browser"
+            },
+            "type": {
+              "const": "browser",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "browser"
           ],
           "type": "object"
         }
@@ -7716,6 +8296,14 @@
       },
       "reply": {
         "$ref": "#/$defs/DetailText"
+      }
+    },
+    "page.find": {
+      "params": {
+        "$ref": "#/$defs/FindInPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/FoundRows"
       }
     },
     "piece": {

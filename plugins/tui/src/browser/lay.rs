@@ -56,6 +56,15 @@ pub(super) struct Target {
     pub(super) act: Act,
 }
 
+/// Where a field stands.
+#[derive(Clone, Copy)]
+struct Columns {
+    /// The cells its name has.
+    names: usize,
+    indent: usize,
+    width: usize,
+}
+
 /// Lines, and which of them lead somewhere.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Layout {
@@ -127,7 +136,16 @@ impl Layout {
                         PagePart::Field { name, .. } => Some(cells(name)),
                         _ => None,
                     };
-                    self.field(name, value, ink(*tone), names(&named, at), 0, width);
+                    self.field(
+                        name,
+                        value,
+                        ink(*tone),
+                        Columns {
+                            names: names(&named, at),
+                            indent: 0,
+                            width,
+                        },
+                    );
                 }
                 PagePart::Command { text } => {
                     self.hanging(&[("$ ".to_owned(), ink(Role::Accent))], text, width);
@@ -240,16 +258,13 @@ impl Layout {
         }
     }
 
-    /// `name` in a column of `names` cells after `indent`, and `value` beside it.
-    fn field(
-        &mut self,
-        name: &str,
-        value: &str,
-        tone: Ink,
-        names: usize,
-        indent: usize,
-        width: usize,
-    ) {
+    /// `name` in its column, and `value` beside it.
+    fn field(&mut self, name: &str, value: &str, tone: Ink, columns: Columns) {
+        let Columns {
+            names,
+            indent,
+            width,
+        } = columns;
         let name = pad(&fit(&one_line(name), names - 1), names);
         let room = width.saturating_sub(indent + names).max(8);
         for (at, line) in wrap(value, room).into_iter().enumerate() {
@@ -362,7 +377,16 @@ impl Layout {
             leaf => {
                 let (text, tone) = leaf.said();
                 let names = KEYS.min(width / 2).max(2);
-                self.field(name, &spell(&text), ink(tone), names, indent, width);
+                self.field(
+                    name,
+                    &spell(&text),
+                    ink(tone),
+                    Columns {
+                        names,
+                        indent,
+                        width,
+                    },
+                );
             }
         }
     }

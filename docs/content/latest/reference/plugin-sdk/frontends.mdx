@@ -132,7 +132,7 @@ process starts, so it is the same in every workspace the surface opens
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
-| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
+| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. `Page::browser(title, browser, source)` is a [page to look through](#a-page-to-look-through). Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
 | `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
 | `switch_to` | Open a session and move the frontend to it once the command returns. It takes `SwitchTo::Stored(StoredSession::new(id))`, for a stored session's id or a prefix that names one, or `SwitchTo::New(NewSession)`, and returns `Switched { id, cwd }`. The session is opened before it answers, so a command hears `Error::Locked` for one another process is writing. The frontend says the warnings the session was opened with, and what the command printed goes with it. |
@@ -143,6 +143,55 @@ process starts, so it is the same in every workspace the surface opens
 | `replace_dictations` | Replace the surface's [source of spoken text](/reference/plugin-sdk/dictation/) after a reload or session switch. The default is a no-op. |
 | `dictate` | Start a recording into the prompt field once the command returns, or stop the one that is on. The default refuses. |
 | `quit` | Ask the frontend to exit. |
+
+#### A page to look through
+
+`Page::browser` takes a `Browser`, which describes the rows, and a `BrowserSource`, which
+reads what is behind one when a person looks. `/inspect` is built with it.
+
+```rust
+struct Jobs(Vec<Job>);
+
+impl BrowserSource for Jobs {
+    fn read(&self, row: usize, _sheet: Sheet) -> Vec<PagePart> {
+        vec![PagePart::field("Command", &self.0[row].command)]
+    }
+
+    fn find(&self, text: &str) -> Vec<usize> {
+        let says = |job: &Job| job.command.to_lowercase().contains(&text.to_lowercase());
+        (0..self.0.len()).filter(|row| says(&self.0[*row])).collect()
+    }
+}
+
+let mark = || BrowserCell::new("$", Role::Accent);
+let rows = jobs.iter().map(|job| BrowserRow::new(&job.name, mark(), vec![0])).collect();
+let views = vec![BrowserView::new("Everything", Vec::new())];
+let page = Page::browser("Jobs", Browser::new(views, Vec::new(), rows), Jobs(jobs));
+services.page(page).await
+```
+
+- A `BrowserView` names the columns it shows. `with_headings` gives them a heading line, and
+  `with_within` also lists the rows that are within other rows.
+- A `BrowserRow` lists the views it is in. `with_under` puts it under a `Head` row, and
+  `with_within` puts it inside a row that a person has to open to see it.
+- A `BrowserCell` with a `value` can be sorted when its `BrowserColumn` has `sorted`, the
+  words shown while it is.
+- `Sheet` is what is read: `Details`, `Records`, `Request`, or `RequestBody`. A row lists
+  the ones it has in `sheets`, which is only `Details` by default.
+- `read` and `find` can take as long as reading a file does. A frontend calls them away from
+  the thread that draws.
+
+What `read` returns are `PagePart` values. These are the ones a browser adds:
+
+| `PagePart` | What it is |
+|---|---|
+| `Heading { text, note, tone }` | What the parts after it are about, with a dimmed note beside it. |
+| `Field { name, value, tone }` | A name and a value. Fields in a row share a column. |
+| `Command { text }`, `Output { text }` | A command line, and what it printed. |
+| `Bar { name, fill, value, tone }` | Filled stretches, each a start and a length in thousandths of the width. |
+| `Link { text, row, sheet }` | Leads to a row, a sheet, or both. |
+| `Record { seq, kind, clock, json }` | A log record, which the frontend lays out or shows as it is stored. |
+| `Fold { name, preview, size, new, open, parts }` | Parts that a person opens and closes. |
 
 `Registry::slash_command_with(command, options)` registers a command with a
 `SlashCommandOptions`, and `Registry::slash_command` registers it with the
@@ -232,6 +281,7 @@ than it uses. Slash commands reach the same capabilities through
 | `ConfigAdmin` | `with_config` | `config()` | The user config file and themes |
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
 | `WorktreeAdmin` | `with_worktrees` | `worktrees()` | Removing a worktree |
+| `StorageAdmin` | `with_storage` | `storage()` | What stored sessions take on disk, trimming them, and keeping one |
 
 ```rust
 #[async_trait]
@@ -295,7 +345,7 @@ prompt adornments, live statuses, and source of spoken text.
 | `owner_questions` | `true`; `false` when headless | | A command may ask the owner a question. |
 | `approval` | `None` | `with_approval` | The `ApprovalPolicy` when nobody is asked, over `permissions.approval.headless`. It answers sandbox reruns only, never a permission question. |
 | `params` | empty | `with_params` | Provider request parameters. |
-| `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not declare it. |
+| `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not support it. |
 | `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
 | `limits` | none | `with_limits` | The `SpendLimits` of this run, its agents included. What the session used before does not count. |
 | `output_schema` | `None` | `with_output_schema` | The JSON Schema the answer has to fit, refused when the model is not known to support it. |
@@ -391,6 +441,15 @@ open session loaded, for the same switch; `None` leaves the frontend's own.
   with uncommitted changes is refused unless `force` is `true`, which deletes
   them: pass it only after a person has confirmed. The branch it had checked out
   is deleted only when git agrees it is merged.
+- `StorageAdmin::storage` answers a `StorageReport`: the total and the limit, what
+  the total is made of, the largest sessions, and what the next cleanup removes.
+  `trim` takes a `TrimRequest`, whose default is what the host does by itself.
+  With `preview` it removes nothing and answers what would go. Show that to the
+  person and ask before you call it without, because what is removed cannot be
+  brought back. A session that is open or kept is left alone, and refused when it
+  is the one the request names. `keep` protects a session and its agents, or stops,
+  and answers whether that changed anything. `readable_size` spells a size the way
+  Servo does.
 
 ### Administration
 
@@ -824,7 +883,22 @@ the log's own line in `json`: an `Option<Arc<str>>` shared by every record read 
 the same line, and `None` for a record the log has no line for). When something is wrong
 with the log on disk, `unread` says what: if it could not be read every `json` is
 `None`, and if only some of its lines are not records the others are still given. It is
-built from the committed events, so it answers while a turn runs. `PromptReport`,
+built from the committed events, so it answers while a turn runs.
+
+An `Inspection` also has the session as steps:
+
+- `steps` is everything the session did, in order, as `InspectedStep` values. Each has a
+  `StepKind`, its `text`, the message it is `under`, and the `events` and `records` it was
+  made from. Every record of the log is on at least one step.
+- `agents` is the agents the session started, and the ones those started, as
+  `InspectedAgent` values. Each has its `label`, how it ended in `state`, and its own
+  `steps`. A step that started an agent has its place in `agent`.
+- `sent.read(seq)` builds the request at `seq` again as a `SentRequest`: its system prompt,
+  tools, and messages, and `earlier`, how many of the messages the request before it had
+  too. `body` is the exact body when it matches the hash in the log, and `unverified` says
+  why there is none. It reads files, so call it away from the thread that draws.
+
+`PromptReport`,
 `PromptSize`, `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and
 `PageRow` are `#[non_exhaustive]`, and `PageDetail` is built only with its constructors:
 build them so a field added later does not break a frontend or a plugin.
@@ -906,8 +980,10 @@ question that is interrupted, or left pending by a resume or copied into a fork,
 resolves `cancelled`.
 
 `ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
-request will carry, from the stored override or the model's configured default)
-and `supported: Vec<String>` (the levels the model declares). The default
+request will carry, from the stored override or the model's configured default),
+`supported: Vec<String>` (the levels the model takes), and `source: Option<String>` (who
+lists them, such as `your config`). With no `source`, nothing lists levels for the model and
+any is sent. With one, an empty `supported` means the model has none. The default
 `SessionHandle::reasoning` reports no effort and no supported levels for a stub
 or log-only handle. `set_reasoning(Some(level))` validates the level against the
 model and encoder before committing `reasoning.changed`; a refusal leaves the
@@ -921,7 +997,7 @@ started it.
 
 A child session uses its own model profile and configured default reasoning
 effort; it never inherits the parent's explicit override. Switching models with
-`set_model` clears a stored override the new model does not declare, and the new
+`set_model` clears a stored override the new model does not support, and the new
 model's configured default applies.
 
 `ChildSpec::new(task)` sets the child's first turn. Set the other fields with

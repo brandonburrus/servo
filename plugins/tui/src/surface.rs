@@ -43,8 +43,8 @@ use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
     NoticeKind, Page, PickItem, PluginAdmin, PromptAdornment, Result, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StreamItem,
-    Warning, WorktreeAdmin,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StatusContribution, StorageAdmin,
+    StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -1064,6 +1064,10 @@ impl FrontendServices for Shared {
 
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.host.worktrees()
+    }
+
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.host.storage()
     }
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {

@@ -19,22 +19,23 @@ messages on the `/inspect` page and drop, summarize, or pin them. Every change i
 
 The owner approved the keys, the refusals, and the SDK and connection additions below.
 A change to one goes back to the owner before it is built.
+Marking the rows of one reply together came with the new page (`S815`), and the owner is still to approve it.
 
 ## The page
 
-`/inspect` opens the table it opens today, with one more column and with marks and actions.
+`/inspect` opens the [page it opens today](surfaces.md), with marks and actions on the rows that are
+messages of the model's view: a message, a reply, and the thinking and commands of that reply.
 
-- **Columns:** `Message`, `Role`, `Tokens`, `State`, `Record`, `Commands`. `State` is `-`, or any of
-  `pinned`, `out of view` (dropped), `summary` (a summary in force stands in for it), and `running`
-  (part of the turn that is running), joined with `, `.
-- **`Space` marks a row.** Each row starts with `[ ] ` or `[x] `, as a multi-select question draws
-  it. Today `Space` opens a row. It still does on a table that has no marks. `Enter` opens a row.
+- **State:** the cell beside a row's figures says any of `pinned`, `out of view` (dropped), `summary`
+  (a summary in force stands in for it), and `running` (part of the turn that is running), joined
+  with `, `. The rows of one reply are one message and always have the same state.
+- **`Space` marks a row**, with every other row of the same reply. A marked row starts with `[x] `, and
+  the others with `[ ] ` once one is marked. `Space` does nothing on the page today. `Enter` opens a row.
 - **`d` drops, `s` summarizes, `p` pins or unpins.** A key acts on the marked rows, or on the row
   under the cursor when none is marked. `p` unpins when every row it acts on is pinned. Otherwise it
   pins the ones that are not.
-- **The key line** on the top edge reads `Space mark · Enter open · Esc close`, and the status row
-  teaches `d Drop`, `s Summarize`, and `p Pin`. A top edge that does not fit drops its keys whole, and
-  one line with all of them needs 106 columns. Action keys are the command's and are not in
+- **The status row** teaches `Space Mark`, `d Drop`, `s Summarize`, and `p Pin` after the page's own
+  keys. The page uses none of these, nor `y`. Action keys are the command's and are not in
   `keybinds.json`.
 - **A summary in force has no row of its own.** It stands in for messages that are listed as
   `summary`, so `/inspect` cannot drop, pin, or summarize it again.
@@ -164,7 +165,7 @@ The client draws the page and the box, keeps the marks, and answers with what wa
   `cursor?`, all absent when the page was closed with no action.
 - **The host checks the answer** as it does a pick: an action the page did not offer, or a row past
   its end, is an error and commits nothing.
-- **The protocol version stays 1.** An older client draws the table without marks or actions and
+- **The protocol version stays 1.** An older client draws the page without marks or actions and
   answers `{}`, which the host reads as closed. `page.detail` and `ui.pick` do not change.
 - **A client that leaves** while a page or a box is open answers nothing, which is a `Keep`.
 
@@ -172,7 +173,7 @@ The client draws the page and the box, keeps the marks, and answers with what wa
 
 ```rust
 impl Page {
-    pub fn with_marks(self) -> Self;                     // the rows of a table can be marked
+    pub fn with_marks(self) -> Self;                     // the rows can be marked
     pub fn with_action(self, action: PageAction) -> Self;
     pub fn with_cursor(self, row: usize) -> Self;        // where the cursor starts
     pub fn with_marked(self, rows: Vec<usize>) -> Self;  // the rows marked when it opens
@@ -180,7 +181,7 @@ impl Page {
 pub struct PageAction { pub id: String, pub key: char, pub label: String }
 pub struct PageChoice {
     pub action: String,   // the id of the action asked for
-    pub rows: Vec<usize>, // the marked rows in table order, or the cursor's row; empty on text
+    pub rows: Vec<usize>, // the marked rows in the page's order, or the cursor's row; empty on text
     pub marked: bool,     // whether `rows` were marked
     pub cursor: usize,
 }
@@ -218,7 +219,7 @@ End-to-end tests must cover every row. They are the acceptance test for `S332` a
 
 | Area | Cases |
 |---|---|
-| The page | `Space` marks and unmarks; `Enter` opens; a table without marks and a page of text behave as today; each state and each pair of states; the key line and the status row at 80 and 60 columns; a session of only a summary; read-only under the `identity` policy and under one that wraps nothing; a surface that has only `page`; marks and actions through `ui.page`, an answer of `{}`, and a client that leaves at the box |
+| The page | `Space` marks and unmarks; `Enter` opens; a page without marks behaves as today; the rows of a reply are marked together; each state and each pair of states; the status row at 80 and 60 columns; a session of only a summary; read-only under the `identity` policy and under one that wraps nothing; a surface that has only `page`; marks and actions through `ui.page`, an answer of `{}`, and a client that leaves at the box |
 | Drop, pin, unpin | One row and several; `p` on pinned, unpinned, and mixed rows; each form of the effect row (window known, window unset, an edit since the last reply, cache on and off, a file, 60 columns); `Keep` and `Esc` commit nothing |
 | Summarize | The page text and saving; `y` commits; `Esc` commits nothing; the input limit; a stalled model ends at 60 seconds and is not counted; `y` typed while it waits applies nothing; a long message; a file; a kept message in between; the side request is recorded with `purpose` `inspect` and counted, also when declined; a secret in the summary is redacted on the page and in the log |
 | Refusals | Every row of the table, idle and while a turn runs; the first failing row is named; marks are kept; a message committed since the last publish; a turn that starts while the box is open |
