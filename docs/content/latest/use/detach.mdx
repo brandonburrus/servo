@@ -53,7 +53,18 @@ the agents and jobs, and saves the session.
 
 ## See what is running
 
-List the running sessions of every project:
+Open the list of your sessions:
+
+```sh
+servo -s
+```
+
+The ones that need you come first, then the ones that are running, in every project. Work that
+ended while you were away is under `Finished` with its last words, until you open it. Press `Enter`
+to open a session. Inside Servo, `Ctrl+G` opens the
+[same list](/docs/use/sessions/#switch-sessions-inside-servo).
+
+To print the running sessions, for a script or a quick look:
 
 ```sh
 servo session ls --running
@@ -180,7 +191,7 @@ sessions. Whoever administers the computer can set `KillUserProcesses=no` to let
 
 - `/detach` or closing the window leaves a session running, and `servo -r` brings you back.
 - `/quit` asks when something is still going. Choose `Detach` or `Stop`.
-- `servo session ls --running` shows which sessions work, which are idle, and which need you.
+- `servo -s` shows which sessions need you, which are running, and which finished while you were away.
 - Questions wait until you are back, unless `session.on_ask_detached` says otherwise.
 - `servo session stop` ends a session and saves it.
 - A session outlives an update of Servo. A restart of the computer ends it, and on some

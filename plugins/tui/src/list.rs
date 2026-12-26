@@ -143,7 +143,7 @@ pub(crate) fn seam(
 /// gives way first, then the keys, and the title is what stays.
 pub(crate) fn top(width: usize, title: &str, keys: &str, palette: &Palette) -> Line<'static> {
     let dim = palette.style(Role::Dim);
-    let with_keys = width > 8 + cells(title) + cells(keys);
+    let with_keys = !keys.is_empty() && width > 8 + cells(title) + cells(keys);
     let question = match with_keys {
         true => title.to_owned(),
         false => fit(title, width.saturating_sub(5)),

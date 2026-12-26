@@ -31,7 +31,7 @@ async fn a_switch_leaves_a_session_at_work_and_says_what_goes_on() {
     session.tree.jobs.store(2, Ordering::Relaxed);
     *session.title.lock().expect("not poisoned") = Some("Rate limiter".to_owned());
     switches(&desk).await;
-    desk.says_once("Rate limiter goes on: 1 turn, 2 jobs. /resume session-0 goes back to it.")
+    desk.says_once("Rate limiter goes on: 1 turn, 2 jobs. /sessions shows it.")
         .await;
     assert!(
         !desk.screen().contains("previous session"),
@@ -47,7 +47,7 @@ async fn a_switch_leaves_a_session_at_work_and_says_what_goes_on() {
 async fn a_switch_says_so_of_a_session_that_is_not_done() {
     let desk = hosted(false).await;
     switches(&desk).await;
-    desk.says_once("The previous session is not done yet. /resume session-0 goes back to it.")
+    desk.says_once("The previous session is not done yet. /sessions shows it.")
         .await;
 }
 

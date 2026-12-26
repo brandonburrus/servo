@@ -51,7 +51,7 @@ fn a_terminal_says_that_its_host_waits_for_the_keychain() {
     drop(lock);
     terminal.wait_for("my turn now");
     terminal.wait_until_idle();
-    assert!(!terminal.text().contains("Keychain"), "{}", terminal.text());
+    terminal.wait_until_gone("Keychain");
     terminal.type_at("/quit\r");
     assert_eq!(terminal.wait_for_exit(), 0);
 }

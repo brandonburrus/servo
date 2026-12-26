@@ -148,9 +148,14 @@ impl App {
     /// How the caret is drawn, with vim editing on. One that is not in the field is the
     /// terminal's own.
     pub(crate) fn caret(&self) -> Option<Caret> {
+        if self.front() == Front::Sessions
+            && let Some(preview) = self.sessions.as_ref().and_then(|screen| screen.preview())
+        {
+            return preview.caret();
+        }
         let normal = self.field().normal()?;
         let elsewhere = match self.front() {
-            Front::Permission | Front::Question => true,
+            Front::Permission | Front::Question | Front::Sessions => true,
             Front::Modal => matches!(
                 self.shown(),
                 Some(Shown::Keybinds { .. } | Shown::Models { .. } | Shown::Form { .. })
