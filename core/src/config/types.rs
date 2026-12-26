@@ -1922,11 +1922,15 @@ impl Sources {
     /// another process.
     #[must_use]
     pub fn walk(&self) -> ProjectWalk {
-        let review = self
-            .held
-            .as_ref()
-            .and_then(|held| held.outcome.as_deref().ok());
-        review.map(ProjectWalk::from).unwrap_or_default()
+        let Some(held) = &self.held else {
+            return ProjectWalk::default();
+        };
+        match &held.outcome {
+            Ok(review) => ProjectWalk::from(&**review),
+            // The project was walked, and it was the store that could not be read.
+            Err(error) if error.project().is_some() => ProjectWalk::default(),
+            Err(error) => ProjectWalk::refused(&held.root, error.clone()),
+        }
     }
 
     /// Trust what `trust` covers for the run these are read in.

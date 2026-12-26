@@ -3729,6 +3729,12 @@ impl App {
         self.parting = parting;
     }
 
+    /// Whether `event` is the key that interrupts, whatever that would do now.
+    pub(crate) fn interrupts(&self, event: &crossterm::event::Event) -> bool {
+        matches!(event, crossterm::event::Event::Key(key)
+            if self.keymap.focus(key) == Some(KeyAction::Interrupt))
+    }
+
     /// What ctrl-c does, which depends on what is happening.
     ///
     /// A busy session is interrupted, a line with text in it is thrown away, and

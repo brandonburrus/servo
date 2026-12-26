@@ -440,9 +440,33 @@ fn a_walk_says_nothing_of_another_project_or_where_there_was_none() {
     assert!(review.is_trusted());
     assert_eq!(walks, (0, 1), "the main checkout's is of use to it");
 
-    // Sources that hold no review walked nothing, and one that failed found nothing.
+    // Sources that hold no review walked nothing, and one that failed at the store says
+    // nothing of the project.
     assert_eq!(checkouts.sources(&main).walk(), ProjectWalk::default());
     fs::write(checkouts.store().path(), "{nope").expect("a damaged store");
     let failed = checkouts.sources(&main).reviewed();
     assert_eq!(failed.walk(), ProjectWalk::default());
+}
+
+/// A project that cannot be walked is often one that takes long to walk, and what is refused
+/// trusts nothing, so whoever is handed that has it refused too.
+#[test]
+fn a_walk_that_failed_is_not_made_again() {
+    let checkouts = Checkouts::trusted();
+    let main = checkouts.main();
+    let ring = main.join("ring");
+    std::os::unix::fs::symlink(&ring, &ring).expect("a link to itself");
+    let refused = checkouts
+        .sources(&main)
+        .review()
+        .expect_err("it cannot be walked");
+    let walk = handed(&checkouts, &main);
+    // Not even once it could be: the next start is the one to find that out.
+    fs::remove_file(&ring).expect("removed");
+
+    let sources = checkouts.sources(&main).with_walk(walk);
+    let (walks, review) = checkouts.walks(|| sources.review());
+
+    assert_eq!(review, Err(refused));
+    assert_eq!(walks, (0, 0));
 }

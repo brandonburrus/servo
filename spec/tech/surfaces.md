@@ -410,6 +410,9 @@ takes longer the larger it is. The targets are in [quality](quality.md#performan
   seconds on a terminal that never does. What is typed meanwhile is read then. Leaving waits up to
   500 ms for that answer, which the shell would otherwise print. It is remembered, so the return
   from an editor does not ask again.
+- **`Ctrl+C` always leaves the opening.** With a draft in the field, the first press clears it and
+  the activity line adds `press Ctrl+C again to quit`. A second press in a row leaves, whatever the
+  first was taken for.
 - **Leaving during the opening** gives the terminal back at once and drops the held lines. A trust check that is not over is
   dropped. An answer already given and a session half open are seen through, and that session is
   closed. A resume that is left still stops what the killed servo left running.
