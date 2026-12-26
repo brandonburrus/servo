@@ -19,6 +19,8 @@ use crate::settings::ID;
 use crate::shadow::{Kind, Row, Shadow, history_was_removed};
 use crate::summary::{self, Notes};
 
+mod page;
+
 /// The `/undo` command. It holds nothing from registration: what the session's
 /// checkpoints are kept by is read from the shadow repository the hooks recorded
 /// it in.

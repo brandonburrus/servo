@@ -478,7 +478,7 @@ pub(crate) fn remember_checkout(plugin_dir: &Path, checkout: &Path) -> std::io::
 
 mod compared;
 
-pub(crate) use compared::{Compared, Since};
+pub(crate) use compared::{Compared, Now, Since};
 
 /// The restore points of one checkout, kept in a shadow git repository.
 #[derive(Debug)]
