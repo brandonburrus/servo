@@ -2527,6 +2527,27 @@ mod through_a_driver {
         assert_eq!(refresher.refreshes.load(Ordering::SeqCst), 2);
     }
 
+    /// What reads the config again holds the session's files, and whoever still has a
+    /// handle on a session that ended keeps none of them.
+    #[tokio::test]
+    async fn a_session_that_ended_lets_go_of_what_reads_its_config() {
+        let refresher = Arc::new(Unbuildable::default());
+        let driven = driven_with_providers(
+            Scripted::new([]),
+            Arc::new(Ended::default()),
+            None,
+            crate::config::ReasoningProfile::default(),
+            Vec::new(),
+            None,
+            None,
+            Some(Arc::clone(&refresher) as Arc<dyn crate::session::SessionRefresher>),
+        );
+        let still_there = Arc::clone(&driven.session);
+        assert!(driven.closer.close(EndReason::Completed).await.is_ok());
+        assert_eq!(Arc::strong_count(&refresher), 1);
+        assert!(still_there.apply_config().await.is_err());
+    }
+
     /// A provider that unwinds ends the session through the driver: the turn
     /// it was in is closed as an error, the frontend waiting on the session is
     /// released, the stream it is reading ends, and the end hooks run.
