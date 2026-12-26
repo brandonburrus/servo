@@ -168,7 +168,14 @@ fn said_of_add(adding: &Adding, added: &Added, check: Option<&ProviderCheck>) ->
         text.push_str("Neither the address nor the key was checked\n");
     }
     let named = provider.model.as_deref();
+    let decides = |model| providers::decides(provider, model);
     text.push_str(&match named {
+        Some(model) if decides(model) => {
+            format!("Have it review commands by setting model.permissions to {name}/{model}\n")
+        }
+        None if decides("") => {
+            format!("Have it review commands by setting model.permissions to {name}/<model>\n")
+        }
         Some(model) if provider.default => format!("New sessions start on {name}/{model}\n"),
         Some(model) => format!("Use it with servo --model {name}/{model}\n"),
         None => format!("Use it with servo --model {name}/<model>\n"),

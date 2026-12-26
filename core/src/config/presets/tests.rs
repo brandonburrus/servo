@@ -168,9 +168,12 @@ fn each_preset_brings_the_api_address_and_caching_of_its_provider() {
             "{name}"
         );
     }
-    let gateways = PRESETS.iter().filter(|preset| preset.by_maker).count();
+    let elsewhere = PRESETS
+        .iter()
+        .filter(|preset| preset.by_maker || preset.only_decides())
+        .count();
     assert_eq!(
-        cases.len() + gateways,
+        cases.len() + elsewhere,
         PRESETS.len(),
         "every preset is covered"
     );
@@ -293,6 +296,114 @@ fn the_catalog_says_which_api_a_gateway_serves_a_model_over() {
             "{model}"
         );
     }
+}
+
+#[test]
+fn jev_is_asked_over_systemone_wherever_a_preset_serves_it() {
+    let reviewed_by = |entry: Value, model: &str, catalog: Option<Value>| {
+        let config = config_beside("p", entry, "ordinary", catalog).expect("loads");
+        let spec = format!("p/{model}");
+        let endpoint = config.resolve_again(&spec, &BTreeMap::new(), "a test");
+        let endpoint = endpoint.expect("resolves").1;
+        (endpoint.api, endpoint.base_url)
+    };
+    let typesafe = "https://api.typesafe.ai/v1";
+    let openrouter = "https://openrouter.ai/api/v1";
+    let opencode = "https://opencode.ai/inference/systemone/v1";
+    let go = "https://opencode.ai/inference/go/systemone/v1";
+    for (name, model, url) in [
+        ("openrouter", "typesafe/jev-1.16", openrouter),
+        ("openrouter", "~typesafe/jev-latest", openrouter),
+        ("opencode", "jev-1.16", opencode),
+        ("opencode", "jev-1.13-free", opencode),
+        ("opencode-go", "jev-1.14", go),
+    ] {
+        let used = reviewed_by(json!({"preset": name}), model, None);
+        assert_eq!(used, ("systemone".to_owned(), url.to_owned()), "{name}");
+    }
+    let known = Preset::named("typesafe").expect("built in");
+    assert!(known.only_decides());
+    assert_eq!((known.api, known.base_url), ("systemone", typesafe));
+
+    let catalog = json!({"opencode": {"models": {
+        "jev-1.16": {"provider": {"npm": "@ai-sdk/openai-compatible"}},
+    }}});
+    let used = reviewed_by(json!({"preset": "opencode"}), "jev-1.16", Some(catalog));
+    assert_eq!(used.0, "systemone", "a catalog that lacks the API is wrong");
+
+    for (entry, model) in [
+        // An ordinary model that chooses others.
+        (json!({"preset": "openrouter"}), "typesafe/jev-router"),
+        (json!({"preset": "openrouter"}), "someone/jev-1.16"),
+        // It serves Jev on a path nobody has confirmed.
+        (json!({"preset": "vercel"}), "typesafe-ai/jev-1.16.0"),
+        (
+            json!({"preset": "openrouter", "api": "chat_completions"}),
+            "typesafe/jev-1.16",
+        ),
+    ] {
+        let (api, _) = reviewed_by(entry.clone(), model, None);
+        assert_eq!(api, "chat_completions", "{model} with {entry}");
+    }
+}
+
+#[test]
+fn jev_has_a_price_where_a_preset_serves_it() {
+    let price = |entry: Value, model: &str, catalog: Option<Value>| {
+        let config = config_beside("p", entry, "ordinary", catalog).expect("loads");
+        let price = config.price_table().get("p", model);
+        price.map(|price| (price.input_per_mtok(), price.output_per_mtok()))
+    };
+    let known = Some((0.042, 0.0));
+    let at = |url: &str| json!({"base_url": url, "api": "systemone"});
+    let gateway = |name: &str| json!({"preset": name});
+    assert_eq!(
+        price(gateway("openrouter"), "typesafe/jev-1.16", None),
+        known
+    );
+    assert_eq!(price(gateway("opencode"), "jev-1.16", None), known);
+    assert_eq!(price(gateway("opencode-go"), "jev-1.14", None), known);
+    assert_eq!(price(gateway("opencode"), "kimi-k3", None), None);
+    assert_eq!(price(gateway("vercel"), "typesafe-ai/jev", None), None);
+
+    let mut own = gateway("openrouter");
+    own["pricing"] = json!({"input_per_mtok": 1, "output_per_mtok": 2});
+    assert_eq!(price(own, "typesafe/jev-1.16", None), Some((1.0, 2.0)));
+    let mut own = gateway("openrouter");
+    own["models"] = json!({"typesafe/jev-1.16": {
+        "pricing": {"input_per_mtok": 3, "output_per_mtok": 0},
+    }});
+    assert_eq!(price(own, "typesafe/jev-1.16", None), Some((3.0, 0.0)));
+    let newer = json!({"opencode": {"models": {
+        "jev-1.16": {"cost": {"input": 0.05, "output": 0}},
+    }}});
+    assert_eq!(
+        price(gateway("opencode"), "jev-1.16", Some(newer)),
+        Some((0.05, 0.0)),
+        "a catalog that lists it knows of a change"
+    );
+
+    // Where every model decides there is none to start a session on.
+    let reviewer = |entry: Value| {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        let value = json!({
+            "model": {"default": "main/big", "permissions": "p/jev-1.16.0"},
+            "providers": {"p": entry, "main": {"base_url": "http://main.test/v1"}},
+        });
+        std::fs::write(&path, value.to_string()).expect("write");
+        let sources = Sources::new(dir.path()).with_user_config(path);
+        let config = load(&sources, None).expect("loads");
+        let price = config.price_table().get("p", "jev-1.16.0");
+        price.map(|price| (price.input_per_mtok(), price.output_per_mtok()))
+    };
+    assert_eq!(reviewer(gateway("typesafe")), known);
+    assert_eq!(reviewer(at("https://api.typesafe.ai/v1")), known);
+    assert_eq!(
+        reviewer(at("https://api.us.typesafe.ai/v1")),
+        None,
+        "it costs more there"
+    );
 }
 
 #[test]

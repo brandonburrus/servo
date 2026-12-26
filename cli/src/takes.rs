@@ -118,6 +118,7 @@ pub(crate) const APIS: Value = Value::OneOf(&[
     "responses",
     "generate_content",
     "interactions",
+    "systemone",
 ]);
 pub(crate) const PERMISSION_MODE: Value = Value::OneOf(&["all", "manual"]);
 

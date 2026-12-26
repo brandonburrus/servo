@@ -720,8 +720,8 @@ const MODEL: Node = Node::Object(&[
         Reload,
         doc(
             Text("the default model"),
-            "Lightweight decision calls. It takes a decision model too, which is one whose \
-             provider `api` is `systemone`.",
+            "Lightweight decision calls. It takes a decision model too, which is one asked \
+             over the `systemone` API.",
         ),
         Node::String,
     ),

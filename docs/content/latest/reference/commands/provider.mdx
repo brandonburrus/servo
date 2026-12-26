@@ -35,9 +35,9 @@ and brings its address, API, and key variable. For any other provider give its U
 | Option | Meaning |
 |---|---|
 | `--name <name>` | What to call it. The default is the preset's name. |
-| `--api <api>` | `chat_completions`, `messages`, `responses`, `generate_content`, or `interactions`. |
+| `--api <api>` | `chat_completions`, `messages`, `responses`, `generate_content`, `interactions`, or `systemone`. |
 | `-m`, `--model <id>` | A model of it to set up. |
-| `--default` | Start new sessions on that model. |
+| `--default` | Start new sessions on that model. A [decision model](/reference/configuration/config-json/#the-systemone-api) is refused. |
 | `--key-env <var>` | Read the key from this environment variable. |
 | `--key-stdin` | Read the key from stdin and keep it in the keychain. |
 | `--no-check` | Add it without asking it anything. |

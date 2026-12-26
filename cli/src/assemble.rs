@@ -1507,7 +1507,9 @@ fn ignored_effort_warnings(providers: &BTreeMap<String, ProviderConfig>) -> Vec<
 fn unpinned_reviewer_warning(config: &Config) -> Option<Warning> {
     let reviewer = &config.reviewer.as_ref()?.model;
     let provider = config.providers.get(&reviewer.provider)?;
-    if provider.api != servo_agent_core::SYSTEMONE_API || !reviewer.id.ends_with("latest") {
+    if provider.api_for(&reviewer.id) != servo_agent_core::SYSTEMONE_API
+        || !reviewer.id.ends_with("latest")
+    {
         return None;
     }
     let model = format!("{}/{}", reviewer.provider, reviewer.id);
@@ -1516,7 +1518,7 @@ fn unpinned_reviewer_warning(config: &Config) -> Option<Warning> {
             "commands are reviewed by {model}, an alias that can move to a version its \
              cutoff does not fit"
         ),
-        "name a version of the model in model.permissions, such as jev-1.13",
+        "name a version of the model in model.permissions, such as jev-1.16.0",
     ))
 }
 

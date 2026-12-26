@@ -45,6 +45,7 @@ request.
 | `vercel` | By model | `https://ai-gateway.vercel.sh/v1` | `AI_GATEWAY_API_KEY` |
 | `opencode` | By model | `https://opencode.ai/inference/` with `openai/v1`, `anthropic/v1`, or `google/v1beta` | `OPENCODE_API_KEY` |
 | `opencode-go` | By model | The same under `https://opencode.ai/inference/go/` | `OPENCODE_API_KEY` |
+| `typesafe` | `systemone` | `https://api.typesafe.ai/v1` | `TYPESAFE_API_KEY` |
 
 `zai` and `zai-coding` are two choices, "Z.ai" and "Z.ai Coding Plan", because the keys do not
 work on each other's URL. `opencode` and `opencode-go`, "OpenCode" and "OpenCode Go", are two as well: the first is

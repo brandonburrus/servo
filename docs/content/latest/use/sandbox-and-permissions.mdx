@@ -191,8 +191,16 @@ model is often enough, and it answers faster:
 ```
 
 The reviewer can also be a decision model, such as TypeSafe's Jev. It writes no text
-and answers only yes or no questions, each with a probability. Set it up as a
-provider with [`"api": "systemone"`](/reference/configuration/config-json/#the-systemone-api).
+and answers only yes or no questions, each with a probability. Add TypeSafe as a
+provider, with its key in `TYPESAFE_API_KEY`:
+
+```sh
+servo provider add typesafe -m jev-1.16.0
+```
+
+Then set `model.permissions` to `typesafe/jev-1.16.0`. With an OpenRouter or OpenCode key
+you can use Jev there instead, under
+[the name each gives it](/reference/configuration/config-json/#the-systemone-api).
 
 <Callout type="note" label="What the reviewer's provider receives">
 Reviews send your messages and the session's commands to the provider of the
