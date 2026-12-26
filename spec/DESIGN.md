@@ -1169,7 +1169,7 @@ the line already ran once and was stopped at a guarded file.
   `No binding matches that`.
 - **The actions are grouped by where they work**, each group under its name in `DIM`
   (`Prompt`, `Transcript`, `Completion list`, `Picker`, `Approval question`,
-  `Owner question`, `Answer box`, `Force-stop question`, `Agents`), with a blank row
+  `Answer box`, `Owner question`, `Force-stop question`, `Agents`), with a blank row
   between two groups in a box of 14 rows or more. The rows are in the order of the
   table, never the order the code branches, and a group that a search leaves empty has
   no heading. Three cells, left to right: the keys, the label, and `Fixed` against the
