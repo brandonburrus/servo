@@ -9,7 +9,7 @@ use servo_agent_sdk::{JOBS_DIR, Manifest, OUTPUTS_DIR, PLUGIN_STATE_DIR};
 
 use super::record::{Record, Trimmed};
 use crate::durable;
-use crate::store::remove_tree;
+use crate::store::{SESSION_TMP_DIR, ensure_session_tmp, remove_tree};
 
 pub(crate) const OUTPUTS: &str = "outputs";
 const JOBS: &str = "jobs";
@@ -191,6 +191,25 @@ impl Kinds {
             .chain(SERIES.iter().map(|series| series.name))
     }
 
+    /// The kinds that plugins declare.
+    pub(super) fn plugin_kinds(&self) -> impl Iterator<Item = &str> {
+        self.declared.iter().map(|(name, _)| name.as_str())
+    }
+
+    /// The kinds that `plugin` declares.
+    pub(super) fn of_plugin(&self, plugin: &str) -> impl Iterator<Item = &str> {
+        let own = Path::new(PLUGIN_STATE_DIR).join(plugin);
+        self.declared
+            .iter()
+            .filter(move |(_, paths)| paths.iter().any(|path| path.starts_with(&own)))
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Whether `name` is something the host itself saves.
+    pub(super) fn is_hosts(name: &str) -> bool {
+        series(name).is_some()
+    }
+
     /// Whether there is a kind called `name`.
     #[must_use]
     pub fn has(&self, name: &str) -> bool {
@@ -289,6 +308,27 @@ pub fn space(path: &Path) -> io::Result<u64> {
         }
     }
     Ok(bytes)
+}
+
+/// The space the files that the commands of `session` left in its temporary folder take.
+pub(super) fn temporary(session: &Path) -> io::Result<u64> {
+    let dir = session.join(SESSION_TMP_DIR);
+    let folder = match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.is_dir() => on_disk(&meta),
+        _ => 0,
+    };
+    Ok(space(&dir)?.saturating_sub(folder))
+}
+
+/// Empty the temporary folder of `session`, whose lock the caller holds, and answer the
+/// space that freed.
+pub(super) fn empty_temporary(session: &Path) -> io::Result<u64> {
+    // A folder that cannot be measured can still be removed.
+    let bytes = temporary(session).unwrap_or(0);
+    let emptied = remove_tree(&session.join(SESSION_TMP_DIR));
+    // The sandbox grants the folder, so it is there whatever stayed in it.
+    ensure_session_tmp(session)?;
+    emptied.map(|()| bytes)
 }
 
 /// Keep the number of the saved output `number` taken in `session`, a copy of one that

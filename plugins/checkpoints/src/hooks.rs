@@ -13,17 +13,17 @@ use std::sync::{Arc, LazyLock};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
+    SessionEndInput, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
     TurnStartHook, TurnStartInput, UndoCheck, UserMessageAnswer, UserMessageHook, UserMessageInput,
-    UserMessagePatch,
+    UserMessagePatch, readable_size,
 };
 use tokio::sync::watch;
 
 use crate::git::Refusal;
 use crate::settings::Settings;
-use crate::shadow::{Kind, PRUNE_DUE, Shadow};
-use crate::summary::Notes;
+use crate::shadow::{Kind, PRUNE_DUE, Shadow, Taken};
+use crate::summary::{Notes, list};
 
 /// The label of a row made of changes nobody checkpointed.
 pub(crate) const OUTSIDE_LABEL: &str = "Changes since the last checkpoint";
@@ -93,6 +93,12 @@ struct State {
     current: bool,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
+    /// Whether the last call was not recorded, because there was no room.
+    stopped: bool,
+    /// Whether it was said that there is none.
+    said_stopped: bool,
+    /// Whether it was said that a file is too large.
+    said_too_large: bool,
 }
 
 /// Run blocking work off the turn's thread. `None` when the work panicked, which a
@@ -199,6 +205,114 @@ impl Shared {
         };
         ctx.with_state(|state: &mut State| state.shadow = slot);
         found
+    }
+
+    /// Why nothing more may be stored in `shadow`, if that is so. The oldest restore points
+    /// go when that is what it takes, but none made since the owner's latest message. When
+    /// they `spoke` after the newest one, that is all of them.
+    ///
+    /// The host takes an answer to trim that is not followed for one that did not help, so
+    /// whoever asks has to trim.
+    async fn no_room(&self, ctx: &SessionCtx, shadow: &Arc<Shadow>, spoke: bool) -> Option<String> {
+        let mut helped = true;
+        loop {
+            let asked = ctx.clone();
+            let bytes = match blocking(move || asked.storage()).await {
+                Some(StorageRoom::Trim(bytes)) if helped => bytes,
+                // The host has something else to go once there is nothing here, or says stop.
+                Some(StorageRoom::Trim(_)) => {
+                    return Some("there is no more room for them".to_owned());
+                }
+                Some(StorageRoom::Stop(why)) => return Some(why),
+                Some(_) => return None,
+                None => return Some("the space that is left could not be measured".to_owned()),
+            };
+            let freed = self
+                .work(ctx, shadow.clone(), "dropping the oldest", move |shadow| {
+                    shadow.drop_oldest(bytes, spoke)
+                })
+                .await;
+            helped = freed.is_some_and(|freed| freed > 0);
+        }
+    }
+
+    /// Take one snapshot, when there is room for it, and remember what it means for the
+    /// next. Whether it was taken.
+    async fn snapshot(
+        &self,
+        ctx: &SessionCtx,
+        what: &str,
+        spoke: bool,
+        take: impl FnOnce(&Shadow, bool) -> std::result::Result<Taken, Refusal> + Send + 'static,
+    ) -> bool {
+        let Some(shadow) = self.shadow(ctx).await else {
+            return false;
+        };
+        if let Some(why) = self.no_room(ctx, &shadow, spoke).await {
+            self.say_stopped(ctx, &why);
+            return false;
+        }
+        let missed = ctx.with_state(|state: &mut State| std::mem::take(&mut state.stopped));
+        let taken = self
+            .work(ctx, shadow, what, move |shadow| take(shadow, missed))
+            .await;
+        let Some(Taken { too_large, .. }) = taken else {
+            return false;
+        };
+        self.say_too_large(ctx, &too_large);
+        true
+    }
+
+    /// Keep the files as they are at one end of a turn, when the disk has room for it.
+    /// `job` is told whether it has.
+    async fn keep_turn(
+        &self,
+        ctx: &SessionCtx,
+        shadow: Arc<Shadow>,
+        what: &str,
+        job: impl FnOnce(&Shadow, bool) -> std::result::Result<Vec<String>, Refusal> + Send + 'static,
+    ) {
+        let spoke = ctx.with_state(|state: &mut State| state.spoke);
+        // A turn may run no command, so the first one that does says that there is none.
+        let room = self.no_room(ctx, &shadow, spoke).await.is_none();
+        let too_large = self
+            .work(ctx, shadow, what, move |shadow| job(shadow, room))
+            .await;
+        self.say_too_large(ctx, &too_large.unwrap_or_default());
+    }
+
+    /// Say, once, that nothing is recorded, and remember it for the next snapshot.
+    fn say_stopped(&self, ctx: &SessionCtx, why: &str) {
+        let first = ctx.with_state(|state: &mut State| {
+            state.stopped = true;
+            !std::mem::replace(&mut state.said_stopped, true)
+        });
+        if first {
+            ctx.warn(
+                &format!(
+                    "checkpoints have stopped, because {why}. /undo does not cover changes \
+                     made until there is room again"
+                ),
+                "run servo storage to see what takes the space",
+            );
+        }
+    }
+
+    /// Say, once, that `files` are left out because of their size.
+    fn say_too_large(&self, ctx: &SessionCtx, files: &[String]) {
+        let said = |state: &mut State| std::mem::replace(&mut state.said_too_large, true);
+        if files.is_empty() || ctx.with_state(said) {
+            return;
+        }
+        let limit = readable_size(self.settings.max_file_size);
+        ctx.warn(
+            &format!(
+                "checkpoints leave out files larger than {limit}, so /undo does not cover \
+                 them: {}",
+                list(files)
+            ),
+            "raise checkpoints.max_file_size to have them covered",
+        );
     }
 
     /// Run one piece of git work on the shadow and say, once, if it failed.
@@ -337,11 +451,14 @@ impl TurnStartHook for Reset {
             let (shared, own) = (Arc::clone(&self.0), ctx.clone());
             keep(ctx, async move {
                 shared
-                    .work(
+                    .keep_turn(
                         &own,
                         shadow,
                         "recording the start of a turn",
-                        move |shadow| shadow.turn_started(prompt.as_deref()),
+                        move |shadow, room| match room {
+                            true => shadow.turn_started(prompt.as_deref()),
+                            false => shadow.turn_not_kept().map(|()| Vec::new()),
+                        },
                     )
                     .await;
             });
@@ -371,9 +488,15 @@ impl TurnEndHook for TurnEnd {
             let (shared, own) = (Arc::clone(&self.0), ctx.clone());
             keep(ctx, async move {
                 shared
-                    .work(&own, shadow, "recording the end of a turn", |shadow| {
-                        shadow.turn_ended()
-                    })
+                    .keep_turn(
+                        &own,
+                        shadow,
+                        "recording the end of a turn",
+                        |shadow, room| match room {
+                            true => shadow.turn_ended(),
+                            false => Ok(Vec::new()),
+                        },
+                    )
                     .await;
                 drop(ending);
             });
@@ -461,34 +584,37 @@ impl ToolBeforeHook for Before {
             state.calls.insert(id, label);
         });
         started(ctx).await;
-        if let Some(shadow) = self.0.shadow(ctx).await {
-            let (prompt, spoke) = ctx.with_state(|state: &mut State| {
-                (state.prompt.clone(), std::mem::take(&mut state.spoke))
-            });
-            // The first snapshot of a session is its baseline, and a later one is a
-            // row only when something moved the tree since the last call.
-            let done = self
-                .0
-                .work(
-                    ctx,
-                    shadow,
-                    "looking for changes since the last call",
-                    move |shadow| {
-                        shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())?;
-                        // After it, so what the owner had changed themselves is not
-                        // part of what taking the run back would undo.
-                        if spoke {
-                            shadow.mark_message()?;
-                        }
-                        Ok(())
-                    },
-                )
-                .await;
-            ctx.with_state(|state: &mut State| {
-                state.current = done.is_some();
-                state.spoke |= done.is_none() && spoke;
-            });
-        }
+        let (prompt, spoke) = ctx.with_state(|state: &mut State| {
+            (state.prompt.clone(), std::mem::take(&mut state.spoke))
+        });
+        // The first snapshot of a session is its baseline, and a later one is a
+        // row only when something moved the tree since the last call.
+        let done = self
+            .0
+            .snapshot(
+                ctx,
+                "looking for changes since the last call",
+                spoke,
+                move |shadow, missed| {
+                    // What was missed may be the run's own, so it is kept with the run.
+                    if spoke && missed {
+                        shadow.mark_message()?;
+                    }
+                    let taken =
+                        shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())?;
+                    // After it, so what the owner had changed themselves is not
+                    // part of what taking the run back would undo.
+                    if spoke && !missed {
+                        shadow.mark_message()?;
+                    }
+                    Ok(taken)
+                },
+            )
+            .await;
+        ctx.with_state(|state: &mut State| {
+            state.current = done;
+            state.spoke |= !done && spoke;
+        });
         Ok(ToolBeforeAnswer::unchanged())
     }
 }
@@ -505,16 +631,24 @@ impl ToolAfterHook for After {
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
         let output = input.output;
         let id = output.call_id.as_str().to_owned();
-        let (label, prompt) =
-            ctx.with_state(|state: &mut State| (state.calls.remove(&id), state.prompt.clone()));
+        let (label, prompt, spoke) = ctx.with_state(|state: &mut State| {
+            (state.calls.remove(&id), state.prompt.clone(), state.spoke)
+        });
         let label = label.unwrap_or_else(|| "bash call".to_owned());
-        if let Some(shadow) = self.0.shadow(ctx).await {
-            self.0
-                .work(ctx, shadow, "recording a call's changes", move |shadow| {
-                    shadow.snapshot(Kind::Call, &label, Some(&id), prompt.as_deref())
-                })
-                .await;
-        }
+        self.0
+            .snapshot(
+                ctx,
+                "recording a call's changes",
+                spoke,
+                move |shadow, missed| {
+                    // Without the snapshot before the call, not all of it is the call's.
+                    match missed {
+                        true => shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref()),
+                        false => shadow.take(Kind::Call, &label, Some(&id), prompt.as_deref()),
+                    }
+                },
+            )
+            .await;
         Ok(ToolAfterAnswer::unchanged())
     }
 }

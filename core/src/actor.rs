@@ -690,6 +690,10 @@ impl SessionRef for Driven {
         self.hosted.sandbox()
     }
 
+    fn read_denied(&self) -> Option<Vec<std::path::PathBuf>> {
+        self.hosted.read_denied()
+    }
+
     fn background(&self) -> Option<Arc<dyn servo_agent_sdk::BackgroundProcesses>> {
         self.hosted.background()
     }

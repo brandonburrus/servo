@@ -1,11 +1,13 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::ForkedFiles;
 use servo_agent_sdk::{
-    Error, ForkFiles, ForkOpts, Forked, FrontendServices, NoticeKind, Result, SessionHandle,
-    SlashCommand, StoredSession, SwitchTo, TurnReason,
+    Completion, ContentPart, Error, EventPayload, ForkFiles, ForkOpts, Forked, FrontendServices,
+    NoticeKind, Result, SessionHandle, SlashCommand, StoredSession, SwitchTo, TurnReason,
+    display_safe, outside_words,
 };
 
 use crate::turn::running;
@@ -13,6 +15,12 @@ use crate::turn::running;
 mod files;
 mod question;
 mod take;
+
+/// The most turns the prompt offers.
+const OFFERED: usize = 100;
+
+/// How many events are read at a time to find what each turn was asked.
+const PAGE: usize = 500;
 
 /// `/fork`: this session copied up to a finished turn, as a session of its own.
 pub(super) struct Fork;
@@ -41,9 +49,27 @@ impl SlashCommand for Fork {
          - `/fork take` shows what is new in a fork and brings it into your files, uncommitted. In a session with forks it lists them, and in a fork it shows its own\n\
          - `/fork take --undo` puts back what was taken last\n\
          - Where no worktree can be made, such as outside a Git repository, it works in the same folder and says why\n\
+         - After a space, the prompt lists the finished turns, newest first; words narrow them to the messages that have them\n\
          - A change made after that turn and before the next message comes along, such as a model switch or a compaction\n\
          - This session is unchanged, and `/resume` with its id returns to it\n\
          - Refused while a turn is running that the switch would end"
+    }
+
+    async fn completions(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        let mut rows = Vec::new();
+        if args.starts_with("take ") {
+            return rows;
+        }
+        if !args.is_empty() && "take".starts_with(args) {
+            rows.push(Completion::new("take", "bring changes back from a fork"));
+        }
+        rows.extend(finished_turns(&*session, args).await.unwrap_or_default());
+        rows
     }
 
     async fn run(
@@ -202,6 +228,104 @@ impl Asked {
         }
         Some(asked)
     }
+}
+
+/// The finished turns that `typed` could mean, newest first: those whose number starts
+/// with it, or whose message has it.
+///
+/// The log is read from its end and only as far as it takes, because this is asked while
+/// the person types.
+async fn finished_turns(session: &dyn SessionHandle, typed: &str) -> Result<Vec<Completion>> {
+    let typed = typed.trim().to_lowercase();
+    let numbered = !typed.is_empty() && typed.chars().all(|ch| ch.is_ascii_digit());
+    let turns = session.snapshot().await?.turns;
+    let finished: HashMap<_, _> = turns
+        .into_iter()
+        .zip(1u32..)
+        .filter_map(|(turn, number)| Some((turn.turn_id, (number, turn.reason?))))
+        .collect();
+    let row = |(number, reason): (u32, TurnReason), said: Option<String>| {
+        let said = said.unwrap_or_else(|| "Started without a message".to_owned());
+        let meant = match numbered {
+            true => number.to_string().starts_with(&typed),
+            false => said.to_lowercase().contains(&typed),
+        };
+        meant.then(|| {
+            let how = ended(reason).trim_start_matches(" (").trim_end_matches(')');
+            Completion::new(number.to_string(), how).with_label(format!("{number}  {said}"))
+        })
+    };
+
+    let mut rows = Vec::new();
+    // The turn whose start was read last, and what was said before that start.
+    let mut asked: Option<((u32, TurnReason), Option<String>)> = None;
+    let mut before = u64::MAX;
+    loop {
+        let page = session.history(before, PAGE).await?;
+        for event in page.events.iter().rev() {
+            match &event.payload {
+                EventPayload::TurnStarted { turn_id } => {
+                    rows.extend(asked.take().and_then(|(turn, said)| row(turn, said)));
+                    asked = finished.get(turn_id).map(|turn| (*turn, None));
+                }
+                // What is further back belongs to the turn that this ended.
+                EventPayload::TurnFinished { .. } => {
+                    rows.extend(asked.take().and_then(|(turn, said)| row(turn, said)));
+                }
+                EventPayload::UserMessage {
+                    content,
+                    typed,
+                    steered: false,
+                    ..
+                } => {
+                    if let Some((_, said)) = &mut asked {
+                        let text = typed.as_deref().or_else(|| text_of(content));
+                        *said = text.and_then(first_line).or_else(|| said.take());
+                    }
+                }
+                EventPayload::OutsideMessage {
+                    content,
+                    from,
+                    steered: false,
+                    ..
+                } => {
+                    if let Some((_, said)) = &mut asked {
+                        let text = text_of(outside_words(content)).and_then(first_line);
+                        let from = display_safe(from);
+                        *said = Some(match text {
+                            Some(text) => format!("From {from}: {text}"),
+                            None => format!("From {from}"),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        let start = page.events.first().and_then(|event| event.stamp.as_ref());
+        match start {
+            Some(start) if page.more && rows.len() < OFFERED => before = start.seq,
+            _ => break,
+        }
+        // The surface polls this between its frames, so a long log must not hold it.
+        tokio::task::yield_now().await;
+    }
+    rows.extend(asked.and_then(|(turn, said)| row(turn, said)));
+    rows.truncate(OFFERED);
+    Ok(rows)
+}
+
+fn text_of(content: &[ContentPart]) -> Option<&str> {
+    content.iter().find_map(|part| match part {
+        ContentPart::Text { text } => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+/// The first line of `text` that has something to read.
+fn first_line(text: &str) -> Option<String> {
+    let text = display_safe(text);
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    Some(line.to_owned())
 }
 
 /// How a turn that did not simply complete ended, for the line that names it.

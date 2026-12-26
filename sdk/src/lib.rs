@@ -204,10 +204,10 @@ pub use executor::{
 #[cfg(feature = "plugin")]
 pub use frontend::{
     CommandDoc, CommandLevel, Completion, Completions, EditingMode, Frontend, FrontendHost,
-    FrontendServices, FrontendStart, NewSession, Page, PageContent, PageDetail, PagePart, PageRow,
-    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand,
-    SlashCommandEntry, SlashCommandOptions, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
-    TranscriptVerbosity,
+    FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession, Page,
+    PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
+    PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
+    StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -218,7 +218,7 @@ pub use hooks::{
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
     ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
-    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
+    StorageFn, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
     TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
     UserMessageInput, UserMessagePatch, WarnFn,
@@ -257,13 +257,13 @@ pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
-    DROPPED_FILE, ENDED_FILE, EVENTS_FILE, HISTORY_DIR, JOBS_DIR, KEYBINDS_FILE, LOCK_FILE,
-    LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
+    DROPPED_FILE, ENDED_FILE, EVENTS_FILE, HISTORY_DIR, HOME_PROTECTED, JOBS_DIR, KEYBINDS_FILE,
+    LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
     PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
     SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
     SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE,
-    UNSAVED_FILE, WORKTREES_DIR, default_read_deny, follow_links, lock_beside,
-    network_denials_path, resolve_links, resolve_read_deny,
+    UNSAVED_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
+    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
@@ -338,8 +338,8 @@ pub use spend::{
 pub use status::StatusContribution;
 #[cfg(feature = "plugin")]
 pub use storage::{
-    StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest, TrimmedSession,
-    readable_size,
+    StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredSize, TrimReport, TrimRequest,
+    TrimmedSession, parse_size, readable_size,
 };
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};

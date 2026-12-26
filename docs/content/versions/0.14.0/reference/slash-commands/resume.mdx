@@ -1,0 +1,28 @@
+---
+title: /resume
+description: "Switch to another session of this repository from a picker, by words from its title, or by its ID."
+order: 11
+---
+
+`/resume` joins a session that is running and opens one that is saved. The session you leave
+keeps running, so it works during a turn and asks nothing.
+
+With no argument, `/resume` opens a picker of this repository's sessions, newest
+first, from its main checkout and every worktree. Outside a repository it lists
+the current directory's sessions. A row from another checkout starts with that
+checkout's folder name.
+
+Pass words from a title to open the one session they match. Letters can be left
+out of a word, as in `cfg` for `config`. When several titles match, the picker
+shows only those. When none does, Servo says so and shows them all.
+
+Pass a session ID, or a unique prefix, to open it directly. A resumed session
+runs in the directory where it was started. A session that another terminal shows
+opens here as well, and both show the same conversation. One that `servo run` works
+in is refused, and Servo says which process has it. A
+[fork](/reference/slash-commands/fork/) is marked `(forked)` after its title.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [Interactive Sessions](/docs/use/steering-and-questions/)

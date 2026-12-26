@@ -96,11 +96,15 @@ impl ChangeSource for Turns {
             .is_some_and(|dir| history_was_removed(&dir));
         let busy = session.activity().busy;
         let found = on_shadow(session, move |shadow| {
-            Ok((shadow.compare(since)?, shadow.prompt()))
+            let kept = shadow.kept_a_turn()?;
+            Ok((shadow.compare(since)?, shadow.prompt(), kept))
         })
         .await?;
-        let Some((Some(Compared { files, ended }), prompt)) = found else {
-            let why = if removed {
+        let kept = matches!(found, Some((_, _, true)));
+        let Some((Some(Compared { files, ended }), prompt, _)) = found else {
+            let why = if kept {
+                "The files were not kept when the last turn started, because there was no room."
+            } else if removed {
                 "The checkpoints this compares with were removed to save space."
             } else {
                 "No turn has run in this session yet."

@@ -1023,6 +1023,19 @@ const SESSION: Node = Node::Object(&[
                 Node::String,
             ),
             entry(
+                "session_limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""1GiB""#),
+                    "The most that one session and its agents may take of what `trim` can \
+                     name, also while the session is open, or `none`. Over it, the files \
+                     of the oldest turns go first, then the oldest checkpoints, then the \
+                     saved output and job logs of agents that have ended.",
+                ),
+                Node::String,
+            ),
+            entry(
                 "over_limit",
                 UserOnly,
                 Restart,
@@ -1030,7 +1043,7 @@ const SESSION: Node = Node::Object(&[
                     Json(r#""trim""#),
                     "`trim` removes what `trim` lists, first by age and then from the least \
                      recently used sessions until the total is under `limit`. `warn` removes \
-                     nothing by itself, whatever its age, and says when the total is over.",
+                     none of it by itself, whatever its age, and says when the total is over.",
                 ),
                 Node::OneOf(OVER_LIMIT),
             ),

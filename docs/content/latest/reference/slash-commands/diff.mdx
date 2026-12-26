@@ -27,7 +27,9 @@ is compared.
 The last turn and session views show every change made in that time. That
 includes your own edits, background jobs, and agents that work in the same folder.
 
-Files that git ignores are left out, as they are in `git status`.
+Files that git ignores are left out, as they are in `git status`. The turn and session
+views also leave out files that are
+[too large for a restore point](/reference/built-in-plugins/checkpoints/#large-files).
 
 ## Reading a file
 
