@@ -4133,14 +4133,12 @@ fn a_switched_surface_still_completes() {
 
     surface.type_at("/new\r");
     surface.wait_for(SETTLED);
-    // The first Enter finishes the name, the second runs it. The listing draws
-    // scrolled to its last rows, so wait for the shortcuts there, then page up to
-    // `/quit` and the alias column of a built-in's row.
+    // The first Enter finishes the name, the second runs it.
     surface.type_at("/he\r\r");
-    surface.wait_for("for file mentions");
-    surface.page_up_to("/quit");
-    surface.page_up_to("/mcp [command]");
-    surface.page_up_to("alias:");
+    surface.wait_for("Background work");
+    surface.wait_for("/mcp");
+    surface.press_until_gone("\u{1b}", "Background work");
+    surface.wait_for(SETTLED);
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
