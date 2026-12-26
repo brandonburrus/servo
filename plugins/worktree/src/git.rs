@@ -7,6 +7,7 @@
 
 pub mod agent;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::Read;
@@ -1112,6 +1113,61 @@ pub struct Switched {
     pub unchanged: bool,
     /// The upstream it tracks, if any.
     pub upstream: Option<String>,
+}
+
+/// A branch [`switch`] could go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    /// The name [`switch`] takes.
+    pub name: String,
+    /// Whether only `origin` has it.
+    pub remote: bool,
+    /// How long ago its last commit was made, in git's words.
+    pub age: String,
+}
+
+/// The branches `dir`'s checkout could switch to, the newest commit first: the local ones
+/// that no checkout is on, this one included, and those only `origin` has.
+///
+/// # Errors
+///
+/// `dir` is not in a repository, or git refused.
+pub fn branches(dir: &Path) -> Result<Vec<Branch>, Refusal> {
+    let out = git(
+        dir,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%00%(symref)%00%(worktreepath)%00%(committerdate:relative)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    )?;
+    // The name git gives a ref cannot hold a line break; a path can, and then its row is
+    // not read, which only leaves out a branch that is not offered anyway.
+    let refs: Vec<[&str; 4]> = out
+        .lines()
+        .filter_map(|line| line.split('\0').collect::<Vec<_>>().try_into().ok())
+        .collect();
+    let local: HashSet<&str> = refs
+        .iter()
+        .filter_map(|[name, ..]| name.strip_prefix("refs/heads/"))
+        .collect();
+    Ok(refs
+        .iter()
+        .filter(|[_, symref, worktree, _]| symref.is_empty() && worktree.is_empty())
+        .filter_map(|[name, _, _, age]| {
+            let (name, remote) = match name.strip_prefix("refs/heads/") {
+                Some(name) => (name, false),
+                None => (name.strip_prefix("refs/remotes/origin/")?, true),
+            };
+            (!remote || !local.contains(name)).then(|| Branch {
+                name: name.to_owned(),
+                remote,
+                age: (*age).to_owned(),
+            })
+        })
+        .collect())
 }
 
 /// Switch `dir`'s checkout to `name` in place: the local branch, else

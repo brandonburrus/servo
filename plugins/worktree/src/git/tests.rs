@@ -740,3 +740,50 @@ fn a_base_git_does_not_know_is_refused_before_anything_is_made() {
     assert!(!root.exists(), "nothing was made");
     assert!(!branch_exists(&repo, "fix").expect("asked"));
 }
+
+#[test]
+fn branches_are_those_a_checkout_can_switch_to_with_the_newest_commit_first() {
+    let (_temp, repo, root) = tree();
+    let origin = repo.parent().unwrap().join("origin");
+    run(
+        &repo,
+        &["init", "--quiet", "--bare", origin.to_str().unwrap()],
+    );
+    run(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let dated = |name: &str, date: &str| {
+        run(&repo, &["checkout", "--quiet", "-b", name, "main"]);
+        std::fs::write(repo.join("README"), name).unwrap();
+        run(&repo, &["add", "README"]);
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args(["commit", "--quiet", "-m", name])
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    };
+    dated("older", "2020-01-01T00:00:00Z");
+    dated("newer", "2021-01-01T00:00:00Z");
+    dated("theirs", "2022-01-01T00:00:00Z");
+    run(&repo, &["push", "--quiet", "origin", "older", "theirs"]);
+    run(&repo, &["remote", "set-head", "origin", "theirs"]);
+    run(&repo, &["checkout", "--quiet", "main"]);
+    run(&repo, &["branch", "--quiet", "-D", "theirs"]);
+    add(&repo, &root, Some("held"), "").unwrap();
+
+    let found = branches(&repo).unwrap();
+
+    let names: Vec<_> = found.iter().map(|b| (b.name.as_str(), b.remote)).collect();
+    assert_eq!(
+        names,
+        [("theirs", true), ("newer", false), ("older", false)],
+        "neither the branch this checkout is on nor one another holds"
+    );
+    assert!(found[0].age.ends_with("ago"), "{}", found[0].age);
+    assert!(branches(root.parent().unwrap()).is_err());
+}
