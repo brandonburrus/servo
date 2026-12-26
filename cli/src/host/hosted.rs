@@ -10,8 +10,9 @@ use servo_agent_core::{OnDisconnect, StoreError};
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
     Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
-    SessionControl, SessionHandle, SessionId, SessionRef as _, SessionSurfaces, Sessions,
-    SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution, Warning,
+    SessionControl, SessionHandle, SessionId, SessionLibrary as _, SessionRef as _,
+    SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution,
+    Warning,
 };
 
 use super::news::Told;
@@ -52,8 +53,8 @@ impl Own {
 
 /// Opens every session in its host. Everything else is `manager`'s, which opens none.
 pub(crate) struct Hosted {
-    manager: Arc<Manager>,
-    hosts: Hosts,
+    pub(super) manager: Arc<Manager>,
+    pub(super) hosts: Hosts,
     own: Mutex<Own>,
     /// What was opened here and is still held by somebody.
     open: Mutex<Vec<Weak<RemoteSession>>>,
@@ -72,8 +73,18 @@ impl Hosted {
         }
     }
 
-    /// Open `session`, and remember it as one of this terminal's.
-    async fn reached(&self, session: Asked, effort: Option<ReasoningEffort>) -> Result<Opened> {
+    /// Open `session`, which works in `dir` if that is known, and remember it as one of this
+    /// terminal's.
+    async fn reached(
+        &self,
+        session: Asked,
+        dir: Option<&Path>,
+        effort: Option<ReasoningEffort>,
+    ) -> Result<Opened> {
+        let policy = match dir {
+            Some(dir) => self.manager.policy_in(dir),
+            None => self.manager.policy(),
+        };
         let asked = self.manager.first();
         let first = asked.is_some();
         let asked = asked.unwrap_or_default();
@@ -85,7 +96,7 @@ impl Hosted {
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
-            ..Start::plain(session, self.manager.given().clone(), self.manager.policy())
+            ..Start::plain(session, self.manager.given().clone(), policy)
         };
         let others = async {
             match first {
@@ -100,6 +111,8 @@ impl Hosted {
             mut notes,
         } = reached?;
         self.manager.note_opened();
+        // One that cannot be marked is only shown as new for longer.
+        let _ = self.mark_seen(&session.id()).await;
         notes.extend(running::others(&others, &session.id()));
         self.remember(&session);
         Ok(Opened::new(session)
@@ -171,17 +184,18 @@ impl Sessions for Hosted {
     /// Of `opts.open` only the effort is sent: a terminal opens sessions as a person's, which
     /// is what a host opens.
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        let dir = opts.cwd.clone();
         let new = Asked::New {
             cwd: opts.cwd,
             model: opts.model,
             worktree: opts.worktree,
             unsaved: opts.unsaved,
         };
-        self.reached(new, opts.open.effort).await
+        self.reached(new, dir.as_deref(), opts.open.effort).await
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
-        let (id, skipped) = stored(opts.target, opts.cwd).await?;
+        let Found { id, dir, skipped } = stored(opts.target, opts.cwd).await?;
         // The host would end both when one of them is closed.
         if let Some(pid) = self.shows(&id).then(std::process::id) {
             let locked = StoreError::SessionLocked { id, pid: Some(pid) };
@@ -189,7 +203,9 @@ impl Sessions for Hosted {
         }
         let model = opts.model;
         let stored = Asked::Stored { id, model };
-        let mut opened = self.reached(stored, opts.open.effort).await?;
+        let mut opened = self
+            .reached(stored, dir.as_deref(), opts.open.effort)
+            .await?;
         opened.warnings.splice(0..0, skipped);
         Ok(opened)
     }
@@ -259,8 +275,17 @@ async fn within(
     })
 }
 
-/// The stored session `target` names, seen from `cwd`, and what was passed over to find it.
-async fn stored(target: ResumeTarget, cwd: PathBuf) -> Result<(SessionId, Vec<Warning>)> {
+/// A stored session that was looked for.
+struct Found {
+    id: SessionId,
+    /// Where it works, if that can be read.
+    dir: Option<PathBuf>,
+    /// What was passed over to find it.
+    skipped: Vec<Warning>,
+}
+
+/// The stored session `target` names, seen from `cwd`.
+async fn stored(target: ResumeTarget, cwd: PathBuf) -> Result<Found> {
     let request = match target {
         ResumeTarget::Latest => Resume::Latest,
         ResumeTarget::Id(id) => Resume::Id(id),
@@ -275,7 +300,8 @@ async fn stored(target: ResumeTarget, cwd: PathBuf) -> Result<(SessionId, Vec<Wa
         let (store, _) = sessions::store().map_err(failed)?;
         let mut skipped = Vec::new();
         let id = assemble::resolve(&store, &request, &here, &mut skipped)?;
-        Ok((id, skipped))
+        let dir = store.cwd_of(&id);
+        Ok(Found { id, dir, skipped })
     })
     .await
     .map_err(|error| Error::Other(format!("the session could not be looked for: {error}")))?
@@ -293,8 +319,13 @@ impl SessionControl for Hosted {
 
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
         let answer = self.manager.answer_startup(accept).await?;
+        // One about a single session brings none, and leaves what the terminal has.
         self.take_own(&answer);
         Ok(answer)
+    }
+
+    async fn startup_in(&self, dir: &Path) -> Result<StartupStep> {
+        self.manager.startup_in(dir).await
     }
 
     /// Ask the host, which moves the session if it is to have a worktree, and join the one

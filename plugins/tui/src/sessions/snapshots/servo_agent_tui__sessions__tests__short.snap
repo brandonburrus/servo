@@ -1,0 +1,16 @@
+---
+source: plugins/tui/src/sessions/tests.rs
+expression: "surface.frame(80, 12)"
+---
+~/src/servo ⤷ main
+╭ Sessions ────────────────────────────────────────────────────────────────────╮
+│ / to search                                                                  │
+│ Needs you                                                                    │
+│ ? Billing export      Run git push origin main?                           4m │
+│ Running                                                                      │
+│ ◜ Rate limiter        Run the load test                                   1h │
+│ ◜ Sessions screen     Open in this terminal                               1h │
+│   Release notes       The notes are ready.                               30m │
+╰──────────────────────────────────────────────────────────────────── 1–4 of 8 ╯
+
+/work/billing                                            Enter Open  Ctrl+K More

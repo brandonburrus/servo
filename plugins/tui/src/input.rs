@@ -20,6 +20,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
 use unicode_width::UnicodeWidthChar;
 
@@ -397,6 +398,15 @@ impl Input {
         }
         self.splice(self.cursor, self.cursor, text);
         self.cursor += text.len();
+    }
+
+    /// Type a key that no binding claims, unless Ctrl is held.
+    pub(crate) fn type_key(&mut self, key: &KeyEvent) {
+        if let KeyCode::Char(ch) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            self.insert(&ch.to_string());
+        }
     }
 
     /// Put `text` ahead of what is there, and leave the cursor on the same words.

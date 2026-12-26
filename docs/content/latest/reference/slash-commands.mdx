@@ -14,10 +14,9 @@ command available in your build, including commands added by plugins.
 | Command | Action |
 |---|---|
 | `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
-| `/resume [title \| session-id]` | Pick another session of this repository, running or saved, or open one by words from its title or an ID prefix |
+| `/sessions [title \| id \| keep]` | See the running sessions of every project and the saved ones of this one, and go to one, or straight to one by words from its title or an ID prefix. `keep [off]` keeps this session's files from being removed to free disk space (`/resume` is an alias) |
 | `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
-| `/sessions keep [off]` | Keep this session's files from being removed to free disk space, or stop |
 | `/detach` | Leave the session running and close the terminal interface |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
 | `/model [provider/model]` | Choose the model from every configured provider, or switch to one by name |
@@ -88,7 +87,7 @@ plugin command still running is refused rather than interrupted. A failed reload
 reports the error and leaves the previous wiring in place; a successful one
 commits `session.reloaded`.
 
-`/new`, `/resume`, and `/fork` route to the slash commands of the plugins the
+`/new`, `/sessions`, and `/fork` route to the slash commands of the plugins the
 session they open loaded, so a plugin turned off or on since the previous
 session was opened is off or on there.
 
@@ -102,7 +101,6 @@ new surface.
 ## Command pages
 
 - [`/new`](/reference/slash-commands/new/)
-- [`/resume`](/reference/slash-commands/resume/)
 - [`/fork`](/reference/slash-commands/fork/)
 - [`/rename`](/reference/slash-commands/rename/)
 - [`/sessions`](/reference/slash-commands/sessions/)

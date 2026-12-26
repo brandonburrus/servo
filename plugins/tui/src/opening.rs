@@ -9,6 +9,7 @@
 //! A line sent meanwhile is held ([`crate::held`]) until the session is there to take it.
 
 use std::io::{self, Write as _};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,8 +18,9 @@ use futures::future::OptionFuture;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
-    PromptAdornment, ProviderAdmin, Result, SessionControl, SessionHandle, SlashCommandEntry,
-    StartupAnswer, StartupQuestion, StartupStep, StatusContribution, TurnReason, Warning,
+    PromptAdornment, ProviderAdmin, Result, ResumeTarget, SessionControl, SessionHandle,
+    SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep, StatusContribution, TurnReason,
+    Warning,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -33,8 +35,9 @@ use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::joining::join;
 use crate::keymap::Keymap;
+use crate::sessions::{Ask, Screen as List, Watch, why};
 use crate::setup::Purpose;
-use crate::surface::{Shared, Signals, Tty, tty};
+use crate::surface::{NOT_TRUSTED, Shared, Signals, Tty, tty};
 use crate::terminal::{Events, Screen};
 
 /// The terminal, once the surface has taken it.
@@ -193,7 +196,7 @@ pub(crate) async fn begin(
         return Err(error);
     }
     shared.ask_terminal();
-    let mut work = Work::begin(caps.clone(), start, warnings);
+    let mut work = Work::begin(caps.clone(), start, Project::OfStart, warnings);
     let over = wait(shared, signals, &mut work).await;
     if let Ok(Over::Came(Ok(Some(ready)))) = over {
         return Ok(Ended::Ready(ready));
@@ -220,6 +223,169 @@ pub(crate) async fn begin(
     match ended {
         Some(error) => Err(error),
         None => Ok(Ended::Left(code)),
+    }
+}
+
+/// Let the person choose a session, and open it. One that cannot be opened leaves them where
+/// they were, with the reason. Leaving the list ends the start with no session.
+pub(crate) async fn choose(
+    shared: &Shared,
+    signals: &Signals,
+    caps: &Capabilities,
+    start: FrontendStart,
+    warnings: Vec<Warning>,
+) -> Result<Ended> {
+    shared.app().sessions = Some(List::new(here()?, None));
+    let mut choosing = Choosing {
+        shared,
+        caps,
+        start,
+        warnings,
+        watch: Watch::default(),
+        work: None,
+        asked: None,
+    };
+    let over = match shared.draw() {
+        Ok(()) => {
+            shared.ask_terminal();
+            choosing.wait(signals).await
+        }
+        Err(error) => Err(error),
+    };
+    if let Ok(Over::Came(Ok(Some(ready)))) = over {
+        return Ok(Ended::Ready(ready));
+    }
+    // Before the terminal is given back, because from then on Ctrl+C is a signal.
+    let mut again = SignalWatcher::install();
+    shared.give_back().await;
+    let (reason, ended) = match over {
+        Ok(Over::Signalled) => (TurnReason::Interrupted, None),
+        Ok(Over::Came(_) | Over::Left) => (TurnReason::Completed, None),
+        Err(error) => (TurnReason::Error, Some(error)),
+    };
+    drop(choosing.asked.take());
+    let code = match choosing.work.take() {
+        Some(work) => work.abandon(caps, reason, &mut again).await,
+        None => exit_code(reason),
+    };
+    match ended {
+        Some(error) => Err(error),
+        None => Ok(Ended::Left(code)),
+    }
+}
+
+/// The list of sessions while there is none behind it.
+struct Choosing<'a> {
+    shared: &'a Shared,
+    caps: &'a Capabilities,
+    start: FrontendStart,
+    warnings: Vec<Warning>,
+    watch: Watch,
+    /// The session that is being opened.
+    work: Option<Work>,
+    /// What waits for the person's answer about its project.
+    asked: Option<oneshot::Sender<bool>>,
+}
+
+impl Choosing<'_> {
+    /// The loop itself, until a session is open or the person has left.
+    async fn wait(&mut self, signals: &Signals) -> Result<Over> {
+        let library = self.shared.library();
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut dirty = true;
+        loop {
+            if std::mem::take(&mut dirty) {
+                self.shared.draw()?;
+            }
+            self.watch
+                .follow(self.shared.app().sessions.as_ref(), library.as_ref());
+            tokio::select! {
+                biased;
+                () = signals.shutdown() => return Ok(Over::Signalled),
+                heard = Work::heard(&mut self.work) => {
+                    dirty = true;
+                    match heard {
+                        Heard::News(News::Asked(question, answer)) => {
+                            self.shared.app().asking(question);
+                            self.asked = Some(answer);
+                        }
+                        // A stored session has its model, so this is never asked for one.
+                        Heard::News(News::Setup(..)) => {}
+                        Heard::News(News::Settled) => {
+                            if let Some(work) = &mut self.work {
+                                work.settled = true;
+                            }
+                        }
+                        Heard::Done(done) => {
+                            self.work = None;
+                            match done {
+                                Ok(Some(ready)) => return Ok(Over::Came(Ok(Some(ready)))),
+                                // Nobody left, or this loop would be over, so they said no.
+                                Ok(None) => self.stays(NOT_TRUSTED),
+                                Err(error) => self.stays(&why(&error)),
+                            }
+                        }
+                    }
+                }
+                event = self.shared.next_key() => {
+                    let Some(event) = event else {
+                        return Err(Error::Other("the terminal was closed".to_owned()));
+                    };
+                    dirty = true;
+                    self.takes(event);
+                    if self.shared.app().sessions.is_none() {
+                        return Ok(Over::Left);
+                    }
+                }
+                news = self.watch.next() => {
+                    let mut app = self.shared.app();
+                    let (changed, _) = self.watch.heard(app.sessions.as_mut(), news);
+                    dirty = changed;
+                }
+                _ = tick.tick() => dirty = self.shared.app().spin(),
+            }
+        }
+    }
+
+    fn takes(&mut self, event: Input) {
+        if self.asked.is_some() {
+            let answered = self.shared.app().answer_startup(&event);
+            if let Some(accept) = answered
+                && let Some(answer) = self.asked.take()
+            {
+                let _ = answer.send(accept);
+            }
+            return;
+        }
+        match event {
+            Input::Key(key) => {
+                let Action::Sessions(ask) = pressed(self.shared, key) else {
+                    return;
+                };
+                let Ask::Open(chosen) = ask else {
+                    return self.watch.ask(ask, self.shared.library().as_ref());
+                };
+                let start = self.start.clone();
+                let start = start.with_resume(Some(ResumeTarget::Id(chosen.id.to_string())));
+                let project = chosen.dir.map_or(Project::Settled, Project::At);
+                let warnings = self.warnings.clone();
+                self.work = Some(Work::begin(self.caps.clone(), start, project, warnings));
+            }
+            Input::Paste(text) => self.shared.app().paste(&text),
+            Input::Mouse(mouse) => {
+                self.shared.app().wheel(&mouse);
+            }
+            _ => {}
+        }
+    }
+
+    /// Go back to the list, and say why.
+    fn stays(&self, why: &str) {
+        if let Some(screen) = &mut self.shared.app().sessions {
+            screen.not_opened();
+            screen.refuse(why);
+        }
     }
 }
 
@@ -343,7 +509,9 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         | Action::ResolveQuestion(..)
                         | Action::ResolvePermission(..)
                         | Action::ForceStop
-                        | Action::Agents(_) => {}
+                        | Action::Agents(_)
+                        | Action::ShowSessions
+                        | Action::Sessions(_) => {}
                     },
                     Input::Paste(text) => shared.app().paste(&text),
                     _ => {}
@@ -395,7 +563,7 @@ pub(crate) async fn without_terminal(
     signals: &Signals,
     error: Error,
 ) -> Result<u8> {
-    let mut work = Work::begin(caps.clone(), start, Vec::new());
+    let mut work = Work::begin(caps.clone(), start, Project::OfStart, Vec::new());
     let (reason, ended) = loop {
         tokio::select! {
             biased;
@@ -432,6 +600,22 @@ enum News {
     Settled,
 }
 
+/// What comes of the work, for a loop that goes on when it fails.
+enum Heard {
+    News(News),
+    Done(Result<Option<Box<Ready>>>),
+}
+
+/// Whose project has to be settled before the session is opened.
+enum Project {
+    /// The one the frontend was started for.
+    OfStart,
+    /// The one of the session that was picked, which works here.
+    At(PathBuf),
+    /// Nobody's: the session runs already.
+    Settled,
+}
+
 /// The work beside the loop.
 struct Work {
     news: mpsc::UnboundedReceiver<News>,
@@ -444,14 +628,31 @@ struct Work {
 }
 
 impl Work {
-    fn begin(caps: Capabilities, start: FrontendStart, warnings: Vec<Warning>) -> Self {
+    fn begin(
+        caps: Capabilities,
+        start: FrontendStart,
+        project: Project,
+        warnings: Vec<Warning>,
+    ) -> Self {
         let (tell, news) = mpsc::unbounded_channel();
         let (awaited, left) = oneshot::channel();
         Self {
             news,
             awaited,
-            done: tokio::spawn(prepare(caps, start, warnings, tell, left)),
+            done: tokio::spawn(prepare(caps, start, project, warnings, tell, left)),
             settled: false,
+        }
+    }
+
+    /// What `work` says next, which with none is nothing, ever.
+    async fn heard(work: &mut Option<Self>) -> Heard {
+        let Some(work) = work else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            biased;
+            Some(news) = work.news.recv() => Heard::News(news),
+            done = &mut work.done => Heard::Done(came(done)),
         }
     }
 
@@ -538,6 +739,7 @@ fn came(
 async fn prepare(
     caps: Capabilities,
     mut start: FrontendStart,
+    project: Project,
     key_warnings: Vec<Warning>,
     news: mpsc::UnboundedSender<News>,
     mut left: oneshot::Receiver<()>,
@@ -546,7 +748,7 @@ async fn prepare(
     // path, and building it overlaps with the rest of this.
     let warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
     let settled = match caps.control.as_deref() {
-        Some(control) => settle(control, &news, &mut left).await?,
+        Some(control) => settle(control, &project, &news, &mut left).await?,
         None => Some((StartupAnswer::proceed(), false)),
     };
     let Some((answer, declined)) =
@@ -620,13 +822,21 @@ async fn prepare(
 /// whether they declined. `None` when they are not there to answer.
 async fn settle(
     control: &dyn SessionControl,
+    project: &Project,
     news: &mpsc::UnboundedSender<News>,
     left: &mut oneshot::Receiver<()>,
 ) -> Result<Option<(StartupAnswer, bool)>> {
+    let asked = async {
+        match project {
+            Project::OfStart => control.startup().await,
+            Project::At(dir) => control.startup_in(dir).await,
+            Project::Settled => Ok(StartupStep::Ready(StartupAnswer::proceed())),
+        }
+    };
     let step = tokio::select! {
         biased;
         _ = left => return Ok(None),
-        step = control.startup() => step?,
+        step = asked => step?,
     };
     let question = match step {
         StartupStep::Ready(answer) => return Ok(Some((answer, false))),

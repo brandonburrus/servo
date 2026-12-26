@@ -82,6 +82,10 @@ impl Hosts {
         }
     }
 
+    pub(super) fn home(&self) -> &Path {
+        &self.home
+    }
+
     /// These hosts for a client that is a `client`.
     pub(super) fn of(self, client: ClientKind) -> Self {
         Self { client, ..self }

@@ -35,7 +35,6 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
         [
             "fork",
             "rename",
-            "sessions",
             "model",
             "system-prompt",
             "inspect",
@@ -132,8 +131,6 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
         [
             ("fork", "", "[turn]"),
             ("rename", "", "<name>"),
-            ("sessions", "", "keep [off]"),
-            ("sessions keep", "", "[off]"),
             ("model", "", "[provider/model]"),
             ("system-prompt", "", ""),
             ("inspect", "", ""),
