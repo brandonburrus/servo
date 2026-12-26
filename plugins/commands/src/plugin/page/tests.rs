@@ -95,6 +95,19 @@ fn a_plugin_says_what_it_is_for() {
 }
 
 #[test]
+fn a_plugin_that_was_just_turned_off_is_still_found_by_its_command() {
+    let on = Plugins::new(vec![plugin("btw", &["btw"], &[])], Vec::new());
+    let off = plugin("btw", &[], &[]).with_enabled(false);
+
+    let page = Plugins::new(vec![off], Vec::new()).since(&on);
+
+    assert_eq!(page.find("/btw"), [1]);
+    let details = page.read(1, Sheet::Details);
+    assert_eq!(field(&details, "State").as_deref(), Some("off"));
+    assert_eq!(field(&details, "For you").as_deref(), Some("/btw"));
+}
+
+#[test]
 fn a_required_plugin_is_needed_even_where_no_session_was_asked_about() {
     let core = plugin("core", &[], &[]).with_required(true);
     assert_eq!(needed(&core), Some("Servo does not start without it."));

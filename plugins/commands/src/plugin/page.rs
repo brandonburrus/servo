@@ -3,7 +3,7 @@
 
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, PageAction,
-    PageKey, PagePart, PluginListing, Role, Sheet,
+    PageKey, PagePart, PluginContributionsListing, PluginListing, Role, Sheet,
 };
 
 use crate::text::{listed, padded, plain};

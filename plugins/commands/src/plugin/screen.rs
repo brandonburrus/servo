@@ -44,7 +44,8 @@ pub(super) async fn screen(
             }
             _ => continue,
         };
-        listed = list(plugins, settings.as_deref(), session).await?;
+        let now = list(plugins, settings.as_deref(), session).await?;
+        listed = now.since(&listed);
         up.show(page(&listed));
         if !says.is_empty() {
             up.say(&says);
