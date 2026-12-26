@@ -1,0 +1,114 @@
+---
+title: /diff
+description: "Show the files that changed in the last turn, since the last commit, in the session, or on the branch."
+order: 34
+---
+
+`/diff` opens a screen with the files that changed and how each one changed. It
+opens on what the last turn did. Nothing in it changes a file, and nothing in it is
+sent to the model.
+
+```text
+/diff [uncommitted | session | branch]
+```
+
+## Views
+
+`Tab` and `Shift+Tab` move between the views. The line under their names says what
+is compared.
+
+| Command | View | What it shows |
+|---|---|---|
+| `/diff` | Last turn | What changed while the last turn ran, or since the running one started |
+| `/diff uncommitted` | Uncommitted | What changed since the last commit, new files included |
+| `/diff session` | Session | What changed since before the session's first turn |
+| `/diff branch` | Branch | What changed since this branch left the default branch, committed or not |
+
+The last turn and session views show every change made in that time. That
+includes your own edits, background jobs, and agents that work in the same folder.
+
+Files that git ignores are left out, as they are in `git status`.
+
+## Reading a file
+
+In a terminal at least 110 columns wide, the selected file shows beside the list. In
+a narrower one the list comes first. `Enter` opens a file at full width, where you
+move line by line.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between files, or between lines in an open file. |
+| `Enter` | Open the file. |
+| `Left` / `Right` | Show the previous or next file. |
+| `[` / `]` | Go to the previous or next change in the file. |
+| `/` | Look for text in file names and changed lines. |
+| `Ctrl+R` | Show the files as they are now. |
+| `Esc` | Go back one step, then close the screen. |
+
+The [keybinds reference](/reference/configuration/keybinds/#changed-files) lists
+every key and how to change it.
+
+Under a file's name is the command that last changed it, as the model described
+it. A file that no command of the session changed says that you or another
+program did. When the session's older
+[restore points](/reference/built-in-plugins/checkpoints/) are gone, a file that one
+of them may have changed has no such line.
+
+Some files have no lines to show:
+
+- A binary file shows its size before and after.
+- A file that a git filter handles, such as one in Git LFS, says so. Servo does not
+  run the filter.
+- A file over 1 MiB, or with more than 20,000 changed lines, shows only its counts.
+
+## While a turn runs
+
+The screen does not change under you. When files change after you opened it, it says
+so, and `Ctrl+R` shows them.
+
+If the model asks you something, or a command needs your permission, a line at the
+top says so. Press `Esc` until the screen closes to answer it. No key you press in
+the screen can.
+
+## Agents with their own worktree
+
+An [agent](/docs/use/agents/) that works in your folder is part of these views. One
+that changed files in a worktree of its own gets a row under **In an agent's own
+copy**, and `Enter` shows them. The row goes once the agent's branch is deleted.
+
+## Changed lines
+
+Added lines have a green background and removed lines a red one, where the terminal
+has full color. To turn the backgrounds off, set `tui.diff_tint` in your user config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": { "diff_tint": false }
+}
+```
+
+The `+` and `-` signs stay, and so does the dimmed color of removed lines.
+
+## What it needs
+
+`/diff` needs a git checkout and two plugins, which are on by default:
+
+- The [checkpoints plugin](/reference/built-in-plugins/checkpoints/) gives the last
+  turn and session views. Without it, `/diff` opens on uncommitted changes and says
+  what is missing.
+- The [worktree plugin](/reference/built-in-plugins/worktree/) gives the uncommitted
+  and branch views, and the work of agents.
+
+The branch view also needs a default branch: the one `origin/HEAD` names, or else
+`main`, or else `master`.
+
+Servo runs nothing that the repository configures. External diff programs, text
+conversion, filters, hooks, and the file system monitor are all off, and an
+attribute that marks a file as not to be compared is ignored. Your index is never
+written.
+
+## Related
+
+- [`/undo`](/reference/slash-commands/undo/)
+- [Checkpoints](/docs/use/checkpoints/)
+- [Slash commands](/reference/slash-commands/)

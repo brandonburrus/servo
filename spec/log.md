@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+- [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
+  changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
+  files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
+  [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
+  prompt of its turn again: the start of the turn used to clear it.
 - Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
   agent only when it starts with that mention and names no other agent, and the main session handles the rest.
   Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.

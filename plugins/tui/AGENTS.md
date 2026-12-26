@@ -102,7 +102,8 @@ gotcha there unless it spans files.
 - **Four boxes can want the field's place, in a fixed order**: the sandbox approval,
   the question about leaving, permission questions oldest first, then the owner
   question. `App::handle`, `App::paste`, `App::wheel_box` and `View::from` each encode
-  that order and must agree, and any of the four hides the `/agents` screen. Every path
+  that order and must agree, and any of the four hides the `/agents` screen. `/diff` is the other way round: it hides
+  all of them but the leaving question, and says that one waits (`App::asks_behind`). Every path
   that takes a box down restarts the wait of the next one (`stand_permission`,
   `stand_leaving`), or the `Enter` that closed one box answers the next.
 - **A box takes nothing typed before it was on screen** but what refuses it. Each goes
@@ -131,7 +132,7 @@ gotcha there unless it spans files.
   belongs in its `Key`.
 - **The session runs on other threads.** A finished reply is on screen before
   its turn is over, and the session goes idle later still.
-- **`/agents` alone is a screen in the main loop, not a modal one**, because the
+- **`/agents` and `/diff` are screens in the main loop, not modal ones**, because the
   agents and the session go on behind it. `agents/watch.rs` waits for what it
   needs, a key only returns `Action::Agents`, and what was asked goes on after it
   closes. It opens before the command is looked up; `/agents <anything>` is the
@@ -216,6 +217,8 @@ one:
   `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).
   `/permissions` is in `plugins/commands/`. The contract is `spec/tech/permissions.md`.
 - `aside.rs`: the answer box. `adornments.rs`: the prompt's edge pieces.
+- `diff.rs`: the `/diff` screen. `diff/watch.rs` asks the session, `diff/text.rs` makes the
+  lines of a file, and `diff/draw.rs` draws.
 - `agents.rs`: the `/agents` screen. `agents/fake.rs`: a session whose agents, jobs
   and turn a test starts and ends. `leaving.rs`: the question before quitting.
 

@@ -39,6 +39,7 @@ answer.
 | `SessionStartHook` | `hook_session_start` | `Continue` |
 | `SessionEndHook` | `hook_session_end` | `Continue` |
 | `TurnStartHook` | `hook_turn_start` | `Continue` or `Stop` |
+| `TurnEndHook` | `hook_turn_end` | `Continue` |
 | `UserMessageHook` | `hook_user_message` | `Continue`, optionally with new input, or `Stop` |
 | `ModelRequestHook` | `hook_model_request` | `Continue`, optionally with a new request, or `Stop` |
 | `ModelResponseHook` | `hook_model_response` | `Continue` |
@@ -80,11 +81,15 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `McpElicitation` | `mcp_elicitation` | When an MCP server asks the session to elicit input. |
 | `McpElicitationResult` | `mcp_elicitation_result` | After an MCP elicitation resolves. |
 
+A turn's `UserMessage` comes before its `TurnStart`. `TurnEndHook` gets the turn's id and
+how it ended, also for a turn that was stopped before it started, and `TurnEnd` handlers from
+config run after it.
+
 `UserMessageInput` holds the `input` and, in `from`, where it came from when it is not the
 owner's own. Never take one with `from` as something the owner asked for. In a `HookPayload`
 the same message has the `source` `outside` and that name in `name`.
 
-The first eight points have a typed trait. Every other point reaches only a
+The first eight points and `TurnEnd` have a typed trait. Every other point reaches only a
 `ConfiguredHook`, as an owned serializable `HookPayload` whose
 `hook_event_name` names the point.
 

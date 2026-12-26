@@ -58,10 +58,12 @@ model is sent the whole transcript.
 
 `worktree` is optional: setting `worktree.disabled` to `true` removes
 `/worktree` and `/branch`, `--worktree` is refused, and
-`worktree.auto` has no effect, so Servo never creates a worktree.
+`worktree.auto` has no effect, so Servo never creates a worktree. `/diff` then has
+no uncommitted or branch view.
 
 `checkpoints` is optional: setting `checkpoints.disabled` to `true` removes
-`/undo` and the hooks that record restore points, so nothing is recorded.
+`/undo`, the last turn and session views of `/diff`, and the hooks that record
+restore points, so nothing is recorded.
 
 `jobs` is optional: setting `jobs.disabled` to `true` removes the `job` command,
 `/jobs`, and the jobs hooks and metadata. The host still supervises background

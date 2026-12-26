@@ -244,6 +244,9 @@ A session that opens in a terminal starts like this:
 | `page.detail` | `page_id`, `row` | `text` |
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` {`seq`, `verified`, `body?`, `reason?`, `hint?`} |
+| `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch` |
+| `changes` | `view`, one of those, or `{"kind":"agent","id":"3"}` for an agent's own worktree | `view`, `about`, `files`, `notes?`. Answered while a turn runs. |
+| `changes.file` | `set`, what `changes` answered with only one of its `files` | `kind` (`hunks`, `binary`, `filtered`, or `too_large`), and `hunks` for the first |
 | `leave` | None | `{}`. The session goes on. |
 | `stop` | None | `{}`. The session ends. |
 
