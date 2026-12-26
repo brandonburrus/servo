@@ -261,10 +261,14 @@ impl FrontendServices for Services {
         self.link.show(page_id, page, Some(tell));
         let link = Arc::clone(&self.link);
         // The client answers once the page is closed, which is all there is to hear.
-        tokio::spawn(async move {
+        let mut closed = Box::pin(async move {
             let _ = link.ask(&shown).await;
             link.hide(page_id);
         });
+        // The page is asked for here, so that it is before whatever is said of it.
+        if closed.as_mut().now_or_never().is_none() {
+            tokio::spawn(closed);
+        }
         Ok(Box::new(Opened {
             link: Arc::clone(&self.link),
             person: Arc::clone(&self.person),
