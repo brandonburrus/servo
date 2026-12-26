@@ -970,6 +970,8 @@ async fn a_surface_takes_no_more_from_a_host_than_it_can_use() {
         "Not One",
         &long,
         "a\u{1b}[2J",
+        "docs:a\u{1b}[2J",
+        "docs:review",
         "ok-2",
     ])])
     .await;
@@ -979,7 +981,7 @@ async fn a_surface_takes_no_more_from_a_host_than_it_can_use() {
         .iter()
         .map(|command| command.name().to_owned())
         .collect();
-    assert_eq!(names, ["ok", "ok-2"]);
+    assert_eq!(names, ["ok", "docs:review", "ok-2"]);
 
     let many: Vec<_> = (0..5000)
         .map(|at| {

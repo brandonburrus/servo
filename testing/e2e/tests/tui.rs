@@ -22,6 +22,8 @@ use servo_agent_e2e::common::screen::Screen;
 
 #[path = "tui/auto.rs"]
 mod auto;
+#[path = "tui/mcp.rs"]
+mod mcp;
 #[path = "tui/permissions.rs"]
 mod permissions;
 #[path = "tui/providers.rs"]

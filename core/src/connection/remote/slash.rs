@@ -82,7 +82,11 @@ impl Slash {
             made.commands = commands
                 .unwrap_or_default()
                 .iter()
-                .filter(|slash| CommandSpec::is_valid_spelling(&slash.doc.name))
+                .filter(|slash| {
+                    let name = &slash.doc.name;
+                    CommandSpec::is_valid_spelling(name)
+                        || CommandSpec::is_valid_sourced_spelling(name)
+                })
                 .map(|slash| stand_in(session, slash.clone()))
                 .collect();
         }
