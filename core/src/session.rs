@@ -21,9 +21,9 @@ use servo_agent_sdk::{
     CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
     ModelReply, ModelRequest, MsgId, OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport,
     PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort, ReasoningField,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind, StoppedBy,
-    ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
-    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    ReasoningInfo, ReferenceSource, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord,
+    StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -365,6 +365,8 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<SlashCommandEntry>>,
+    /// What a message can name after an `@` besides files.
+    pub reference_sources: Vec<Arc<dyn ReferenceSource>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -2283,6 +2285,11 @@ impl Session {
         self.names.skills.replace(commands);
     }
 
+    /// Install what a message can name after an `@` besides files.
+    pub fn set_reference_sources(&mut self, sources: Vec<Arc<dyn ReferenceSource>>) {
+        self.names.references.replace(sources);
+    }
+
     /// Read the names in the first message this session is sent as `first` says, for a
     /// session that takes the place of the one the message was typed in. Every later
     /// message is read where this session works, and so is one that comes after a command
@@ -2493,6 +2500,7 @@ impl Session {
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
         self.names.skills.replace(refresh.slash_commands);
+        self.names.references.replace(refresh.reference_sources);
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
@@ -3072,12 +3080,14 @@ impl Session {
             Ok(loaded) => loaded,
             Err(unsent) => return Some(Err(unsent)),
         };
+        let read = async {
+            let referred = self.names.references.read(&text, &expand).await;
+            blocking(move || Ok(names::read(text, &loaded, &expand, referred, &folder))).await
+        };
         tokio::select! {
             biased;
             () = cancel.cancelled() => None,
-            read = blocking(move || Ok(names::read(text, &loaded, &expand, &folder))) => {
-                read.ok().map(Ok)
-            }
+            read = read => read.ok().map(Ok),
         }
     }
 

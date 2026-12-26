@@ -28,8 +28,8 @@ use servo_agent_sdk::{
     ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Provider, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
-    StatusContribution,
+    CommandSpec, PromptAdornment, Provider, Reaped, ReferenceSource, Result as PluginResult,
+    SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::agent::{RunAs, RunSandbox, read_only_note};
@@ -784,7 +784,9 @@ pub(crate) struct Installed {
     pub(crate) hint: hint::Context,
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
-    pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
+    slash_commands: Vec<Arc<SlashCommandEntry>>,
+    slash_sources: Vec<Arc<dyn SlashCommandSource>>,
+    pub(crate) reference_sources: Vec<Arc<dyn ReferenceSource>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
@@ -798,10 +800,26 @@ impl Installed {
             env: prepared.env.clone(),
             context_policy: prepared.plugins.context_policy().id().to_owned(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            slash_sources: crate::plugins::command_sources(&prepared.plugins),
+            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
         }
+    }
+
+    /// The slash commands the session has now: those its plugins registered, then those
+    /// that come and go.
+    pub(crate) fn slash_commands(&self) -> Vec<Arc<SlashCommandEntry>> {
+        let mut commands = self.slash_commands.clone();
+        let mut named = BTreeSet::new();
+        for source in &self.slash_sources {
+            commands.extend(source.commands().into_iter().filter(|command| {
+                CommandSpec::is_valid_sourced_spelling(command.name())
+                    && named.insert(command.name().to_owned())
+            }));
+        }
+        commands
     }
 
     /// The terminal settings the session was built with.
@@ -1432,6 +1450,7 @@ impl SessionRefresher for CliRefresher {
             commands: wired.commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
             approval: Some(wired.approval),
             permissions: self
                 .permissions

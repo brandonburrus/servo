@@ -1755,7 +1755,7 @@ impl SessionSurfaces for Manager {
         let installed = installed
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        Some(installed.slash_commands.clone())
+        Some(installed.slash_commands())
     }
 
     fn prompt_adornments(

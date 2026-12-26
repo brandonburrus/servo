@@ -126,3 +126,19 @@ async fn a_question_about_nothing_is_dropped() {
     assert!(!asking.is_waiting());
     assert!(asking.landed().now_or_never().is_none());
 }
+
+/// A resource is found by what it is called, and one that stands for many is gone on with,
+/// as a folder is.
+#[test]
+fn a_resource_is_found_by_its_title_and_an_open_address_is_gone_on_with() {
+    let mut files = Files::default();
+    files.offer(Completions::new(vec![
+        servo_agent_sdk::Completion::new("docs:guide://money", "Money and rounding"),
+        servo_agent_sdk::Completion::new("docs:api://", "A page of the API"),
+    ]));
+    let found = files.matching("round");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, "docs:guide://money");
+    assert_eq!(found[0].kind, Kind::File);
+    assert_eq!(files.matching("page")[0].kind, Kind::Dir);
+}

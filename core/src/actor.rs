@@ -934,7 +934,7 @@ impl SessionOps for Driven {
     }
 
     async fn complete(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
-        Ok(self.names.complete(typed))
+        Ok(self.names.complete(typed).await)
     }
 }
 
