@@ -514,7 +514,7 @@ committed as `docs/public/config.json` and deploys with the docs site at a relea
 
 ## Editing from a session
 
-`/config` lists every setting of the schema (`S823`), so what a setting is said to do and
+`/config` lists every setting of the schema (`S836`), so what a setting is said to do and
 what an editor says of it are one text. Its rows and wording are in
 [surfaces](surfaces.md).
 

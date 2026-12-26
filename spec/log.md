@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- `/plugin` and `/config` open pages (`S836`, [surfaces](tech/surfaces.md), [settings](tech/config.md#editing-from-a-session)),
+  as the owner approved from a mock. What they change applies at once ([ADR-0101](adr/0101-a-change-made-in-a-session-applies-at-once.md),
+  amending ADR-0023). The binary now holds the generated config schema, because the settings are listed from it.
 - Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
   [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
