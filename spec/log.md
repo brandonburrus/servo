@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
+  `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
 - kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
   their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
 - An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
