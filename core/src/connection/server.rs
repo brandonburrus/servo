@@ -14,7 +14,7 @@ use futures::stream::{Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, Answer, Attach, AttachmentId, Call, CancelSlash, ClientKind,
+    ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ClientKind,
     CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage, ForAgent, Hello, History,
     INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL,
     Phase, Place, PreviewAnswer, ReadData, ReadDetail, ReadModels, Reload, RunShell, RunSlash,
@@ -713,8 +713,9 @@ impl Served {
             .as_ref()
             .is_some_and(|done| matches!(done.then, Then::Follow(..)));
         let state = (self.greeting == Greeting::Given && !follow).then(|| {
-            let mut state = self
-                .shared
+            let shared = &self.shared;
+            shared.surfaces.catch_up(&shared.frontend, &shared.session);
+            let mut state = shared
                 .surfaces
                 .read(&*self.shared.session, &mut self.told_commands);
             if let Some(activity) = &mut state.activity {
@@ -999,6 +1000,16 @@ impl Served {
                     Ok(report)
                 });
                 reloaded
+                    .await
+                    .map_err(|error| Error::Other(format!("the reload was cut short: {error}")))?
+            }),
+            Apply::METHOD => self.run(id, params, |_: Apply| async move {
+                let Turn { ready, line } = shared.turn(turnstile).await;
+                // In a task of its own, as a reload is.
+                let applied = tokio::spawn(async move {
+                    asked_first(ready.host.session.apply_config(), line).await
+                });
+                applied
                     .await
                     .map_err(|error| Error::Other(format!("the reload was cut short: {error}")))?
             }),
@@ -1414,6 +1425,7 @@ fn keeps_place(method: &str) -> bool {
             | RunShell::METHOD
             | Set::METHOD
             | Reload::METHOD
+            | Apply::METHOD
             | RunSlash::METHOD
             | Leave::METHOD
     )

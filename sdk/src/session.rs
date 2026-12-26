@@ -775,6 +775,19 @@ pub trait SessionDriver: SessionOps {
             "this session cannot be reloaded from this handle".to_owned(),
         ))
     }
+    /// Have a config that was just changed apply, without waiting for a turn that runs.
+    ///
+    /// An idle session [`reload`](Self::reload)s before this returns. A busy one reloads
+    /// when its work ends, before the next message is read, and once however often it was
+    /// asked meanwhile. What it says about permissions applies to the next command
+    /// either way. A config that does not load is refused at once where that shows, and
+    /// one that fails later leaves the session as it was, with a `config_not_applied`
+    /// warning in its log.
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        Err(crate::Error::Other(
+            "this session cannot be reloaded from this handle".to_owned(),
+        ))
+    }
     /// Run `command` for the person driving this session, outside any turn, and
     /// return its id as soon as it has started.
     ///
@@ -1121,6 +1134,18 @@ impl ReloadReport {
         self.attention = attention;
         self
     }
+}
+
+/// When a changed config applies, for [`SessionDriver::apply_config`].
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "when", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ConfigApplied {
+    /// It applies already.
+    Now(ReloadReport),
+    /// It applies when the work that is running ends.
+    AfterTurn,
 }
 
 /// One item from a [`SessionHandle`]'s event stream.

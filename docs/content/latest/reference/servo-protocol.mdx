@@ -239,6 +239,7 @@ A session that opens in a terminal starts like this:
 | `shell` | `command` | `shell_id` |
 | `set` | One of `model` (`provider/model`), `effort` (`null` for the model's default), `name`, `mode` (`all`, `auto`, or `manual`) | `{}` |
 | `reload` | None | What changed |
+| `apply` | None | `when`: `now`, with what changed, or `after_turn`. Reloads a config that was just changed, when the running turn ends at the latest. New permission rules apply from the next command. |
 | `answer` | `approval_id` and `decision`, `question_id` and `reply`, or `permission_id` and `answer` | `{}`. The first answer counts, and a later one is refused. |
 | `slash.run` | `name`, `args` | `outcome` (`done` or `cancelled`) and `done?`, once the command has ended. `done` is `true` when the command said that it did what was asked. |
 | `slash.cancel` | None | `{}` |
