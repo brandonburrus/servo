@@ -42,6 +42,7 @@ use crate::app::{
 };
 use crate::aside::Aside;
 use crate::browser::Browser;
+use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
@@ -49,7 +50,8 @@ use crate::menu::{Candidate, Menu, Source};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker::{self, Picker};
-use crate::queue::End;
+use crate::pictures;
+use crate::queue::{End, Labelled};
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::StartupQuestion;
@@ -145,13 +147,13 @@ pub(crate) struct View<'a> {
     pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first, and the lines after them that
     /// could not be sent yet.
-    pub(crate) queued: Vec<&'a str>,
+    pub(crate) queued: Vec<Docked<'a>>,
     /// The lines steered into the running turn that it has not committed yet,
     /// oldest first.
-    pub(crate) steering: Vec<&'a str>,
+    pub(crate) steering: Vec<Docked<'a>>,
     /// Lines that were still waiting when the session was last open, and that nothing
     /// sends until the person does.
-    pub(crate) unsent: Vec<&'a str>,
+    pub(crate) unsent: Vec<Docked<'a>>,
     /// How many files go with what is in the prompt.
     pub(crate) files: usize,
     /// The message that waits and is open in the prompt, when one is.
@@ -165,6 +167,8 @@ pub(crate) struct View<'a> {
     /// (`Option+Enter` on a Mac), which every terminal sends as its own key, and the
     /// send control draws no word, because it could not follow the key.
     pub(crate) enhanced_keys: bool,
+    /// The size of a cell, in a terminal that shows pictures.
+    pub(crate) pictures: Option<pictures::Cell>,
     /// Whether Ctrl or Alt is held, which makes `Enter` the alternate submit.
     pub(crate) alternate_held: bool,
     /// The keys the status row and a picker's edge teach.
@@ -380,16 +384,18 @@ impl<'a> From<&'a App> for View<'a> {
                 .queue
                 .queued()
                 .into_iter()
-                .chain(app.placing.as_deref())
-                .chain(app.waiting.texts())
+                .map(Docked::from)
+                .chain(app.line_placed())
+                .chain(app.waiting.drafts().map(Docked::from))
                 .collect(),
-            steering: app.queue.steering(),
-            unsent: app.queue.unsent(app.open_unsent()),
+            steering: docked(app.queue.steering()),
+            unsent: docked(app.queue.unsent(app.open_unsent())),
             files: app.input.files.len(),
             open: app.open_message(),
             opens: app.queue.opens(),
             submit_while_running: app.submit_while_running,
             enhanced_keys: crate::terminal::enhanced_keys(),
+            pictures: pictures::cell(),
             alternate_held: app.alternate_held(),
             keys: &app.keymap,
             keybinds: match up {
@@ -1900,7 +1906,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     };
     let mut rendered = cache.borrow_mut();
-    let ink = Ink::new(view.palette);
+    let mut ink = Ink::new(view.palette);
+    ink.pictures = view
+        .pictures
+        .and_then(|cell| pictures::Room::new(cell, frame.area().height));
     let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
     let layout = units(view.blocks, view.transcript);
     let busy = view.status.busy();
@@ -2395,6 +2404,8 @@ struct Ink {
     /// The page painted under the frame, which a command's own colours also
     /// answer to.
     page: Option<Rgb>,
+    /// What the pictures of a message may take, in a terminal that shows them.
+    pictures: Option<pictures::Room>,
 }
 
 impl Ink {
@@ -2415,6 +2426,7 @@ impl Ink {
                 Paint::Background(Tone::Rgb(r, g, b)) => Some((r, g, b)),
                 _ => None,
             },
+            pictures: None,
         }
     }
 }
@@ -2538,8 +2550,81 @@ pub(crate) const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 /// beginning of a thought the reader has already gone past is not worth the wrap.
 const THOUGHT_ROWS: usize = 8;
 
+/// A line that the dock shows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Docked<'a> {
+    text: &'a str,
+    /// Where the labels of its files are, in order.
+    labels: Vec<Range<usize>>,
+}
+
+impl<'a> From<&'a str> for Docked<'a> {
+    fn from(text: &'a str) -> Self {
+        Self {
+            text,
+            labels: Vec::new(),
+        }
+    }
+}
+
+impl<'a> From<&'a Labelled> for Docked<'a> {
+    fn from(shown: &'a Labelled) -> Self {
+        Self {
+            text: shown.text(),
+            labels: shown.labels().to_vec(),
+        }
+    }
+}
+
+impl<'a> From<&'a Draft> for Docked<'a> {
+    fn from(draft: &'a Draft) -> Self {
+        let labels = draft.placed.iter().map(|placed| placed.range.clone());
+        Self {
+            text: &draft.text,
+            labels: labels.collect(),
+        }
+    }
+}
+
+impl Docked<'_> {
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> &str {
+        self.text
+    }
+
+    /// As much of it as fits in `room` cells, its labels in the tone they have in the field.
+    fn spans(&self, room: usize, palette: &Palette) -> Vec<Span<'static>> {
+        let words = clip(self.text, room);
+        // What an ellipsis ends is shorter than the line, and the ellipsis is of no label.
+        let kept = match words == self.text {
+            true => words.len(),
+            false => words.len() - words.chars().next_back().map_or(0, char::len_utf8),
+        };
+        let mut spans = Vec::new();
+        let mut at = 0;
+        for label in &self.labels {
+            let label = label.start.min(kept)..label.end.min(kept);
+            if label.is_empty() {
+                continue;
+            }
+            spans.push(Span::raw(words[at..label.start].to_owned()));
+            at = label.end;
+            spans.push(Span::styled(
+                words[label].to_owned(),
+                palette.style(Role::Paste),
+            ));
+        }
+        spans.push(Span::raw(words[at..].to_owned()));
+        spans
+    }
+}
+
+fn docked(shown: Vec<&Labelled>) -> Vec<Docked<'_>> {
+    shown.into_iter().map(Docked::from).collect()
+}
+
 /// The rows the dock takes: nothing when no line is waiting.
-fn dock_rows<S: AsRef<str>>(steering: &[S], unsent: &[S], queued: &[S]) -> u16 {
+fn dock_rows<S>(steering: &[S], unsent: &[S], queued: &[S]) -> u16 {
     // Each unsent line says what it is, so there is no heading over them.
     let unsent = section_rows(unsent).saturating_sub(1);
     section_rows(steering) + unsent + section_rows(queued)
@@ -2587,10 +2672,10 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 }
 
 /// One section of the dock, or nothing when it has no line to show.
-fn dock_section<S: AsRef<str>>(
+fn dock_section(
     heading: &str,
     role: Role,
-    lines: &[S],
+    lines: &[Docked<'_>],
     width: usize,
     palette: &Palette,
 ) -> Vec<Line<'static>> {
@@ -2608,9 +2693,7 @@ fn dock_section<S: AsRef<str>>(
     for text in lines.iter().take(DOCK_SHOWN) {
         drawn.push(turned(
             Some("◆"),
-            vec![Span::raw(
-                clip(text.as_ref(), width.saturating_sub(2)).to_string(),
-            )],
+            text.spans(width.saturating_sub(2), palette),
             width,
             Ink::new(palette),
             palette.style(role),
@@ -2625,12 +2708,12 @@ const UNSENT: &str = "Not sent · ";
 
 /// The lines that were left unsent. They are not next in anything, so each one says so
 /// itself, where the words of a narrow row are still read.
-fn dock_unsent<S: AsRef<str>>(lines: &[S], width: usize, palette: &Palette) -> Vec<Line<'static>> {
+fn dock_unsent(lines: &[Docked<'_>], width: usize, palette: &Palette) -> Vec<Line<'static>> {
     let warn = palette.style(Role::Warn);
     let drawn = lines.iter().take(DOCK_SHOWN).map(|text| {
         let room = width.saturating_sub(2 + cells(UNSENT));
-        let words = clip(text.as_ref(), room).to_string();
-        let words = vec![Span::styled(UNSENT, warn), Span::raw(words)];
+        let mut words = vec![Span::styled(UNSENT, warn)];
+        words.extend(text.spans(room, palette));
         turned(Some("◆"), words, width, Ink::new(palette), warn)
     });
     drawn
@@ -4593,6 +4676,11 @@ fn user_lines(
     // the line carried rather than something its author wrote.
     for attachment in attachments {
         out.push(attached(attachment, width, ink));
+        if let (Some(path), Some(room)) = (&attachment.kept, ink.pictures) {
+            for row in pictures::rows(path, width.saturating_sub(MARK), room) {
+                out.push(Line::from(vec![Span::raw(" ".repeat(MARK)), row]));
+            }
+        }
     }
     // The files the line named with `@` went to the model beside it as text,
     // and the reader gets a row each rather than their text, in the same
