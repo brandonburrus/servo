@@ -9,8 +9,8 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeView, Error, Result, SessionHandle};
 
-use super::text::Body;
 use crate::app::App;
+use crate::changed::Body;
 
 /// How long after it was compared a view is compared again, to say that the files have
 /// changed since.
