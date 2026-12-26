@@ -491,3 +491,20 @@ async fn automatic_worktrees_are_turned_on_and_off_on_the_page() {
     shop.look(&said, &[(AUTO, "main")], vec![]).await;
     assert!(told(&said).contains("read only"), "{}", told(&said));
 }
+
+/// A session that has been told nothing is not among the open ones, and the page would
+/// otherwise name only the other one where it says "You are here".
+#[tokio::test]
+async fn a_session_that_has_said_nothing_is_still_named_where_it_is() {
+    let shop = shop();
+    let manager = Manager::new(&shop.root)
+        .holding("other", &shop.repo, 4242)
+        .called("other", "Test the limit");
+    let said = Said::new(manager);
+    shop.look(&said, &[], vec![]).await;
+    let details = text(&sheets(&said).read(1, Sheet::Details));
+    assert!(
+        details.contains("Session: this one\nSession: Test the limit\n"),
+        "{details}"
+    );
+}

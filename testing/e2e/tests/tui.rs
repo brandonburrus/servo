@@ -6507,7 +6507,7 @@ fn worktrees_are_made_on_the_first_prompt_and_managed_from_the_surface() {
     surface.type_at("/worktree\r");
     surface.wait_for("You are here");
     surface.wait_for("\u{25cf} second");
-    surface.type_at("\u{1b}");
+    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
     surface.wait_for(SETTLED);
 
     // `/branch main` is refused: `main` is checked out in the repository's main
@@ -7716,7 +7716,12 @@ fn a_worktree_an_unsaved_run_works_in_is_not_removed_and_not_left() {
 
     // Still the session that works in the worktree.
     surface.type_at("/worktree\r");
-    surface.wait_for("Also open in this checkout");
+    surface.wait_for("You are here");
+    surface.type_at("\r");
+    // Both are in it: this session, and the run by what it was asked.
+    surface.wait_for_row("this one", &["Session"]);
+    surface.wait_for_row("make it", &["Session"]);
+    surface.press_until_gone("\u{1b}", "Worktrees \u{203a}");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
     run.kill();
@@ -8491,10 +8496,18 @@ fn a_user_theme_file_is_selected_by_its_stem_and_listed_beside_the_built_ins() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Take the restore point `/undo` has marked, and answer the question it puts then by
-/// taking the row below the one that keeps the files.
+/// Have `/undo` ask about the restore point it has marked.
+fn ask_to_restore(surface: &mut Surface) {
+    surface.wait_for("r Restore");
+    surface.type_at("r");
+    surface.wait_for("before this change?");
+    // It takes no key until it is drawn and there is nothing left to read.
+    surface.settle(Duration::from_millis(300));
+}
+
+/// Restore to the point `/undo` has marked: the answer below the one that keeps the files.
 fn confirm_restore(surface: &mut Surface) {
-    surface.take_the_row("before this change?");
+    ask_to_restore(surface);
     surface.type_at("\u{1b}[B");
     surface.press_until_gone("\r", "before this change?");
 }
@@ -8533,13 +8546,14 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
     );
     assert!(repo.join("new.txt").is_file());
 
-    // The picker offers the call that made the change; Enter takes the newest
-    // and asks, in a list that starts on keeping the files as they are.
+    // The page starts on the newest change, and the question starts on keeping the files
+    // as they are.
     surface.type_at("/undo\r");
     surface.wait_for("Wait for the build");
-    surface.take_the_row("before this change?");
+    ask_to_restore(&mut surface);
     surface.press_until_gone("\r", "before this change?");
-    surface.wait_for("Nothing was changed");
+    surface.press_until_gone("\u{1b}", "r Restore");
+    surface.wait_for(SETTLED);
     assert_eq!(
         std::fs::read_to_string(repo.join("README")).expect("read"),
         "changed\n",
@@ -8591,7 +8605,7 @@ fn running_for(command: &str, description: &str) -> Reply {
 }
 
 /// A longer journey: two turns of changes with a hand edit between them, an ignored
-/// file the model writes to, and three undos. The picker is read newest first, an
+/// file the model writes to, and three undos. The page is read newest first, an
 /// undo reaches back past the person's own edit and brings it back with the next
 /// one, and an ignored file is never touched.
 #[test]

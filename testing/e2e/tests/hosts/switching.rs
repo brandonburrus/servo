@@ -129,6 +129,8 @@ fn a_worktree_is_left_at_work_and_removed_with_the_session_in_it() {
 
     terminal.type_at("/worktree rm agents/fix\r");
     terminal.wait_for("Remove worktree");
+    // It takes no key until it is drawn and there is nothing left to read.
+    terminal.catch_up();
     terminal.type_at("\u{1b}[B");
     terminal.press_until_gone("\r", "Remove worktree");
     terminal.wait_for("Removed");

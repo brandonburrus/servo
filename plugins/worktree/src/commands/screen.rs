@@ -187,15 +187,16 @@ impl Trees {
             PagePart::note(shown(&entry.path, self.home.as_deref())),
             PagePart::text(""),
         ];
-        if tree.held.is_empty() {
-            let none = if tree.here {
-                "this one"
-            } else {
-                "none is using it"
-            };
+        // A session that has said nothing yet is in no list of the open ones.
+        let unsaid = match (tree.here, tree.held.is_empty()) {
+            (true, _) if !tree.held.iter().any(|held| held.me) => Some("this one"),
+            (false, true) => Some("none is using it"),
+            _ => None,
+        };
+        if let Some(unsaid) = unsaid {
             parts.push(PagePart::Field {
                 name: "Session".to_owned(),
-                value: none.to_owned(),
+                value: unsaid.to_owned(),
                 tone: Role::Dim,
             });
         }

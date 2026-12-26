@@ -26,7 +26,7 @@ fn undo_shows_the_files_and_their_lines_and_restores_once_confirmed() {
     let mut surface = wide(&workspace, &mock);
     surface.type_at("/undo\r");
     surface.wait_for("There is nothing to undo yet.");
-    surface.type_at(ESC);
+    surface.press_until_gone(ESC, "There is nothing to undo yet.");
     surface.wait_for(SETTLED);
     for (prompt, answer) in [("round it", "rounded"), ("clean up", "cleaned")] {
         surface.type_at(&format!("{prompt}\r"));
