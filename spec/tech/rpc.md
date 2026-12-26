@@ -137,6 +137,14 @@ with the reply in `answers`:
 - **`sessions.pin`** takes `id` and `true` or `false`, and a row says `pinned`. It is only for
   showing: `keep` is what protects a session from [trimming](storage.md). It is kept beside the log, as
   `keep` is, so pinning does not count as using a session.
+- **`sessions.fork`** takes `id`, `turn?`, `files?` (`turn` or `now`), and `here?`, and answers the new `id`, its `cwd`, `branch`, and
+  which `files` it has. When the files differ and `files` is left out it makes nothing, and answers `changed`: each path with
+  its lines, or why the files of that turn are not known. This is the question of [`/fork`](fork-worktrees.md#which-files-it-starts-with).
+- **`sessions.take`** takes the `id` of a fork. It answers the `files` it would bring, each with its lines and whether it `fits`, the
+  `branch`, and a token when all fit. With that token as `confirm` it brings them, and is refused with `changed` when the files are no longer
+  those. `undo: true` reverses the last one. A row of `sessions.list` says `fork_of`.
+- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out`, a file that does not exist, and answers its
+  size. It writes what `servo session export` does.
 - **A row has `root`**, by which surfaces group: the main checkout of its repository, as in the
   [sessions screen](sessions-screen.md), or its folder.
 - **A row has `source`**: `app`, `terminal`, `run`, or `automation`, which `session.created` gains too. It
@@ -252,6 +260,7 @@ Each takes `cwd` or `handle` where the answer depends on the project.
 | `usage` | As `servo usage --json` |
 | `storage`, `storage.trim` | As [`servo storage`](storage.md) |
 | `doctor` | As `servo doctor --json` |
+| `changelog` (*proposed*) | The releases up to this version, each with its `version`, `date`, and entries: `kind`, `headline`, `text`, and `breaking` |
 
 *Proposed*: **`config.set` and `config.unset` take `scope`**, `user` when left out, or `project` for the `.servo.json` at the
 project's root. That one:
@@ -389,6 +398,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 |---|---|
 | Process | `bye`, a closed input, and a kill, each with a turn running; two apps and a terminal on one session; refused for the agent; over a pipe that is slow |
 | Sessions | List, watch, read, open, new, close, stop; a first prompt that moves the session, with calls under way; an answer from a preview leaves `on_ask_detached` running; each `needs` and its reply; a project that changes between the question and the reply; a delete with an old token; an archived session |
+| Forks and exports | Each answer of `sessions.fork`; `sessions.take` shown, confirmed, refused after a change, and undone; an `out` that exists |
 | Workspaces | Named, renamed, and back; two processes; an unknown icon; a folder that is gone; a command that tries to write the file |
 | Files | A folder of 100,000; ignored and denied; a link out, and a file swapped for one while it is read; a root that nobody chose; not UTF-8; watching while Git switches a branch |
 | Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |

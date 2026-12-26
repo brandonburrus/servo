@@ -97,6 +97,17 @@ still under review, and this spec says what it does.
   deletes it, and opens its pull request. Pinning is only there, and not on the row.
 - **Rows do not move** while the pointer is over the sidebar.
 
+*Proposed*, for what the context menu does:
+
+- **`Archive` hides a session at once**, with a line at the bottom of the sidebar that can undo it for 6 seconds. The
+  menu's `Show` has `Archived`, which lists them dimmed, and [using one brings it back](session-library.md#archiving). A
+  session that runs has no `Archive` and no `Delete…`.
+- **`Export…` asks for the form**, [Markdown or JSON](session-library.md#exporting), and for Markdown whether to include
+  thinking. It says that keys which Servo does not know may still be in it. macOS then asks where to save.
+- **`Delete…` says what goes and what stays** before it does anything: the messages and agents, the size, the cost that leaves the
+  totals, and the branch or worktree that is kept. `Cancel` has the keyboard. When it would lose [the only copy of some
+  work](session-library.md#deleting), the dialog says that first.
+
 ### Pull requests
 
 A session whose branch has a pull request on GitHub shows that at the left of its row, with an icon for each
@@ -229,7 +240,7 @@ has no button on `Return`. While the app reads the shell's environment, below, i
   `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
   `/sandbox`, `/config`, and `/storage` the page of the [settings](#settings), and `/inspect` and
   `/system-prompt` the [inspector](#the-inspector). `/cost` opens [the cost](#cost-and-budget), `/undo`
-  [its dialog](#undo), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
+  [its dialog](#undo), `/fork` and `/fork take` [theirs](#forks), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
 - **Files are attached** by dropping or pasting them, or with a button. They are shown as small
@@ -257,6 +268,20 @@ agents, and stops a turn as the [limits](config.md) in the config do. A session 
 `Undo from here`, the command, and the panel's menu open one dialog. It lists the restore points, each with its message
 and time, and shows for the chosen one which files change and how, each open to its lines, before anything does.
 `Restore` changes the files. The conversation stays, and Servo is told what was undone.
+
+### Forks
+
+*Proposed*, for [forks in a worktree of their own](fork-worktrees.md):
+
+- **`Fork from here` forks at once** when the files are as they were at the end of that turn. Otherwise a dialog asks whether the
+  fork gets the files as they were then or as they are now, with the files that changed since, each open to its lines.
+- **A fork says where it came from** at the bottom of the panel, with a link to that session and `Bring over…` when it has
+  changes that the source does not.
+- **`Bring over…` shows the files and their lines**, and copies them into the source's checkout, uncommitted. The same place then has
+  `Take back`, which reverses all of it or, when a file no longer fits, nothing.
+- **When a file does not fit, nothing is copied.** The dialog marks the file, and `Ask it to merge` opens the source session
+  with a message in its field that names the fork's branch. The owner sends it.
+- **It waits for both sessions.** While one runs a turn the button cannot be pressed, and says which.
 
 ### A side question
 
@@ -366,7 +391,7 @@ once, and one that waits for the next session says so.
 
 | Page | Holds | For one project |
 |---|---|---|
-| General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, updates, and the `servo` link | No |
+| General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
 | Appearance | Theme, how solid the window is, text size, the side of the file tree, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
@@ -378,7 +403,7 @@ once, and one that waits for the next session says so.
 | Skills | Each skill with where it comes from | No |
 | Plugins | Each plugin with whether it is on, those that are off last | No |
 | MCP servers | Each server with its state, tools, and sign-in | Yes |
-| Storage | What sessions take, how long they are kept, and trimming | No |
+| Storage | [What sessions take](#storage), the limits, and trimming | No |
 | One for each workspace | Its name, icon, color, folder, trust, and whether new sessions get a worktree | It is one |
 
 **The workspaces stand below the pages**, under their own heading, each with its icon and color. The settings button of a
@@ -412,6 +437,26 @@ The page lists the [definitions](subagents.md#definition-files) that Servo finds
   to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too.
 - **The owner's agents can be changed and deleted here**, and [fields that the page does not show](rpc.md#about-agents) stay in the
   file. A project's agents are shown, and open in the owner's editor.
+
+### Storage
+
+*Proposed*, for [the limits on what sessions take](storage.md):
+
+- **The page opens with the total** against the limit, and how much of it is restore points, full command output, job logs,
+  conversations, and the rest.
+- **It sets `limit`, `session_limit`, and `trim_after_days`**, and says how many sessions the next trim is about and how much it frees.
+  `Free up now…` lists what goes and what is lost with it, before it removes anything.
+- **The largest sessions are listed**, each with `Trim…` and a choice between `Trim when unused` and `Always keep`, which is
+  `keep`.
+- **What the limit does not cover is apart**: worktrees, which Servo never removes to save space, the speech model, and
+  Servo's logs.
+
+### What is new
+
+*Proposed*. `/changelog`, a search, and the settings open a window with every version up to the one in use, the newest first,
+and [its entries](surfaces.md) by headline under what is new, changed, and fixed. A breaking change is marked. A search
+goes through every version. After an update `What's new` stands beside `Settings` in the sidebar until it was opened. Nothing opens
+by itself.
 
 ## Outside the window
 
@@ -580,6 +625,9 @@ meet the scrolling target before the rest is built on it.
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |
 | Cost, undo, and side questions | A model without a price; a budget set, raised, and reached; a restore point whose files changed since; a restore while a turn runs; a side question during a turn, hidden and shown again |
+| Forks | Files the same, changed, and not known; a source that runs a turn; brought over twice and taken back; a file that does not fit; a fork whose source was deleted |
+| Archive, export, delete | The open session; one that runs; undone in time and too late; shown and brought back; each form, with and without thinking; a session with agents, with the only copy of some work, and one that is kept |
+| Storage and what is new | Each limit; a trim that is confirmed and one that is not; a kept session; a version without entries of one kind; a search without a result; the first start after an update |
 | Being asked | Each kind; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a click in the first 500 ms; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
 | Notifications | Each row; a command that just fits and one that just does not, on macOS 26 and 27; previews hidden; locked; too late; a second question for the same session; a session in front; permission denied |
 | Quick window | From a full-screen app; no shortcut chosen; one that macOS uses; a new session and an old one; an untrusted folder; a session that waits for an approval |
