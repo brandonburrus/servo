@@ -47,6 +47,22 @@ pub(crate) enum Got {
     Found(String, Vec<usize>),
 }
 
+/// Whom something was sent to for a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    Model,
+    Reviewer,
+}
+
+impl Sent {
+    fn sheet(self) -> Sheet {
+        match self {
+            Self::Model => Sheet::Request,
+            Self::Reviewer => Sheet::Review,
+        }
+    }
+}
+
 /// How much of what is behind a row is as it is stored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Raw {
@@ -125,8 +141,8 @@ pub(crate) struct Browser {
 
     /// Whether what is behind the row has the whole page.
     open: bool,
-    /// Whether it is what was sent for the row.
-    sent: bool,
+    /// Whose request for the row it is, if it is one.
+    sent: Option<Sent>,
     raw: Raw,
     /// Whether everything that opens is open.
     all: bool,
@@ -190,7 +206,7 @@ impl Browser {
             typing: false,
             found: None,
             open: false,
-            sent: false,
+            sent: None,
             raw: Raw::No,
             all: false,
             turned: HashSet::new(),
@@ -324,11 +340,26 @@ impl Browser {
     /// What is shown of the row the person is on.
     fn sheet(&self) -> Sheet {
         match (self.sent, self.raw) {
-            (false, Raw::No) => Sheet::Details,
-            (false, _) => Sheet::Records,
-            (true, Raw::No) => Sheet::Request,
-            (true, _) => Sheet::RequestBody,
+            (None, Raw::No) => Sheet::Details,
+            (None, _) => Sheet::Records,
+            (Some(sent), Raw::No) => sent.sheet(),
+            (Some(Sent::Model), _) => Sheet::RequestBody,
+            (Some(Sent::Reviewer), _) => Sheet::ReviewBody,
         }
+    }
+
+    /// What `m` goes to: what was sent to the model, then to the reviewer, then the step.
+    fn next_sent(&self) -> Option<Sent> {
+        let all = [Sent::Model, Sent::Reviewer];
+        let from = match self.sent {
+            None => 0,
+            Some(Sent::Model) => 1,
+            Some(Sent::Reviewer) => 2,
+        };
+        all[from..]
+            .iter()
+            .copied()
+            .find(|sent| self.has(sent.sheet()))
     }
 
     fn has(&self, sheet: Sheet) -> bool {
@@ -355,8 +386,8 @@ impl Browser {
                 self.turned();
             }
         }
-        if self.sent && !self.has(Sheet::Request) {
-            self.sent = false;
+        if self.sent.is_some_and(|sent| !self.has(sent.sheet())) {
+            self.sent = None;
             self.raw = Raw::No;
         }
         self.laid.borrow_mut().take();
@@ -499,17 +530,12 @@ impl Browser {
                     self.go_in(level, self.at);
                 }
             }
-            'm' if self.sent => {
-                self.sent = false;
+            'm' if self.sent.is_some() || self.next_sent().is_some() => {
+                self.sent = self.next_sent();
                 self.raw = Raw::No;
                 self.turned();
             }
-            'm' if self.has(Sheet::Request) => {
-                self.sent = true;
-                self.raw = Raw::No;
-                self.turned();
-            }
-            'e' if self.sent && self.raw == Raw::No => {
+            'e' if self.sent.is_some() && self.raw == Raw::No => {
                 self.all = !self.all;
                 self.turned.clear();
                 self.focus = None;
@@ -518,7 +544,7 @@ impl Browser {
             'r' => {
                 self.raw = match (self.sent, self.raw) {
                     (_, Raw::No) => Raw::Records,
-                    (false, Raw::Records) => Raw::Lines,
+                    (None, Raw::Records) => Raw::Lines,
                     _ => Raw::No,
                 };
                 self.turned();
@@ -691,7 +717,7 @@ impl Browser {
             }
             Some(Zone::Path(row)) => {
                 let level = self.row(row).and_then(|row| row.within);
-                self.sent = false;
+                self.sent = None;
                 self.raw = Raw::No;
                 self.open = self.open && self.at == row;
                 self.leave_to(level);
@@ -789,8 +815,8 @@ impl Browser {
         if self.open {
             self.open = false;
             self.focus = None;
-        } else if self.sent || self.raw != Raw::No {
-            self.sent = false;
+        } else if self.sent.is_some() || self.raw != Raw::No {
+            self.sent = None;
             self.raw = Raw::No;
             self.turned();
         } else if self.finding() {
@@ -911,10 +937,12 @@ impl Browser {
             }
             Some(Act::Go(row, sheet)) => {
                 (self.sent, self.raw) = match sheet {
-                    Some(Sheet::Request) => (true, Raw::No),
-                    Some(Sheet::RequestBody) => (true, Raw::Records),
-                    Some(Sheet::Records) => (false, Raw::Records),
-                    _ => (false, Raw::No),
+                    Some(Sheet::Request) => (Some(Sent::Model), Raw::No),
+                    Some(Sheet::RequestBody) => (Some(Sent::Model), Raw::Records),
+                    Some(Sheet::Review) => (Some(Sent::Reviewer), Raw::No),
+                    Some(Sheet::ReviewBody) => (Some(Sent::Reviewer), Raw::Records),
+                    Some(Sheet::Records) => (None, Raw::Records),
+                    _ => (None, Raw::No),
                 };
                 match row {
                     Some(row) if row < self.page.rows.len() => self.go_to(row),
@@ -954,9 +982,10 @@ impl Browser {
             return vec![("Enter", "Keep"), ("Esc", "Clear")];
         }
         let raw = match (self.sent, self.raw) {
-            (true, Raw::No) => "Exact body",
-            (false, Raw::No) => "Records",
-            (false, Raw::Records) => "Exact lines",
+            (Some(Sent::Model), Raw::No) => "Exact body",
+            (Some(Sent::Reviewer), Raw::No) => "As kept",
+            (None, Raw::No) => "Records",
+            (None, Raw::Records) => "Exact lines",
             _ => "Readable",
         };
         let mut hints = Vec::new();
@@ -975,13 +1004,18 @@ impl Browser {
         if self.raw != Raw::No {
             hints.push(("c", "Copy"));
         }
-        if self.sent {
-            hints.push(("m", "Step"));
-        } else if self.has(Sheet::Request) {
-            hints.push(("m", "Sent"));
+        match (self.sent, self.next_sent()) {
+            (None, None) => {}
+            (Some(_), None) => hints.push(("m", "Step")),
+            (Some(_), Some(_)) => hints.push(("m", "Sent to reviewer")),
+            (None, Some(_)) => hints.push(("m", "Sent")),
         }
-        if self.sent && self.raw == Raw::No {
-            hints.push(("e", if self.all { "Only new" } else { "Expand" }));
+        if let (Some(sent), Raw::No) = (self.sent, self.raw) {
+            hints.push(match (self.all, sent) {
+                (false, _) => ("e", "Expand"),
+                (true, Sent::Model) => ("e", "Only new"),
+                (true, Sent::Reviewer) => ("e", "Fold"),
+            });
         }
         hints.push(("r", raw));
         if self.sorts() && !self.open {
@@ -992,7 +1026,7 @@ impl Browser {
             hints.push(("g", "Go in"));
         }
         let back = self.open
-            || self.sent
+            || self.sent.is_some()
             || self.raw != Raw::No
             || self.finding()
             || self.within.is_some();

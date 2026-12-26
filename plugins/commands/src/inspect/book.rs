@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 };
 
 use super::figures::{self, Figures, Span, count, covered, many, time};
-use super::words::{Outcome, Told, ended, first, line, said, told};
+use super::words::{Outcome, Told, asked_reviewer, ended, first, line, said, told};
 
 /// The views, in the order the page has them.
 pub(super) const EVERYTHING: usize = 0;
@@ -233,6 +233,7 @@ impl Book {
                         Outcome::Failed(_) => tally.failed += 1,
                         Outcome::Refused => tally.refused += 1,
                         Outcome::Blocked => tally.blocked += 1,
+                        Outcome::Held => tally.held += 1,
                         _ => {}
                     }
                 }
@@ -341,20 +342,18 @@ impl Book {
                 | StepKind::Command
                 | StepKind::Shell
                 | StepKind::Event
-        ) && (own.requests > 0 || own.ms() > 0)
+        ) && (own.spent().requests > 0 || own.ms() > 0)
         {
             figure_cells(&mut cells, own, own.ms());
             made.views.push(COST);
         }
-        made.sheets = match step.request {
-            Some(_) => vec![
-                Sheet::Details,
-                Sheet::Records,
-                Sheet::Request,
-                Sheet::RequestBody,
-            ],
-            None => vec![Sheet::Details, Sheet::Records],
-        };
+        made.sheets = vec![Sheet::Details, Sheet::Records];
+        if step.request.is_some() {
+            made.sheets.extend([Sheet::Request, Sheet::RequestBody]);
+        }
+        if asked_reviewer(step).next().is_some() {
+            made.sheets.extend([Sheet::Review, Sheet::ReviewBody]);
+        }
         made.with_cells(cells)
     }
 
@@ -380,11 +379,12 @@ impl Book {
             facts.push(plain(many(log.below.len() as u64, "agent")));
         }
         facts.push(plain(time(took)));
-        facts.extend(sum.money().map(plain));
+        facts.extend(sum.spent().money().map(plain));
         let tally = self.tally(self.inside(index));
-        if tally.blocked > 0 {
-            let text = format!("{} blocked", tally.blocked);
-            facts.push(BrowserCell::new(text, Role::Warn));
+        for (many, what) in [(tally.held, "held back"), (tally.blocked, "blocked")] {
+            if many > 0 {
+                facts.push(BrowserCell::new(format!("{many} {what}"), Role::Warn));
+            }
         }
         for (many, what) in [(tally.refused, "refused"), (tally.failed, "failed")] {
             if many > 0 {
@@ -526,13 +526,15 @@ pub(super) struct Tally {
     pub(super) failed: u64,
     pub(super) refused: u64,
     pub(super) blocked: u64,
+    /// Those that the reviewer flagged.
+    pub(super) held: u64,
     /// Problems of something other than a command.
     pub(super) other: u64,
 }
 
 impl Tally {
     pub(super) fn problems(&self) -> u64 {
-        self.failed + self.refused + self.blocked + self.other
+        self.failed + self.refused + self.blocked + self.held + self.other
     }
 }
 
@@ -550,7 +552,8 @@ fn was_judged(step: &InspectedStep) -> bool {
     step.events.iter().any(|event| {
         matches!(
             event.payload,
-            EventPayload::PermissionRequested { .. }
+            EventPayload::PermissionReviewed { .. }
+                | EventPayload::PermissionRequested { .. }
                 | EventPayload::PermissionResolved { .. }
                 | EventPayload::ApprovalRequested { .. }
                 | EventPayload::ApprovalResolved { .. }
@@ -572,7 +575,7 @@ fn event(told: Told) -> BrowserRow {
 
 /// `57.7s  $0.0926`, without the money when no price is known.
 fn summary(took: u64, sum: &Figures) -> String {
-    match sum.money() {
+    match sum.spent().money() {
         Some(money) => format!("{}  {money}", time(took)),
         None => time(took),
     }
@@ -580,12 +583,13 @@ fn summary(took: u64, sum: &Figures) -> String {
 
 /// The cells of the view of cost and time.
 fn figure_cells(cells: &mut [BrowserCell], sum: &Figures, took: u64) {
-    if sum.requests > 0 {
-        cells[INPUT] = BrowserCell::new(count(sum.input), Role::Dim);
-        cells[OUTPUT] = BrowserCell::new(count(sum.output), Role::Dim);
-        cells[MONEY] = match sum.money() {
+    let spent = sum.spent();
+    if spent.requests > 0 {
+        cells[INPUT] = BrowserCell::new(count(spent.input), Role::Dim);
+        cells[OUTPUT] = BrowserCell::new(count(spent.output), Role::Dim);
+        cells[MONEY] = match spent.money() {
             Some(money) => BrowserCell::new(money, Role::Dim)
-                .with_value(Some(u64::try_from(sum.cost).unwrap_or(u64::MAX))),
+                .with_value(Some(u64::try_from(spent.cost).unwrap_or(u64::MAX))),
             None => BrowserCell::new("Unknown", Role::Faint),
         };
     }
@@ -599,6 +603,8 @@ impl BrowserSource for Book {
             Sheet::Records => self.records(row),
             Sheet::Request => self.request(row),
             Sheet::RequestBody => self.body(row),
+            Sheet::Review => self.review(row),
+            Sheet::ReviewBody => self.review_body(row),
             _ => Vec::new(),
         }
     }

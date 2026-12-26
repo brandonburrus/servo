@@ -2,7 +2,7 @@
 
 use servo_agent_sdk::{
     AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, InspectedStep,
-    PermissionDecision, StepKind, Withdrawal, display_safe,
+    PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{Role, protocol::ExecOutcome};
 
@@ -18,6 +18,8 @@ pub(super) enum Outcome<'a> {
     Refused,
     /// It was not run because a plugin or a rule kept it from running.
     Blocked,
+    /// It was not run because the reviewer flagged it.
+    Held,
     /// The owner has not answered yet whether it may.
     Waiting,
     /// It began, and nothing says how it ended.
@@ -30,10 +32,18 @@ impl<'a> Outcome<'a> {
     pub(super) fn of(step: &'a InspectedStep) -> Self {
         let mut outcome = Self::NotRun;
         let mut denied = false;
+        let mut held = false;
         for event in &step.events {
             match &event.payload {
+                EventPayload::PermissionReviewed { result, .. } => {
+                    held = *result == ReviewResult::Flag;
+                }
                 EventPayload::PermissionRequested { .. }
-                | EventPayload::ApprovalRequested { .. } => outcome = Self::Waiting,
+                | EventPayload::ApprovalRequested { .. } => {
+                    // Whoever answers decides now.
+                    held = false;
+                    outcome = Self::Waiting;
+                }
                 EventPayload::PermissionResolved { answer, by, .. } => {
                     denied = *answer == PermissionDecision::Deny && *by == ApprovalBy::User;
                     outcome = Self::NotRun;
@@ -46,9 +56,10 @@ impl<'a> Outcome<'a> {
                     outcome = Self::Open;
                 }
                 EventPayload::ToolVetoed { .. } => {
-                    outcome = match denied {
-                        true => Self::Refused,
-                        false => Self::Blocked,
+                    outcome = match (denied, held) {
+                        (true, _) => Self::Refused,
+                        (_, true) => Self::Held,
+                        _ => Self::Blocked,
                     };
                 }
                 EventPayload::ToolFinished { outcome: ran, .. }
@@ -79,6 +90,7 @@ impl<'a> Outcome<'a> {
             Self::Interrupted(_) => BrowserCell::new("Interrupted", Role::Warn),
             Self::Refused => BrowserCell::new("You said no", Role::Alert),
             Self::Blocked => BrowserCell::new("Blocked", Role::Warn),
+            Self::Held => BrowserCell::new("Held back", Role::Warn),
             Self::Waiting => BrowserCell::new("Waiting for you", Role::Warn),
             Self::Open => BrowserCell::new("No result", Role::Faint),
             Self::NotRun => BrowserCell::new("Not run", Role::Faint),
@@ -89,7 +101,7 @@ impl<'a> Outcome<'a> {
         match self {
             Self::Failed(_) => BrowserCell::new("✗", Role::Alert),
             Self::Refused => BrowserCell::new("■", Role::Alert),
-            Self::Blocked | Self::Waiting => BrowserCell::new("▲", Role::Warn),
+            Self::Blocked | Self::Held | Self::Waiting => BrowserCell::new("▲", Role::Warn),
             _ if person => BrowserCell::new("!", Role::Shell),
             _ => BrowserCell::new("$", Role::Accent),
         }
@@ -98,14 +110,16 @@ impl<'a> Outcome<'a> {
     pub(super) fn is_problem(&self) -> bool {
         matches!(
             self,
-            Self::Failed(_) | Self::Interrupted(_) | Self::Refused | Self::Blocked
+            Self::Failed(_) | Self::Interrupted(_) | Self::Refused | Self::Blocked | Self::Held
         )
     }
 
     /// Whether it was let through, for the view of permissions.
     pub(super) fn allowed(&self) -> BrowserCell {
         match self {
-            Self::Refused | Self::Blocked | Self::Waiting | Self::NotRun => self.cell(),
+            Self::Refused | Self::Blocked | Self::Held | Self::Waiting | Self::NotRun => {
+                self.cell()
+            }
             _ => BrowserCell::new("Allowed", Role::User),
         }
     }
@@ -309,6 +323,18 @@ pub(super) fn told(step: &InspectedStep) -> Told {
             None => "What was allowed for this session is asked again".to_owned(),
         })
         .permission(),
+        EventPayload::PermissionReviewed { line, result, .. } => {
+            let (came, bad) = match result {
+                ReviewResult::Allow => ("Reviewed, and allowed", false),
+                ReviewResult::Flag => ("Held back by the reviewer", true),
+                _ => ("The review failed", true),
+            };
+            let told = Told::new(format!("{came}: {}", first(line))).permission();
+            match bad {
+                true => told.problem(Role::Warn),
+                false => told,
+            }
+        }
         EventPayload::PermissionRequested { line, .. } => {
             Told::new(format!("Asked for an agent or a shell: {}", first(line))).permission()
         }
@@ -404,4 +430,15 @@ pub(super) fn ended(state: Option<AgentState>) -> (&'static str, Role, bool) {
         Some(AgentState::Queued) => ("Waiting", Role::Faint, false),
         _ => ("Running", Role::Accent, false),
     }
+}
+
+/// Each request a reviewer answered about the command of `step`.
+pub(super) fn asked_reviewer(step: &InspectedStep) -> impl Iterator<Item = &ReqId> {
+    step.events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::PermissionReviewed { req_ids, .. } => Some(req_ids),
+            _ => None,
+        })
+        .flatten()
 }

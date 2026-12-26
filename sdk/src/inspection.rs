@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::Result;
-use crate::protocol::{AgentState, Event, Message, SessionId, ToolDefinition};
+use crate::protocol::{AgentState, Event, Message, ReqId, SessionId, ToolDefinition};
 use crate::session::StoredRecord;
 
 /// What a step of a session is.
@@ -176,6 +176,38 @@ impl SentRequest {
     }
 }
 
+/// What a reviewer was sent about a command, as it was kept beside the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SentReview {
+    /// How it was told to answer.
+    pub instructions: String,
+    /// What it was shown of the command and its surroundings.
+    pub state: String,
+    /// Each question it was asked, by its id.
+    pub questions: Vec<(String, String)>,
+    /// All of it as it is kept, which has no format of the model's API around it.
+    pub kept: String,
+}
+
+impl SentReview {
+    #[must_use]
+    pub fn new(
+        instructions: impl Into<String>,
+        state: impl Into<String>,
+        questions: Vec<(String, String)>,
+        kept: impl Into<String>,
+    ) -> Self {
+        Self {
+            instructions: instructions.into(),
+            state: state.into(),
+            questions,
+            kept: kept.into(),
+        }
+    }
+}
+
+type ReadReview = dyn Fn(&ReqId) -> Result<SentReview> + Send + Sync;
 type ReadSent = dyn Fn(u64) -> Result<SentRequest> + Send + Sync;
 
 /// The requests of one log, each rebuilt only when it is read.
@@ -185,6 +217,7 @@ type ReadSent = dyn Fn(u64) -> Result<SentRequest> + Send + Sync;
 #[derive(Clone, Default)]
 pub struct SentRequests {
     read: Option<Arc<ReadSent>>,
+    review: Option<Arc<ReadReview>>,
 }
 
 impl SentRequests {
@@ -193,6 +226,32 @@ impl SentRequests {
     pub fn new(read: impl Fn(u64) -> Result<SentRequest> + Send + Sync + 'static) -> Self {
         Self {
             read: Some(Arc::new(read)),
+            review: None,
+        }
+    }
+
+    /// The same, where `read` finds what a reviewer was sent, given the `req_id` of its
+    /// `model.side_request`.
+    #[must_use]
+    pub fn with_reviews(
+        mut self,
+        read: impl Fn(&ReqId) -> Result<SentReview> + Send + Sync + 'static,
+    ) -> Self {
+        self.review = Some(Arc::new(read));
+        self
+    }
+
+    /// What the reviewer was sent as `req_id`. It reads files, as [`read`](Self::read) does.
+    ///
+    /// # Errors
+    ///
+    /// When it was not kept, or cannot be read.
+    pub fn review(&self, req_id: &ReqId) -> Result<SentReview> {
+        match &self.review {
+            Some(read) => read(req_id),
+            None => Err(crate::Error::Other(
+                "what the reviewer was sent is not kept for this session".to_owned(),
+            )),
         }
     }
 

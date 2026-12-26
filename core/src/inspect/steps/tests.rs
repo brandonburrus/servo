@@ -339,3 +339,64 @@ async fn a_request_is_built_only_when_it_is_read() {
     let none = inspected(events, None).await;
     assert!(none.sent.read(3).is_err(), "a session with no log has none");
 }
+
+/// A review and the requests it made are on the command they were about, before it ran. One
+/// about no call is a step of its own that has its request.
+#[tokio::test]
+async fn a_review_is_on_the_command_it_was_about() {
+    let asked = |req: &str| {
+        json!({"type": "model.side_request", "req_id": req, "purpose": "review",
+            "provider": "jev", "model": "jev-1", "finish_reason": "stop",
+            "usage": {"input_tokens": 9, "output_tokens": 1}, "latency_ms": 4})
+    };
+    let reviewed = |call: Option<&str>, line: &str, requests: Value| {
+        let mut review = json!({"type": "permission.reviewed", "line": line,
+            "context": "commands", "result": "allow", "latency_ms": 5, "req_ids": requests});
+        if let Some(call) = call {
+            review["call_id"] = json!(call);
+        }
+        review
+    };
+    let events = log(vec![
+        created("s"),
+        said("m1", "go"),
+        request("r1", 1),
+        response("r1", "m2", json!([call("c1", "c", "Make it")])),
+        asked("side_1"),
+        asked("side_2"),
+        reviewed(Some("c1"), "c", json!(["side_1", "side_2"])),
+        started("c1"),
+        asked("side_3"),
+        reviewed(None, "job line", json!(["side_3"])),
+        finished("c1"),
+    ]);
+    let dir = tempfile::tempdir().expect("a directory");
+    write(dir.path(), &events);
+    let kept = json!({"instructions": "Judge it", "state": "the line",
+        "questions": [{"id": "harm.a", "text": "Is it bad?"}]});
+    std::fs::create_dir(dir.path().join("reviews")).expect("a folder");
+    std::fs::write(dir.path().join("reviews/side_1.json"), kept.to_string()).expect("written");
+
+    let inspection = inspected(events, Some(dir.path())).await;
+    let steps = told(&inspection.steps);
+    assert_eq!(
+        steps[steps.len() - 2..],
+        [
+            (StepKind::Command, "Make it", vec![3, 4, 5, 6, 7, 8, 11]),
+            (StepKind::Event, "job line", vec![9, 10]),
+        ]
+    );
+
+    let sent = |id: &str| inspection.sent.review(&servo_agent_sdk::ReqId::from(id));
+    let sent_1 = sent("side_1").expect("it is kept");
+    assert_eq!(sent_1.state, "the line");
+    assert_eq!(
+        sent_1.questions,
+        [("harm.a".to_owned(), "Is it bad?".to_owned())]
+    );
+    assert_eq!(sent_1.kept, kept.to_string());
+    for gone in ["side_2", "../events", ""] {
+        let why = sent(gone).expect_err("there is none").to_string();
+        assert!(why.contains("not here"), "{gone}: {why}");
+    }
+}

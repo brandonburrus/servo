@@ -10,10 +10,10 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use servo_agent_sdk::{
-    ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId, CommandEffect,
-    CommittedPayload, Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob,
-    PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision, PermissionId,
-    PermissionItem, PermissionKind, PermissionVerdict,
+    Allowance, AllowedBy, ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId,
+    CommandEffect, CommittedPayload, Denial, FileAccess, FileRule, HookPayload, HookPoint,
+    PathGlob, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
+    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionVerdict,
 };
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -143,6 +143,8 @@ pub(crate) struct Permitted {
     /// It was let through because its `git` runs with settings that keep it from
     /// starting anything else.
     pub(crate) hardened_git: bool,
+    /// Why it may run, for the record of its start.
+    pub(crate) allowed: Option<Allowance>,
 }
 
 /// Why a line does not run.
@@ -225,6 +227,7 @@ impl Gate {
         if !policy.in_use() {
             return None;
         }
+        let read_only = policy.allowance(AllowedBy::ReadOnly);
         let hosted = Arc::clone(&around.hosted);
         let read = tokio::task::spawn_blocking(move || look(&policy, &around)).await;
         let mut examined = match read {
@@ -235,7 +238,9 @@ impl Gate {
                 ..Examined::clear()
             },
         };
-        settle_hosted(&mut examined, &hosted, self.read_only, cancel).await;
+        if settle_hosted(&mut examined, &hosted, self.read_only, cancel).await {
+            examined.allow(read_only);
+        }
         Some(examined)
     }
 
@@ -243,10 +248,18 @@ impl Gate {
     pub(crate) async fn settle(&self, mut asked: Asked<'_>, cancel: &CancellationToken) -> Settled {
         match asked.examined.verdict() {
             PermissionVerdict::Allow => {
+                let policy = self.permissions.policy();
+                // A line with no command on it, such as an assignment, has none.
+                let nothing = match policy.mode {
+                    PermissionMode::All => AllowedBy::Mode,
+                    _ => AllowedBy::ReadOnly,
+                };
+                let allowed = asked.examined.allowed;
                 return Settled::Runs(Permitted {
                     approved: Vec::new(),
                     commands: asked.examined.commands,
                     hardened_git: asked.examined.hardened_git,
+                    allowed: allowed.or_else(|| Some(policy.allowance(nothing))),
                 });
             }
             PermissionVerdict::Deny => {
@@ -274,11 +287,12 @@ impl Gate {
             && let Some(what) = asked.examined.review.take()
         {
             match self.review(&asked, &what, cancel).await {
-                Reviewed::Runs => {
+                Reviewed::Runs(by) => {
                     return Settled::Runs(Permitted {
                         approved: approved(&asked.examined.items),
                         commands: asked.examined.commands,
                         hardened_git: asked.examined.hardened_git,
+                        allowed: Some(self.permissions.policy().allowance(by)),
                     });
                 }
                 Reviewed::Refused(refusal) => return Settled::Refused(refusal),
@@ -393,6 +407,9 @@ impl Gate {
                 approved: approved(&asked.examined.items),
                 commands: asked.examined.commands,
                 hardened_git: asked.examined.hardened_git,
+                // The record of the answer says which plugin's it was.
+                allowed: (by == ApprovalBy::User)
+                    .then(|| self.permissions.policy().allowance(AllowedBy::Owner)),
             }),
         }
     }
@@ -865,7 +882,7 @@ pub(crate) async fn settle_hosted(
     hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_sdk::Command>>,
     read_only: bool,
     cancel: &CancellationToken,
-) {
+) -> bool {
     let mut harmless = Vec::new();
     let git_reads = std::mem::take(&mut examined.git_reads);
     let mut only_session = true;
@@ -876,7 +893,7 @@ pub(crate) async fn settle_hosted(
         };
         let effect = tokio::select! {
             biased;
-            () = cancel.cancelled() => return,
+            () = cancel.cancelled() => return false,
             effect = command.effect(&unsettled.argv) => effect,
         };
         match effect {
@@ -897,6 +914,7 @@ pub(crate) async fn settle_hosted(
         index += 1;
         !harmless.contains(&(index - 1))
     });
+    !harmless.is_empty()
 }
 
 /// The root of the checkout that holds `dir`, or `workspace` outside one.

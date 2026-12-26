@@ -176,8 +176,9 @@ services.page(page).await
   `with_within` puts it inside a row that a person has to open to see it.
 - A `BrowserCell` with a `value` can be sorted when its `BrowserColumn` has `sorted`, the
   words shown while it is.
-- `Sheet` is what is read: `Details`, `Records`, `Request`, or `RequestBody`. A row lists
-  the ones it has in `sheets`, which is only `Details` by default.
+- `Sheet` is what is read: `Details`, `Records`, `Request`,
+  `RequestBody`, `Review`, or `ReviewBody`. A row lists the ones it has in `sheets`,
+  which is only `Details` by default.
 - `read` and `find` can take as long as reading a file does. A frontend calls them away from
   the thread that draws.
 
@@ -897,6 +898,9 @@ An `Inspection` also has the session as steps:
   tools, and messages, and `earlier`, how many of the messages the request before it had
   too. `body` is the exact body when it matches the hash in the log, and `unverified` says
   why there is none. It reads files, so call it away from the thread that draws.
+- `sent.review(req_id)` reads what a permission review asked as a `SentReview`: its
+  `instructions`, the `state` the reviewer saw, and its `questions`. `kept` is the file as
+  it is stored. It reads a file too.
 
 `PromptReport`,
 `PromptSize`, `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and

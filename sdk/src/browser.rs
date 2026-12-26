@@ -261,6 +261,10 @@ pub enum Sheet {
     Request,
     /// The body of that request, exactly as it was sent.
     RequestBody,
+    /// What a reviewer was sent about it.
+    Review,
+    /// The same, exactly as it is kept.
+    ReviewBody,
 }
 
 /// What answers for the rows of a [`Browser`].

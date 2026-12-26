@@ -10,12 +10,14 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     ApprovalId, AssistantBlock, BlobRef, CallId, ContentPart, Event, EventPayload, InspectedAgent,
-    InspectedStep, InvocationId, PermissionId, ReqId, SentRequests, SessionId, Sha256Hex, StepKind,
-    StoredRecord, ToolDefinition, WakeTrigger,
+    InspectedStep, InvocationId, PermissionId, REVIEW_PURPOSE, ReqId, SentRequests, SentReview,
+    SessionId, Sha256Hex, StepKind, StoredRecord, ToolDefinition, WakeTrigger,
 };
 
 use crate::clock::{local_clock, millis_of};
+use crate::decision::{Kept, kept_at};
 use crate::replay;
+use crate::session::KEPT_DIR;
 
 /// The lines of a log, by `seq`.
 pub(super) type Lines = BTreeMap<u64, Arc<str>>;
@@ -36,10 +38,12 @@ impl Log<'_> {
             return SentRequests::default();
         };
         let events = Arc::clone(self.events);
+        let reviews = dir.join(KEPT_DIR);
         SentRequests::new(move |seq| {
             replay::sent(&dir, &events, seq)
                 .map_err(|error| servo_agent_sdk::Error::Other(error.to_string()))
         })
+        .with_reviews(move |req_id| sent_review(&reviews, req_id))
     }
 
     /// The steps of the log. An agent it starts is added to `agents`, below `parent`.
@@ -272,6 +276,39 @@ impl Reader<'_> {
             EventPayload::ApprovalResolved { approval_id, .. } => {
                 self.note_at(&Named::Approval(approval_id.clone()), &event);
             }
+            EventPayload::ModelSideRequest {
+                req_id, purpose, ..
+            } if purpose == REVIEW_PURPOSE => {
+                // The review it is part of is recorded next, and says what it was about.
+                let step = self.open(StepKind::Event, "", &event);
+                self.ids.insert(asked_as(req_id), step);
+            }
+            EventPayload::PermissionReviewed {
+                call_id,
+                line,
+                req_ids,
+                ..
+            } => {
+                let known = call_id
+                    .as_ref()
+                    .and_then(|call| self.ids.get(&Named::Call(call.clone())).copied());
+                let mut step = match known {
+                    Some(step) => {
+                        self.note(step, &event);
+                        step
+                    }
+                    // One of a job, which belongs to no call.
+                    None => self.open(StepKind::Event, line, &event),
+                };
+                for req_id in req_ids {
+                    if let Some(asked) = self.ids.remove(&asked_as(req_id)) {
+                        self.merge(asked, step);
+                        if asked < step {
+                            step -= 1;
+                        }
+                    }
+                }
+            }
             EventPayload::PermissionRequested {
                 permission_id,
                 call_id,
@@ -454,7 +491,8 @@ impl Reader<'_> {
 
     /// Give what the step at `from` has to the one at `to`, and take it out.
     ///
-    /// Only a message that waited is taken out, and what came meanwhile stays where it is.
+    /// Only a message that waited or a request of a review is taken out, and what came
+    /// meanwhile stays where it is.
     fn merge(&mut self, from: usize, to: usize) {
         let taken = self.steps.remove(from);
         let shift = |at: usize| if at > from { at - 1 } else { at };
@@ -565,8 +603,29 @@ impl Reader<'_> {
     }
 }
 
+/// What the reviewer was sent as `req_id`, as `folder` keeps it.
+fn sent_review(folder: &Path, req_id: &ReqId) -> servo_agent_sdk::Result<SentReview> {
+    let gone = |why: String| {
+        servo_agent_sdk::Error::Other(format!("what the reviewer was sent is not here: {why}"))
+    };
+    let file = kept_at(folder, req_id).ok_or_else(|| gone("its id names no file".to_owned()))?;
+    let text = std::fs::read_to_string(file).map_err(|error| gone(error.to_string()))?;
+    let kept: Kept = serde_json::from_str(&text).map_err(|error| gone(error.to_string()))?;
+    let questions = kept.questions.into_iter();
+    Ok(SentReview::new(
+        kept.instructions,
+        kept.state,
+        questions.map(|asked| (asked.id, asked.text)).collect(),
+        text,
+    ))
+}
+
 fn elicitation(server: &str, request: &str) -> Named {
     Named::Other(format!("elicitation {server} {request}"))
+}
+
+fn asked_as(req_id: &ReqId) -> Named {
+    Named::Other(format!("request {req_id}"))
 }
 
 /// The words of a message, with the name of each file where it stands.

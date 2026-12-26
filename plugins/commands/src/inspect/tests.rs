@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{
     AgentState, Browser, BrowserRowKind, BrowserSource, Event, InspectedAgent, InspectedMessage,
     InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing, PromptReport,
-    PromptSection, SentRequest, SentRequests, Sheet, StepKind, StoredRecord, ToolDefinition,
+    PromptSection, SentRequest, SentRequests, SentReview, Sheet, StepKind, StoredRecord,
+    ToolDefinition,
 };
 
 use super::*;
@@ -1017,4 +1018,184 @@ async fn saying_that_there_are_no_messages_is_work_done() {
         "{:?}",
         surface.said()
     );
+}
+
+fn review(result: &str, answers: Value) -> Value {
+    let mut review = json!({"type": "permission.reviewed", "call_id": "c", "line": "git push -f",
+        "context": "commands", "result": result, "latency_ms": 400, "flag_above": 0.22,
+        "answers": answers, "req_ids": ["side_1"], "wording": 1});
+    if result == "flag" {
+        review["reason"] = json!("it rewrites shared Git history");
+    }
+    review
+}
+
+fn reviewer_asked() -> Value {
+    json!({"type": "model.side_request", "req_id": "side_1", "purpose": "review",
+        "provider": "acme", "model": "large", "finish_reason": "stop", "latency_ms": 300,
+        "usage": {"input_tokens": 1_000, "output_tokens": 0}})
+}
+
+/// A session with one command, and what became of it.
+fn alone(then: Vec<(u64, Value)>) -> Book {
+    let steps = vec![
+        created(),
+        message("Push it", 2, 9),
+        under(command(3, "Push", "git push -f", then), 1),
+    ];
+    let mut inspection = Inspection::default();
+    inspection.steps = steps;
+    inspection.sent = SentRequests::new(|seq| Ok(SentRequest::new(seq, "acme", "large")))
+        .with_reviews(|_| {
+            Ok(SentReview::new(
+                "Judge it",
+                "The command: git push -f",
+                vec![("harm.rewrites_history".to_owned(), "Does it?".to_owned())],
+                "{\"kept\": true}",
+            ))
+        });
+    Book::new(inspection, &prices(), None)
+}
+
+/// What the reviewer said of a command is with the command, and so is what it was sent.
+#[test]
+fn a_command_that_was_held_back_says_what_the_reviewer_said() {
+    let answers = json!([
+        {"id": "harm.publishes", "yes": false, "probability": 0.1},
+        {"id": "harm.rewrites_history", "yes": true, "probability": 0.93},
+        {"id": "harm.loses_work", "yes": false, "probability": 0.2},
+        {"id": "asked_for", "yes": false, "probability": 0.4},
+    ]);
+    let book = alone(vec![
+        (5, reviewer_asked()),
+        (5, review("flag", answers.clone())),
+        (
+            6,
+            json!({"type": "tool.vetoed", "call_id": "c", "plugin": "permissions",
+            "reason": "Find a safer way"}),
+        ),
+    ]);
+    let browser = book.browser();
+    let row = &browser.rows[2];
+    assert_eq!(row.cells[2].text, "Held back");
+    let facts: Vec<_> = browser.rows[0]
+        .facts
+        .iter()
+        .map(|fact| &fact.text)
+        .collect();
+    assert!(facts.contains(&&"1 held back".to_owned()), "{facts:?}");
+    assert_eq!(listed(&browser, "Problems").len(), 1);
+    assert_eq!(listed(&browser, "Permissions").len(), 1);
+    assert!(row.sheets.contains(&Sheet::Review) && row.sheets.contains(&Sheet::ReviewBody));
+
+    let details = book.read(2, Sheet::Details);
+    says(
+        &details,
+        &[
+            "# Held back by the reviewer, not run",
+            "It rewrites shared Git history.",
+            "Yes, 93% = Rewrites history",
+            "No, 40% = You asked for exactly this",
+            "No, up to 20% = The other 2 concerns",
+            "Reviewer = answered in 400ms, counts a yes from 22%",
+            "It saw = the command, your messages, facts about the project, and earlier commands",
+            "# What the agent was told",
+            "Find a safer way",
+            "Review = 400ms, 1,000 tokens, ",
+        ],
+    );
+    says(&book.read(0, Sheet::Details), &["Model = $", "Reviews = $"]);
+    says(
+        &book.read(2, Sheet::Review),
+        &["Model = acme/large", "The command: git push -f", "Judge it"],
+    );
+    says(&book.read(2, Sheet::ReviewBody), &["{\"kept\": true}"]);
+
+    // It came again, so the person was asked instead.
+    let again = json!({"type": "permission.requested", "permission_id": "p", "call_id": "c",
+        "line": "git push -f", "items": [{"kind": "command", "words": ["git"], "verdict": "ask",
+            "cause": {"type": "reviewer", "reason": "it rewrites shared Git history",
+                "flagged": 2, "failed": false}}]});
+    let book = alone(vec![(5, again.clone()), (7, answering("once"))]);
+    says(
+        &book.read(2, Sheet::Details),
+        &[
+            "Servo asked because the agent ran the same command again after it was held back: it \
+           rewrites shared Git history.",
+        ],
+    );
+    let book = alone(vec![
+        (5, reviewer_asked()),
+        (5, review("flag", answers)),
+        (6, again),
+        (7, answering("deny")),
+        (7, vetoed("c")),
+    ]);
+    assert_eq!(book.browser().rows[2].cells[2].text, "You said no");
+    says(
+        &book.read(2, Sheet::Details),
+        &[
+            "# Flagged by the reviewer",
+            "# You were asked, and said no",
+            "Servo asked because the reviewer flagged this, and 2 commands since your last \
+             message.",
+        ],
+    );
+}
+
+/// A command nobody was asked about says why it ran, and one that was reviewed says that.
+#[test]
+fn a_command_that_ran_says_what_let_it() {
+    let ran = |allowed: Option<Value>| {
+        let mut begun = started("c", "git push -f");
+        if let Some(allowed) = allowed {
+            begun["allowed"] = allowed;
+        }
+        alone(vec![(5, begun), (6, finished("c", 0, 5, "ok"))]).read(2, Sheet::Details)
+    };
+    for (allowed, says_why) in [
+        (
+            json!({"by": "mode", "mode": "all"}),
+            "without a question, because the permission mode is all.",
+        ),
+        (
+            json!({"by": "read_only", "mode": "auto"}),
+            "without a review, because it only reads",
+        ),
+        (
+            json!({"by": "entry", "mode": "manual", "entry": "git *", "source": "/c.json"}),
+            "because the entry \"git *\" in /c.json allows it.",
+        ),
+        (
+            json!({"by": "session", "entry": "git"}),
+            "because you allowed \"git\" for this session.",
+        ),
+        (
+            json!({"by": "project_edit", "mode": "auto"}),
+            "the edit can be undone.",
+        ),
+    ] {
+        says(&ran(Some(allowed)), &["# Permission", says_why]);
+    }
+    says(&ran(None), &["The log does not say why it ran"]);
+
+    let answers = json!([{"id": "harm.publishes", "yes": false, "probability": 0.1},
+        {"id": "asked_for", "yes": true, "probability": 0.9}]);
+    let mut begun = started("c", "git push -f");
+    begun["allowed"] = json!({"by": "reviewer", "mode": "auto"});
+    let book = alone(vec![
+        (4, reviewer_asked()),
+        (4, review("allow", answers)),
+        (5, begun),
+        (6, finished("c", 0, 5, "ok")),
+    ]);
+    let details = book.read(2, Sheet::Details);
+    says(
+        &details,
+        &["# Reviewed, and allowed", "No, up to 10% = The one concern"],
+    );
+    let headings = details
+        .iter()
+        .filter(|part| matches!(part, PagePart::Heading { text, .. } if text == "Permission"));
+    assert_eq!(headings.count(), 0, "the review says it");
 }

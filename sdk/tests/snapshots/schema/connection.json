@@ -389,6 +389,83 @@
       ],
       "type": "object"
     },
+    "Allowance": {
+      "description": "Why a line was let run.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/AllowedBy"
+        },
+        "entry": {
+          "description": "The glob that covers it, for an entry or an answer for the session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode the line was held against."
+        },
+        "source": {
+          "description": "The file that holds the entry or sets the mode, or `-c`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "by"
+      ],
+      "type": "object"
+    },
+    "AllowedBy": {
+      "description": "What let a line run.\n\nA line can hold commands that ran for different reasons. The last of these that holds for\none of them is what let the line run, since the ones before it would not have been enough.",
+      "oneOf": [
+        {
+          "const": "read_only",
+          "description": "It only reads, or changes nothing but the session.",
+          "type": "string"
+        },
+        {
+          "const": "entry",
+          "description": "An `allow` entry in config covers it.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "The owner allowed it for the session.",
+          "type": "string"
+        },
+        {
+          "const": "mode",
+          "description": "No entry decides it, and the mode lets it run.",
+          "type": "string"
+        },
+        {
+          "const": "project_edit",
+          "description": "It only edits the project's own files, and the edit can be undone.",
+          "type": "string"
+        },
+        {
+          "const": "reviewer",
+          "description": "The reviewer of the mode `auto` let it run.",
+          "type": "string"
+        },
+        {
+          "const": "owner",
+          "description": "The owner was asked, and said yes.",
+          "type": "string"
+        }
+      ]
+    },
     "Answer": {
       "anyOf": [
         {
@@ -2737,6 +2814,17 @@
         },
         {
           "properties": {
+            "allowed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Allowance"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Why it was let run. Absent when a plugin answered the question about it, and in\na log that was written before this was recorded."
+            },
             "call_id": {
               "$ref": "#/$defs/CallId"
             },
@@ -7340,6 +7428,16 @@
         {
           "const": "request_body",
           "description": "The body of that request, exactly as it was sent.",
+          "type": "string"
+        },
+        {
+          "const": "review",
+          "description": "What a reviewer was sent about it.",
+          "type": "string"
+        },
+        {
+          "const": "review_body",
+          "description": "The same, exactly as it is kept.",
           "type": "string"
         }
       ]

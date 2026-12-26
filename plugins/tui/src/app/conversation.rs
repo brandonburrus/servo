@@ -2400,6 +2400,7 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
                 command,
                 timeout_s,
                 shell: None,
+                allowed: None,
             },
             true,
         ),

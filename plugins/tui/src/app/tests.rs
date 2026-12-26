@@ -162,6 +162,7 @@ fn started_with(command: &str) -> StreamItem {
         command: command.to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     })
 }
 
@@ -1005,6 +1006,7 @@ fn started_payload(id: &str) -> CommittedPayload {
         command: "ls".to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     }
 }
 

@@ -28,8 +28,8 @@ steps it has.
 |---|---|
 | Everything | All of them, starting with the whole session, the system prompt, and the tool definitions. |
 | Commands | Every command, with how long it ran and how it ended. |
-| Problems | What failed, was refused or blocked, or was interrupted, and warnings. |
-| Permissions | Commands you were asked about or that were blocked, by the command itself, with the answer. |
+| Problems | What failed, was held back, refused, or blocked, or was interrupted, and warnings. |
+| Permissions | Commands you were asked about, that were reviewed, or that were blocked, by the command itself, with the answer. |
 | Cost & time | Tokens in and out, time, and cost of each step. `o` puts the slowest first, then the most expensive, then goes back to the order they happened in. |
 
 `/` finds text anywhere: in messages, commands, output, reasoning, and the
@@ -40,13 +40,19 @@ it.
 
 | Step | Details |
 |---|---|
-| Whole session | Where the time and the money went, the slowest and most expensive steps, and the model, folder, and sandbox. |
+| Whole session | Where the time and the money went, with permission reviews apart, the slowest and most expensive steps, and the model, folder, and sandbox. |
 | System prompt | The whole prompt, with each contribution under its name. |
 | Tool definitions | Each tool and its arguments, and the definitions in JSON. |
 | Message | The text, and the time and cost of everything that answered it. |
-| Command | The command line, how it ended, its output, how it was allowed or refused and why Servo asked, and its time and cost. |
+| Command | The command line, how it ended, its output, what let it run or why it was refused, and its time and cost. |
 | Thinking, reply | The text, and the time, tokens, and cost of the request it came from. |
 | Agent | Its task, its answer, its problems, and its time and cost. |
+
+In the [`auto` mode](/docs/use/sandbox-and-permissions/), a command that was
+reviewed also shows what the reviewer decided and why, the answers that mattered,
+and what the review cost. `Held back` means that the reviewer flagged it and the
+agent was told to find another way. A command that ran without a review says why.
+Sessions from older versions of Servo don't have the reason, and the step says so.
 
 Servo's own requests, such as summaries and `/btw`, are listed with their model,
 tokens, and cost. Their text is not in the log.
@@ -71,6 +77,10 @@ and is open. `e` opens everything.
 Press `r` there for the exact body. Servo builds it again from the log and checks
 it against the hash recorded when it was sent. When they differ, the page says so
 and does not show a body.
+
+On a command that was reviewed, press `m` again to see what the reviewer was
+sent: its instructions, the command with everything the reviewer could see, and
+the questions. `r` shows the file Servo kept of it, which has no secrets in it.
 
 ## Records
 

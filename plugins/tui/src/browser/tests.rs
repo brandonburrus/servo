@@ -80,7 +80,7 @@ fn page() -> sdk::Browser {
         row("Test it", vec![ALL, PROBLEMS, COST])
             .with_under(Some(FIRST))
             .with_other(Some("make test".to_owned()))
-            .with_sheets(every)
+            .with_sheets([every, vec![Sheet::Review, Sheet::ReviewBody]].concat())
             .with_cells(figures("exit 2", 9, 2)),
         row("Agent reader", vec![ALL]).with_under(Some(FIRST)),
         whole("Whole agent")
@@ -137,6 +137,7 @@ impl BrowserSource for Source {
                 clock: "10:00:01".to_owned(),
                 json: Some(RECORD.to_owned()),
             }],
+            Sheet::Review => vec![fold("shown", true, true), fold("asks", false, false)],
             Sheet::Request => vec![
                 fold("old", false, false),
                 fold("fresh", true, true),
@@ -602,12 +603,44 @@ fn a_request_has_what_is_new_in_it_open() {
         "to where there is one"
     );
     desk.press(KeyCode::Up);
-    desk.types("mm");
+    desk.types("mmm");
     assert_eq!(desk.browser.sheet(), Sheet::Details);
     desk.types("m");
     desk.press(KeyCode::Esc);
     assert_eq!(desk.browser.sheet(), Sheet::Details);
     desk.closes();
+}
+
+/// `m` goes on from what the model was sent to what the reviewer was, and back.
+#[test]
+fn what_the_reviewer_was_sent_comes_after_what_the_model_was() {
+    for (mut desk, wide) in [(Desk::wide(), true), (Desk::narrow(), false)] {
+        desk.click("Test it");
+        if !wide {
+            desk.press(KeyCode::Enter);
+        }
+        desk.types("m");
+        assert_eq!(desk.browser.sheet(), Sheet::Request);
+        assert!(desk.browser.hints().contains(&("m", "Sent to reviewer")));
+        desk.types("m");
+        assert_eq!(desk.browser.sheet(), Sheet::Review);
+        assert!(desk.path().ends_with("› Sent to the reviewer"));
+        desk.shows(&["inside shown", "▸ asks"]);
+        desk.types("e");
+        desk.shows(&["inside asks"]);
+        desk.types("r");
+        assert_eq!(desk.browser.sheet(), Sheet::ReviewBody);
+        assert!(desk.path().ends_with("› As kept"));
+        desk.types("r");
+        assert_eq!(desk.browser.sheet(), Sheet::Review);
+        desk.types("m");
+        assert_eq!(desk.browser.sheet(), Sheet::Details);
+        if wide {
+            desk.types("mm");
+            desk.press(KeyCode::Esc);
+            assert_eq!(desk.browser.sheet(), Sheet::Details);
+        }
+    }
 }
 
 /// A window with no room for both has the list alone, and what is behind a row in its

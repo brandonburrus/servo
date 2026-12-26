@@ -7,6 +7,7 @@ use servo_agent_sdk::{
 
 mod book;
 mod figures;
+mod permissions;
 mod sheets;
 mod words;
 

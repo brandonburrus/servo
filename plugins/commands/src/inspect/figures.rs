@@ -1,7 +1,8 @@
 //! What each step took and cost, and what they come to together.
 
 use servo_agent_sdk::{
-    COST_UNITS_PER_USD, EventPayload, InspectedStep, PriceTable, StepKind, StoredRecord, Usage,
+    COST_UNITS_PER_USD, EventPayload, InspectedStep, PriceTable, REVIEW_PURPOSE, StepKind,
+    StoredRecord, Usage,
 };
 
 /// Time and money.
@@ -13,6 +14,17 @@ pub(super) struct Figures {
     pub(super) run_ms: u64,
     /// What the person took to answer a question.
     pub(super) wait_ms: u64,
+    /// What reviews of commands took.
+    pub(super) review_ms: u64,
+    /// What the working model was sent and answered, and Servo's own requests.
+    pub(super) model: Spent,
+    /// The same of the reviewer.
+    pub(super) review: Spent,
+}
+
+/// What requests used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Spent {
     pub(super) requests: u64,
     pub(super) input: u64,
     pub(super) cached: u64,
@@ -40,8 +52,21 @@ impl Figures {
                 } if first => {
                     figures.model_ms += latency_ms;
                     if let Some((provider, model)) = asked {
-                        figures.bill(prices, provider, model, *usage);
+                        figures.model.bill(prices, provider, model, *usage);
                     }
+                }
+                // How long it took is in the record of the review, with the tries that failed.
+                EventPayload::ModelSideRequest {
+                    purpose,
+                    provider,
+                    model,
+                    usage,
+                    ..
+                } if purpose == REVIEW_PURPOSE => {
+                    figures.review.bill(prices, provider, model, *usage);
+                }
+                EventPayload::PermissionReviewed { latency_ms, .. } => {
+                    figures.review_ms += latency_ms;
                 }
                 EventPayload::ModelSideRequest {
                     provider,
@@ -51,7 +76,7 @@ impl Figures {
                     ..
                 } => {
                     figures.model_ms += latency_ms;
-                    figures.bill(prices, provider, model, *usage);
+                    figures.model.bill(prices, provider, model, *usage);
                 }
                 EventPayload::ToolFinished { outcome, .. }
                 | EventPayload::ShellFinished { outcome, .. } => {
@@ -76,6 +101,29 @@ impl Figures {
         figures
     }
 
+    pub(super) fn add(&mut self, other: &Self) {
+        self.model_ms += other.model_ms;
+        self.run_ms += other.run_ms;
+        self.wait_ms += other.wait_ms;
+        self.review_ms += other.review_ms;
+        self.model.add(&other.model);
+        self.review.add(&other.review);
+    }
+
+    /// How long the step took, whatever it was spent on.
+    pub(super) fn ms(&self) -> u64 {
+        self.model_ms + self.run_ms + self.wait_ms + self.review_ms
+    }
+
+    /// What every request of it used, whatever it was for.
+    pub(super) fn spent(&self) -> Spent {
+        let mut spent = self.model;
+        spent.add(&self.review);
+        spent
+    }
+}
+
+impl Spent {
     fn bill(&mut self, prices: &PriceTable, provider: &str, model: &str, usage: Usage) {
         self.requests += 1;
         self.input += usage.input_tokens;
@@ -87,21 +135,13 @@ impl Figures {
         }
     }
 
-    pub(super) fn add(&mut self, other: &Self) {
-        self.model_ms += other.model_ms;
-        self.run_ms += other.run_ms;
-        self.wait_ms += other.wait_ms;
+    fn add(&mut self, other: &Self) {
         self.requests += other.requests;
         self.input += other.input;
         self.cached += other.cached;
         self.output += other.output;
         self.cost += other.cost;
         self.unpriced += other.unpriced;
-    }
-
-    /// How long the step took, whatever it was spent on.
-    pub(super) fn ms(&self) -> u64 {
-        self.model_ms + self.run_ms + self.wait_ms
     }
 
     /// The cost, or nothing when no request of it has a price.
@@ -120,7 +160,7 @@ impl Figures {
     }
 }
 
-/// How long the command of `step` waited for the person while it ran.
+/// How long the command of `step` waited for the person or a reviewer while it ran.
 fn asked_within(step: &InspectedStep) -> u64 {
     let started = step
         .events
@@ -136,6 +176,8 @@ fn asked_within(step: &InspectedStep) -> u64 {
             EventPayload::QuestionRequested { .. } | EventPayload::ApprovalRequested { .. } => {
                 from = record.at_ms;
             }
+            // Of a command that a script of it called.
+            EventPayload::PermissionReviewed { latency_ms, .. } => waited += latency_ms,
             EventPayload::QuestionResolved { .. } | EventPayload::ApprovalResolved { .. } => {
                 waited += from
                     .take()

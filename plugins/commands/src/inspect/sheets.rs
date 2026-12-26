@@ -2,15 +2,15 @@
 
 use serde_json::Value;
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, AssistantBlock, ContentPart, EventPayload, InspectedStep,
-    Message, PagePart, PermissionDecision, QuestionOutcome, Role, SentRequest, Sheet, StepKind,
-    ToolDefinition, TurnReason,
-    protocol::{ExecOutcome, PermissionAccess, PermissionCause, PermissionItem, PermissionVerdict},
+    ApprovalDecision, AssistantBlock, ContentPart, EventPayload, InspectedStep, Message,
+    PERMISSIONS_ID, PagePart, QuestionOutcome, REVIEW_PURPOSE, ReviewResult, Role, SentRequest,
+    Sheet, StepKind, ToolDefinition, TurnReason, protocol::ExecOutcome,
 };
 
 use super::book::{AGENT, Book, Log, leads};
-use super::figures::{Figures, Span, covered, many, money, share, time, tokens};
-use super::words::{Outcome, ended, failure, first, said, told};
+use super::figures::{Figures, Span, Spent, covered, many, money, share, time, tokens};
+use super::permissions::{asked_because, decided, ran_because, reviewed, who};
+use super::words::{Outcome, asked_reviewer, ended, failure, first, said, told};
 use crate::system_prompt::pieces;
 
 /// How many steps a list of the slowest or the most expensive names.
@@ -44,6 +44,8 @@ impl Book {
             }
             _ => {
                 let mut parts = vec![PagePart::text(told(step).text)];
+                let reviews = step.events.iter();
+                parts.extend(reviews.flat_map(|event| reviewed(&event.payload, true)));
                 parts.extend(own_records(step));
                 self.costs(&mut parts, row, log, step);
                 parts
@@ -72,10 +74,11 @@ impl Book {
             cost_fields(&mut parts, "Model", &sum);
         } else {
             let requests = |sum: &Figures| {
-                let asked = many(sum.requests, "request");
-                match sum.money() {
+                let spent = sum.spent();
+                let asked = many(spent.requests, "request");
+                match spent.money() {
                     Some(money) => format!("{money} for {asked}"),
-                    None if sum.requests == 0 => "Nothing yet".to_owned(),
+                    None if spent.requests == 0 => "Nothing yet".to_owned(),
                     None => format!("Unknown for {asked}"),
                 }
             };
@@ -93,7 +96,10 @@ impl Book {
                 };
                 parts.push(PagePart::field(&agent.label, spent));
             }
-            token_fields(&mut parts, &sum);
+            if sum.review.requests > 0 {
+                parts.push(PagePart::field("Reviews in it", for_requests(&sum.review)));
+            }
+            token_fields(&mut parts, &sum.spent());
         }
         self.leaders(&mut parts, index);
 
@@ -206,8 +212,8 @@ impl Book {
         );
         top(
             "Most expensive steps",
-            &|row| self.figures[row].cost,
-            &|row| money(self.figures[row].cost),
+            &|row| self.figures[row].spent().cost,
+            &|row| money(self.figures[row].spent().cost),
         );
     }
 
@@ -285,7 +291,7 @@ impl Book {
         let tally = self.tally(rows);
         if tally.commands > 0 {
             let mut said = many(tally.commands, "command");
-            let bad = tally.failed + tally.refused + tally.blocked;
+            let bad = tally.failed + tally.refused + tally.blocked + tally.held;
             if bad > 0 {
                 said = format!("{said}, {bad} with a problem");
             }
@@ -301,8 +307,12 @@ impl Book {
         let log = &self.logs[index];
         let (sum, took) = self.total(index);
         let (state, tone, _) = ended(log.state);
-        let mut after = format!("after {}, {}", time(took), many(sum.requests, "request"));
-        if let Some(money) = sum.money() {
+        let mut after = format!(
+            "after {}, {}",
+            time(took),
+            many(sum.spent().requests, "request")
+        );
+        if let Some(money) = sum.spent().money() {
             after = format!("{after}, {money}");
         }
         let mut parts = vec![PagePart::heading_with(state, after, tone)];
@@ -374,7 +384,7 @@ impl Book {
             Outcome::Interrupted(ran) => {
                 result(&mut parts, "Interrupted".to_owned(), ran, Role::Warn);
             }
-            Outcome::Blocked | Outcome::Refused => {}
+            Outcome::Blocked | Outcome::Held | Outcome::Refused => {}
             Outcome::Waiting => parts.push(toned("It waits for your answer", Role::Warn)),
             Outcome::Open => parts.push(toned("It has no result yet", Role::Dim)),
             Outcome::NotRun => parts.push(toned("It was not run", Role::Dim)),
@@ -383,7 +393,9 @@ impl Book {
         let mut judged = false;
         // Why Servo asked, until the answer that it stands under is known.
         let mut why = None;
-        for (event, record) in step.events.iter().zip(&step.records) {
+        let mut flagged = false;
+        let mut allowed = None;
+        for (at, (event, record)) in step.events.iter().zip(&step.records).enumerate() {
             let mut answered = |parts: &mut Vec<PagePart>| {
                 if let Some((asked, clock)) = from.take() {
                     let after = record
@@ -401,13 +413,24 @@ impl Book {
                 }
             };
             match &event.payload {
+                EventPayload::PermissionReviewed { result, .. } => {
+                    // A script can call many commands, and one that ran is as it should be.
+                    let within = step.events[..at]
+                        .iter()
+                        .any(|event| matches!(event.payload, EventPayload::ToolStarted { .. }));
+                    if !(within && *result == ReviewResult::Allow) {
+                        parts.extend(reviewed(&event.payload, matches!(outcome, Outcome::Held)));
+                    }
+                    flagged = *result != ReviewResult::Allow;
+                    judged = true;
+                }
                 EventPayload::PermissionRequested {
                     items,
                     unreadable,
                     rerun,
                     ..
                 } => {
-                    why = asked_because(items, unreadable.as_deref(), *rerun);
+                    why = asked_because(items, unreadable.as_deref(), *rerun, flagged);
                     from = Some((record.at_ms, record.clock.clone()));
                     judged = true;
                 }
@@ -449,11 +472,18 @@ impl Book {
                         parts.push(PagePart::note("You did not answer it"));
                     }
                 }
+                EventPayload::ToolStarted { allowed: by, .. } => allowed = Some(by.as_ref()),
                 EventPayload::ToolVetoed { plugin, reason, .. } => {
                     judged = true;
                     if matches!(outcome, Outcome::Blocked) {
                         parts.push(toned("Blocked, not run", Role::Warn));
-                        parts.push(PagePart::field("By", format!("plugin {plugin}")));
+                        parts.push(PagePart::field(
+                            "By",
+                            match plugin.as_str() {
+                                PERMISSIONS_ID => "your permission settings".to_owned(),
+                                plugin => format!("plugin {plugin}"),
+                            },
+                        ));
                     }
                     parts.push(PagePart::heading("What the agent was told"));
                     parts.push(PagePart::text(reason.clone()));
@@ -462,6 +492,13 @@ impl Book {
             }
         }
         parts.extend(why.map(PagePart::text));
+        if let (false, Some(allowed)) = (judged, allowed) {
+            parts.push(PagePart::heading("Permission"));
+            parts.push(match allowed {
+                Some(allowed) => PagePart::text(ran_because(allowed)),
+                None => PagePart::note("The log does not say why it ran without a question"),
+            });
+        }
         self.repeats(&mut parts, row, judged || outcome.is_problem());
         parts
     }
@@ -534,11 +571,11 @@ impl Book {
                     // Those of the whole reply, which its first step is charged for.
                     let first = (0..=at).rev().find(|at| leads(&log.steps, *at));
                     let whole = first.map_or(*own, |at| self.figures[log.from + at]);
-                    token_fields(&mut lines, &whole);
+                    token_fields(&mut lines, &whole.model);
                     if let Some(thought) = usage.reasoning_tokens.filter(|thought| *thought > 0) {
                         lines.push(PagePart::field("Thinking", many(thought, "token")));
                     }
-                    lines.push(PagePart::field("Cost", money_or_unknown(&whole)));
+                    lines.push(PagePart::field("Cost", money_or_unknown(&whole.model)));
                     let of = log
                         .steps
                         .iter()
@@ -552,13 +589,15 @@ impl Book {
                         )));
                     }
                 }
-                EventPayload::ModelSideRequest { model, .. } => {
+                EventPayload::ModelSideRequest { purpose, model, .. }
+                    if purpose != REVIEW_PURPOSE =>
+                {
                     lines.push(PagePart::field(
                         "Model",
                         format!("{model}, answered in {}", time(own.model_ms)),
                     ));
-                    token_fields(&mut lines, own);
-                    lines.push(PagePart::field("Cost", money_or_unknown(own)));
+                    token_fields(&mut lines, &own.model);
+                    lines.push(PagePart::field("Cost", money_or_unknown(&own.model)));
                 }
                 EventPayload::ToolFinished { outcome, cwd, .. } => {
                     ran(&mut lines, step, outcome);
@@ -570,6 +609,17 @@ impl Book {
                 _ => {}
             }
         }
+        if own.review.requests > 0 {
+            let mut said = format!(
+                "{}, {} tokens",
+                time(own.review_ms),
+                grouped(own.review.input + own.review.output)
+            );
+            if let Some(money) = own.review.money() {
+                said = format!("{said}, {money}");
+            }
+            lines.push(PagePart::field("Review", said));
+        }
         if own.wait_ms > 0 {
             lines.push(PagePart::field("Your answer", time(own.wait_ms)));
         }
@@ -580,12 +630,26 @@ impl Book {
             }
             parts.append(&mut lines);
         }
-        if step.request.is_some() {
+        let sent = [
+            (
+                step.request.is_some(),
+                "To the model: system prompt, tools, and every message ›",
+                Sheet::Request,
+            ),
+            (
+                asked_reviewer(step).next().is_some(),
+                "To the reviewer: the command and what it could see ›",
+                Sheet::Review,
+            ),
+        ];
+        if sent.iter().any(|(is, ..)| *is) {
             parts.push(PagePart::heading("What was sent"));
+        }
+        for (_, text, sheet) in sent.into_iter().filter(|(is, ..)| *is) {
             parts.push(PagePart::Link {
-                text: "To the model: system prompt, tools, and every message ›".to_owned(),
+                text: text.to_owned(),
                 row: None,
-                sheet: Some(Sheet::Request),
+                sheet: Some(sheet),
             });
         }
     }
@@ -852,7 +916,13 @@ impl Book {
     }
 }
 
-fn fold(name: String, preview: &str, size: usize, new: bool, parts: Vec<PagePart>) -> PagePart {
+pub(super) fn fold(
+    name: String,
+    preview: &str,
+    size: usize,
+    new: bool,
+    parts: Vec<PagePart>,
+) -> PagePart {
     PagePart::Fold {
         name,
         preview: preview
@@ -997,97 +1067,6 @@ fn ran(lines: &mut Vec<PagePart>, step: &InspectedStep, ran: &ExecOutcome) {
     }
 }
 
-fn who(by: ApprovalBy) -> &'static str {
-    match by {
-        ApprovalBy::User => "You",
-        ApprovalBy::Hook => "A plugin",
-        _ => "The rules",
-    }
-}
-
-fn decided(answer: PermissionDecision, by: ApprovalBy) -> PagePart {
-    let who = who(by);
-    match (answer, by) {
-        (PermissionDecision::Deny, ApprovalBy::User) => {
-            toned("You were asked, and said no", Role::Alert)
-        }
-        (PermissionDecision::Deny, _) => toned(format!("{who} refused it"), Role::Warn),
-        (PermissionDecision::Session, _) => {
-            toned(format!("{who} allowed it for this session"), Role::User)
-        }
-        (PermissionDecision::Always, _) => {
-            toned(format!("{who} allowed it from now on"), Role::User)
-        }
-        _ => toned(format!("{who} allowed it"), Role::User),
-    }
-}
-
-/// Why Servo asked about a line, as a sentence.
-fn asked_because(
-    items: &[PermissionItem],
-    unreadable: Option<&str>,
-    rerun: bool,
-) -> Option<String> {
-    if rerun {
-        return Some(
-            "Servo asked because the command had already run once, and was stopped at a guarded \
-             file."
-                .to_owned(),
-        );
-    }
-    if let Some(why) = unreadable {
-        return Some(format!(
-            "Servo asked because it could not read the command: {why}."
-        ));
-    }
-    // What one cause asked about is said together.
-    let mut asked: Vec<(&PermissionCause, Vec<String>)> = Vec::new();
-    for item in items {
-        if item.verdict != PermissionVerdict::Ask {
-            continue;
-        }
-        let name = item_name(item);
-        match asked.iter_mut().find(|(cause, _)| *cause == &item.cause) {
-            Some((_, names)) if names.contains(&name) => {}
-            Some((_, names)) => names.push(name),
-            None => asked.push((&item.cause, vec![name])),
-        }
-    }
-    let reasons: Vec<String> = asked
-        .into_iter()
-        .map(|(cause, names)| {
-            let names = names.join(", ");
-            match cause {
-                PermissionCause::Entry { entry, source, .. } => {
-                    let place = source
-                        .as_ref()
-                        .map_or_else(String::new, |source| format!(" in {source}"));
-                    format!("the entry \"{entry}\"{place} asks about {names}")
-                }
-                PermissionCause::Mode { mode, .. } => {
-                    let mode = mode.as_str();
-                    format!("the permission mode is {mode}, and no entry covers {names}")
-                }
-                PermissionCause::Guard { reason, .. } => format!("of {reason}"),
-                _ => format!("a permission rule asks about {names}"),
-            }
-        })
-        .collect();
-    (!reasons.is_empty()).then(|| format!("Servo asked because {}.", reasons.join("; and ")))
-}
-
-/// What a question was about: a command by its first words, or a file by its use.
-fn item_name(item: &PermissionItem) -> String {
-    if let Some(path) = &item.path {
-        return match item.access {
-            Some(PermissionAccess::Read) => format!("reading {path}"),
-            _ => format!("writing {path}"),
-        };
-    }
-    let words = item.words.iter().map(|word| word.as_deref().unwrap_or("…"));
-    first(&words.collect::<Vec<_>>().join(" "))
-}
-
 fn cut_off(step: &InspectedStep) -> bool {
     step.events.iter().any(|event| {
         matches!(
@@ -1126,7 +1105,7 @@ fn problem(log: &Log) -> Option<PagePart> {
     })
 }
 
-fn toned(text: impl Into<String>, tone: Role) -> PagePart {
+pub(super) fn toned(text: impl Into<String>, tone: Role) -> PagePart {
     PagePart::Heading {
         text: text.into(),
         note: None,
@@ -1156,6 +1135,7 @@ fn time_bars(parts: &mut Vec<PagePart>, sum: &Figures, own: u64, whole: u64) {
     let rest = own.saturating_sub(sum.ms());
     for (name, part, tone) in [
         ("Model", sum.model_ms, Role::Accent),
+        ("Reviews", sum.review_ms, Role::Steer),
         ("Commands", sum.run_ms, Role::User),
         ("Waiting for you", sum.wait_ms, Role::Warn),
         ("Servo and the rest", rest, Role::Faint),
@@ -1166,13 +1146,14 @@ fn time_bars(parts: &mut Vec<PagePart>, sum: &Figures, own: u64, whole: u64) {
     }
 }
 
-fn money_or_unknown(sum: &Figures) -> String {
+fn money_or_unknown(sum: &Spent) -> String {
     sum.money()
         .unwrap_or_else(|| "Unknown, because the model has no known price".to_owned())
 }
 
 fn cost_heading(sum: &Figures) -> PagePart {
-    let cost = sum.money().unwrap_or_else(|| match sum.requests {
+    let spent = sum.spent();
+    let cost = spent.money().unwrap_or_else(|| match spent.requests {
         0 => "nothing".to_owned(),
         _ => "Unknown".to_owned(),
     });
@@ -1180,18 +1161,23 @@ fn cost_heading(sum: &Figures) -> PagePart {
 }
 
 fn cost_fields(parts: &mut Vec<PagePart>, name: &str, sum: &Figures) {
-    let asked = many(sum.requests, "request");
-    parts.push(PagePart::field(
-        name,
-        match sum.money() {
-            Some(money) => format!("{money} for {asked}"),
-            None => asked,
-        },
-    ));
-    token_fields(parts, sum);
+    parts.push(PagePart::field(name, for_requests(&sum.model)));
+    if sum.review.requests > 0 {
+        parts.push(PagePart::field("Reviews", for_requests(&sum.review)));
+    }
+    token_fields(parts, &sum.spent());
 }
 
-fn token_fields(parts: &mut Vec<PagePart>, sum: &Figures) {
+/// `$0.0013 for 3 requests`.
+fn for_requests(spent: &Spent) -> String {
+    let asked = many(spent.requests, "request");
+    match spent.money() {
+        Some(money) => format!("{money} for {asked}"),
+        None => asked,
+    }
+}
+
+fn token_fields(parts: &mut Vec<PagePart>, sum: &Spent) {
     if sum.requests == 0 {
         return;
     }

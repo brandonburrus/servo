@@ -10,7 +10,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 
 use super::lay::{self, Act, Ink, Layout, Strip, Way};
-use super::{BESIDE, Browser, Raw, Shape, Spot, Zone};
+use super::{BESIDE, Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::list::{GAP, cells, fit, seam};
 use crate::palette_style::PaletteStyle;
 
@@ -226,12 +226,17 @@ impl Pen<'_> {
             path.push((rows[head].text.clone(), Some(head), SHORT));
         }
         path.push((row.text.clone(), Some(browser.at), SHORT));
-        if browser.sent {
-            path.push(("Sent to the model".to_owned(), None, usize::MAX));
+        if let Some(sent) = browser.sent {
+            let whom = match sent {
+                Sent::Model => "Sent to the model",
+                Sent::Reviewer => "Sent to the reviewer",
+            };
+            path.push((whom.to_owned(), None, usize::MAX));
         }
         match (browser.sent, browser.raw) {
             (_, Raw::No) => {}
-            (true, _) => path.push(("Exact body".to_owned(), None, usize::MAX)),
+            (Some(Sent::Reviewer), _) => path.push(("As kept".to_owned(), None, usize::MAX)),
+            (Some(Sent::Model), _) => path.push(("Exact body".to_owned(), None, usize::MAX)),
             (_, Raw::Records) => path.push(("Records".to_owned(), None, usize::MAX)),
             (_, Raw::Lines) => path.push(("Exact lines".to_owned(), None, usize::MAX)),
         }
@@ -638,7 +643,7 @@ impl Pen<'_> {
         };
         let way = Way {
             width,
-            all: browser.all && browser.sheet() == Sheet::Request,
+            all: browser.all && matches!(browser.sheet(), Sheet::Request | Sheet::Review),
             turned: &browser.turned,
             lines: browser.raw == Raw::Lines,
         };

@@ -206,7 +206,9 @@ pub use hooks::{
     TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
-pub use inspection::{InspectedAgent, InspectedStep, SentRequest, SentRequests, StepKind};
+pub use inspection::{
+    InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
+};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
