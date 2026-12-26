@@ -89,7 +89,10 @@ struct Inner {
     policy: Mutex<ProjectConfigPolicy>,
     /// The startup question the surface still has to ask, and where session
     /// settings are read from when its answer changes them.
-    question: Mutex<Option<trust::Question>>,
+    question: Mutex<Option<Pending>>,
+    /// How the project of each folder that a session was opened in from a list is treated,
+    /// where that was settled apart from the startup.
+    elsewhere: Mutex<BTreeMap<PathBuf, ProjectConfigPolicy>>,
     /// What startup loaded, until a session is opened with it or an edit makes it
     /// old.
     startup_load: Mutex<Option<app::Startup>>,
@@ -144,6 +147,13 @@ pub(crate) struct Launch {
     pub(crate) frontend: String,
     /// The session the command line asked to bring back.
     pub(crate) resume: Option<ResumeTarget>,
+}
+
+/// A question that waits for its answer.
+struct Pending {
+    question: trust::Question,
+    /// The folder of the session it is about, when it is not about the whole surface.
+    about: Option<PathBuf>,
 }
 
 /// A handle being closed, with the lock held until its close has finished.
@@ -318,6 +328,7 @@ impl Manager {
                 logging: LoggingCell::new(),
                 policy: Mutex::new(policy),
                 question: Mutex::new(None),
+                elsewhere: Mutex::default(),
                 startup_load: Mutex::new(None),
                 walk: Mutex::default(),
                 cwd: OnceLock::new(),
@@ -470,12 +481,58 @@ impl Manager {
             return Ok(StartupStep::Ready(answer));
         };
         let ask = question.question();
+        self.asks(Some(Pending {
+            question,
+            about: None,
+        }));
+        Ok(StartupStep::Ask(ask))
+    }
+
+    /// Wait for the answer to `pending`, and to nothing that was asked before.
+    fn asks(&self, pending: Option<Pending>) {
         *self
             .inner
             .question
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(question);
+            .unwrap_or_else(|poison| poison.into_inner()) = pending;
+    }
+
+    /// Decide what the project of `dir` may bring to a session there. It changes nothing for
+    /// the surface, whose own project is settled by [`Manager::settle_project`].
+    fn settle_elsewhere(&self, dir: &Path) -> std::result::Result<StartupStep, Fail> {
+        let policy = ProjectConfigPolicy::RequireTrust;
+        let sources = app::sources_at(Some(dir), policy, &self.inner.overrides)?;
+        let trust::Inspection { question, .. } = trust::inspect(&sources)?;
+        let Some(question) = question else {
+            self.asks(None);
+            self.treats(dir, policy);
+            return Ok(StartupStep::Ready(StartupAnswer::proceed()));
+        };
+        let question = question.about_a_session();
+        let ask = question.question();
+        self.asks(Some(Pending {
+            question,
+            about: Some(dir.to_path_buf()),
+        }));
         Ok(StartupStep::Ask(ask))
+    }
+
+    /// Treat the project of the sessions in `dir` as `policy` says from here on.
+    fn treats(&self, dir: &Path, policy: ProjectConfigPolicy) {
+        self.elsewhere().insert(dir.to_path_buf(), policy);
+    }
+
+    fn elsewhere(&self) -> MutexGuard<'_, BTreeMap<PathBuf, ProjectConfigPolicy>> {
+        self.inner
+            .elsewhere
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// How a session in `dir` treats its project's config.
+    pub(crate) fn policy_in(&self, dir: &Path) -> ProjectConfigPolicy {
+        let settled = self.elsewhere().get(dir).copied();
+        settled.unwrap_or_else(|| self.policy())
     }
 
     /// Open sessions under `config` from here on, the first of them with it, and say what
@@ -1717,6 +1774,17 @@ impl SessionControl for Manager {
             else {
                 return Ok(StartupAnswer::proceed());
             };
+            let Pending { question, about } = question;
+            if let Some(dir) = about {
+                // It ends with the list still up, so why it failed is said there.
+                let decision = question.answer(accept).map_err(failed)?;
+                let trust::Decision::Continue { loaded, warning } = decision else {
+                    return Ok(StartupAnswer::stop());
+                };
+                manager.treats(&dir, loaded.sources().project_config);
+                let warnings = warning.into_iter().collect();
+                return Ok(StartupAnswer::proceed().with_warnings(warnings));
+            }
             let decision = question
                 .answer(accept)
                 .map_err(|fail| manager.unsettled(fail))?;
@@ -1730,6 +1798,14 @@ impl SessionControl for Manager {
             manager
                 .start_from(config, warning)
                 .map_err(|fail| manager.unsettled(fail))
+        })
+        .await
+    }
+
+    async fn startup_in(&self, dir: &Path) -> Result<StartupStep> {
+        let dir = dir.to_path_buf();
+        self.on_blocking_pool("the project of that session", move |manager| {
+            manager.settle_elsewhere(&dir).map_err(failed)
         })
         .await
     }

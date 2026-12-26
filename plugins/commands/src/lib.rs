@@ -79,7 +79,6 @@ fn builtins(prices: PriceTable) -> Vec<Arc<dyn SlashCommand>> {
     vec![
         Arc::new(fork::Fork),
         Arc::new(rename::Rename),
-        Arc::new(storage::Sessions),
         Arc::new(model::Model),
         Arc::new(system_prompt::SystemPrompt),
         Arc::new(inspect::Inspect { prices }),

@@ -448,6 +448,8 @@ struct Served {
     arriving: Option<Counted>,
     /// Held by a client that is a person's screen.
     screen: Option<Screen>,
+    /// Held by a client that only looks.
+    preview: Option<Counted>,
     /// What the session's commands have of its environment, when it is a surface.
     lends: Option<Presence>,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
@@ -505,6 +507,7 @@ impl Served {
             greeting: Greeting::Awaited,
             arriving: Some(arriving),
             screen: None,
+            preview: None,
             lends: None,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
@@ -1167,6 +1170,9 @@ impl Served {
             self.screen = Some(self.shared.register.shows_surface());
             self.lends = (self.shared.attached.get().zip(hello.env.clone()))
                 .map(|(attached, env)| attached.attach(env));
+        }
+        if greeting == Greeting::Given && hello.client == ClientKind::Preview {
+            self.preview = Some(self.shared.register.previews());
         }
         // After that, so that it is counted as one or the other all the time.
         self.arriving = None;

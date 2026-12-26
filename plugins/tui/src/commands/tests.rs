@@ -5,8 +5,8 @@ use std::sync::Mutex;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     ChildSpec, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, EndReason, EventStream,
-    HistoryPage, ModelInfo, Moment, SessionSurfaces, Sessions, Spawned, ThemeAdmin, TurnOutcome,
-    Warning, WatchFrom, Watched,
+    HistoryPage, ModelInfo, Moment, SessionSurfaces, Sessions, Spawned, StorageAdmin,
+    StorageReport, ThemeAdmin, TrimReport, TrimRequest, TurnOutcome, Warning, WatchFrom, Watched,
 };
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
@@ -332,6 +332,7 @@ struct Said {
     asked: Mutex<Vec<Vec<PickItem>>>,
     switched: Mutex<Vec<String>>,
     quit: Mutex<bool>,
+    storage: Option<Arc<Kept>>,
 }
 
 impl Said {
@@ -348,6 +349,7 @@ impl Said {
             asked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
             quit: Mutex::new(false),
+            storage: None,
         }
     }
 
@@ -447,6 +449,12 @@ impl FrontendServices for Said {
         Ok(Switched::new(opened.session.id()).with_cwd(opened.session.cwd()))
     }
 
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.storage
+            .clone()
+            .map(|storage| storage as Arc<dyn StorageAdmin>)
+    }
+
     fn slash_docs(&self) -> Vec<CommandDoc> {
         crate::surface::listed(&builtins())
     }
@@ -540,7 +548,7 @@ fn help_is_a_table_without_headers() {
     );
     assert!(
         said.lines()
-            .any(|line| line.starts_with("| `/resume [title \\| session-id]` | ")),
+            .any(|line| line.starts_with("| `/sessions [title \\| id \\| keep]` | ")),
         "the row says what the command takes: {said}"
     );
     assert!(
@@ -1001,11 +1009,11 @@ fn help_of_a_command_is_that_commands_own_answer() {
     let docs = crate::surface::listed(&builtins());
     let said = explained(&docs, "resume");
     assert!(
-        said.starts_with("**`/resume [title | session-id]`**"),
+        said.starts_with("**`/sessions [title | id | keep]`**"),
         "{said}"
     );
     assert!(
-        said.contains("newest first"),
+        said.contains("then the saved ones of this project"),
         "the detail says what the list is: {said}"
     );
     assert_eq!(
@@ -1207,12 +1215,12 @@ async fn help_takes_a_command_name_and_answers_for_it() {
     let said = surface.said();
     assert_eq!(said.len(), 1, "one answer: {said:?}");
     assert!(
-        said[0].starts_with("**`/resume [title | session-id]`**"),
+        said[0].starts_with("**`/sessions [title | id | keep]`**"),
         "{:?}",
         said[0]
     );
     assert!(
-        !said[0].contains("| `"),
+        !said[0].contains("| `/new"),
         "the answer is not the table: {:?}",
         said[0]
     );
@@ -1239,10 +1247,9 @@ fn help_lists_the_commands_in_the_order_a_session_uses_them() {
         named,
         vec![
             "/new",
-            "/resume",
+            "/sessions",
             "/fork",
             "/rename",
-            "/sessions",
             "/copy",
             "/model",
             "/effort",
@@ -1646,7 +1653,7 @@ async fn resuming_a_directory_with_no_session_says_so() {
 
     assert_eq!(
         surface.said(),
-        vec!["There is no session in this repository to resume".to_owned()]
+        vec!["There is no session in this repository to open".to_owned()]
     );
     assert!(
         surface.asked().is_empty(),
@@ -1774,7 +1781,7 @@ async fn resume_leaves_out_the_session_on_screen() {
         surface.said(),
         [
             "No session's title matches `sandbox`",
-            "There is no session in this repository to resume",
+            "There is no session in this repository to open",
         ]
     );
     assert!(surface.asked().is_empty() && manager.resumed().is_empty());
@@ -1850,10 +1857,9 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
         [
             "compact",
             "new",
-            "resume",
+            "sessions",
             "fork",
             "rename",
-            "sessions",
             "copy",
             "model",
             "system-prompt",
@@ -2592,4 +2598,83 @@ fn a_help_flag_inside_the_arguments_is_left_to_the_command() {
     assert_eq!(help_path(&docs, "btw", "--helpful"), None);
     assert_eq!(help_path(&docs, "btw", ""), None);
     assert_eq!(help_path(&docs, "nonesuch", "--help"), None);
+}
+
+/// A home where a session can be kept, and which one was.
+#[derive(Default)]
+struct Kept {
+    asked: Mutex<Vec<(String, bool)>>,
+    refuses: bool,
+}
+
+#[async_trait]
+impl StorageAdmin for Kept {
+    async fn storage(&self) -> Result<StorageReport> {
+        Ok(StorageReport::default())
+    }
+
+    async fn trim(&self, _: TrimRequest) -> Result<TrimReport> {
+        Ok(TrimReport::new(0))
+    }
+
+    async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool> {
+        if self.refuses {
+            return Err(Error::Invalid("the disk is full".to_owned()));
+        }
+        let mut asked = self.asked.lock().expect("the record is not poisoned");
+        let before = asked.last().is_some_and(|(_, kept)| *kept);
+        asked.push((session.to_string(), kept));
+        Ok(before != kept)
+    }
+}
+
+/// It is an action before it is a title, by either name of the command.
+#[tokio::test]
+async fn sessions_keep_acts_on_the_session_on_screen() {
+    let storage = Arc::new(Kept::default());
+    let mut surface = Said::new();
+    surface.storage = Some(Arc::clone(&storage));
+    let commands = builtins();
+    let command = named(&commands, "sessions").expect("it is a command");
+    for line in ["keep", " keep ", "keep off", "keep  off"] {
+        let session = Fake::ready();
+        command.run(line, &surface, session).await.expect("done");
+    }
+    let kept: Vec<bool> = {
+        let asked = storage.asked.lock().expect("the record is not poisoned");
+        asked.iter().map(|(_, kept)| *kept).collect()
+    };
+    assert_eq!(kept, [true, true, false, false]);
+    let said = surface.said();
+    for (said, starts) in said.iter().zip([
+        "Kept:",
+        "This session is kept already",
+        "No longer kept",
+        "This session was not kept",
+    ]) {
+        assert!(said.starts_with(starts), "{said}");
+    }
+    assert_eq!(said.len(), 4);
+
+    let offered = command.completions("ke", &surface, Fake::ready()).await;
+    assert_eq!(offered[0].value, "keep");
+    let offered = command.completions("keep ", &surface, Fake::ready()).await;
+    assert_eq!(offered[0].value, "keep off");
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_kept_says_why() {
+    let mut surface = Said::new();
+    let commands = builtins();
+    let command = named(&commands, "sessions").expect("it is a command");
+    let run = command.run("keep", &surface, Fake::ready()).await;
+    assert!(run.is_err(), "nothing here has a disk");
+    surface.storage = Some(Arc::new(Kept {
+        refuses: true,
+        ..Kept::default()
+    }));
+    let run = command.run("keep", &surface, Fake::ready()).await;
+    run.expect("it is said");
+    let warned = surface.warned.lock().expect("the record is not poisoned");
+    assert!(warned[0].contains("the disk is full"), "{warned:?}");
 }

@@ -88,6 +88,7 @@ export default defineConfig({
   build: { format: 'directory' },
   devToolbar: { enabled: false },
   redirects: {
+    '/reference/slash-commands/resume/': '/reference/slash-commands/sessions/',
     '/docs/interactive-sessions/': '/docs/use/steering-and-questions/',
     '/docs/concepts/background-jobs/': '/docs/use/background-jobs/',
     '/docs/concepts/budgets/': '/docs/use/budgets/',

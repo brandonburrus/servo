@@ -116,6 +116,26 @@ impl Invocation {
         }
     }
 
+    /// Settle what `servo session` with nothing after it is: the list of sessions in the
+    /// terminal when there is one to `browse` it in, and the printed list otherwise.
+    pub(crate) fn browses(&mut self, browse: bool) {
+        if self.command != Command::Session(SessionArgs::Browse) {
+            return;
+        }
+        if browse {
+            self.command = Command::Tui(TerminalArgs::at_the_sessions());
+            self.verb = &verbs::BARE;
+        } else {
+            self.command = Command::Session(SessionArgs::Ls {
+                all: false,
+                running: false,
+                json: false,
+                limit: None,
+            });
+            self.verb = verbs::resolve(HelpTopic::Session, "ls").unwrap_or(self.verb);
+        }
+    }
+
     /// Move this process into `--cwd`, so that everything after reads the folder as
     /// the one servo was started in. A page and the version read none.
     ///
@@ -342,6 +362,8 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
+    /// `servo session` with nothing after it, which [`Invocation::browses`] settles.
+    Browse,
     /// Keep a session's files out of the storage limit's reach, or stop.
     Keep {
         id: String,
@@ -445,11 +467,27 @@ pub(crate) struct TerminalArgs {
     pub read_only: bool,
     /// `--simple`: start without what was added to servo.
     pub simple: bool,
+    /// `-s`: open the list of sessions, and none of them yet.
+    pub sessions: bool,
 }
 
 impl TerminalArgs {
+    /// The start at the list of sessions.
+    fn at_the_sessions() -> Self {
+        Self {
+            sessions: true,
+            ..Self::default()
+        }
+    }
+
     /// Refuse options that cannot be used together.
     fn check(&self) -> Result<(), Fail> {
+        if self.sessions && *self != Self::at_the_sessions() {
+            return Err(Fail::new(
+                "--sessions opens the list of sessions, and only --cwd goes with it",
+                "drop the other options, or drop --sessions to start a session with them",
+            ));
+        }
         let resuming = self.resume.is_some();
         worktree_fits(
             resuming,
@@ -1100,6 +1138,9 @@ pub(crate) fn parse_invocation(
                 terminal.simple = true;
                 about_session.get_or_insert(("--simple", "--simple"));
             }
+            Short('s') | Long("sessions") => {
+                terminal.sessions = true;
+            }
             Long("name") => session_name(&mut terminal.name, &mut parser)?,
             Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
@@ -1127,6 +1168,12 @@ pub(crate) fn parse_invocation(
                     return Err(Fail::new(
                         "--name names a session in the terminal, so no command can follow it",
                         "servo session rename <id> <name> names a stored one",
+                    ));
+                }
+                if terminal.sessions {
+                    return Err(Fail::new(
+                        "--sessions opens the list of sessions, so no command can follow it",
+                        "servo session ls prints the list",
                     ));
                 }
                 if let Some((option, example)) = about_session {
@@ -2149,6 +2196,14 @@ fn worktree_conflict() -> Fail {
         "--worktree and --no-worktree cannot be used together",
         "pass one of them",
     )
+}
+
+/// `servo session`, which is `ls` once anything follows it.
+pub(crate) fn session(line: &mut Line<'_>) -> Result<Command, Fail> {
+    if line.parser.raw_args()?.peek().is_none() {
+        return Ok(Command::Session(SessionArgs::Browse));
+    }
+    group(line, "ls", &["all", "running", "json", "limit"])
 }
 
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
@@ -3359,8 +3414,9 @@ fn hide_denied_commands(text: &str, topic: HelpTopic) -> String {
 }
 
 /// The options of bare `servo` that only a person can use.
-const ROOT_FOR_A_PERSON: [&str; 16] = [
+const ROOT_FOR_A_PERSON: [&str; 17] = [
     "-p",
+    "-s",
     "-c",
     "--cwd",
     "-r",
@@ -3454,6 +3510,9 @@ Options:
                          With no command: open a stored session in the terminal,
                          by its id or words from its title, or the latest one a
                          person started in this checkout
+  -s, --sessions         With no command: open the list of sessions, of which the
+                         running ones are from every project. Of the other options
+                         only `--cwd` goes with it
   -p, --prompt <text>    With no command: open the terminal and send this as if
                          typed there, so /name and !command work
       --permissions <mode>
@@ -3708,7 +3767,8 @@ pub(crate) const SESSION_HELP: &str = "\
 Usage: servo session <cmd>
 
 Work with sessions, those that are running and those that are stored. Without a
-command, list them.
+command, list them: on a screen to open one from, or as `ls` prints them where there
+is no terminal.
 
 Sub-commands:
   ls [options]       List sessions, newest first (alias: list)

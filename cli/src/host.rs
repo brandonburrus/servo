@@ -6,6 +6,7 @@
 
 mod hosted;
 mod keep;
+mod library;
 mod moving;
 mod news;
 mod notify;
@@ -25,11 +26,11 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use nix::unistd::{dup2_stderr, dup2_stdin, dup2_stdout, setsid};
-use servo_agent_core::NotifyDetached;
 use servo_agent_core::connection::{Attendance, Listener, Server, socket_path};
 use servo_agent_core::host::{
     HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
 };
+use servo_agent_core::{NotifyDetached, SessionStore};
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
@@ -468,7 +469,11 @@ impl Host {
         let counted = attendance.clone();
         let (manager, of) = (Arc::clone(&self.manager), Arc::clone(&session));
         let (statuses, whose) = (Arc::clone(&manager), Arc::clone(&of));
+        let (store, whom) = (SessionStore::new(&self.home), session.id());
         let beside = Beside {
+            ended: Arc::new(move |ended| {
+                let _ = store.note_ended(&whom, &ended);
+            }),
             surfaces: Box::new(move || counted.borrow().surfaces),
             closing: Box::new(move || manager.is_closing(&of)),
             needs: Box::new(move || need_of(&statuses.statuses(&whose).unwrap_or_default())),

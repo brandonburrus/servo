@@ -71,12 +71,6 @@ pub(crate) fn shipped() -> Vec<Arc<SlashCommandEntry>> {
     commands.extend([
         stands_in("fork", None, "[turn]", vec![]),
         stands_in("rename", None, "<name>", vec![]),
-        stands_in(
-            "sessions",
-            None,
-            "keep [off]",
-            vec![sub("keep", "[off]", &[])],
-        ),
         stands_in("model", None, "[provider/model]", vec![]),
         stands_in("system-prompt", None, "", vec![]),
         stands_in("inspect", None, "", vec![]),
