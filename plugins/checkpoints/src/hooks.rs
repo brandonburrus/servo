@@ -13,15 +13,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BashArgs, FaultPolicy, RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
+    SessionEndInput, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, TurnStartAnswer, TurnStartHook, TurnStartInput,
-    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, readable_size,
 };
 
 use crate::git::Refusal;
 use crate::settings::Settings;
-use crate::shadow::{Kind, PRUNE_DUE, Shadow};
-use crate::summary::Notes;
+use crate::shadow::{Kind, PRUNE_DUE, Shadow, Taken};
+use crate::summary::{Notes, list};
 
 /// The label of a row made of changes nobody checkpointed.
 pub(crate) const OUTSIDE_LABEL: &str = "Changes since the last checkpoint";
@@ -78,6 +78,14 @@ struct State {
     calls: BTreeMap<String, String>,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
+    /// The first restore point made since the last message, which no limit takes.
+    turn_from: Option<u64>,
+    /// Whether the last call was not recorded, because there was no room.
+    stopped: bool,
+    /// Whether it was said that there is none.
+    said_stopped: bool,
+    /// Whether it was said that a file is too large.
+    said_too_large: bool,
 }
 
 /// Run blocking work off the turn's thread. `None` when the work panicked, which a
@@ -178,6 +186,88 @@ impl Shared {
         found
     }
 
+    /// The shadow repository, when this session may store another snapshot in it. The
+    /// oldest restore points go when that is what it takes.
+    async fn room(&self, ctx: &SessionCtx) -> Option<Arc<Shadow>> {
+        ctx.session()?;
+        let ask = |ctx: SessionCtx| blocking(move || ctx.storage());
+        let mut room = ask(ctx.clone()).await?;
+        let shadow = match room {
+            StorageRoom::Stop(_) => None,
+            _ => Some(self.shadow(ctx).await?),
+        };
+        let mut dropped = true;
+        while let (StorageRoom::Trim(bytes), Some(shadow)) = (&room, &shadow) {
+            if !dropped {
+                // The host has something else to go once there is nothing here, or says stop.
+                room = StorageRoom::Stop("there is no more room for them".to_owned());
+                break;
+            }
+            let (bytes, keep_from) = (*bytes, ctx.with_state(|state: &mut State| state.turn_from));
+            let freed = self
+                .work(ctx, shadow.clone(), "dropping the oldest", move |shadow| {
+                    shadow.drop_oldest(bytes, keep_from)
+                })
+                .await;
+            dropped = freed.is_some_and(|freed| freed > 0);
+            room = ask(ctx.clone()).await?;
+        }
+        let StorageRoom::Stop(why) = room else {
+            return shadow;
+        };
+        let first = ctx.with_state(|state: &mut State| {
+            state.stopped = true;
+            !std::mem::replace(&mut state.said_stopped, true)
+        });
+        if first {
+            ctx.warn(
+                &format!(
+                    "checkpoints have stopped, because {why}. /undo does not cover changes \
+                     made until there is room again"
+                ),
+                "run servo storage to see what takes the space",
+            );
+        }
+        None
+    }
+
+    /// Take one snapshot, when there is room for it, and remember what it means for the
+    /// next.
+    async fn snapshot(
+        &self,
+        ctx: &SessionCtx,
+        what: &str,
+        take: impl FnOnce(&Shadow, bool) -> std::result::Result<Taken, Refusal> + Send + 'static,
+    ) {
+        let Some(shadow) = self.room(ctx).await else {
+            return;
+        };
+        let missed = ctx.with_state(|state: &mut State| std::mem::take(&mut state.stopped));
+        let taken = self
+            .work(ctx, shadow, what, move |shadow| take(shadow, missed))
+            .await;
+        let Some(Taken { row, too_large }) = taken else {
+            return;
+        };
+        let say = ctx.with_state(|state: &mut State| {
+            if let Some(row) = row {
+                state.turn_from.get_or_insert(row.seq);
+            }
+            !too_large.is_empty() && !std::mem::replace(&mut state.said_too_large, true)
+        });
+        if say {
+            let limit = readable_size(self.settings.max_file_size);
+            ctx.warn(
+                &format!(
+                    "checkpoints leave out files larger than {limit}, so /undo does not cover \
+                     them: {}",
+                    list(&too_large)
+                ),
+                "raise checkpoints.max_file_size to have them covered",
+            );
+        }
+    }
+
     /// Run one piece of git work on the shadow and say, once, if it failed.
     async fn work<T: Send + 'static>(
         &self,
@@ -230,6 +320,7 @@ impl TurnStartHook for Reset {
         ctx.with_state(|state: &mut State| {
             state.prompt = None;
             state.calls.clear();
+            state.turn_from = None;
         });
         Ok(TurnStartAnswer::Continue)
     }
@@ -307,21 +398,16 @@ impl ToolBeforeHook for Before {
         let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
         ctx.with_state(|state: &mut State| state.calls.insert(id, label));
-        if let Some(shadow) = self.0.shadow(ctx).await {
-            let prompt = ctx.with_state(|state: &mut State| state.prompt.clone());
-            // The first snapshot of a session is its baseline, and a later one is a
-            // row only when something moved the tree since the last call.
-            self.0
-                .work(
-                    ctx,
-                    shadow,
-                    "looking for changes since the last call",
-                    move |shadow| {
-                        shadow.snapshot(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())
-                    },
-                )
-                .await;
-        }
+        let prompt = ctx.with_state(|state: &mut State| state.prompt.clone());
+        // The first snapshot of a session is its baseline, and a later one is a
+        // row only when something moved the tree since the last call.
+        self.0
+            .snapshot(
+                ctx,
+                "looking for changes since the last call",
+                move |shadow, _| shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref()),
+            )
+            .await;
         Ok(ToolBeforeAnswer::unchanged())
     }
 }
@@ -341,13 +427,15 @@ impl ToolAfterHook for After {
         let (label, prompt) =
             ctx.with_state(|state: &mut State| (state.calls.remove(&id), state.prompt.clone()));
         let label = label.unwrap_or_else(|| "bash call".to_owned());
-        if let Some(shadow) = self.0.shadow(ctx).await {
-            self.0
-                .work(ctx, shadow, "recording a call's changes", move |shadow| {
-                    shadow.snapshot(Kind::Call, &label, Some(&id), prompt.as_deref())
-                })
-                .await;
-        }
+        self.0
+            .snapshot(ctx, "recording a call's changes", move |shadow, missed| {
+                // Without the snapshot before the call, not all of it is the call's.
+                match missed {
+                    true => shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref()),
+                    false => shadow.take(Kind::Call, &label, Some(&id), prompt.as_deref()),
+                }
+            })
+            .await;
         Ok(ToolAfterAnswer::unchanged())
     }
 }
