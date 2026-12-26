@@ -142,6 +142,8 @@ impl ForkedFrom {
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum ForkedFiles {
+    /// A copy of its source's as the turn it was forked at left them.
+    Turn,
     /// A copy of its source's as they were when the fork was made.
     Now,
     /// None of its own: it works in its source's folder.

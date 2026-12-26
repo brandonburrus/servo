@@ -1479,7 +1479,7 @@ fn forked(world: &World) -> (AgentWorktree, PathBuf) {
     let held = start(
         &world.repo,
         &world.root(),
-        Owner::Fork("agents"),
+        Owner::Fork("agents", None),
         "ses_1",
         Scratch {
             dir: scratch.path(),

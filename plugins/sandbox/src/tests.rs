@@ -57,7 +57,12 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
         policy,
         broker_port,
     }
-    .render(Some("/home/me/.servo/sessions/s/socket"), "servo-t-0", None)
+    .render(
+        Some("/home/me/.servo/sessions/s/socket"),
+        "servo-t-0",
+        None,
+        None,
+    )
 }
 
 fn start(policy: NetworkPolicy, audit_path: Option<PathBuf>) -> Broker {
@@ -133,7 +138,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
         broker_port: None,
     };
 
-    let rendered = layout.render(None, "servo-t-0", Some(&grant));
+    let rendered = layout.render(None, "servo-t-0", Some(&grant), None);
 
     let allow = rendered
         .find("(allow file-write* (subpath \"/home/me\"))")
@@ -146,7 +151,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
     assert!(rendered.contains("mDNSResponder"));
     assert!(
         !layout
-            .render(None, "servo-t-0", None)
+            .render(None, "servo-t-0", None, None)
             .contains("mDNSResponder")
     );
 }
@@ -186,7 +191,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None);
+    .render(None, "servo-t-0", None, None);
     assert!(rendered.contains("(subpath \"/tmp/a \\\"b\\\" \\\\ c\")"));
 }
 
@@ -1363,6 +1368,129 @@ async fn a_refused_process_lookup_raises_no_question() {
 
     assert!(!status.success(), "the lookup was answered");
     assert_eq!(denials, Vec::new());
+}
+
+/// The state of a session's plugins, with a folder `store` that one of them opens.
+fn plugin_state(root: &Path) -> (PathBuf, PathBuf) {
+    let session = root.join("home/.servo/sessions/s");
+    let store = session.join("plugins/worktree/store");
+    for dir in [&store, &session.join("plugins/other/store")] {
+        std::fs::create_dir_all(dir).expect("dirs");
+    }
+    (session, store)
+}
+
+/// The folder a plugin names for one of its own processes is open to that process, after
+/// everything that closes the state of plugins, and cannot be swapped for a link.
+#[test]
+fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = std::fs::canonicalize(temp.path()).expect("canonical");
+    let (session, store) = plugin_state(&root);
+    let layout = Layout::from_context(
+        &ExecutorContext::new(
+            root.join("work"),
+            Some(root.join("home")),
+            Some(root.join("home/.servo")),
+            None,
+            root.join("tmp"),
+        )
+        .with_session_dir(Some(session.clone())),
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&store, session.join("plugins/worktree/link")).expect("linked");
+    for refused in [
+        session.join("plugins"),
+        session.join("plugins/worktree"),
+        session.join("plugins/worktree/link"),
+        session.join("plugins/worktree/gone"),
+        session.join("plugins/worktree/../other/store"),
+        session.join("jobs"),
+        root.join("home/.servo/sessions/t/plugins/worktree/store"),
+    ] {
+        assert!(layout.plugin_state(&refused).is_err(), "{refused:?}");
+    }
+    assert_eq!(layout.plugin_state(&store).expect("its own"), store);
+
+    let profile = Profile {
+        layout,
+        policy: policy(NetworkMode::Off, &[], &[]),
+        broker_port: None,
+    };
+    let opened = format!(
+        "(allow file-write* (subpath {}))",
+        quote(store.to_str().expect("UTF-8"))
+    );
+    assert!(!profile.render(None, "t", None, None).contains(&opened));
+    let rendered = profile.render(None, "t", None, Some(&store));
+    let at = |rule: &str| {
+        rendered
+            .rfind(rule)
+            .unwrap_or_else(|| panic!("{rule}: {rendered}"))
+    };
+    let closed = quote(session.join("plugins").to_str().expect("UTF-8"));
+    assert!(at(&opened) > at(&format!("(deny file-write* (subpath {closed})")));
+    let pinned = quote(store.to_str().expect("UTF-8"));
+    assert!(at(&format!("(deny file-write* (literal {pinned})")) > at(&opened));
+
+    // The folder of all sessions can be looked up, and still not listed.
+    let sessions = quote(root.join("home/.servo/sessions").to_str().expect("UTF-8"));
+    let found = format!("(allow file-read-metadata (literal {sessions}))");
+    assert!(at(&found) > at(&format!("(deny file-read* (subpath {sessions})")));
+    assert!(!rendered.contains(&format!("(allow file-read* (subpath {sessions})")));
+    assert!(
+        !profile
+            .render(None, "t", None, None)
+            .contains("file-read-metadata")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_process_of_a_plugin_writes_only_the_state_it_was_given() {
+    use tokio::io::AsyncReadExt as _;
+    let scratch = home_scratch("own-state");
+    let root = std::fs::canonicalize(scratch.path()).expect("canonical");
+    let workspace = repository(&root, &[]);
+    let (session, store) = plugin_state(&root);
+    let context = context_in(&root, &workspace).with_session_dir(Some(session.clone()));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    let writes = async |line: String, own: Option<&PathBuf>| {
+        let spec = SpawnSpec::new("/bin/sh", &workspace)
+            .with_args(vec!["-c".to_owned(), line])
+            .with_env(git_env())
+            .with_own_state(own.cloned());
+        let mut child = executor.spawn(spec).expect("spawn");
+        let mut output = String::new();
+        child
+            .output()
+            .read_to_string(&mut output)
+            .await
+            .expect("read");
+        child.wait().await.expect("wait").success()
+    };
+    let into = |dir: &Path| format!("mkdir -p '{0}/a' && echo x > '{0}/a/b'", dir.display());
+    assert!(!writes(into(&store), None).await);
+    assert!(writes(into(&store), Some(&store)).await);
+    // Git looks up every folder above the objects it is given.
+    let kept = format!(
+        "echo kept | GIT_OBJECT_DIRECTORY='{}/a' GIT_ALTERNATE_OBJECT_DIRECTORIES='{}' \
+         git hash-object -w --stdin",
+        store.display(),
+        workspace.join(".git/objects").display()
+    );
+    assert!(writes(kept, Some(&store)).await);
+    let sessions = session.parent().expect("sessions").display();
+    assert!(!writes(format!("ls '{sessions}'"), Some(&store)).await);
+    let other = session.join("plugins/other/store");
+    assert!(!writes(into(&other), Some(&store)).await);
+    let moved = format!(
+        "mv '{}' '{}'",
+        store.display(),
+        workspace.join("x").display()
+    );
+    assert!(!writes(moved, Some(&store)).await);
+    assert!(store.join("a/b").is_file());
 }
 
 /// Git as the host runs it, with nobody's own config.
@@ -3454,7 +3582,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
         policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
         broker_port: Some(1234),
     }
-    .render(None, "servo-t-0", None);
+    .render(None, "servo-t-0", None, None);
     let lines: Vec<&str> = rendered.lines().collect();
     let index = |line: &str| {
         lines
@@ -3551,7 +3679,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
             policy: policy(NetworkMode::Off, &[], &[]),
             broker_port: None,
         }
-        .render(Some(socket), "servo-t-0", None)
+        .render(Some(socket), "servo-t-0", None, None)
     };
     let socket = "/private/tmp/servo-501/dispatcher.sock";
     let parent = "/private/tmp/servo-501";
@@ -4800,7 +4928,7 @@ fn rendered(layout: Layout) -> String {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None)
+    .render(None, "servo-t-0", None, None)
 }
 
 fn project_file_denies(layout: &Layout) -> Vec<PathBuf> {

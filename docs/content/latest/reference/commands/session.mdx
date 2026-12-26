@@ -369,7 +369,7 @@ It exits as `servo run` would have:
 The outcome is read from the log, so the command also works after the session has ended, and
 it starts none.
 
-## `servo session fork <id> [--at <turn>] [--here]`
+## `servo session fork <id> [--at <turn>] [--here] [--files turn|now]`
 
 Copies a session up to the end of a finished turn into a new session with a git
 worktree and branch of its own, and prints where it works and the command that
@@ -390,6 +390,8 @@ Resume with: servo session resume 01K3TA...
   interrupted, failed, or was stopped by a plugin is a branch point too, and the
   output says how it ended.
 - `--here` makes the fork work in the source's directory, with no worktree.
+- `--files` says which files the fork starts with when they have changed since the
+  turn. See [Which files a fork starts with](#which-files-a-fork-starts-with).
 - The fork keeps everything the session recorded through that turn, including a
   model, effort, or context change made after it and before the next message.
   The turns after it are not part of the fork.
@@ -404,9 +406,10 @@ Resume with: servo session resume 01K3TA...
 The worktree goes [where every other one does](/reference/built-in-plugins/worktree/#where-a-worktree-goes),
 and the fork opens in the same subfolder of it that the source was in.
 
-- Its files are the source's as they are now, whichever turn you fork at. Staged,
-  unstaged, and untracked changes become one commit on the new branch. The source's
-  files, index, and stash stay as they are.
+- Its files are the source's as they are now, or
+  [as an earlier turn left them](#which-files-a-fork-starts-with). Staged, unstaged,
+  and untracked changes become one commit on the new branch. The source's files,
+  index, and stash stay as they are.
 - Files that git ignores, such as `node_modules` or `.env`, are not copied, and
   submodules are empty.
 - The model is told once, with your next message, that it works in another folder.
@@ -416,6 +419,8 @@ The fork works in the source's directory, and the command says why, when that
 directory is not in a git checkout, has no commit yet, or is in the middle of a merge
 or rebase, or when the [worktree plugin](/reference/built-in-plugins/worktree/) is off.
 If the source is open at the time, a note adds that both sessions edit the same files.
+Such a fork has the files that are there, whichever turn you name, and `--files turn` is
+refused.
 
 If git fails to make the worktree, there is no fork: the command prints git's reason
 and exits non-zero. `--here` forks without one.
@@ -431,6 +436,43 @@ its branch. It stays when:
 Resuming a fork whose worktree is gone makes it again at the same path. The files come
 from its branch, or from what the fork started with when the branch is gone too. If the
 branch is checked out somewhere else, the resume fails and names that folder.
+
+### Which files a fork starts with
+
+A fork that ends on the source's latest turn starts with the files as they are now.
+
+When the source went on after the turn you fork at, or is running a turn, Servo compares
+the files now with those at the end of that turn. If they are the same, the fork is made.
+If they differ, there is no fork until you say which ones you want:
+
+```text
+$ servo session fork 01J8 --at 4
+Error: 4 files have changed since turn 4
+Hint: add --files turn for the files as of that turn, or --files now
+```
+
+| Option | What the fork starts with |
+|---|---|
+| `--files turn` | The files as the turn left them, which is what the conversation remembers. The branch starts at the commit that was checked out then, so what was committed since is not in it, and merging the branch does not undo that. |
+| `--files now` | The files as they are now. The model may remember older versions of them. |
+
+[`/fork`](/reference/slash-commands/fork/) asks instead. `servo -r <id> --fork` and
+`servo run -r <id> --fork` always take the files as they are now.
+
+The worktree plugin records the files at the end of each turn, and keeps those of the
+latest 100 turns unless you set
+[`worktree.snapshots`](/reference/built-in-plugins/worktree/#the-files-of-each-turn).
+Without a record for the turn, `--files now` is the only choice, and the error says why:
+
+- the session worked outside a git checkout, or in the middle of a merge or rebase, when
+  the turn ended;
+- the session had no sandbox, and the repository's own git config names a filter;
+- recording was off, or took longer than 10 seconds, or more than 100 MiB was
+  uncommitted;
+- the record was dropped because newer turns took its place, or was
+  [removed to free disk space](/reference/commands/storage/);
+- the commit that was checked out then is gone from the repository;
+- the turn ran in a version of Servo that did not record files.
 
 ### What cannot be forked
 

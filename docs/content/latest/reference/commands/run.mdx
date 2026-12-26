@@ -119,7 +119,7 @@ servo run -r 01K3TA --fork "try it without the cache"
 ```
 
 `--fork` copies the session up to its latest finished turn, as
-[`servo session fork`](/reference/commands/session/#servo-session-fork-id---at-turn---here)
+[`servo session fork`](/reference/commands/session/#servo-session-fork-id---at-turn---here---files-turnnow)
 does, and sends the task to the copy. The copy works in a git worktree of its own, and
 standard error names it. The original does not change, so this also works while another
 process is running it.

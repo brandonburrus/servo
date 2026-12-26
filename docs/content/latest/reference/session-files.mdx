@@ -107,6 +107,10 @@ there: a plugin makes its own directory, mode `0700`, when it first writes.
 Under the `macos` executor, commands the model runs cannot write, rename, or
 remove anything in `plugins/`, so what a plugin finds there is what it left.
 
+The [worktree plugin](/reference/built-in-plugins/worktree/#the-files-of-each-turn) keeps
+the files at the end of each turn as git objects in `plugins/worktree/turns/`, and which
+turn has which in `plugins/worktree/turns.json`. A fork gets those of the turns it keeps.
+
 The jobs plugin keeps per-job metadata in `plugins/jobs/<id>.json`, while the
 host-owned job logs and guards stay under `jobs/`. Both directories go with the
 session when the session is removed, and a fork does not copy either.
@@ -139,7 +143,7 @@ the last record copied).
 | `worktree` | The top of the fork's own worktree. Absent, with the next two, when it has none. |
 | `branch` | The branch of that worktree. |
 | `start` | The commit the branch started at, which holds what was uncommitted in the source. |
-| `files` | `now`: a copy of the source's files as they were when the fork was made. `here`: none of its own, because it works in `source`. |
+| `files` | `turn`: a copy of the source's files as the turn it was forked at left them. `now`: a copy of the source's files as they were when the fork was made. `here`: none of its own, because it works in `source`. |
 
 A fork with a worktree also has a `session.moved` record, whose `to` is its folder.
 The ref `refs/servo/forks/<session>/start` in the repository keeps the starting commit,
@@ -155,7 +159,8 @@ The fork holds its own copies of every blob and saved output its log cites, so
 `servo session inspect` verifies copied records. An output that was trimmed from
 the source is missing in the fork too. `run/`, `jobs/`, `plugins/`,
 `dropped`, and `reaped` are not copied, so a fork starts with none of its
-source's plugin state, background jobs, or restore points. The source directory
+source's background jobs, restore points, or other plugin state, apart from the files of
+the turns it keeps. The source directory
 is never written, and the log is written whole, so a crash leaves either no fork
 or a complete one.
 

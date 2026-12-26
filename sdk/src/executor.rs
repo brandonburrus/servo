@@ -48,6 +48,10 @@ pub struct SpawnSpec {
     /// How the executor's file rules apply to this spawn. An executor that has
     /// none ignores it.
     pub files: FileAccess,
+    /// A folder inside the state folder of the plugin that starts this, which this one
+    /// spawn may write to. [`SessionCtx::spawn`](crate::SessionCtx::spawn) checks that it
+    /// is, and no other spawn has one.
+    pub own_state: Option<PathBuf>,
 }
 
 impl SpawnSpec {
@@ -63,6 +67,7 @@ impl SpawnSpec {
             command_id: None,
             grant: None,
             files: FileAccess::default(),
+            own_state: None,
         }
     }
 
@@ -73,6 +78,7 @@ impl SpawnSpec {
         with_command_id => command_id: Option<String>,
         with_grant => grant: Option<Grant>,
         with_files => files: FileAccess,
+        with_own_state => own_state: Option<PathBuf>,
     );
 }
 

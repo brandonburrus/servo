@@ -20,6 +20,7 @@ use crate::admin::{
 };
 use crate::attachment::Attachment;
 use crate::attention::Notifications;
+use crate::changes::ChangedFile;
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
@@ -667,6 +668,71 @@ impl StartupAnswer {
     );
 }
 
+/// Which files a fork starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ForkFiles {
+    /// As they were at the end of the turn it is forked at.
+    Turn,
+    /// As they are now.
+    Now,
+}
+
+impl ForkFiles {
+    /// Read what a command line calls it.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Turn, Self::Now]
+            .into_iter()
+            .find(|files| files.as_str() == name)
+    }
+
+    /// What a command line calls it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Turn => "turn",
+            Self::Now => "now",
+        }
+    }
+}
+
+/// What a person chooses between when a session went on after the turn it is forked at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ForkStart {
+    /// The turn the fork ends on, counted from 1.
+    pub turn: u32,
+    /// The files that are not as that turn left them. With none, and `unknown` absent, there
+    /// is nothing to choose.
+    pub changed: Vec<ChangedFile>,
+    /// Why the files as that turn left them are not known, as the end of a sentence. The
+    /// fork can then only start with the files as they are now.
+    pub unknown: Option<String>,
+}
+
+impl ForkStart {
+    /// A fork at `turn` with nothing to choose.
+    #[must_use]
+    pub fn new(turn: u32) -> Self {
+        Self {
+            turn,
+            ..Self::default()
+        }
+    }
+
+    /// Whether [`ForkOpts::files`] has to say which files the fork gets.
+    #[must_use]
+    pub fn is_choice(&self) -> bool {
+        self.unknown.is_some() || !self.changed.is_empty()
+    }
+
+    with_fields!(
+        with_changed => changed: Vec<ChangedFile>,
+        with_unknown => unknown: Option<String>,
+    );
+}
+
 /// Which session to fork, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -678,6 +744,9 @@ pub struct ForkOpts {
     pub turn: Option<u32>,
     /// Work in the source's folder, and make no worktree for the fork.
     pub here: bool,
+    /// The files its worktree starts with. `None` is those of now, and is refused where
+    /// [`Sessions::fork_start`] says that there is a choice.
+    pub files: Option<ForkFiles>,
 }
 
 impl ForkOpts {
@@ -688,6 +757,7 @@ impl ForkOpts {
             source: source.into(),
             turn: None,
             here: false,
+            files: None,
         }
     }
 
@@ -698,7 +768,10 @@ impl ForkOpts {
         self
     }
 
-    with_fields!(with_here => here: bool);
+    with_fields!(
+        with_here => here: bool,
+        with_files => files: Option<ForkFiles>,
+    );
 }
 
 /// A session copied from another one at a finished turn.
@@ -772,6 +845,14 @@ pub trait Sessions: Send + Sync + 'static {
     /// be forked. A source another session started, a turn its log does not hold,
     /// and a turn that has not finished are refused.
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
+    /// What a person has to choose before [`fork`](Self::fork) is asked for `opts`: which
+    /// files the fork gets, when the session went on after the turn and they changed.
+    ///
+    /// Nothing is made. What `opts` settles already is not asked again. The default has
+    /// nothing to choose.
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart> {
+        Ok(ForkStart::new(opts.turn.unwrap_or_default()))
+    }
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend

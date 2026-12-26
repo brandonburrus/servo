@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22. A fork gets its worktree, is told of it, and an unused one is cleaned up (`S21`, `S22`); the files of an earlier turn and `take` are planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built except `take` (`S564`), which is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
 `/fork` copies a conversation, and a copy that edited the same files would get in the way of its
@@ -98,19 +98,25 @@ record files and one to restore them.
   contents without the repository's filters. A branch made from one would delete those files when
   merged, and could commit a decrypted file.
 - **It runs in the session's sandbox**, able to write only to that store. Git runs the repository's
-  configured filters, and one could be a script in the project that the model has changed.
+  configured filters, and one could be a script in the project that the model has changed. Where the
+  session has no sandbox, a turn is not recorded while the repository's own config, and not the owner's,
+  names a filter: nobody asked for this program to run.
 - **The store is in the plugin's own state folder**, which the sandbox lets no command write
   ([executors](executors.md#macos-containment)). So a spawn that a plugin starts itself may name one folder
-  inside that plugin's state folder as writable, for that spawn only. The host checks that the folder is
-  the plugin's own, a `bash` call cannot ask for one, and it is never offered when a refused command is
-  asked about. This is an addition to `SpawnSpec` and to the `macos` profile.
-- **It needs to be told that a turn ended.** Only the hooks a user configures have that point today. The
-  typed hook comes with [agent visibility](visibility.md) (`F125`), which takes its own snapshots then.
-- The next command waits for it. After 10 seconds it is given up, and that turn is not known.
+  inside that plugin's state folder as writable, for that spawn only: `SpawnSpec.own_state`, which
+  `SessionCtx::spawn` checks is the plugin's own. A `bash` call cannot ask for one, and it is never offered
+  when a refused command is asked about.
+- **`turns.json`, beside the store, says which turn has which commits**, or why one is not known. Only Servo
+  writes it. Turns keep their ids in a fork, so the entries of those it keeps are copied with the objects.
+- **It runs in the background**, started by the `TurnEnd` hook. The next command waits for it, and so does
+  the end of the session. After 10 seconds it is given up, and that turn is not known.
 - Only top-level sessions take them. A fork copies those of the turns it keeps, so it can be forked at
-  an old turn too.
+  an old turn too. `-r --fork` always takes the files as they are now, since it cannot ask.
 - **`worktree.snapshots` sets how many are kept**, 100 by default, and `0` turns them off. One adds at
   most 100 MiB, and old ones are trimmed. The setting is user-only. [Storage](storage.md) has the rules.
+- **It asks for room first**, through `SessionCtx::storage()`. Over the session's limit, a quarter of the
+  turns that take space go at a time, the oldest first, until there is enough. A turn that there is no room
+  for is not known, with the reason, and the question about a fork's files shows it.
 - The store uses the repository's own hash format, or nothing could be borrowed.
 
 ## What the fork is told
@@ -180,7 +186,7 @@ first, and `take` says so when it names the branch.
 
 `forked_from`, on `session.created` and in `meta.json`, has `workspace`: `source`, the folder the source
 worked in; `worktree`, the root of the fork's own; `branch`; `start`, the commit the fork started at;
-and `files`, which is `turn` (planned), `now`, or `here`. A fork put in a worktree also logs
+and `files`, which is `turn`, `now`, or `here`. A fork put in a worktree also logs
 `session.moved` with that record as `fork`, so its model is told in the same words after every resume, and
 a fork of it is told where that one works. Planned with `take`: `fork.taken`, in the fork's log,
 holds the snapshot that was taken, the target, and the files, and `fork.untaken` reverses it.

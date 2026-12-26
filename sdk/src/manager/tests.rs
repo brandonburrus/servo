@@ -53,9 +53,23 @@ fn a_fork_asks_for_the_latest_finished_turn_unless_told_otherwise() {
             source: "01ABC".to_owned(),
             turn: None,
             here: false,
+            files: None,
         }
     );
     assert_eq!(ForkOpts::new("01ABC").at(3).turn, Some(3));
+}
+
+#[test]
+fn the_files_of_a_fork_are_a_choice_only_when_they_differ() {
+    for files in [ForkFiles::Turn, ForkFiles::Now] {
+        assert_eq!(ForkFiles::parse(files.as_str()), Some(files));
+    }
+    assert_eq!(ForkFiles::parse("then"), None);
+    let start = ForkStart::new(4);
+    assert!(!start.is_choice());
+    let changed = ChangedFile::new("a", crate::ChangeStatus::Added);
+    assert!(start.clone().with_changed(vec![changed]).is_choice());
+    assert!(start.with_unknown(Some("gone".to_owned())).is_choice());
 }
 
 #[test]

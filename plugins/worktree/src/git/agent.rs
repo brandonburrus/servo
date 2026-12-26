@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{AgentWorktree, PROJECT_FILE};
 
+use super::turns::Snapshot;
 use super::{
     Checkout, HEAD_COMMIT, Head, LIST, MAX_NAME, RANDOM_NAME_TRIES, Refusal, With, branch_exists,
     checkout_of, drawn_name, head_commit, is_servo_branch, marker, parse_entries, reason,
@@ -114,7 +115,7 @@ impl fmt::Debug for Sandboxes<'_> {
 const SAME: &str = "unchanged";
 
 /// `text` as one word of a shell command.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._-+:@%,=".contains(&byte);
     if !text.is_empty() && text.bytes().all(plain) {
         text.to_owned()
@@ -124,11 +125,11 @@ fn quoted(text: &str) -> String {
 }
 
 /// A checkout's index, and where to work on a copy of it.
-struct Copied<'a> {
-    own: &'a Path,
-    copy: &'a Path,
+pub(super) struct Copied<'a> {
+    pub(super) own: &'a Path,
+    pub(super) copy: &'a Path,
     /// A file that lists the tracked files nobody may read, each ended by a NUL.
-    unread: Option<&'a Path>,
+    pub(super) unread: Option<&'a Path>,
 }
 
 /// A working tree, and what every git command run there starts with.
@@ -136,6 +137,8 @@ struct Copied<'a> {
 pub(super) struct Repo {
     dir: PathBuf,
     settings: Vec<String>,
+    /// What the environment says of where objects are, when that is not the repository alone.
+    objects: Vec<(&'static str, String)>,
 }
 
 impl Repo {
@@ -147,6 +150,7 @@ impl Repo {
         let mut repo = Self {
             dir: dir.to_path_buf(),
             settings,
+            objects: Vec::new(),
         };
         // A hook can be named in the configuration too, where `core.hooksPath` does
         // not reach it. git fails when there is none.
@@ -175,11 +179,68 @@ impl Repo {
         Ok(repo)
     }
 
+    /// The same, reading the objects in the folders `more` too, and writing them to `to`
+    /// when that is given.
+    ///
+    /// # Errors
+    ///
+    /// A path is not UTF-8.
+    pub(super) fn with_objects(
+        mut self,
+        to: Option<&Path>,
+        more: &[&Path],
+    ) -> Result<Self, Refusal> {
+        let text = |path: &Path| {
+            path.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Refusal::new(format!("{} is not a UTF-8 path", path.display())))
+        };
+        let mut read = more
+            .iter()
+            .map(|path| text(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(to) = to {
+            let own = checkout_of(&self.dir)?.common_dir.join("objects");
+            read.push(text(&own)?);
+            self.objects.push(("GIT_OBJECT_DIRECTORY", text(to)?));
+        }
+        // Several are parted by a colon, and one with a colon in it is quoted as in C.
+        let listed: Vec<String> = read
+            .iter()
+            .map(|path| match path.contains([':', '"', '\\', '\n']) {
+                false => path.clone(),
+                true => format!(
+                    "\"{}\"",
+                    path.replace('\\', "\\\\")
+                        .replace('"', "\\\"")
+                        .replace('\n', "\\n")
+                ),
+            })
+            .collect();
+        self.objects
+            .push(("GIT_ALTERNATE_OBJECT_DIRECTORIES", listed.join(":")));
+        Ok(self)
+    }
+
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, Refusal> {
+        self.answer(args, b"")
+    }
+
+    /// Run git with `stdin` to read, and give what it printed.
+    pub(super) fn answer(&self, args: &[&str], stdin: &[u8]) -> Result<Vec<u8>, Refusal> {
+        let env: Vec<(&str, &str)> = OFFLINE
+            .into_iter()
+            .chain(
+                self.objects
+                    .iter()
+                    .map(|(name, value)| (*name, value.as_str())),
+            )
+            .collect();
         let with = With {
             settings: &self.settings,
-            env: &OFFLINE,
+            env: &env,
             stdout_limit: None,
+            stdin,
         };
         run_git_with(&self.dir, args, with)?
             .map(|(output, _)| output)
@@ -192,15 +253,27 @@ impl Repo {
     }
 
     /// Run git where the session's commands run, for what it writes.
-    fn write(&self, args: &[&str], sandbox: Sandbox<'_>) -> Result<(), Refusal> {
+    pub(super) fn write(&self, args: &[&str], sandbox: Sandbox<'_>) -> Result<(), Refusal> {
         written(&self.line(args), sandbox)
     }
 
     /// The command line of the same command, for a [`Sandbox`].
-    fn line(&self, args: &[&str]) -> String {
+    pub(super) fn line(&self, args: &[&str]) -> String {
         let dir = self.dir.to_string_lossy();
-        ["git", "-C", &dir]
-            .into_iter()
+        let objects: Vec<String> = match self.objects.as_slice() {
+            [] => Vec::new(),
+            objects => std::iter::once("env".to_owned())
+                .chain(
+                    objects
+                        .iter()
+                        .map(|(name, value)| format!("{name}={value}")),
+                )
+                .collect(),
+        };
+        objects
+            .iter()
+            .map(String::as_str)
+            .chain(["git", "-C", &dir])
             .chain(self.settings.iter().map(String::as_str))
             .chain(args.iter().copied())
             .map(quoted)
@@ -213,7 +286,7 @@ impl Repo {
     ///
     /// They go through the checkout's own index, or through one that starts as a copy
     /// of it, when `index` is given.
-    fn commit(
+    pub(super) fn commit(
         &self,
         index: Option<Copied<'_>>,
         parent: &str,
@@ -544,7 +617,7 @@ pub fn no_worktree_for(dir: &Path) -> Result<Option<String>, Refusal> {
 }
 
 /// What `checkout` is in the middle of, when that leaves its files half done.
-fn unfinished(checkout: &Checkout) -> Option<&'static str> {
+pub(super) fn unfinished(checkout: &Checkout) -> Option<&'static str> {
     [
         ("MERGE_HEAD", "a merge"),
         ("rebase-merge", "a rebase"),
@@ -667,8 +740,53 @@ pub struct Start {
 pub enum Owner<'a> {
     /// An agent called this, if anything.
     Agent(Option<&'a str>),
-    /// A fork, with a drawn name below this.
-    Fork(&'a str),
+    /// A fork, with a drawn name below this, and with the files of an earlier turn when
+    /// they are given.
+    Fork(&'a str, Option<&'a Snapshot>),
+}
+
+/// Commit the files of `checkout` as they are now on top of `head`, by way of a copy of its
+/// index. `None` when they are the ones `head` has.
+pub(super) fn as_now(
+    repo: &Repo,
+    checkout: &Checkout,
+    head: &str,
+    message: &str,
+    scratch: Scratch<'_>,
+    files: Sandbox<'_>,
+) -> Result<Option<String>, Refusal> {
+    // The copy is made in the sandbox too, because a command could have replaced the
+    // index with a link to a file it may not read.
+    let own = checkout.git_dir.join("index");
+    // A file that was removed is left for git to record: it reads nothing for that.
+    let kept: String = repo
+        .git(&["ls-files", "-z"])?
+        .split_terminator('\0')
+        .filter(|file| {
+            let path = checkout.root.join(file);
+            (scratch.unread)(&path) && path.symlink_metadata().is_ok()
+        })
+        .flat_map(|file| [file, "\0"])
+        .collect();
+    let list = scratch.dir.join("unread");
+    if !kept.is_empty() {
+        fs::write(&list, &kept).map_err(|error| {
+            Refusal::new(format!(
+                "the files to leave unread could not be listed: {error}"
+            ))
+        })?;
+    }
+    let copied = Copied {
+        own: &own,
+        copy: &scratch.dir.join("index"),
+        unread: (!kept.is_empty()).then_some(list.as_path()),
+    };
+    repo.commit(Some(copied), head, message, files)
+        .map_err(|refusal| {
+            Refusal::new(format!(
+                "the uncommitted changes could not be copied: {refusal}"
+            ))
+        })
 }
 
 /// Make the branch that `owner` will work on, at a commit that has the files of `source`'s
@@ -709,7 +827,7 @@ pub fn start(
             "agents",
             "Uncommitted changes, copied for an agent",
         ),
-        Owner::Fork(prefix) => (
+        Owner::Fork(prefix, _) => (
             group.join(prefix),
             "forks",
             "Uncommitted changes, copied for a fork",
@@ -724,47 +842,28 @@ pub fn start(
             "remove that worktree, or set worktree.root to another folder",
         ));
     }
-    let untracked = repo
-        .git(&["ls-files", "--others", "--exclude-standard", "-z"])?
-        .split_terminator('\0')
-        .count();
-    // The copy is made in the sandbox too, because a command could have replaced the
-    // index with a link to a file it may not read.
-    let own = checkout.git_dir.join("index");
-    // A file that was removed is left for git to record: it reads nothing for that.
-    let kept: String = repo
-        .git(&["ls-files", "-z"])?
-        .split_terminator('\0')
-        .filter(|file| {
-            let path = checkout.root.join(file);
-            (scratch.unread)(&path) && path.symlink_metadata().is_ok()
-        })
-        .flat_map(|file| [file, "\0"])
-        .collect();
-    let list = scratch.dir.join("unread");
-    if !kept.is_empty() {
-        fs::write(&list, &kept).map_err(|error| {
-            Refusal::new(format!(
-                "the files to leave unread could not be listed: {error}"
-            ))
-        })?;
-    }
-    let copied = Copied {
-        own: &own,
-        copy: &scratch.dir.join("index"),
-        unread: (!kept.is_empty()).then_some(list.as_path()),
+    let mut untracked = 0;
+    let (head, snapshot) = match owner {
+        Owner::Fork(_, Some(turn)) => {
+            turn.bring(&repo, scratch, run.files)?;
+            let snapshot = (turn.commit != turn.head).then(|| turn.commit.clone());
+            (turn.head.clone(), snapshot)
+        }
+        _ => {
+            untracked = repo
+                .git(&["ls-files", "--others", "--exclude-standard", "-z"])?
+                .split_terminator('\0')
+                .count();
+            let snapshot = as_now(&repo, &checkout, &head, message, scratch, run.files)?;
+            (head, snapshot)
+        }
     };
-    let snapshot = repo
-        .commit(Some(copied), &head, message, run.files)
-        .map_err(|refusal| {
-            Refusal::new(format!(
-                "the uncommitted changes could not be copied: {refusal}"
-            ))
-        })?;
     let commit = snapshot.as_ref().unwrap_or(&head);
     let branch = match owner {
         Owner::Agent(label) => repo.make_branch(&folder, label, commit, session, run.refs)?,
-        Owner::Fork(prefix) => repo.make_fork_branch(&group, prefix, commit, session, run.refs)?,
+        Owner::Fork(prefix, _) => {
+            repo.make_fork_branch(&group, prefix, commit, session, run.refs)?
+        }
     };
     let worktree = AgentWorktree::new(
         top,

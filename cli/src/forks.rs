@@ -8,10 +8,14 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_core::{ForkPlace, SessionStore, StoreError};
+use servo_agent_core::{ForkPlace, ForkPoint, SessionStore, StoreError};
+use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::protocol::{EventPayload, ForkWorkspace, ForkedFiles};
-use servo_agent_sdk::{AgentWorktree, Forked, SessionId, SessionMeta};
+use servo_agent_sdk::{
+    AgentWorktree, ChangedFile, ForkFiles, ForkOpts, ForkStart, Forked, PLUGIN_STATE_DIR,
+    SessionId, SessionMeta, TurnId,
+};
 
 use crate::agent::Ground;
 use crate::app::Given;
@@ -43,93 +47,273 @@ struct Made {
     held: AgentWorktree,
 }
 
-/// Copy the session `source` up to the end of `turn`, or of its latest finished turn, into a
-/// new one with a worktree of its own. With `here`, or where none can be made, the new one
-/// works in the same folder.
-pub(crate) fn fork(
-    store: &SessionStore,
-    source: &SessionId,
-    turn: Option<u32>,
-    here: bool,
-    overrides: &Given,
-) -> Result<Forked, Fail> {
-    let mut made = None;
-    let mut notes = Vec::new();
-    let forked = store.fork_placed(source, turn, |id, cwd| {
-        let why = match here {
-            true => None,
-            false => match placed(id, cwd, overrides, &mut made, &mut notes)? {
-                Ok(place) => return Ok(Some(place)),
-                Err(why) => Some(why),
-            },
+/// A fork that is asked for.
+pub(crate) struct Asked<'a> {
+    store: &'a SessionStore,
+    source: &'a SessionId,
+    opts: &'a ForkOpts,
+    overrides: &'a Given,
+}
+
+/// How the files are to those the turn left that a fork ends on.
+enum Since {
+    Same,
+    Changed(Vec<ChangedFile>),
+    /// Why it is not known, as the end of a sentence.
+    Unknown(String),
+}
+
+impl<'a> Asked<'a> {
+    /// The one `opts` asks for, of the session `source`.
+    pub(crate) fn of(
+        store: &'a SessionStore,
+        source: &'a SessionId,
+        opts: &'a ForkOpts,
+        overrides: &'a Given,
+    ) -> Self {
+        Self {
+            store,
+            source,
+            opts,
+            overrides,
+        }
+    }
+
+    /// Copy the session up to the end of the turn, or of its latest finished turn, into a new
+    /// one with a worktree of its own. Asked to work here, or where none can be made, the new
+    /// one works in the same folder.
+    pub(crate) fn fork(&self) -> Result<Forked, Fail> {
+        let mut made = None;
+        let mut notes = Vec::new();
+        let mut turns = Vec::new();
+        let forked = self
+            .store
+            .fork_placed(self.source, self.opts.turn, |id, point| {
+                turns.clone_from(&point.turns);
+                match self.place(id, point, &mut made, &mut notes)? {
+                    Ok(place) => return Ok(Some(place)),
+                    Err(None) => {}
+                    Err(Some(why)) => notes.push(self.shared(&why)),
+                }
+                Ok(Some(ForkPlace {
+                    cwd: point.cwd.clone(),
+                    workspace: ForkWorkspace::here(point.cwd.as_str()),
+                }))
+            });
+        match forked {
+            Ok(forked) => {
+                if let Err(why) = self.hand_on(&forked.id, &turns) {
+                    notes.push(format!(
+                        "The files of its earlier turns could not be copied, so a fork of it \
+                         cannot start from them: {why}."
+                    ));
+                }
+                Ok(forked.with_notes(notes))
+            }
+            Err(Unforked(fail)) => {
+                // The log of the fork was not written, and nothing else knows of it.
+                if let Some((id, Made { ground, held })) = made {
+                    ground.unfork(&held, &id);
+                }
+                Err(fail)
+            }
+        }
+    }
+
+    /// What has to be chosen before [`fork`](Self::fork).
+    pub(crate) fn start(&self) -> Result<ForkStart, Fail> {
+        let point = self
+            .store
+            .fork_point(self.source, self.opts.turn)
+            .map_err(sessions::fail)?;
+        let start = ForkStart::new(point.turn);
+        if self.opts.here || self.opts.files.is_some() || !point.went_on {
+            return Ok(start);
+        }
+        // Without a worktree of its own it has the files as they are, whichever turn it is.
+        let Ok(ground) = self.ground(&point)? else {
+            return Ok(start);
         };
-        if let Some(why) = why {
-            let mut note = format!("It works in the same folder as its source, because {why}.");
-            if matches!(store.holder(source), Ok(Some(_))) {
-                note.push_str(" That session is open, so both now edit the same files.");
-            }
-            notes.push(note);
+        Ok(match self.since(&ground, &point)? {
+            Since::Same => start,
+            Since::Changed(files) => start.with_changed(files),
+            Since::Unknown(why) => start.with_unknown(Some(why)),
+        })
+    }
+
+    /// Where the fork `id` works, or, when that is its source's folder, why if nobody asked
+    /// for it.
+    fn place(
+        &self,
+        id: &SessionId,
+        point: &ForkPoint,
+        made: &mut Option<(SessionId, Made)>,
+        notes: &mut Vec<String>,
+    ) -> Result<Result<ForkPlace, Option<String>>, Fail> {
+        let of_turn = self.opts.files == Some(ForkFiles::Turn);
+        if self.opts.here {
+            return match of_turn {
+                false => Ok(Err(None)),
+                true => Err(Fail::new(
+                    "a fork that works in its source's folder has the files that are there",
+                    "leave out --here or --files turn",
+                )),
+            };
         }
-        Ok(Some(ForkPlace {
-            cwd: cwd.to_owned(),
-            workspace: ForkWorkspace::here(cwd),
+        let ground = match self.ground(point)? {
+            Ok(ground) => ground,
+            Err(why) if of_turn => {
+                return Err(Fail::new(
+                    format!(
+                        "the fork cannot start with the files as of turn {}: it would work in \
+                         the same folder as its source, because {why}",
+                        point.turn
+                    ),
+                    "leave out --files to fork it there",
+                ));
+            }
+            Err(why) => return Ok(Err(Some(why))),
+        };
+        let then = self.files(&ground, point)?;
+        let folder = Path::new(&point.cwd);
+        let failed = |fail: Fail| {
+            Fail::new(
+                format!("the fork got no worktree: {}", fail.problem()),
+                INSTEAD,
+            )
+        };
+        let (held, path, untrusted) = ground.fork(folder, id, then.as_ref()).map_err(failed)?;
+        let (start, branch) = (held.start.clone(), held.branch.clone());
+        *made = Some((id.clone(), Made { ground, held }));
+        let place = below(folder, &path)
+            .and_then(|below| Some((below.to_str()?.to_owned(), path.to_str()?.to_owned())));
+        let (cwd, root) = place.ok_or_else(|| {
+            Fail::new(
+                format!("the worktree {} is not a UTF-8 path", path.display()),
+                "set worktree.root to a path whose name is valid UTF-8",
+            )
+        })?;
+        if let Some(why) = untrusted {
+            notes.push(format!(
+                "Its worktree is not trusted: {why}. To trust it as it is, run servo trust grant in {root}."
+            ));
+        }
+        let files = match then {
+            Some(_) => ForkedFiles::Turn,
+            None => ForkedFiles::Now,
+        };
+        Ok(Ok(ForkPlace {
+            cwd,
+            workspace: ForkWorkspace::own(point.cwd.as_str(), root, branch, start, files),
         }))
-    });
-    match forked {
-        Ok(forked) => Ok(forked.with_notes(notes)),
-        Err(Unforked(fail)) => {
-            // The log of the fork was not written, and nothing else knows of it.
-            if let Some((id, Made { ground, held })) = made {
-                ground.unfork(&held, &id);
-            }
-            Err(fail)
+    }
+
+    /// What making its worktree takes, or why there is none to make.
+    fn ground(&self, point: &ForkPoint) -> Result<Result<Ground, String>, Fail> {
+        let folder = Path::new(&point.cwd);
+        if let Some(why) = agent::no_worktree_for(folder).map_err(refused)? {
+            return Ok(Err(why));
         }
+        let ground = Ground::for_fork(folder, self.overrides)?;
+        Ok(match ground.makes_worktrees() {
+            true => Ok(ground),
+            false => Err("the worktree plugin is off".to_owned()),
+        })
+    }
+
+    /// The files of the turn that it starts with, or `None` for those of now.
+    fn files(&self, ground: &Ground, point: &ForkPoint) -> Result<Option<Snapshot>, Fail> {
+        let turn = point.turn;
+        let unknown = |why: &str| {
+            Fail::new(
+                format!("the files as of turn {turn} are not known: {why}"),
+                "add --files now to start with the files as they are now",
+            )
+        };
+        match self.opts.files {
+            Some(ForkFiles::Turn) => {
+                return self
+                    .snapshot(ground, point)?
+                    .map(Some)
+                    .map_err(|why| unknown(&why));
+            }
+            None if point.went_on => {}
+            _ => return Ok(None),
+        }
+        match self.since(ground, point)? {
+            Since::Same => Ok(None),
+            Since::Unknown(why) => Err(unknown(&why)),
+            Since::Changed(files) => Err(Fail::new(
+                match files.len() {
+                    1 => format!("1 file has changed since turn {turn}"),
+                    count => format!("{count} files have changed since turn {turn}"),
+                },
+                "add --files turn for the files as of that turn, or --files now",
+            )),
+        }
+    }
+
+    /// Compare the files as they are now with those the turn left.
+    fn since(&self, ground: &Ground, point: &ForkPoint) -> Result<Since, Fail> {
+        let then = match self.snapshot(ground, point)? {
+            Ok(then) => then,
+            Err(why) => return Ok(Since::Unknown(why)),
+        };
+        let changed = ground
+            .changed_since(&then, Path::new(&point.cwd))
+            .map_err(|fail| {
+                Fail::new(
+                    format!(
+                        "the files could not be compared with those of turn {}: {}",
+                        point.turn,
+                        fail.problem()
+                    ),
+                    "add --files turn for the files as of that turn, or --files now",
+                )
+            })?;
+        Ok(match changed.is_empty() {
+            true => Since::Same,
+            false => Since::Changed(changed),
+        })
+    }
+
+    /// The files the turn left, or why they are not known.
+    fn snapshot(
+        &self,
+        ground: &Ground,
+        point: &ForkPoint,
+    ) -> Result<Result<Snapshot, String>, Fail> {
+        let state = state(self.store, self.source).map_err(sessions::fail)?;
+        let turn = point.turns.last().map_or("", |turn| turn.as_str());
+        ground.files_of(&state, Path::new(&point.cwd), turn)
+    }
+
+    /// Give the fork `id` what is known of the files of `turns`, so that a fork of it can
+    /// start from them.
+    fn hand_on(&self, id: &SessionId, turns: &[TurnId]) -> Result<(), String> {
+        let folders = state(self.store, self.source).and_then(|from| {
+            let to = state(self.store, id)?;
+            Ok((from, to))
+        });
+        let (from, to) = folders.map_err(|error| error.to_string())?;
+        let turns: Vec<&str> = turns.iter().map(TurnId::as_str).collect();
+        turns::hand_on(&from, &to, &turns).map_err(|error| error.to_string())
+    }
+
+    /// What to say of a fork that shares its source's folder because of `why`.
+    fn shared(&self, why: &str) -> String {
+        let mut note = format!("It works in the same folder as its source, because {why}.");
+        if matches!(self.store.holder(self.source), Ok(Some(_))) {
+            note.push_str(" That session is open, so both now edit the same files.");
+        }
+        note
     }
 }
 
-/// Make the worktree of the fork `id` of a session that works in `cwd`, or say why there is
-/// none to make.
-fn placed(
-    id: &SessionId,
-    cwd: &str,
-    overrides: &Given,
-    made: &mut Option<(SessionId, Made)>,
-    notes: &mut Vec<String>,
-) -> Result<Result<ForkPlace, String>, Fail> {
-    let folder = Path::new(cwd);
-    if let Some(why) = agent::no_worktree_for(folder).map_err(refused)? {
-        return Ok(Err(why));
-    }
-    let ground = Ground::for_fork(folder, overrides)?;
-    if !ground.makes_worktrees() {
-        return Ok(Err("the worktree plugin is off".to_owned()));
-    }
-    let failed = |fail: Fail| {
-        Fail::new(
-            format!("the fork got no worktree: {}", fail.problem()),
-            INSTEAD,
-        )
-    };
-    let (held, path, untrusted) = ground.fork(folder, id).map_err(failed)?;
-    let (start, branch) = (held.start.clone(), held.branch.clone());
-    *made = Some((id.clone(), Made { ground, held }));
-    let place = below(folder, &path)
-        .and_then(|below| Some((below.to_str()?.to_owned(), path.to_str()?.to_owned())));
-    let (at, root) = place.ok_or_else(|| {
-        Fail::new(
-            format!("the worktree {} is not a UTF-8 path", path.display()),
-            "set worktree.root to a path whose name is valid UTF-8",
-        )
-    })?;
-    if let Some(why) = untrusted {
-        notes.push(format!(
-            "Its worktree is not trusted: {why}. To trust it as it is, run servo trust grant in {root}."
-        ));
-    }
-    Ok(Ok(ForkPlace {
-        cwd: at,
-        workspace: ForkWorkspace::own(cwd, root, branch, start, ForkedFiles::Now),
-    }))
+/// What the `worktree` plugin keeps for the session `id`.
+fn state(store: &SessionStore, id: &SessionId) -> Result<PathBuf, StoreError> {
+    let own = Path::new(PLUGIN_STATE_DIR).join(servo_agent_plugin_worktree::ID);
+    store.dir(id).map(|dir| dir.join(own))
 }
 
 /// The folder in the worktree at `root` that is where `cwd` is in its own checkout.
@@ -276,6 +460,7 @@ pub(crate) fn facts(forked: &Forked) -> Vec<(&'static str, String)> {
     let Some(ForkWorkspace {
         worktree: Some(worktree),
         branch: Some(branch),
+        files,
         ..
     }) = &forked.from.workspace
     else {
@@ -284,7 +469,15 @@ pub(crate) fn facts(forked: &Forked) -> Vec<(&'static str, String)> {
     vec![
         ("Worktree", worktree.clone()),
         ("Branch", branch.clone()),
-        ("Files", "as they are now".to_owned()),
+        (
+            "Files",
+            match files {
+                ForkedFiles::Turn => {
+                    format!("as they were at the end of turn {}", forked.from.turn)
+                }
+                _ => "as they are now".to_owned(),
+            },
+        ),
     ]
 }
 

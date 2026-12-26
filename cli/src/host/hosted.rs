@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::{OnDisconnect, StoreError};
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, Opened, Placed,
+    CreateOpts, EndReason, Error, ForkOpts, ForkStart, Forked, ListFilter, Listing, Opened, Placed,
     Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
     SessionControl, SessionHandle, SessionId, SessionLibrary as _, SessionRef as _,
     SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution,
@@ -226,6 +226,10 @@ impl Sessions for Hosted {
 
     async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
         self.manager.fork(opts).await
+    }
+
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart> {
+        self.manager.fork_start(opts).await
     }
 
     fn models(&self) -> Vec<String> {

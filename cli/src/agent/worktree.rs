@@ -13,11 +13,12 @@ use servo_agent_core::{
     AgentWork, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell,
     ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
 };
+use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
-    AgentWorktree, AuditSink, Capabilities, Error, FileAccess, FileRule, Grant, NetworkDenial,
-    PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict, SESSION_TMP_DIR,
-    SessionId,
+    AgentWorktree, AuditSink, Capabilities, ChangedFile, Error, FileAccess, FileRule, Grant,
+    NetworkDenial, PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
+    SESSION_TMP_DIR, SessionId,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -428,9 +429,10 @@ impl Ground {
         &self,
         cwd: &Path,
         session: &SessionId,
+        files: Option<&Snapshot>,
     ) -> Result<(AgentWorktree, PathBuf, Option<String>), Fail> {
         let root = self.worktrees.root()?;
-        let owner = agent::Owner::Fork(self.worktrees.prefix());
+        let owner = agent::Owner::Fork(self.worktrees.prefix(), files);
         let held = self.begin(cwd, cwd, owner, session)?.worktree;
         let made = agent::Tree::of_fork(&held, Some(&root), session.as_str())
             .map_err(refused)
@@ -443,6 +445,37 @@ impl Ground {
                 Err(fail)
             }
         }
+    }
+
+    /// The files that `turn` left, for a session that works in `cwd` and whose `worktree`
+    /// plugin keeps its state in `state`, or why they are not known.
+    pub(crate) fn files_of(
+        &self,
+        state: &Path,
+        cwd: &Path,
+        turn: &str,
+    ) -> Result<Result<Snapshot, String>, Fail> {
+        let unread = self.unread(cwd)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        turns::find(state, cwd, turn, &unread).map_err(refused)
+    }
+
+    /// The files that are not as `then` has them, for a session that works in `cwd`.
+    pub(crate) fn changed_since(
+        &self,
+        then: &Snapshot,
+        cwd: &Path,
+    ) -> Result<Vec<ChangedFile>, Fail> {
+        let files = self.permissions.agent_file_rules(cwd).map_err(unguarded)?;
+        let confined = self.confined(Some(cwd), &[], files, &[])?;
+        let unread = self.unread(cwd)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        let scratch = agent::Scratch {
+            dir: &confined.tmp,
+            unread: &unread,
+        };
+        then.changed(cwd, scratch, &|line| confined.run(line))
+            .map_err(refused)
     }
 
     /// Make the worktree of the fork `session` again at `place`, from its branch, or from

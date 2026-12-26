@@ -12,8 +12,8 @@ use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
 use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
-    METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta, SessionStatus,
-    TurnReason, Warning,
+    ForkFiles, ForkOpts, METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta,
+    SessionStatus, TurnReason, Warning,
 };
 
 use crate::app::Given;
@@ -368,10 +368,10 @@ fn rows<'a>(metas: &'a [SessionMeta], running: &'a Running) -> Vec<Row<'a>> {
 /// The new id goes to stdout with the command that resumes it, because the fork
 /// is what this command produces: a script that forks reads the id from where it
 /// reads any answer.
-pub(crate) fn fork(id: &str, at: Option<u32>, here: bool, given: &Given) -> Result<u8, Fail> {
+pub(crate) fn fork(opts: &ForkOpts, given: &Given) -> Result<u8, Fail> {
     let (store, _) = store()?;
-    let source = store.resolve(id).map_err(fail)?;
-    let forked = forks::fork(&store, &source, at, here, given)?;
+    let source = store.resolve(&opts.source).map_err(fail)?;
+    let forked = forks::Asked::of(&store, &source, opts, given).fork()?;
     let mut out = Out::stdout();
     out.line(crate::style::stdout(format_args!(
         "Forked {source} at turn {}{} into {}.",
@@ -412,7 +412,9 @@ pub(crate) fn fork_to_resume(named: Option<&str>, given: &Given) -> Result<Sessi
             id
         }
     };
-    let forked = forks::fork(&store, &source, None, false, given)?;
+    // The copy ends on the latest finished turn, so its files are those of now.
+    let opts = ForkOpts::new(source.to_string()).with_files(Some(ForkFiles::Now));
+    let forked = forks::Asked::of(&store, &source, &opts, given).fork()?;
     crate::style::say(crate::style::stderr(format_args!(
         "servo: forked {source} at turn {}{} into {}",
         forked.from.turn,

@@ -14,8 +14,8 @@ pub const FOLDER_MOVED_NOTE: &str = "This session's folder changed";
 
 use crate::protocol::{
     ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
-    EventPayload, ForkWorkspace, Message, MsgId, NetworkGrant, QuestionRecord, ReapedRecord,
-    SessionInfo, SessionSnapshot, ShellRecord, ToolCall, TurnRecord, display_safe,
+    EventPayload, ForkWorkspace, ForkedFiles, Message, MsgId, NetworkGrant, QuestionRecord,
+    ReapedRecord, SessionInfo, SessionSnapshot, ShellRecord, ToolCall, TurnRecord, display_safe,
 };
 
 /// One entry in the conversation. Tool results have no message id of their own:
@@ -68,12 +68,20 @@ fn told_of_fork(fork: &ForkWorkspace) -> String {
     let branch = fork.branch.clone().map_or_else(String::new, |branch| {
         format!(", on branch {}", safe_string(branch))
     });
+    let files = match fork.files {
+        ForkedFiles::Turn => {
+            "they were at the end of the conversation above, and not as they are there now"
+        }
+        _ => {
+            "they were when the fork was made, which may not be how the conversation above left \
+             them"
+        }
+    };
     format!(
         " This session is a fork: a copy of the conversation in another session, which goes on \
          in {source}. This folder is a git worktree of its own{branch}. Its files started as \
-         those in {source} were when the fork was made, which may not be how the conversation \
-         above left them. Files that git ignores were not copied, so dependencies may have to be \
-         installed again. Work only in this folder: where the conversation names a path below \
+         those in {source}, as {files}. Files that git ignores were not copied, so dependencies \
+         may have to be installed again. Work only in this folder: where the conversation names a path below \
          {source}, use the same path here."
     )
 }

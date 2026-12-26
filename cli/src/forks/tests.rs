@@ -38,7 +38,10 @@ impl World {
 
     fn fork_of(&self, source: &SessionId) -> Forked {
         let store = SessionStore::new(&self.home);
-        fork(&store, source, None, false, &Given::default()).expect("a fork")
+        let opts = ForkOpts::new(source.to_string());
+        Asked::of(&store, source, &opts, &Given::default())
+            .fork()
+            .expect("a fork")
     }
 
     fn refs(&self) -> String {
@@ -132,16 +135,20 @@ fn a_fork_that_is_not_stored_leaves_no_worktree() {
             let mut made = None;
             let mut notes = Vec::new();
             let id = SessionId::from("20261218-100000-ffff");
-            let cwd = world.project.to_str().expect("utf8");
-            let place = placed(&id, cwd, &Given::default(), &mut made, &mut notes);
+            let (opts, given) = (ForkOpts::new(SOURCE), Given::default());
+            let asked = Asked::of(&store, &source, &opts, &given);
+            let point = store.fork_point(&source, None).expect("a finished turn");
+            let place = asked.place(&id, &point, &mut made, &mut notes);
             assert!(place.expect("no failure").is_ok());
             assert_eq!(world.worktrees(), 1);
             let (id, Made { ground, held }) = made.expect("it was made");
             ground.unfork(&held, &id);
             assert_eq!(world.worktrees(), 0);
 
-            let error =
-                fork(&store, &source, Some(9), false, &Given::default()).expect_err("no such turn");
+            let opts = opts.at(9);
+            let error = Asked::of(&store, &source, &opts, &given)
+                .fork()
+                .expect_err("no such turn");
             assert!(error.message().contains("turn 9"), "{}", error.message());
             assert_eq!(world.worktrees(), 0);
             assert_eq!(world.refs(), "");
@@ -205,6 +212,46 @@ fn a_worktree_whose_repository_is_gone_does_not_come_back() {
                 refused.problem().contains(&place.expect("a worktree")),
                 "{refused}"
             );
+        },
+    );
+}
+
+/// Files that would be rewritten under the source, and files that nothing kept, are refused
+/// where they are asked for, and there is no question about them when they are not.
+#[test]
+fn the_files_of_a_turn_need_a_worktree_and_a_copy() {
+    forking(
+        "the_files_of_a_turn_need_a_worktree_and_a_copy",
+        "",
+        |world| {
+            let store = SessionStore::new(&world.home);
+            let source = SessionId::from(SOURCE);
+            let given = Given::default();
+            let of_turn = ForkOpts::new(SOURCE).with_files(Some(ForkFiles::Turn));
+            let refused = |opts: &ForkOpts| {
+                let refused = Asked::of(&store, &source, opts, &given).fork();
+                let fail = refused.expect_err("no files to start with");
+                assert_eq!((world.stored(), world.worktrees()), (1, 0), "{fail}");
+                fail
+            };
+            let here = refused(&of_turn.clone().with_here(true));
+            assert!(here.problem().contains("source's folder"), "{here}");
+            let unknown = refused(&of_turn);
+            assert_eq!(
+                unknown.problem(),
+                "the files as of turn 1 are not known: none were recorded when it ended"
+            );
+            assert!(unknown.hint().contains("--files now"), "{unknown}");
+
+            let opts = ForkOpts::new(SOURCE);
+            let start = Asked::of(&store, &source, &opts, &given).start();
+            assert_eq!(start.expect("a turn"), ForkStart::new(1));
+
+            std::fs::remove_dir_all(world.project.join(".git")).expect("removed");
+            let shared = Asked::of(&store, &source, &of_turn, &given).fork();
+            let shared = shared.expect_err("no worktree to put them in");
+            assert_eq!(world.stored(), 1);
+            assert!(shared.problem().contains("the same folder"), "{shared}");
         },
     );
 }

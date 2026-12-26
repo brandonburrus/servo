@@ -287,6 +287,11 @@ This is separate from `SpawnSpec::grant`, because a granted command's process
 group is ended with its shell. An executor that ignores both leaves file entries
 checked only in the words of a command.
 
+`SpawnSpec::own_state` is a folder in a plugin's own state that this one spawn may write
+to. Only `SessionCtx::spawn` sets it, after it checked that the folder is the calling
+plugin's. An executor that write-denies plugin state lifts that for this folder and
+nothing else.
+
 `ProcessExecutor` in the SDK starts children in their own process group, hands
 out a `ProcessSignal` handle, and reaps a guarded group. A sandbox plugin wraps
 or rewrites `SpawnSpec` and delegates to it. The `sandbox` plugin uses it with
