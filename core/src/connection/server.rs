@@ -191,12 +191,11 @@ impl Server {
                 let _ = tokio::time::timeout(PATIENCE, writing).await;
                 left
             }
-            // Nothing reaches it any more. What it asked for before it went still holds, and
-            // a host that hung until then has yet to read that.
-            _ = &mut writing => {
-                let _ = tokio::time::timeout(PATIENCE, serving).await;
-                Left::Lost
-            }
+            // Nothing reaches it any more, but what it asked before it went still counts, such
+            // as to stop a host that hung. A client that is gone has an end to read up to.
+            _ = &mut writing => tokio::time::timeout(PATIENCE, serving)
+                .await
+                .unwrap_or(Left::Lost),
         }
     }
 
