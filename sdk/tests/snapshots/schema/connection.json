@@ -7459,6 +7459,35 @@
       "description": "Names one queued message, so it can be taken back.",
       "type": "string"
     },
+    "QueuedFile": {
+      "description": "A file attached to a message that waits, told without its bytes.",
+      "properties": {
+        "bytes": {
+          "default": 0,
+          "description": "How large it is. 0 when the session no longer has it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "default": "",
+          "description": "Its media type, such as `image/png`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "default": "",
+          "description": "The hash of its bytes in lower-case hex, by which a surface knows a file it sent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "QueuedInput": {
       "description": "One message that waits for the session to read it.",
       "properties": {
@@ -7473,6 +7502,13 @@
           "description": "Where in `text` are the names that are read when it is sent, in bytes.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
           },
           "type": "array"
         },
@@ -7743,6 +7779,18 @@
       },
       "required": [
         "supported"
+      ],
+      "type": "object"
+    },
+    "ReleaseAttachment": {
+      "description": "Let go of an uploaded file that no message will name. One the host no longer holds\nchanges nothing.",
+      "properties": {
+        "attachment_id": {
+          "$ref": "#/$defs/AttachmentId"
+        }
+      },
+      "required": [
+        "attachment_id"
       ],
       "type": "object"
     },
@@ -8337,6 +8385,16 @@
         "id": {
           "$ref": "#/$defs/SessionId"
         },
+        "read_denied": {
+          "description": "The paths that a file a person attaches may not be read from. Nothing when the host\ncannot say, and then only files inside `cwd` may be.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "title": {
           "type": [
             "string",
@@ -8759,8 +8817,25 @@
         "attachment_id": {
           "$ref": "#/$defs/AttachmentId"
         },
+        "bytes": {
+          "default": 0,
+          "description": "How large it is.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "default": "",
+          "description": "Its media type, read from its first bytes.",
+          "type": "string"
+        },
         "name": {
           "description": "The name as the session keeps it.",
+          "type": "string"
+        },
+        "sha256": {
+          "default": "",
+          "description": "The hash of its bytes, in lower-case hex.",
           "type": "string"
         }
       },
@@ -9474,6 +9549,13 @@
           },
           "type": "array"
         },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
+          },
+          "type": "array"
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -9709,6 +9791,14 @@
       },
       "reply": {
         "$ref": "#/$defs/StagedFile"
+      }
+    },
+    "attachment.release": {
+      "params": {
+        "$ref": "#/$defs/ReleaseAttachment"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "changes": {

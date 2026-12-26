@@ -27,7 +27,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S529** — Run a session through Google's Generate Content API (`generate_content`), also built in, which gateways serve.
   - [x] **S796** — Record what kind of failure a provider's error is, `rate_limit`, `overloaded`, `server`, `invalid_key`, or `invalid_request`, in `model.error` and `model.retry` on all five APIs, for an error status and an error inside a stream, and give advice by kind.
   - [x] **S797** — Refuse a `tool_choice` that forces a call for a Claude model that rejects it, on `messages`, when a session starts or changes model and before a request is sent, naming the setting to change.
-  - [ ] **S554** — Say once per switch of model that earlier thinking is not being sent.
+  - [x] **S554** — Say once per switch of model that earlier thinking is not being sent.
   - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
 - [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
   - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.

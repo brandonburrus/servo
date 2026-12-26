@@ -13,7 +13,7 @@ use super::{Action, App, Place, skill_names, unsent_notice, whereabouts};
 use crate::held::Line;
 use crate::input::Draft;
 use crate::keymap::KeyAction;
-use crate::mention;
+use crate::mention::{self, Mention};
 use crate::queue::{End, Found, Ticket};
 
 /// The message that is open, and what the prompt held before.
@@ -23,7 +23,7 @@ pub(crate) struct Editing {
     opened: String,
     /// Whether the prompt was given nothing, for the person to say whether to drop it.
     offered: bool,
-    aside: Aside,
+    pub(super) aside: Aside,
 }
 
 enum Message {
@@ -31,6 +31,8 @@ enum Message {
     Queued {
         input: Input,
         typed: Draft,
+        /// Those of its files that have no place in the prompt, and stay on it.
+        bare: Vec<Attachment>,
         end: End,
     },
     /// It is still in the session.
@@ -45,7 +47,12 @@ pub(crate) enum Ask {
     /// Drop every one of them.
     Clear,
     /// Send this one again, which `line` is shown for.
-    PutBack { input: Input, line: Line },
+    PutBack {
+        input: Input,
+        line: Line,
+        /// The files that were named in it since, to be read first.
+        mentions: Vec<Mention>,
+    },
     /// Send this one, which was never sent, as it is.
     Send(Found),
     /// Take this one, which was never sent, to send it as it was changed to.
@@ -70,13 +77,17 @@ impl Editing {
 }
 
 impl Found {
-    /// What was typed for it. Of the words of a message only the names are known to have
-    /// been typed, and pasted text runs nothing and names nothing.
+    /// What was typed for it, though not for this line. Of the words of a message only the
+    /// names are known to have been typed, and pasted text runs nothing and names nothing.
     pub(crate) fn typed(&self) -> Draft {
         if let Some(line) = &self.line {
-            return Line::plain(line.clone()).draft;
+            return Draft::recalled(line.clone());
         }
-        let mut draft = Line::plain(self.text.clone()).draft;
+        let mut draft = Draft {
+            text: self.text.clone(),
+            recalled: self.expand.clone(),
+            ..Draft::default()
+        };
         let mut at = 0;
         for name in &self.expand {
             draft.pasted.push(at..name.start);
@@ -98,7 +109,7 @@ impl App {
         let lent = matches!(self.shown(), Some(Shown::Ask { .. }));
         let editing = self.editing.as_ref().filter(|_| !lent)?;
         let (unsent, files) = match &editing.message {
-            Message::Queued { input, .. } => (false, input.attachments.len()),
+            Message::Queued { bare, .. } => (false, bare.len()),
             Message::Unsent(found) => (true, found.files),
         };
         Some(Open {
@@ -161,10 +172,11 @@ impl App {
             expand: input.expand.clone(),
             ..found.clone()
         };
-        let typed = typed.typed();
+        let typed = typed.typed().led_by(input.attachments.clone());
         let message = Message::Queued {
             input,
             typed: typed.clone(),
+            bare: Vec::new(),
             end,
         };
         self.open(message, typed);
@@ -226,7 +238,13 @@ impl App {
             if !kept {
                 app.recall(&draft.words());
             }
-            let Message::Queued { input, typed, end } = editing.message else {
+            let Message::Queued {
+                input,
+                typed,
+                bare,
+                end,
+            } = editing.message
+            else {
                 return None;
             };
             let edited = Line {
@@ -234,34 +252,33 @@ impl App {
                 alternate: false,
             };
             let is_message = !edited.draft.text.trim().is_empty() && !edited.is_command();
-            let (input, line) = match changed && !kept && is_message {
+            let (input, line, mentions) = match changed && !kept && is_message {
                 true => {
                     let mut input = input;
                     input.expand = mention::names(&edited.draft, &app.candidates);
                     input.text = edited.draft.words();
-                    // A label can come with a file from another line, as vim editing puts it.
+                    input.attachments = bare;
                     for file in edited.draft.attachments() {
-                        if !input
-                            .attachments
-                            .iter()
-                            .any(|sent| sent.bytes() == file.bytes())
-                        {
+                        let mut sent = input.attachments.iter();
+                        if !sent.any(|sent| sent.bytes() == file.bytes()) {
                             input.attachments.push(file);
                         }
                     }
-                    (input, edited)
+                    let mentions = mention::mentions(&edited.draft, &input.expand);
+                    (input, edited, mentions)
                 }
-                false => (
-                    input,
-                    Line {
+                false => {
+                    let line = Line {
                         draft: typed,
                         alternate: false,
-                    },
-                ),
+                    };
+                    (input, line, Vec::new())
+                }
             };
             Some(Ask::PutBack {
                 input: input.with_front(end == End::First),
                 line,
+                mentions,
             })
         })
     }
@@ -301,14 +318,14 @@ impl App {
                 })
             }
             Message::Queued { typed, .. } if emptied => {
-                let dropped = typed.text.clone();
+                let dropped = typed.words();
                 self.put_back(false);
                 self.dropped(&[dropped]);
                 Action::None
             }
             // Its files are nowhere but here, and a command would leave them behind.
-            Message::Queued { input, .. }
-                if !kept && line.is_command() && !input.attachments.is_empty() =>
+            Message::Queued { bare, .. }
+                if !kept && !bare.is_empty() && self.takes_no_files(&line) =>
             {
                 self.warning(
                     super::NO_FILE,
@@ -317,8 +334,14 @@ impl App {
                 Action::None
             }
             Message::Queued { typed, end, .. } if !kept && line.is_command() => {
-                let (instead_of, front) = (typed.text.clone(), *end == End::First);
+                let (instead_of, front) = (typed.words(), *end == End::First);
                 self.run_instead(line, &instead_of, front)
+            }
+            Message::Queued { .. }
+                if !kept && !line.draft.placed.is_empty() && self.takes_no_files(&line) =>
+            {
+                self.keeps_its_files(&line);
+                Action::None
             }
             Message::Queued { .. } => self.put_back(true).map_or(Action::None, Action::Queue),
         }
@@ -353,6 +376,7 @@ impl App {
                 // Behind the rest, as one goes that is sent unchanged: sent one after the
                 // other, they are read in the order they were typed.
                 editing.message = Message::Queued {
+                    bare: input.attachments.clone(),
                     input,
                     typed,
                     end: End::Last,
