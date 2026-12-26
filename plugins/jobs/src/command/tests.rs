@@ -599,22 +599,11 @@ fn kill_takes_exactly_one_id() {
 }
 
 #[test]
-fn slash_lists_by_default_and_never_starts() {
-    assert_eq!(
-        parse_slash_tokens(&[]).unwrap(),
-        SlashRequest::List { only: None }
-    );
-    assert_eq!(
-        parse_slash_tokens(&["list"]).unwrap(),
-        SlashRequest::List { only: None }
-    );
-    assert_eq!(
-        parse_slash_tokens(&["list", "--only", "agents"]).unwrap(),
-        SlashRequest::List {
-            only: Some(BackgroundKind::Agent)
-        }
-    );
-    assert!(parse_slash_tokens(&["list", "--only", "1"]).is_err());
+fn slash_shows_the_jobs_by_default_and_never_starts() {
+    assert_eq!(parse_slash_tokens(&[]).unwrap(), SlashRequest::Show);
+    assert_eq!(parse_slash_tokens(&["list"]).unwrap(), SlashRequest::List);
+    let refused = parse_slash_tokens(&["list", "--only", "agents"]).unwrap_err();
+    assert!(refused.contains("/agents"), "{refused}");
     assert_eq!(
         parse_slash_tokens(&["logs", "1", "--tail", "4"]).unwrap(),
         SlashRequest::Logs {

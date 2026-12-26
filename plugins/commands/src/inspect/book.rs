@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use servo_agent_sdk::{
     AgentState, Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource,
     BrowserView, EventPayload, InspectedStep, Inspection, PagePart, PriceTable, PromptReport, Role,
-    SentRequests, Sheet, StepKind,
+    SentRequests, SessionId, Sheet, StepKind,
 };
 
 use super::beside::{blocked, calls};
@@ -13,6 +13,26 @@ use super::compaction::{Came, Unsent};
 use super::figures::{self, Figures, Span, count, covered, many, summarizing, time};
 use super::message::plus;
 use super::words::{Outcome, Told, asked_reviewer, ended, first, line, said, told};
+
+/// Whether `step` is the command that the call `id` ran.
+pub(super) fn ran(step: &InspectedStep, id: &str) -> bool {
+    step.kind == StepKind::Command
+        && step.events.iter().any(|event| match &event.payload {
+            EventPayload::ToolStarted { call_id, .. }
+            | EventPayload::ToolVetoed { call_id, .. } => call_id.as_str() == id,
+            _ => false,
+        })
+}
+
+/// Whether `step` is the message `id`.
+fn wrote(step: &InspectedStep, id: &str) -> bool {
+    step.events.iter().any(|event| match &event.payload {
+        EventPayload::UserMessage { msg_id, .. } | EventPayload::OutsideMessage { msg_id, .. } => {
+            msg_id.as_str() == id
+        }
+        _ => false,
+    })
+}
 
 /// The views, in the order the page has them.
 pub(super) const EVERYTHING: usize = 0;
@@ -39,6 +59,8 @@ pub(super) const AGENT: Role = Role::Paste;
 pub(super) struct Log {
     /// Whether it is that of an agent.
     pub(super) is_agent: bool,
+    /// The session of an agent, once it has one.
+    pub(super) session: Option<SessionId>,
     /// What the agent was called. The session has no name here.
     pub(super) label: String,
     pub(super) state: Option<AgentState>,
@@ -91,13 +113,17 @@ impl Book {
         let parents: Vec<Option<usize>> =
             inspection.agents.iter().map(|agent| agent.parent).collect();
         logs.extend(inspection.agents.into_iter().map(|agent| {
-            Log::new(
+            let log = Log::new(
                 agent.label,
                 agent.state,
                 agent.steps,
                 agent.sent,
                 agent.unread,
-            )
+            );
+            Log {
+                session: agent.session,
+                ..log
+            }
         }));
         let mut from = 0;
         for log in &mut logs {
@@ -303,6 +329,35 @@ impl Book {
         let session = &self.logs[0];
         let start = session.from + session.steps.len().saturating_sub(1);
         Browser::new(views, columns, rows).with_start(start)
+    }
+
+    /// The row of the command that the call `id` ran, in this session or in an agent. The
+    /// last one, for a provider that uses its ids again.
+    pub(super) fn command_of(&self, id: &str) -> Option<usize> {
+        self.places.iter().rposition(|(log, step)| {
+            let step = &self.logs[*log].steps[*step];
+            ran(step, id)
+        })
+    }
+
+    /// The page as it opens on what the message or the agent's session `id` cost, or on what
+    /// everything did without one. `None` when there is no such thing.
+    pub(super) fn opened_on_cost(&self, id: &str) -> Option<Browser> {
+        let browser = self.browser().with_view(COST);
+        if id.is_empty() {
+            return Some(browser);
+        }
+        let of = |log: &Log| log.session.as_ref().is_some_and(|own| own.as_str() == id);
+        let row = match self.logs.iter().find(|log| of(log)) {
+            // One that has done nothing has only the row that started it.
+            Some(log) if log.steps.is_empty() => log.opener.unwrap_or(browser.start),
+            Some(log) => log.from,
+            None => {
+                let steps = self.logs[0].steps.iter();
+                steps.clone().position(|step| wrote(step, id))?
+            }
+        };
+        Some(browser.with_start(row))
     }
 
     pub(super) fn row(&self, row: usize) -> BrowserRow {
@@ -556,6 +611,7 @@ impl Log {
     ) -> Self {
         Self {
             is_agent: false,
+            session: None,
             label,
             state,
             opener: None,

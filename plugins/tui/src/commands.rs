@@ -43,6 +43,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
         own(HelpTopic::Conversation, Copy),
         own(HelpTopic::Setup, Themes),
         own(HelpTopic::Files, Diff),
+        own(HelpTopic::Conversation, Cost),
         own(HelpTopic::Setup, Keybinds),
         own(HelpTopic::Setup, Changelog::new(build_info)),
         own(HelpTopic::Setup, Help),
@@ -107,7 +108,7 @@ impl SlashCommand for Help {
 /// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 32] = [
+const LISTED: [&str; 33] = [
     "new",
     "sessions",
     "fork",
@@ -121,6 +122,7 @@ const LISTED: [&str; 32] = [
     "branch",
     "undo",
     "diff",
+    "cost",
     "agents",
     "jobs",
     "btw",
@@ -344,13 +346,14 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 22] = [
+const OFFERED: [&str; 23] = [
     "new",
     "sessions",
     "fork",
     "rename",
     "copy",
     "diff",
+    "cost",
     "model",
     "system-prompt",
     "inspect",
@@ -1045,6 +1048,10 @@ pub(crate) const SESSIONS: [&str; 2] = ["sessions", "resume"];
 /// screen; with anything after it, the command a plugin registered answers.
 pub(crate) const AGENTS: &str = "agents";
 
+/// The command that asks a side question. With nothing after it, the surface opens the
+/// last one again.
+pub(crate) const SIDE_QUESTION: &str = "btw";
+
 /// The name `/diff` is routed by: the surface opens its own screen for it.
 pub(crate) const DIFF: &str = "diff";
 
@@ -1074,6 +1081,9 @@ impl SlashCommand for Diff {
          - `/diff branch` shows what changed since this branch left the default one\n\
          - Tab goes to the next view, Enter opens a file, and Esc goes back\n\
          - Ctrl+R shows the files as they are now, when they changed since\n\
+         - In an open file, `c` comments on a line, and Space selects several lines first\n\
+         - `s` puts the comments in the prompt, with the lines they are about\n\
+         - `e` opens the file in your editor, and `i` shows the command that changed it\n\
          - An agent that works in its own copy of the project has a row of its own"
     }
 
@@ -1109,6 +1119,46 @@ impl SlashCommand for Diff {
                 "/diff has no view called {other}: use uncommitted, session or branch, or \
                  nothing for the last turn"
             ),
+        }))
+    }
+}
+
+/// The name `/cost` is routed by: the surface opens its own screen for it.
+pub(crate) const COST: &str = "cost";
+
+/// `/cost`: what the session and its agents spent.
+struct Cost;
+
+#[async_trait]
+impl SlashCommand for Cost {
+    fn name(&self) -> &str {
+        COST
+    }
+
+    fn summary(&self) -> &str {
+        "Show what this session and its agents have spent"
+    }
+
+    fn details(&self) -> &str {
+        "Opens what this session and every agent below it have spent so far. It follows along \
+         while they work.\n\n\
+         - `Tab` goes between by agent, by message, and by model\n\
+         - The selected row shows its limits, what the money went on, and its tokens\n\
+         - `Enter` shows the steps of an agent or a message in `/inspect`, with the cost of each\n\
+         - With a model that has no known price there is no total, and it says where to set one\n\
+         - The figures come from the `budgeting` plugin, at the prices in force now"
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        // The terminal opens its screen itself. Another surface has no such screen.
+        Err(Error::Invalid(match args.trim() {
+            "" => "/cost opens the terminal surface's cost screen".to_owned(),
+            _ => "/cost takes no arguments".to_owned(),
         }))
     }
 }
@@ -1153,7 +1203,7 @@ impl SlashCommand for Keybinds {
     }
 }
 
-/// `/changelog`: the release notes this build shipped with.
+/// `/changelog`: the notes of every release up to this build.
 struct Changelog {
     build_info: Option<BuildInfo>,
 }
@@ -1175,13 +1225,14 @@ impl SlashCommand for Changelog {
     }
 
     fn summary(&self) -> &str {
-        "Show the changelog for the running version"
+        "See what changed in this version and every earlier one"
     }
 
     fn details(&self) -> &str {
-        "Prints the release notes built into this version.\n\n\
-         - Headed with the running version\n\
-         - A build without a changelog or build information says so"
+        "Opens a page with every release up to this version, a line for each change.\n\n\
+         - `Enter` opens a release, and then a change to read in full\n\
+         - `/` searches every release\n\
+         - The notes are part of Servo, so it works offline"
     }
 
     async fn run(
@@ -1198,31 +1249,30 @@ impl SlashCommand for Changelog {
             .as_ref()
             .and_then(BuildInfo::version_line)
             .filter(|version| !version.trim().is_empty());
-        let changelog = self
-            .build_info
-            .as_ref()
-            .and_then(BuildInfo::changelog)
-            .filter(|changelog| !changelog.trim().is_empty());
-        match (version, changelog) {
-            (Some(version), Some(changelog)) => {
-                services.print(&format!(
-                    "# Changelog for Servo {version}\n\n{}",
-                    changelog.trim_end()
-                ));
-            }
-            (Some(version), None) => services.warn(&servo_agent_sdk::Warning::new(
-                format!(
-                    "No changelog is installed for Servo {version}; this build has no \
-                     embedded changelog snapshot."
-                ),
-                "install a build with its changelog embedded, or read the changelog online",
-            )),
-            (None, _) => services.warn(&servo_agent_sdk::Warning::new(
+        let changelog = self.build_info.as_ref().and_then(BuildInfo::changelog);
+        let Some(version) = version else {
+            services.warn(&servo_agent_sdk::Warning::new(
                 "No changelog is installed: this host did not provide build information.",
                 "run /changelog from the servo binary that embeds the build information",
-            )),
+            ));
+            return Ok(());
+        };
+        // The line goes on with what the build is for.
+        let running = version.split_whitespace().next().unwrap_or_default();
+        let page = changelog.and_then(|changelog| crate::changelog::page(changelog, running));
+        match page {
+            Some(page) => services.page(page).await,
+            None => {
+                services.warn(&servo_agent_sdk::Warning::new(
+                    format!(
+                        "No changelog is installed for Servo {version}; this build has no \
+                         embedded changelog."
+                    ),
+                    "install a build with its changelog embedded, or read the changelog online",
+                ));
+                Ok(())
+            }
         }
-        Ok(())
     }
 }
 

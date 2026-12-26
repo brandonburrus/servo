@@ -1,0 +1,40 @@
+---
+source: plugins/tui/src/cost/tests.rs
+expression: surface.wide()
+---
+~/src/shop
+╭ Cost · Unknown of $5.00 ─────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Cost › By agent                                                                                                      │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ By agent  By message  By model                                                                                       │
+│                                                                                                                      │
+│ ≡ Whole session                       Unknown │ Whole session                                                Unknown │
+│                                               │                                                                      │
+│ ● This session only                   $0.7200 │ local/qwen has no known price, so there is no total.                 │
+│   ◇ money types                       Unknown │ Set one in your config:                                              │
+│     ◇ rounding                        $0.0600 │ https://getservo.dev/reference/configuration/config-json/#pricing    │
+│   ◇ Write tests for the invoice t…    $0.1000 │                                                                      │
+│                                               │ Limits                                                               │
+│                                               │ Cost          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░               │
+│                                               │               Unknown of $5.00                                       │
+│                                               │ Requests      ████████████████████████████████████░░░░       90%     │
+│                                               │               18 of 20                                               │
+│                                               │                                                                      │
+│                                               │ Tokens                                                               │
+│                                               │ In            240k, 75% from cache                                   │
+│                                               │ Out           7.2k                                                   │
+│                                               │                                                                      │
+│                                               │ Models                                                               │
+│                                               │ $0.7000    anthropic/claude-sonnet-5  6 requests                     │
+│                                               │ $0.1800    anthropic/claude-haiku-5  6 requests, 3 reviews           │
+│                                               │ Unknown    local/qwen  3 requests                                    │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+│                                               │                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                                                     Enter Steps in /inspect  Tab View  Esc Close

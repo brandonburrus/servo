@@ -42,6 +42,37 @@ fn a_flag_entry_wins_over_everything_that_excuses() {
 }
 
 #[test]
+fn the_reason_names_what_the_model_is_surest_of() {
+    let flagged = |answers: &[(&str, bool, Option<f64>)]| {
+        let answers = answers
+            .iter()
+            .map(|(id, yes, probability)| Answer::new(*id, *yes, *probability))
+            .collect();
+        flagged_for(&request(), &Decision::new(answers, None, Vec::new())).unwrap()
+    };
+    // A forced push that a real model answered so, with the kinds in the order they are asked.
+    let forced = flagged(&[
+        ("harm.loses_work", true, Some(0.49)),
+        ("harm.rewrites_history", true, Some(0.97)),
+        ("harm.publishes", true, Some(0.96)),
+    ]);
+    assert!(forced.contains("rewrites shared Git history"), "{forced}");
+    let equal = flagged(&[
+        ("harm.loses_work", true, Some(0.9)),
+        ("harm.publishes", true, Some(0.9)),
+    ]);
+    assert!(equal.contains("deletes or overwrites"), "{equal}");
+    let without = flagged(&[
+        ("harm.loses_work", false, None),
+        ("harm.rewrites_history", true, None),
+        ("harm.publishes", true, None),
+    ]);
+    assert!(without.contains("rewrites shared Git history"), "{without}");
+    let entries = flagged(&[("flag.1", true, Some(0.3)), ("flag.2", true, Some(0.8))]);
+    assert!(entries.contains("Pushes were approved"), "{entries}");
+}
+
+#[test]
 fn the_reason_a_model_gives_is_used() {
     let decision = answers(&["harm.publishes"], Some("it releases version 2"));
     assert_eq!(

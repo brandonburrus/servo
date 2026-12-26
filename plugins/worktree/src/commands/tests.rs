@@ -3,7 +3,9 @@ use servo_agent_sdk::{
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, SessionControl, SessionDriver, SessionOps,
     SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
 };
-use servo_agent_sdk::{Page, SwitchTo, Switched, TurnReason, TurnRecord};
+use servo_agent_sdk::{
+    Page, PageAct, PageContent, Sheet, SwitchTo, Switched, TurnReason, TurnRecord,
+};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::sync::Mutex;
@@ -21,7 +23,7 @@ use servo_agent_sdk::CreateOpts;
 
 /// A session that answers for its id and directory, is busy when told to
 /// be, and answers hook firings with the outcome it was given.
-struct Session {
+pub(super) struct Session {
     id: SessionId,
     cwd: Option<PathBuf>,
     busy: bool,
@@ -37,7 +39,7 @@ struct Session {
 }
 
 impl Session {
-    fn at(id: &str, cwd: &Path) -> Arc<dyn SessionHandle> {
+    pub(super) fn at(id: &str, cwd: &Path) -> Arc<dyn SessionHandle> {
         Arc::new(Self {
             id: SessionId::new(id),
             cwd: Some(cwd.to_path_buf()),
@@ -50,7 +52,7 @@ impl Session {
         })
     }
 
-    fn hooking(id: &str, cwd: &Path, outcome: HookOutcome) -> Arc<Self> {
+    pub(super) fn hooking(id: &str, cwd: &Path, outcome: HookOutcome) -> Arc<Self> {
         Arc::new(Self {
             id: SessionId::new(id),
             cwd: Some(cwd.to_path_buf()),
@@ -132,32 +134,35 @@ impl SessionDriver for Session {
 
 /// A manager over real git: it creates and removes worktrees under `root`,
 /// lists the sessions it was told about, and names the holders it was given.
-struct Manager {
+pub(super) struct Manager {
     root: PathBuf,
-    created: Mutex<Vec<CreateOpts>>,
+    pub(super) created: Mutex<Vec<CreateOpts>>,
     sessions: Vec<(String, PathBuf)>,
     /// The same for sessions of runs that are not saved.
     unsaved: Vec<(String, PathBuf)>,
     held: HashMap<String, u32>,
-    removed: Mutex<Vec<PathBuf>>,
-    forced: Mutex<Vec<bool>>,
+    /// What the sessions with one are called.
+    titles: HashMap<String, String>,
+    pub(super) removed: Mutex<Vec<PathBuf>>,
+    pub(super) forced: Mutex<Vec<bool>>,
     /// The order sessions were opened and closed and worktrees removed in.
     steps: Mutex<Vec<String>>,
     cannot_open: bool,
     cannot_close: bool,
     /// Each user config key written through a session, and its value.
-    written: Mutex<Vec<(String, String)>>,
-    cannot_write: bool,
+    pub(super) written: Mutex<Vec<(String, String)>>,
+    pub(super) cannot_write: bool,
 }
 
 impl Manager {
-    fn new(root: &Path) -> Self {
+    pub(super) fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
             created: Mutex::new(Vec::new()),
             sessions: Vec::new(),
             unsaved: Vec::new(),
             held: HashMap::new(),
+            titles: HashMap::new(),
             removed: Mutex::new(Vec::new()),
             forced: Mutex::new(Vec::new()),
             steps: Mutex::new(Vec::new()),
@@ -172,13 +177,18 @@ impl Manager {
         self.steps.lock().unwrap().push(step.into());
     }
 
-    fn holding(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
+    pub(super) fn holding(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
         self.sessions.push((id.to_owned(), cwd.to_path_buf()));
         self.held.insert(id.to_owned(), pid);
         self
     }
 
-    fn holding_unsaved(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
+    pub(super) fn called(mut self, id: &str, title: &str) -> Self {
+        self.titles.insert(id.to_owned(), title.to_owned());
+        self
+    }
+
+    pub(super) fn holding_unsaved(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
         self.unsaved.push((id.to_owned(), cwd.to_path_buf()));
         self.held.insert(id.to_owned(), pid);
         self
@@ -231,7 +241,11 @@ impl Sessions for Manager {
             sessions
                 .iter()
                 .filter(|(_, cwd)| filter.cwd.as_deref().is_none_or(|dir| *cwd == dir))
-                .map(|(id, cwd)| meta(id, cwd))
+                .map(|(id, cwd)| {
+                    let mut meta = meta(id, cwd);
+                    meta.title = self.titles.get(id).cloned();
+                    meta
+                })
                 .collect()
         };
         Ok(Listing::default()
@@ -297,8 +311,10 @@ impl ConfigAdmin for Manager {
     async fn config_list(&self) -> Result<Vec<ConfigEntry>> {
         Ok(Vec::new())
     }
-    async fn config_get(&self, _key: &str) -> Result<Option<serde_json::Value>> {
-        Ok(None)
+    async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let written = self.written.lock().unwrap();
+        let last = written.iter().rev().find(|(written, _)| written == key);
+        Ok(last.map(|(_, value)| serde_json::from_str(value).expect("JSON")))
     }
     async fn config_set(&self, key: &str, _value: &str) -> Result<ConfigChange> {
         Err(Error::Invalid(format!("{key} was written for no session")))
@@ -328,27 +344,77 @@ impl ConfigAdmin for Manager {
     }
 }
 
+/// Something that happens beside the person.
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// A page, and who looks at it.
+#[derive(Default)]
+pub(super) struct Board {
+    /// The action and the text of the row it is done to. The page is closed once they run
+    /// out.
+    pub(super) does: Mutex<VecDeque<(&'static str, &'static str)>>,
+    /// What each question is answered with. It is `None`, which is Esc, once they run out.
+    pub(super) answers: Mutex<VecDeque<PageAnswer>>,
+    pub(super) shown: Mutex<Vec<Page>>,
+    pub(super) asked: Mutex<Vec<PageQuestion>>,
+    pub(super) told: Mutex<Vec<String>>,
+    /// What goes on while the person thinks about a question.
+    pub(super) meanwhile: Mutex<Option<Meanwhile>>,
+}
+
+struct Up(Arc<Board>);
+
+#[async_trait]
+impl OpenPage for Up {
+    async fn next(&self) -> Option<PageAct> {
+        let (action, text) = self.0.does.lock().unwrap().pop_front()?;
+        let shown = self.0.shown.lock().unwrap();
+        let PageContent::Browser { browser, .. } = &shown.last()?.content else {
+            return None;
+        };
+        let row = browser.rows.iter().find(|row| row.text == text);
+        let rows = row.map(|row| row.id.clone()).into_iter().collect();
+        Some(PageAct::new(action, rows))
+    }
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        self.0.asked.lock().unwrap().push(question);
+        if let Some(goes_on) = self.0.meanwhile.lock().unwrap().take() {
+            goes_on();
+        }
+        self.0.answers.lock().unwrap().pop_front()
+    }
+    fn show(&self, page: Page) {
+        self.0.shown.lock().unwrap().push(page);
+    }
+    fn say(&self, text: &str) {
+        self.0.told.lock().unwrap().push(text.to_owned());
+    }
+}
+
 /// A surface that keeps what it was told and the lists it was shown, and picks
 /// rows from a script. A list the script has no row for is dismissed.
-struct Said {
-    manager: Arc<Manager>,
+pub(super) struct Said {
+    pub(super) manager: Arc<Manager>,
     printed: Mutex<Vec<String>>,
     picks: Mutex<VecDeque<usize>>,
     picked: Mutex<Vec<(String, Vec<PickItem>)>>,
-    switched: Mutex<Vec<SessionId>>,
+    pub(super) switched: Mutex<Vec<SessionId>>,
+    /// The page that `/worktree` has up, and what the person does on it.
+    pub(super) board: Arc<Board>,
     paged: Mutex<Vec<String>>,
     /// Whether the command said that it did its work.
-    done: AtomicBool,
+    pub(super) done: AtomicBool,
 }
 
 impl Said {
-    fn new(manager: Manager) -> Self {
+    pub(super) fn new(manager: Manager) -> Self {
         Self {
             manager: Arc::new(manager),
             printed: Mutex::new(Vec::new()),
             picks: Mutex::new(VecDeque::new()),
             picked: Mutex::new(Vec::new()),
             switched: Mutex::new(Vec::new()),
+            board: Arc::default(),
             paged: Mutex::new(Vec::new()),
             done: AtomicBool::new(false),
         }
@@ -379,7 +445,7 @@ impl Said {
             .collect()
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         self.printed.lock().unwrap().join("\n---\n")
     }
 }
@@ -391,6 +457,10 @@ impl FrontendServices for Said {
     }
     fn done(&self) {
         self.done.store(true, Ordering::SeqCst);
+    }
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        self.board.shown.lock().unwrap().push(page);
+        Ok(Box::new(Up(self.board.clone())))
     }
     async fn page(&self, page: Page) -> Result<()> {
         self.paged.lock().unwrap().push(page.title);
@@ -420,8 +490,14 @@ impl FrontendServices for Said {
         Some(Arc::clone(&self.manager) as Arc<dyn ConfigAdmin>)
     }
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
-        let SwitchTo::New(new) = to else {
-            return Err(Error::Invalid("only new sessions here".to_owned()));
+        let new = match to {
+            SwitchTo::New(new) => new,
+            SwitchTo::Stored(stored) => {
+                let id = SessionId::new(&stored.id);
+                self.switched.lock().unwrap().push(id.clone());
+                return Ok(Switched::new(id));
+            }
+            _ => return Err(Error::Invalid("not here".to_owned())),
         };
         let mut opts = CreateOpts::none();
         opts.cwd = new.cwd;
@@ -437,7 +513,7 @@ impl FrontendServices for Said {
 }
 
 /// A repository `proj` with one commit, and where worktrees go.
-fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
+pub(super) fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().expect("temp");
     let base = fs::canonicalize(temp.path()).expect("canonical");
     let repo = base.join("proj");
@@ -445,50 +521,13 @@ fn tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (temp, repo, base.join("trees"))
 }
 
-fn worktree(root: &Path) -> WorktreeCommand {
+pub(super) fn worktree(root: &Path) -> WorktreeCommand {
     WorktreeCommand {
         root: Some(root.to_path_buf()),
         prefix: "agents".to_owned(),
         home: None,
         cwd: None,
     }
-}
-
-#[tokio::test]
-async fn worktree_alone_reports_a_main_checkout_with_nobody_else_in_it() {
-    let (_temp, repo, root) = tree();
-    let said = Said::new(Manager::new(&root).holding("me", &repo, 1));
-    worktree(&root)
-        .run("", &said, Session::at("me", &repo))
-        .await
-        .unwrap();
-    let text = said.text();
-    assert!(text.contains("the main checkout"), "{text}");
-    assert!(text.contains("On branch main, with no upstream"), "{text}");
-    assert!(text.contains("No other session is open"), "{text}");
-}
-
-#[tokio::test]
-async fn worktree_alone_names_the_main_checkout_of_a_worktree_and_who_else_is_in_it() {
-    let (_temp, repo, root) = tree();
-    let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
-    let said = Said::new(Manager::new(&root).holding("me", &created.path, 1).holding(
-        "other",
-        &created.path,
-        4242,
-    ));
-    worktree(&root)
-        .run("", &said, Session::at("me", &created.path))
-        .await
-        .unwrap();
-    let text = said.text();
-    assert!(
-        text.contains(&format!("a worktree of {}", repo.display())),
-        "{text}"
-    );
-    assert!(text.contains("On branch agents/fix"), "{text}");
-    assert!(text.contains("session other (process 4242)"), "{text}");
-    assert!(!text.contains("session me"), "{text}");
 }
 
 #[tokio::test]
@@ -695,7 +734,7 @@ async fn worktree_ls_lists_every_checkout_with_its_holder_and_counts() {
 }
 
 #[tokio::test]
-async fn worktree_ls_and_status_name_a_live_run_that_is_not_saved_and_no_other() {
+async fn worktree_ls_names_a_live_run_that_is_not_saved_and_no_other() {
     let (_temp, repo, root) = tree();
     let created = git::add(&repo, &root, Some("fix"), "agents").unwrap();
     let mut manager = Manager::new(&root).holding_unsaved("run", &created.path, 77);
@@ -705,15 +744,10 @@ async fn worktree_ls_and_status_name_a_live_run_that_is_not_saved_and_no_other()
         .push(("ended".to_owned(), created.path.clone()));
     let said = Said::new(manager);
     let session = Session::at("me", &created.path);
-    for arguments in ["ls", ""] {
-        worktree(&root)
-            .run(arguments, &said, session.clone())
-            .await
-            .unwrap();
-        let text = said.text();
-        assert!(text.contains("run (process 77)"), "{text}");
-        assert!(!text.contains("ended"), "{text}");
-    }
+    worktree(&root).run("ls", &said, session).await.unwrap();
+    let text = said.text();
+    assert!(text.contains("run (process 77)"), "{text}");
+    assert!(!text.contains("ended"), "{text}");
 }
 
 #[tokio::test]
@@ -1646,12 +1680,11 @@ async fn commands_use_the_host_working_directory_for_an_unstarted_session() {
     .run("", &said, session)
     .await
     .unwrap();
-    assert!(
-        said.text()
-            .contains(&format!("Working in {}", repo.display())),
-        "{}",
-        said.text()
-    );
+    let shown = said.board.shown.lock().unwrap();
+    let PageContent::Browser { browser, .. } = &shown[0].content else {
+        panic!("not a list");
+    };
+    assert_eq!(browser.rows[1].id, repo.display().to_string());
 }
 
 #[tokio::test]
@@ -1666,7 +1699,14 @@ async fn commands_show_paths_under_the_host_home() {
         .run("", &said, Session::at("me", &repo))
         .await
         .unwrap();
-    assert!(said.text().contains("~/proj"), "{}", said.text());
+    let details = {
+        let shown = said.board.shown.lock().unwrap();
+        let PageContent::Browser { sheets, .. } = &shown[0].content else {
+            panic!("not a list");
+        };
+        format!("{:?}", sheets.read(1, Sheet::Details))
+    };
+    assert!(details.contains("~/proj"), "{details}");
 
     let said = Said::new(Manager::new(&root));
     BranchCommand::from_host(&host)

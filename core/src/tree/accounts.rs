@@ -341,7 +341,7 @@ impl Accounts {
 
     /// What `model` charges `session`: what its own config says, else what that of
     /// the nearest session above it does.
-    fn price(&self, session: &SessionId, model: &ModelRef) -> Option<Pricing> {
+    pub(super) fn price(&self, session: &SessionId, model: &ModelRef) -> Option<Pricing> {
         self.up(session)
             .find_map(|(_, account)| account.prices.get(&model.provider, &model.model))
     }

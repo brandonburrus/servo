@@ -1,8 +1,12 @@
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
 use futures::stream;
 use servo_agent_sdk::testing::{FakeManager, FakeSession};
-use servo_agent_sdk::{Event, Sessions, TransientPayload};
-use tokio::io::AsyncReadExt as _;
+use servo_agent_sdk::{CreateOpts, Event, Sessions, TransientPayload};
+use tokio::io::{AsyncReadExt as _, ReadBuf};
 
+use super::super::wire::encode_call;
 use super::*;
 
 /// How many events a client that stalled has still to be given.
@@ -78,6 +82,75 @@ async fn an_answer_goes_behind_all_a_client_missed() {
             None => panic!("it is never answered"),
         }
     }
+}
+
+/// A client that is gone: nothing can be written to it, and what it said can be read.
+struct Gone {
+    said: VecDeque<Vec<u8>>,
+    refused: bool,
+}
+
+impl AsyncRead for Gone {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        // Everything after the first line is read once a write has failed.
+        if self.said.len() == 1 && !self.refused {
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        if let Some(line) = self.said.pop_front() {
+            buf.put_slice(&line);
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Gone {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.refused = true;
+        Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// A host that hung wakes to a client that asked it to stop and left. It may find first that
+/// it can tell the client nothing, and stops all the same.
+#[tokio::test]
+async fn what_a_client_asked_before_it_went_is_done() {
+    let sessions = Arc::new(FakeManager::new(crate::fold));
+    let opened = sessions.create(CreateOpts::default()).await;
+    let session = opened.expect("it opens").session;
+    let server = Server::new(
+        session,
+        FrontendHost::new(Arc::clone(&sessions) as _),
+        "1.2.3",
+    );
+    // The first is refused, which is what cannot be written.
+    let calls = [
+        encode_call(1, &Leave::default()),
+        encode_call(2, &Stop::default()),
+    ];
+    let line = |call: serde_json::Result<String>| format!("{}\n", call.expect("it is JSON"));
+    let gone = Gone {
+        said: calls.map(|call| line(call).into_bytes()).into(),
+        refused: false,
+    };
+    server.attach(gone).await;
+    assert!(sessions.opened()[0].closed().is_some(), "it goes on");
 }
 
 /// A file of a message that waited goes back to its client, up to what one may have there.
