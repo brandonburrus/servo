@@ -66,6 +66,7 @@ fn stored_names_complete_without_a_request() {
 #[test]
 fn providers_and_the_levels_known_for_a_model_complete() {
     let work = Workspace::repo();
+    work.configure(&json!({"providers": {"mock": {}}}));
     let mock = Mock::start(Vec::new());
     let levels = || answer(&work, &mock, &["run", "--effort", ""]);
     assert_eq!(answer(&work, &mock, &["provider", "test", ""]), ["mock"]);
