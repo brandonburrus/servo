@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::protocol::{
     BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, NoticeKind, OutputAnnotation,
-    SessionId, SessionInfo, SessionView, StopKind, TurnId,
+    SessionId, SessionInfo, SessionView, StopKind, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -1049,6 +1049,21 @@ impl TurnStartInput {
     }
 }
 
+/// A turn has ended, whatever it ended as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct TurnEndInput {
+    pub turn: TurnId,
+    pub reason: TurnReason,
+}
+
+impl TurnEndInput {
+    #[must_use]
+    pub fn new(turn: TurnId, reason: TurnReason) -> Self {
+        Self { turn, reason }
+    }
+}
+
 /// The input about to be committed as a user message: the one that opens the
 /// turn, or one steered into it while it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1263,6 +1278,14 @@ impl TurnStartAnswer {
             hint: Some(hint.into()),
         }
     }
+}
+
+/// One answer at [`HookPoint::TurnEnd`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TurnEndAnswer {
+    /// Carry on.
+    Continue,
 }
 
 /// One answer at [`HookPoint::UserMessage`].
@@ -1489,6 +1512,18 @@ pub trait TurnStartHook: Send + Sync + 'static {
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer>;
 }
 
+/// A hook told that a turn ended, once its end is in the log. The next turn waits for it.
+#[async_trait]
+pub trait TurnEndHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+    async fn call(&self, input: TurnEndInput, ctx: &SessionCtx) -> Result<TurnEndAnswer>;
+}
+
 /// A hook asked before a user message is committed.
 #[async_trait]
 pub trait UserMessageHook: Send + Sync + 'static {
@@ -1584,6 +1619,7 @@ enum HookKind {
     SessionStart(Arc<dyn SessionStartHook>),
     SessionEnd(Arc<dyn SessionEndHook>),
     TurnStart(Arc<dyn TurnStartHook>),
+    TurnEnd(Arc<dyn TurnEndHook>),
     UserMessage(Arc<dyn UserMessageHook>),
     ModelRequest(Arc<dyn ModelRequestHook>),
     ModelResponse(Arc<dyn ModelResponseHook>),
@@ -1642,6 +1678,7 @@ registered_points! {
     SessionStartHook, SessionStart, session_start, session_start_hook, SessionStart;
     SessionEndHook, SessionEnd, session_end, session_end_hook, SessionEnd;
     TurnStartHook, TurnStart, turn_start, turn_start_hook, TurnStart;
+    TurnEndHook, TurnEnd, turn_end, turn_end_hook, TurnEnd;
     UserMessageHook, UserMessage, user_message, user_message_hook, UserMessage;
     ModelRequestHook, ModelRequest, model_request, model_request_hook, ModelRequest;
     ModelResponseHook, ModelResponse, model_response, model_response_hook, ModelResponse;

@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
 use crate::attention::Standing;
+use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
@@ -813,6 +814,28 @@ pub trait SessionDriver: SessionOps {
     async fn inspect(&self) -> Result<Inspection> {
         Err(crate::Error::Other(
             "this session handle cannot be inspected".to_owned(),
+        ))
+    }
+
+    /// The states of the files that can be compared now, in the order a surface offers
+    /// them. An agent's own worktree is not among them: whoever knows the agent asks for
+    /// [`ChangeView::Agent`]. Empty when no plugin can compare any.
+    async fn change_views(&self) -> Result<Vec<ChangeView>> {
+        Ok(Vec::new())
+    }
+
+    /// The files that differ in `view` now, whoever changed them. It answers while a turn
+    /// runs. An error says why the view cannot be given.
+    async fn changes(&self, _view: &ChangeView) -> Result<ChangeSet> {
+        Err(crate::Error::Other(
+            "this session handle cannot compare files".to_owned(),
+        ))
+    }
+
+    /// How the file at index `file` of `set` differs, as it was when the set was made.
+    async fn file_changes(&self, _set: &ChangeSet, _file: usize) -> Result<FileDiff> {
+        Err(crate::Error::Other(
+            "this session handle cannot compare files".to_owned(),
         ))
     }
 }

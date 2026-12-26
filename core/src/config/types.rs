@@ -620,7 +620,7 @@ impl Default for SandboxConfig {
 /// The one key core reads for a surface, and it reads it because the setting has
 /// to reach both surfaces from one place: what `servo run` prints and what the
 /// TUI draws are the same block at the same level.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TuiConfig {
     /// `description`, `command`, or `output`.
     pub bash_verbosity: CommandLevel,
@@ -631,6 +631,9 @@ pub struct TuiConfig {
     pub submit_while_running: SubmitWhileRunning,
     /// `default` or `vim`. User-only: it is how a person types.
     pub editing_mode: EditingMode,
+    /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
+    /// reads.
+    pub diff_tint: bool,
     /// What tells the owner about a session that no terminal shows. User-only: a
     /// repository has no say in what appears on their screen.
     pub notify_detached: NotifyDetached,
@@ -638,6 +641,20 @@ pub struct TuiConfig {
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.
     pub theme: Theme,
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            bash_verbosity: CommandLevel::default(),
+            transcript_verbosity: TranscriptVerbosity::default(),
+            submit_while_running: SubmitWhileRunning::default(),
+            editing_mode: EditingMode::default(),
+            diff_tint: true,
+            notify_detached: NotifyDetached::default(),
+            theme: Theme::default(),
+        }
+    }
 }
 
 /// `tui.notifications.detached`: how the owner is told about a session that no terminal

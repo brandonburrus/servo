@@ -22,6 +22,8 @@ use servo_agent_e2e::common::screen::Screen;
 
 #[path = "tui/auto.rs"]
 mod auto;
+#[path = "tui/diff.rs"]
+mod diff;
 #[path = "tui/permissions.rs"]
 mod permissions;
 #[cfg(target_os = "linux")]

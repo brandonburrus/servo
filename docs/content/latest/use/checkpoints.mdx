@@ -64,6 +64,12 @@ any other directory, Servo says once that checkpoints are off and records
 nothing.
 </Callout>
 
+## See what changed
+
+Run [`/diff`](/reference/slash-commands/diff/) to read what the last turn changed,
+file by file, before you decide what to undo. Each file names the command that last
+changed it, which is also the label of its restore point in `/undo`.
+
 ## Undo a change
 
 Run `/undo` to list restore points, newest first. Pick one, then pick
@@ -120,6 +126,7 @@ You can also run `servo plugin disable checkpoints`.
 ## Recap
 
 - Servo records a checkpoint after each change and before your own edits.
+- `/diff` shows what the last turn changed.
 - `/undo` restores files to just before a chosen checkpoint.
 - Picking a checkpoint also reverts every later change.
 - Ignored files are never saved, so an ignored file deleted by the model is

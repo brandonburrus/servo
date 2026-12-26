@@ -43,6 +43,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
         own(Resume),
         own(Copy),
         own(Themes),
+        own(Diff),
         own(Keybinds),
         own(Changelog::new(build_info)),
         own(Help),
@@ -106,7 +107,7 @@ impl SlashCommand for Help {
 /// The editorial order `/help` and slash completion share: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 30] = [
+const LISTED: [&str; 31] = [
     "new",
     "resume",
     "fork",
@@ -119,6 +120,7 @@ const LISTED: [&str; 30] = [
     "worktree",
     "branch",
     "undo",
+    "diff",
     "agents",
     "btw",
     "voice",
@@ -661,13 +663,14 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 22] = [
+const OFFERED: [&str; 23] = [
     "new",
     "resume",
     "fork",
     "rename",
     "sessions",
     "copy",
+    "diff",
     "model",
     "system-prompt",
     "inspect",
@@ -1292,6 +1295,74 @@ pub(crate) const KEYBINDS: &str = "keybinds";
 /// The name `/agents` is routed by. With nothing after it the surface opens its own
 /// screen; with anything after it, the command a plugin registered answers.
 pub(crate) const AGENTS: &str = "agents";
+
+/// The name `/diff` is routed by: the surface opens its own screen for it.
+pub(crate) const DIFF: &str = "diff";
+
+/// `/diff`: what changed in the files.
+struct Diff;
+
+#[async_trait]
+impl SlashCommand for Diff {
+    fn name(&self) -> &str {
+        DIFF
+    }
+
+    fn usage(&self) -> &str {
+        "[view]"
+    }
+
+    fn summary(&self) -> &str {
+        "Show the files that changed, and how"
+    }
+
+    fn details(&self) -> &str {
+        "Opens the files that changed, on the last turn unless a view is named. Nothing in \
+         it changes a file.\n\n\
+         - `/diff` shows what changed while the last turn ran, whoever changed it\n\
+         - `/diff uncommitted` shows what changed since the last commit\n\
+         - `/diff session` shows what changed since before the session's first turn\n\
+         - `/diff branch` shows what changed since this branch left the default one\n\
+         - Tab goes to the next view, Enter opens a file, and Esc goes back\n\
+         - Ctrl+R shows the files as they are now, when they changed since\n\
+         - An agent that works in its own copy of the project has a row of its own"
+    }
+
+    async fn completions(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Vec<Completion> {
+        [
+            ("uncommitted", "Since the last commit"),
+            ("session", "Since before the session's first turn"),
+            ("branch", "Since this branch left the default one"),
+        ]
+        .into_iter()
+        .map(|(value, detail)| Completion::new(value, detail))
+        .collect()
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        // The terminal opens the views there are itself, so what gets here names none.
+        // Another surface has no such screen.
+        Err(Error::Invalid(match args.trim() {
+            "" | "uncommitted" | "session" | "branch" => {
+                "/diff opens the terminal surface's diff screen".to_owned()
+            }
+            other => format!(
+                "/diff has no view called {other}: use uncommitted, session or branch, or \
+                 nothing for the last turn"
+            ),
+        }))
+    }
+}
 
 /// `/keybinds`: every key this surface answers, searchable and changeable.
 struct Keybinds;

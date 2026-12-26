@@ -30,7 +30,7 @@ use servo_agent_sdk::{
     EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
     ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
-    ToolAfterInput, ToolBeforeInput, TurnStartInput, UserMessageInput,
+    ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -73,6 +73,7 @@ use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
+use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
@@ -887,6 +888,8 @@ pub struct Session {
     /// Where this session publishes its context for the handle a command runs
     /// with, when the host shared one.
     context_share: Option<SharedContext>,
+    /// Who can say what changed in the files. Empty without a plugin that does.
+    change_sources: ChangeSources,
     /// The usage the last reply that counted its input reported: the size of the
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
@@ -1059,6 +1062,7 @@ impl Session {
             place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
+            change_sources: ChangeSources::default(),
             last_usage: None,
             measured_edits: 0,
             rejected_for_length: false,
@@ -1681,6 +1685,16 @@ impl Session {
         self.context_share = Some(shared.clone());
         self.sync_context();
         self.publish_prompt();
+    }
+
+    /// Hand the session the sources that its handle asks what changed in the files.
+    pub fn share_change_sources(&mut self, sources: &ChangeSources) {
+        self.change_sources = sources.clone();
+    }
+
+    /// The sources this session was handed.
+    pub(crate) fn change_sources(&self) -> ChangeSources {
+        self.change_sources.clone()
     }
 
     /// Publish the prompt the next request carries and what it costs, for a surface
@@ -3242,6 +3256,9 @@ impl Session {
         // What a surface asks of an idle session is read from here, so it has to
         // include the turn that just ended.
         self.sync_context();
+        self.hooks
+            .run_turn_end(TurnEndInput::new(turn_id.clone(), reason))
+            .await;
         let mut payload = self.hook_payload(HookPoint::TurnEnd);
         payload.turn_id = Some(turn_id.to_string());
         payload.reason = Some(

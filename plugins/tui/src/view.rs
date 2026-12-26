@@ -166,6 +166,10 @@ pub(crate) struct View<'a> {
     pub(crate) keybinds: Option<&'a crate::keybinds::Editor>,
     /// The `/agents` screen, when it is over the surface.
     pub(crate) agents: Option<&'a crate::agents::Screen>,
+    /// The `/diff` screen, when it is over the surface.
+    pub(crate) diff: Option<&'a crate::diff::Screen>,
+    /// What waits for an answer behind that screen.
+    pub(crate) behind: Option<String>,
     /// How long the turn in flight has run, which is the time the model has been
     /// working on the line the reader is waiting on.
     ///
@@ -363,6 +367,8 @@ impl<'a> From<&'a App> for View<'a> {
             },
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
+            diff: app.diff.as_ref().filter(|_| front == Front::Diff),
+            behind: app.diff.as_ref().and_then(|_| app.asks_behind()),
             turn_ms: app.turn_ms,
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
@@ -558,6 +564,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             view.picker.is_none_or(|open| open.typing)
                 && view.keybinds.is_none()
                 && view.agents.is_none()
+                && view.diff.is_none()
                 && view.aside.is_none()
                 && view.page.is_none()
                 && !view.force_stop,
@@ -586,6 +593,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.agents {
         crate::agents::draw(frame, band, screen, view.palette);
+    }
+    if let Some(screen) = view.diff {
+        let around = crate::diff::Around {
+            running: view.status.busy(),
+            asks: view.behind.as_deref(),
+        };
+        crate::diff::draw(frame, band, screen, &around, view.palette);
     }
     if let Some(open) = view.aside {
         crate::aside::draw(frame, layout[1], open, view.palette, view.keys);
@@ -943,6 +957,15 @@ fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
     piece
 }
 
+/// A key's caps as one word, an arrow key as its arrow.
+fn arrow(key: &crate::keymap::Key) -> String {
+    match key.caps().join("+").as_str() {
+        "Left" => "←".to_owned(),
+        "Right" => "→".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 /// One control the status row teaches: the keys that do it, and what it does.
 struct Hint {
     /// Each cap of the chord, joined with `+` when it is drawn.
@@ -1102,6 +1125,45 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             hint(KeyAction::QuestionNewline, "Newline"),
             hint(KeyAction::QuestionDecline, "Decline"),
         ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.diff {
+        use crate::diff::Mode;
+        let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
+            let (one, other) = (keys.first(one)?, keys.first(other)?);
+            // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
+            Some(Hint {
+                keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
+                verb,
+            })
+        };
+        let typed = |cap: &str, verb: &'static str| {
+            Some(Hint {
+                keys: vec![cap.to_owned()],
+                verb,
+            })
+        };
+        return match screen.mode() {
+            Mode::Finding => vec![typed("Enter", "Keep"), typed("Esc", "Clear")],
+            Mode::List { on, tabs, leave } => vec![
+                on.and_then(|verb| hint(KeyAction::DiffOpen, verb)),
+                hint(KeyAction::DiffNextView, "View").filter(|_| tabs),
+                hint(KeyAction::DiffFind, "Find").filter(|_| on.is_some()),
+                hint(KeyAction::DiffClose, leave),
+            ],
+            Mode::Open { changes } => vec![
+                both(
+                    KeyAction::DiffPreviousChange,
+                    KeyAction::DiffNextChange,
+                    "Change",
+                )
+                .filter(|_| changes),
+                both(KeyAction::DiffPreviousFile, KeyAction::DiffNextFile, "File"),
+                hint(KeyAction::DiffClose, "Back to files"),
+            ],
+        }
         .into_iter()
         .flatten()
         .collect();
@@ -1924,7 +1986,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// Prompt adornments in the row under the field, hidden while a screen owns the band
 /// above the status row.
 fn draw_prompt_adornments_below(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.keybinds.is_some() || view.agents.is_some();
+    let screen = view.keybinds.is_some() || view.agents.is_some() || view.diff.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),

@@ -6,10 +6,11 @@
 //! implementation of them would drift.
 
 pub mod agent;
+pub(crate) mod compared;
 
 use std::fmt;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -135,7 +136,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn new(problem: impl Into<String>) -> Self {
+    pub(crate) fn new(problem: impl Into<String>) -> Self {
         Self {
             problem: problem.into(),
             hint: None,
@@ -422,12 +423,23 @@ fn run_command_limited(
     command: &mut Command,
     timeout: Duration,
     stdout_limit: Option<usize>,
+    stdin: &[u8],
 ) -> std::io::Result<RunOutcome> {
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if stdin.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    if let Some(mut pipe) = child.stdin.take() {
+        let stdin = stdin.to_vec();
+        // Git answers while it still reads. A write that fails is git ending early, which
+        // its status says.
+        thread::spawn(move || pipe.write_all(&stdin));
+    }
     let stdout = child.stdout.take().expect("stdout was piped");
     let stderr = child.stderr.take().expect("stderr was piped");
     let stdout_reader = thread::spawn(move || read_output(stdout, stdout_limit));
@@ -505,7 +517,17 @@ fn run_git_with(
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(with.env.iter().copied());
-    let run = run_command_limited(&mut command, GIT_TIMEOUT, with.stdout_limit);
+    finished(&mut command, args, with.stdout_limit, b"")
+}
+
+/// Run `command`, a git with `args` that reads `stdin`: see [`run_git_with`].
+fn finished(
+    command: &mut Command,
+    args: &[&str],
+    stdout_limit: Option<usize>,
+    stdin: &[u8],
+) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
+    let run = run_command_limited(command, GIT_TIMEOUT, stdout_limit, stdin);
     let (output, truncated) = match run {
         Ok(RunOutcome::Completed { output, truncated }) => (output, truncated),
         Ok(RunOutcome::TimedOut) => {

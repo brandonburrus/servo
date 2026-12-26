@@ -7,7 +7,7 @@ order: 40
 The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
 approval question, the permission question, the trust question, the owner
-question, the answer box, the force-stop question, or the list of agents. This
+question, the answer box, the force-stop question, the list of agents, or the changed files. This
 page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds). The keys of a [page](#page) are
@@ -135,8 +135,8 @@ while no action is bound to it.
 ### Scrolling everywhere
 
 The keys in this table that scroll also work in everything else that scrolls:
-pickers, pages, answer boxes, the `/agents` list, and the `/keybinds` list. They
-move by a line, half a page, or a page of what is in front, or jump to either
+pickers, pages, answer boxes, the `/agents` list, the `/diff` screen, and the
+`/keybinds` list. They move by a line, half a page, or a page of what is in front, or jump to either
 end. In a list they move the selection and stop at the ends.
 
 While a question is up, they scroll the transcript behind it. If you
@@ -146,8 +146,8 @@ key the box has a use of its own for keeps that use.
 The mouse wheel scrolls the transcript by two rows per notch. While a box is up,
 it moves the box instead:
 
-- A page, such as `/system-prompt`, a picker, and the `/keybinds` and `/agents`
-  screens take the wheel wherever the pointer is.
+- A page, such as `/system-prompt`, a picker, and the `/keybinds`, `/agents`, and
+  `/diff` screens take the wheel wherever the pointer is.
 - A side answer takes it while there is more of the answer to show.
 - A question, approval, or permission box takes it over its own rows. Above the
   box, the wheel still scrolls the transcript. It never changes the choice in an
@@ -439,6 +439,22 @@ In a conversation, the [prompt](#prompt) and transcript keys work on that agent:
 when there is nothing to clear. A line that starts with `/` or `!`, and an `@`
 mention, reach the agent as you typed them.
 
+## Changed files
+
+The screen that [`/diff`](/reference/slash-commands/diff/) opens has its own keys.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between files, or between lines in an open file. |
+| `Enter` | Open the file at full width, or go into an agent's own copy. |
+| `Tab` / `Shift+Tab` | Show the next or previous view. |
+| `Left` / `Right` | Show the previous or next file, in the list and in an open file. |
+| `[` / `]` | Go to the previous or next change in the file. |
+| `/` | Look for text in file names and changed lines. `Enter` keeps what is found, and `Esc` clears it. |
+| `Ctrl+R` | Show the files as they are now. |
+| `Esc` / `Ctrl+C` | Go back one step, then close the screen. |
+| [Scrolling keys](#scrolling-everywhere) | Move by a row, half a page, or a page, or to either end. |
+
 ## Customize keybinds
 
 Your keys live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
@@ -469,7 +485,7 @@ in that order:
 | Column | Shows |
 |---|---|
 | Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Each key cap is green, the `+` and `, ` separators are ordinary text, and an action with none reads `no key`. |
-| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, `force_stop`, or `agents`. |
+| Context | Where the keys work: `prompt`, `transcript`, `completion`, `picker`, `approval`, `aside`, `question`, `force_stop`, `agents`, or `diff`. |
 | Action | What the action does, in the accent colour when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
 
 Once you type, the search line counts the rows that match (`6 of 57`). When the
@@ -522,8 +538,8 @@ A key that is already the action's only key says
 
 If another action that shares the keyboard (the prompt and the transcript are
 one group, and the completion list, a picker, the approval question, the answer
-box, the owner question, the force-stop question, and the list of agents each
-their own) already runs the key, the screen asks before it moves it:
+box, the owner question, the force-stop question, the list of agents, and the
+changed files each their own) already runs the key, the screen asks before it moves it:
 
 ```text
 Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)
@@ -611,8 +627,8 @@ each action is a key or a list of keys:
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
 - The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`,
-  `question`, `aside`, `force_stop`, and `agents`. The tables below list every action in
-  each.
+  `question`, `aside`, `force_stop`, `agents`, and `diff`. The tables below list every
+  action in each.
 
 The status row's hints and the key lines on the top edge of a picker, of the
 answer box, and of the force-stop question show your keys: each names the first
@@ -765,6 +781,25 @@ The list `/agents` opens. A conversation opened from it uses the `prompt` and
 | `stop` | `x` | | Ask whether to stop the agent. |
 | `close` | `esc`, `ctrl+c` | Fixed | Close the list, or keep the agent working. |
 
+#### `diff`
+
+The screen `/diff` opens.
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up`, `k` | | Move to the file or line above. |
+| `next` | `down`, `j` | | Move to the file or line below. |
+| `open` | `enter` | Fixed | Open the file or the agent's copy, or keep what was found. |
+| `next_view` | `tab` | | Show the next view. |
+| `previous_view` | `shift+tab` | | Show the previous view. |
+| `previous_file` | `left` | | Show the previous file. |
+| `next_file` | `right` | | Show the next file. |
+| `previous_change` | `[` | | Go to the previous change in the file. |
+| `next_change` | `]` | | Go to the next change in the file. |
+| `find` | `/` | | Look for text in the names and the changed lines. |
+| `refresh` | `ctrl+r` | | Show the files as they are now. |
+| `close` | `esc`, `ctrl+c` | Fixed | Go back one step, or close the screen. |
+
 ### Rules
 
 - **Reserved keys.** `esc`, however it is held, and `ctrl+c` always get you out
@@ -775,12 +810,12 @@ The list `/agents` opens. A conversation opened from it uses the `prompt` and
   only `shift`) types text wherever you write or answer a line, so you cannot
   bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`.
   Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
-  `aside`, `force_stop`, and `agents`, where nothing is typed.
+  `aside`, `force_stop`, `agents`, and `diff`, where nothing is typed.
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the
   approval question, the answer box, the owner question, the force-stop
-  question, and the list of agents each have their own keys. The list, the questions, the box, and the
-  force-stop question take over the keyboard while they are open, which is by
+  question, the list of agents, and the changed files each have their own keys.
+  The lists, the questions, the box, and the force-stop question take over the keyboard while they are open, which is by
   design and never a conflict.
 - **How a key is matched.** A key is looked up exactly as pressed. When nothing
   is bound to it, the nearest binding it holds is used: first without Super,

@@ -4174,6 +4174,7 @@ dependencies = [
  "crossterm",
  "futures",
  "insta",
+ "jiff",
  "jsonc-parser",
  "pulldown-cmark",
  "ratatui",
