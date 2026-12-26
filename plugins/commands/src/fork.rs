@@ -188,13 +188,18 @@ fn made(forked: &Forked) -> String {
             ));
             back.push_str(" /fork take brings changes back.");
         }
-        None => said.push_str(". It works in the same folder."),
+        // A note says it with the reason.
+        None if forked.notes.iter().any(|note| note.starts_with(SAME)) => said.push('.'),
+        None => said.push_str(&format!(". {SAME}.")),
     }
     for line in forked.notes.iter().chain([&back]) {
         said.push_str(&format!("\n{line}"));
     }
     said
 }
+
+/// How a copy without a worktree of its own works, and how the host's note on why begins.
+const SAME: &str = "It works in the same folder";
 
 /// What `/fork` says to a line it cannot read.
 const USAGE: &str = "/fork takes a turn counted from 1, or nothing for the latest finished turn, \

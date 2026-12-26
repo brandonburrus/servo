@@ -236,6 +236,14 @@ async fn a_fork_says_where_it_works() {
             "Forked at turn 1 (interrupted). This is the copy. It works in the same folder.\n\
              /resume fake goes back.",
         ),
+        (
+            "1",
+            ForkWorkspace::here("/work"),
+            vec!["It works in the same folder as its source, because git is busy.".to_owned()],
+            "Forked at turn 1 (interrupted). This is the copy.\n\
+             It works in the same folder as its source, because git is busy.\n\
+             /resume fake goes back.",
+        ),
     ];
     for (args, place, notes, said) in cases {
         let manager = Arc::new(Manager {

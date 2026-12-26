@@ -3926,7 +3926,7 @@ fn a_turn_to_fork_is_chosen_from_the_list_under_the_prompt() {
     surface.type_at("\u{1b}[B\u{1b}[B\r");
     surface.wait_for("/fork 1");
     surface.type_at("\r");
-    surface.wait_for("at turn 1 into");
+    surface.wait_for("Forked at turn 1. This is the copy");
     surface.wait_until_idle();
 
     surface.type_at("\u{3}");
