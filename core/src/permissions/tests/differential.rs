@@ -309,7 +309,9 @@ fn compound(list: BoxedStrategy<String>) -> impl Strategy<Value = String> {
         33 => format!("case x in x) {one}\n;& y) {two}\n;; esac"),
         34 => format!("eval {} | {two}", quoted(&quoted(&one))),
         35 => format!("coproc {one}"),
-        36 => format!("i=0; while [ $i -lt 2 ]; do {one}\ni=$((i+1)); done"),
+        // In a shell of its own: a loop around it that counts with `i` too would start
+        // over each time, and never end.
+        36 => format!("(i=0; while [ $i -lt 2 ]; do {one}\ni=$((i+1)); done)"),
         _ => format!("cc <<< \"$({one}\n)\""),
     })
 }
