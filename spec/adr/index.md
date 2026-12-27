@@ -127,5 +127,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0117 | [The experimental block mirrors the config, and a build ignores what it does not take there](0117-experimental-mirrors-the-config.md) | Accepted, amends 0011 | 2026-12-27 |
 | 0118 | [A tool's parameters keep the order they are declared in](0118-a-tools-parameters-keep-their-order.md) | Accepted, amends 0106 | 2026-12-27 |
 | 0119 | [A call that would leave a process behind is not run](0119-a-call-leaves-no-process-behind.md) | Accepted, amends 0036 | 2026-12-27 |
-| 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Proposed, amends 0110 | 2026-12-27 |
 | 0120 | [A long command becomes a job](0120-a-long-command-becomes-a-job.md) | Accepted, amends 0036 | 2026-12-27 |
+| 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Proposed, amends 0110 | 2026-12-27 |
