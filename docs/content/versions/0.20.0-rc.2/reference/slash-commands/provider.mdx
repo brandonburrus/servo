@@ -1,0 +1,51 @@
+---
+title: /provider
+description: "List the model providers in your config, set another one up, or remove or test one."
+order: 21
+---
+
+`/provider` lists the configured providers, with the API each is asked over, where its key
+comes from, and the default model. It never shows a key.
+
+```text
+/provider
+/provider add
+/provider rm <name>
+/provider test <name>
+```
+
+A change applies to the open session at once. During a turn the config is changed and the
+session is not, so run [`/reload`](/reference/slash-commands/reload/) when the turn ends.
+
+## `/provider add`
+
+Leads you through setting a provider up: which one, its key, a check that costs nothing, and
+a model. Servo with no model configured opens the same steps when it starts.
+
+- The arrows or `j` and `k` move in a list. `/` searches the providers, and `Esc` ends the search.
+- `Esc` goes back one step, and leaves from the first. Nothing is written before the last.
+- A pasted key is stored in the OS keychain as `provider/<name>`. The field shows only how
+  many characters it holds. Without a keychain, Servo asks for the name of an environment
+  variable.
+- When the check fails, you can try again, go back, or continue without it.
+- A provider from the models.dev catalog is marked **From models.dev**. Its address is shown for you
+  to confirm before a key is sent there. An address that is not HTTPS is not offered, except
+  for this machine.
+- A built-in provider whose name is taken is added as `<name>-2`.
+
+## `/provider rm`
+
+Asks first, then removes the provider from your user config and its stored key from the
+keychain. A key that another provider uses is kept. The provider of the session's model and
+the one of a configured model role are refused.
+
+## `/provider test`
+
+Asks the provider for its models, which is free, and prints what
+[`servo provider test`](/reference/commands/provider/#test) does.
+
+## Related
+
+- [`servo provider`](/reference/commands/provider/)
+- [`/model`](/reference/slash-commands/model/)
+- [Set Up a Model Provider](/docs/setup-provider/)
