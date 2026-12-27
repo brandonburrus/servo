@@ -16,11 +16,11 @@ use servo_agent_sdk::{
     ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
     ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
     PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
-    Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, RunningSession, RunningState,
-    SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary,
-    SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList,
-    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, Row, RowEntry, RowTemplate,
+    RunningSession, RunningState, SearchStream, SessionControl, SessionDriver, SessionHandle,
+    SessionId, SessionLibrary, SessionOps, SessionQuery, SessionRef, SessionSnapshot,
+    SessionSurfaces, Sessions, SlashCommandEntry, Spawned, Standing, StatusContribution,
+    StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -340,10 +340,20 @@ impl SessionLibrary for SlowHost {
     }
 }
 
+/// The lines with the permission mode on them, which is what these tests see change.
+pub(super) fn shows_the_mode() -> Presentation {
+    let mut presentation = Presentation::default();
+    let mode = RowTemplate::parse("{permission_mode}").expect("a template");
+    if let Row::Parts { right, .. } = &mut presentation.rows.statusline {
+        right.insert(0, RowEntry::Template(mode));
+    }
+    presentation
+}
+
 impl SessionSurfaces for SlowHost {
     fn presentation(&self, _: &Path) -> Presentation {
         self.gates.block(Call::Presentation);
-        Presentation::default()
+        shows_the_mode()
     }
 
     fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {

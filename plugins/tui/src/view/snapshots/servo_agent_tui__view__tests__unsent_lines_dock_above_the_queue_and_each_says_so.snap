@@ -2,7 +2,7 @@
 source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
-~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+ ~/src/servo ⤷ agents/tui-visual-design
 
  ◆ run the tests
 
@@ -15,14 +15,14 @@ expression: "drawn_at(&view, 80, 24)"
 
  ◆ Not sent · fix the parser
  ◆ Not sent · then the docs
-+ 1 more not sent
-Steering Messages
+ + 1 more not sent
+ Steering Messages
  ◆ use the v2 api
-Queued Messages
+ Queued Messages
  ◆ update the lockfile
- ◜ Executing
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ run the tests                                                        Steer → │
-╰──────────────────────────────────────────────────────────────────────────────╯
+  ◜ Executing
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ run the tests                                                      Steer → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5             Shift+Enter Newline  Ctrl+O Expand  Ctrl+Enter Queue
+ Sonnet 5                  Shift+Enter Newline  Ctrl+O Expand  Ctrl+Enter Queue

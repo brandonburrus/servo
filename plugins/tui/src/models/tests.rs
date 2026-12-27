@@ -447,6 +447,35 @@ fn numbers_read_as_a_person_says_them() {
     assert_eq!(cost_of_reading(OfferedPrice::default()), ", free");
 }
 
+#[test]
+fn models_and_providers_are_shown_and_found_by_their_names() {
+    let mut offers = offers();
+    let anthropic = &mut offers.providers[0];
+    anthropic.display_name = Some("Anthropic API".to_owned());
+    anthropic.models[0].display_name = Some("Opus 5.6".to_owned());
+    // Two of one name are told apart by their IDs.
+    for model in &mut anthropic.models[1..3] {
+        model.display_name = Some("Twin".to_owned());
+    }
+    let mut screen = Models::open(Arc::new(Keymap::default()), offers, 40);
+    shows(
+        &screen,
+        &[
+            "In use: Opus 5.6",
+            "│ Anthropic API",
+            "● Opus 5.6",
+            "sonnet-5-6",
+            "haiku-5-5",
+            "│ Opus 5.6  anthropic/opus-5-6  ● In use",
+        ],
+    );
+    for query in ["/api opus 5.6", "/anthropic/opus-5-6"] {
+        typed(&mut screen, query);
+        shows(&screen, &["1 match", "Opus 5.6"]);
+        screen.key(&press(KeyCode::Esc));
+    }
+}
+
 /// A reviewer is no model for the conversation, so nothing here says what it would mean
 /// for one.
 #[test]

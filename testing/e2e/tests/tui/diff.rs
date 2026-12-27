@@ -71,6 +71,7 @@ fn each_view_compares_what_it_says() {
     surface.type_at("start\r");
     surface.wait_for("the first is done");
     surface.wait_until_idle();
+    surface.wait_for_row("Completed in", &["+2 \u{2212}0"]);
     surface.type_at("round once at the end\r");
     surface.wait_for("the second is done");
     surface.wait_until_idle();
@@ -189,11 +190,11 @@ fn a_repository_can_neither_run_a_program_nor_hide_a_change() {
             "printf '*.py -diff\\n*.bin filter=trap diff=trap\\n' > .gitattributes; \
              echo 'x = 1' > shop/hidden.py; echo stored > model.bin",
         ),
-        says("done"),
+        says("the traps are set"),
     ]);
     let mut surface = wide(&workspace, &mock);
     surface.type_at("work\r");
-    surface.wait_for("done");
+    surface.wait_for("the traps are set");
     surface.wait_until_idle();
     surface.type_at("/diff uncommitted\r");
     surface.wait_for_row("A hidden.py", &["+1"]);

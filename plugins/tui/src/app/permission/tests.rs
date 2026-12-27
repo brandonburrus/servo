@@ -2,8 +2,8 @@ use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, CallId, Capabilities,
     CommittedPayload, Denial, Escalation, Event, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionMode,
-    PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, QuestionId, StreamItem,
-    ToolCallDelta, TransientPayload, TurnId, TurnReason,
+    PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, QuestionId, Row, RowEntry,
+    RowTemplate, StreamItem, ToolCallDelta, TransientPayload, TurnId, TurnReason,
 };
 
 use crate::app::permission::Stage;
@@ -1356,42 +1356,41 @@ pub(crate) fn status_row(app: &mut App) -> String {
     screen.lines().last().unwrap_or_default().to_owned()
 }
 
-#[test]
-fn the_status_row_shows_the_mode_unless_it_is_all() {
-    let mut app = app();
-    assert!(!status_row(&mut app).contains("permissions"));
-
-    app.permitted(&report(PermissionMode::Manual, None));
-    let row = status_row(&mut app);
-    assert!(row.starts_with("a/model  Manual permissions"), "{row}");
-
-    app.permitted(&report(PermissionMode::All, None));
-    assert!(!status_row(&mut app).contains("permissions"));
+/// A status line that shows the mode, in place of the one of the default.
+pub(crate) fn shows_the_mode(app: &mut App) {
+    let mode = RowTemplate::parse("{permission_mode}").expect("a template");
+    app.look.rows.statusline = Row::Parts {
+        left: vec![RowEntry::Template(mode)],
+        center: Vec::new(),
+        right: Vec::new(),
+    };
 }
 
-/// A mode looser than the project asks for is the owner's to choose, and the row
-/// keeps saying that they did.
 #[test]
-fn the_status_row_names_the_projects_mode_when_it_is_another() {
+fn the_status_row_shows_the_mode_only_when_a_template_does() {
     let mut app = app();
-    app.permitted(&report(PermissionMode::All, Some(PermissionMode::Manual)));
-    let row = status_row(&mut app);
-    assert!(row.contains("All permissions (project: manual)"), "{row}");
+    app.permitted(&report(PermissionMode::Manual, None));
+    assert!(!status_row(&mut app).contains("Manual"));
+
+    shows_the_mode(&mut app);
+    assert_eq!(status_row(&mut app).trim(), "Manual");
+    app.permitted(&report(PermissionMode::All, None));
+    assert_eq!(status_row(&mut app).trim(), "All");
 }
 
 #[test]
 fn a_mode_change_in_the_log_reaches_the_status_row() {
     let changed = |mode| event(CommittedPayload::PermissionModeChanged { mode });
     let mut app = app();
+    shows_the_mode(&mut app);
     app.permitted(&report(PermissionMode::All, Some(PermissionMode::Manual)));
     assert!(app.apply(changed(PermissionMode::Manual)));
-    let row = status_row(&mut app);
-    assert!(row.contains("Manual permissions"), "{row}");
-    assert!(!row.contains("project"), "{row}");
+    assert_eq!(status_row(&mut app).trim(), "Manual");
 
     let mut resumed = self::app();
+    shows_the_mode(&mut resumed);
     resumed.replay([changed(PermissionMode::Manual)], &[]);
-    assert!(status_row(&mut resumed).contains("Manual permissions"));
+    assert_eq!(status_row(&mut resumed).trim(), "Manual");
 }
 
 fn ctrl_p(app: &mut App) -> Action {

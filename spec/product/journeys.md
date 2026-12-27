@@ -89,7 +89,7 @@ Servo is a personal tool, so awareness and consideration are replaced by buildin
 ### See what the model sees (daily driver, evaluator)
 - Trigger: the model behaved strangely or a change to a plugin needs checking.
 - Goal: "Show me exactly what went to the model."
-- Steps: `/system-prompt` in the terminal UI or `servo session inspect --system-prompt` shows the current system prompt and command index with sizes; inspect a recorded request as actually sent and view its full response; export traces when configured.
+- Steps: `/inspect` in the terminal UI or `servo session inspect --system-prompt` shows the current system prompt and command index with sizes; inspect a recorded request as actually sent and view its full response; export traces when configured.
 - Error states: tracing endpoint unreachable → the session continues and a single warning is shown.
 - Completion signal: the owner finds the request that explains the behavior.
 - Exit: none.

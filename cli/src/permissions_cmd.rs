@@ -1,6 +1,7 @@
 //! `servo permissions check`: what this folder's rules would make of a command,
 //! with no session.
 
+use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -54,7 +55,7 @@ pub(crate) fn run(
         .block_on(explain_permissions(&args.line, &config, args.mode, place));
     let mut out = Out::stdout();
     out.text(if args.json {
-        format!("{}\n", as_json(&args.line, &found))
+        format!("{}\n", sorted(as_json(&args.line, &found)))
     } else {
         as_text(&found)
     })?;

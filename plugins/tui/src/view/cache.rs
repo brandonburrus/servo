@@ -48,6 +48,7 @@ pub(super) struct Settings {
     pub(super) turn_start: usize,
     /// Whether turn and duration clocks are withheld for the visible question.
     pub(super) hide_timers: bool,
+    pub(super) thinking: ThinkingVerbosity,
 }
 
 /// The blocks that changed since the rows were last built.
@@ -93,6 +94,8 @@ struct Key {
     hide_timers: bool,
     /// Whether it follows a command, which closes the gap between two.
     after_tool: bool,
+    /// Whether the unit before this one is the end of a turn, which stands further off.
+    after_turn: bool,
     /// Whether the thought above its answer is told by the group before it.
     suppress_thought: bool,
     group: Option<Group>,
@@ -168,6 +171,10 @@ impl Key {
             after_tool: settings.commands == CommandLevel::Description
                 && blocks.get(unit.start()).is_some_and(listed_command)
                 && after_tool(blocks, layout, index, settings),
+            after_turn: index
+                .checked_sub(1)
+                .and_then(|before| blocks.get(layout[before].start()))
+                .is_some_and(|block| matches!(block, Block::Turn(_))),
             suppress_thought,
             group,
         }
@@ -250,6 +257,7 @@ fn build(blocks: BlocksRef<'_>, job: Job, changed: Changed<'_>, state: States<'_
             expanded,
             suppress,
             settings.hide_timers,
+            settings.thinking,
             &mut streams[at - first],
             cache,
         )
@@ -259,7 +267,8 @@ fn build(blocks: BlocksRef<'_>, job: Job, changed: Changed<'_>, state: States<'_
             let has_summary = summary.is_some();
             if let Some(text) = &summary {
                 lines.push(Line::default());
-                lines.push(heading(text, None, settings.width, ink));
+                let text = one_line(text, settings.width.saturating_sub(MARK));
+                lines.push(heading(&text, None, settings.width, ink));
             }
             let render_start = if group.opened { start } else { group.normal };
             let mut arrived = 0;
@@ -302,6 +311,9 @@ fn build(blocks: BlocksRef<'_>, job: Job, changed: Changed<'_>, state: States<'_
             arrived
         }
     };
+    if key.after_turn && !lines.is_empty() {
+        lines.insert(0, Line::default());
+    }
     Built {
         rows: lines,
         arrived,
@@ -339,17 +351,9 @@ fn fingerprint(blocks: BlocksRef<'_>, unit: Unit) -> Option<u64> {
                 thought,
                 thinking,
                 running,
-                reasoning_tokens,
-            } => (
-                text,
-                reasoning,
-                thought,
-                thinking,
-                running,
-                reasoning_tokens,
-            )
-                .hash(&mut hasher),
+            } => (text, reasoning, thought, thinking, running).hash(&mut hasher),
             Block::Output(text) => text.hash(&mut hasher),
+            Block::Turn(ended) => (ended.cost, ended.lines, ended.took).hash(&mut hasher),
             _ => {}
         }
     }
@@ -578,6 +582,7 @@ impl Rendered {
             old.width != settings.width
                 || old.ink != settings.ink
                 || old.transcript != settings.transcript
+                || old.thinking != settings.thinking
         })
     }
 
@@ -607,6 +612,7 @@ impl Rendered {
             busy: false,
             turn_start: 0,
             hide_timers: false,
+            thinking: ThinkingVerbosity::Block,
         };
         let changed = Changed {
             from: dirty,
@@ -756,7 +762,10 @@ impl Rendered {
     /// A clock moving is not a reason to rebuild its unit. The heading is one
     /// row the view already has, so the number on it is patched in place.
     fn move_clocks(&mut self, blocks: BlocksRef<'_>, layout: &[Unit]) {
-        let Some(settings) = self.settings.filter(|settings| !settings.hide_timers) else {
+        let Some(settings) = self.settings.filter(|settings| {
+            // The one row of a thought has no clock on it.
+            !settings.hide_timers && settings.thinking == ThinkingVerbosity::Block
+        }) else {
             return;
         };
         for (index, &unit) in layout.iter().enumerate() {

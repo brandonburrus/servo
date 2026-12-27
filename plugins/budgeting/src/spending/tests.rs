@@ -418,3 +418,29 @@ fn fifty_agents_are_read_at_once() {
     );
     assert!(took.as_millis() < 500, "{took:?}");
 }
+
+#[test]
+fn what_a_provider_says_it_charged_is_the_cost_without_a_price() {
+    let home = Home::new(Limits::default());
+    let log = Written::default()
+        .created()
+        .push(said("msg_1", "Find out why"))
+        // One that failed before it was answered cost nothing.
+        .push(request_record("turn_1", "req_1", 1, "copilot", "fusion"))
+        .push(request_record("turn_1", "req_2", 1, "copilot", "fusion"))
+        .push(json!({"type": "model.response", "req_id": "req_2", "msg_id": "msg_9",
+            "text": "ok", "tool_calls": [], "finish_reason": "stop",
+            "usage": {"input_tokens": 100, "output_tokens": 5, "charged_nano_usd": 70},
+            "latency_ms": 1, "reply_blob": "sha256:abc", "interrupted": false}));
+    home.write(TOP, &log);
+
+    let report = home.report();
+
+    assert!(report.unpriced_models.is_empty());
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].cost, Some(SpendingCost::charged(70_000)));
+    assert_eq!(
+        report.entries[0].cost.map(|cost| cost.total()),
+        Some(70_000)
+    );
+}

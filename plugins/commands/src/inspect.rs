@@ -61,7 +61,8 @@ impl SlashCommand for Inspect {
         // The names of the parts of the prompt. A session that cannot say them still has the
         // text of it.
         let prompt = session.system_prompt().await.ok();
-        let book = Book::new(inspection, &self.prices, prompt);
+        let names = crate::names::of(services, &*session).await;
+        let book = Book::new(inspection, &self.prices, prompt).with_names(names);
         let mut browser = book.browser();
         let id = args.trim();
         let cost = match id.split_once(' ') {

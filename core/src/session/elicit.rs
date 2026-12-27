@@ -684,6 +684,7 @@ fn parse_form(schema: Option<&Value>) -> Result<Vec<FieldSpec>, FormError> {
                 .collect::<Vec<_>>()
         });
     let mut names: Vec<String> = properties.keys().cloned().collect();
+    names.sort_unstable();
     if let Some(order) = order {
         let mut ordered = Vec::new();
         for name in &order {

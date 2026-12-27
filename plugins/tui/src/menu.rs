@@ -20,10 +20,6 @@ use crate::list;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
 
-/// The most rows the list shows before it stops growing. A box that filled the
-/// window would be a list to scroll through, and choosing a command is not that.
-pub(crate) const SHOWN: usize = 5;
-
 /// What a row is, which decides how it is spelled in the line and in the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -118,6 +114,8 @@ pub(crate) struct Menu {
     pub(crate) marked: bool,
     /// The first row drawn, once the list is longer than the box.
     pub(crate) first: usize,
+    /// The most rows the box shows at once.
+    pub(crate) most: usize,
     pub(crate) source: Source,
     /// Whether the rows are still being read, which an empty list says rather than
     /// claiming nothing is there.
@@ -324,6 +322,7 @@ impl Menu {
             picked: 0,
             marked: false,
             first: 0,
+            most: 0,
             source: Source::Arguments,
             scanning: false,
             range: 0..text.len(),
@@ -374,6 +373,7 @@ impl Menu {
             picked: 0,
             marked: true,
             first: 0,
+            most: 0,
             source: Source::Commands,
             scanning: false,
             range: 0..text.len(),
@@ -410,6 +410,7 @@ impl Menu {
             picked: 0,
             marked: true,
             first: 0,
+            most: 0,
             source: Source::Skills,
             scanning: false,
             range: slash.range,
@@ -430,10 +431,16 @@ impl Menu {
             picked: 0,
             marked: true,
             first: 0,
+            most: 0,
             source: Source::Files,
             scanning: files.reading(),
             range: mention.range,
         })
+    }
+
+    /// The same rows in a box that shows no more than `most` of them.
+    pub(crate) fn of_at_most(self, most: usize) -> Self {
+        Self { most, ..self }
     }
 
     /// What the box calls the rows it holds.
@@ -516,10 +523,20 @@ impl Menu {
         self
     }
 
+    /// The same list in a box that has room for `most` rows, with the picked one in it.
+    pub(crate) fn within(mut self, most: usize) -> Self {
+        self.most = self.most.min(most);
+        let height = self.height();
+        self.first = self
+            .first
+            .clamp((self.picked + 1).saturating_sub(height), self.picked);
+        self
+    }
+
     /// How many rows the box draws: at least one, because a list with nothing to
     /// offer still says so.
     pub(crate) fn height(&self) -> usize {
-        self.rows.len().clamp(1, SHOWN)
+        self.rows.len().clamp(1, self.most.max(1))
     }
 
     /// The rows the box draws, in order.

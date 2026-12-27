@@ -150,9 +150,7 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
     }
     app.keymap = Arc::new(keymap);
     app.set_theme(start.theme.clone());
-    app.commands = start.presentation.commands;
-    app.edit_as(start.presentation.editing_mode);
-    app.diff_tint = start.presentation.diff_tint;
+    app.present(&start.presentation);
     // Then a task that was named goes first.
     app.waiting.bar(match start.task {
         Some(_) => Ahead::Work(held::Work::Turn),
@@ -193,6 +191,9 @@ pub(crate) async fn begin(
 ) -> Result<Ended> {
     // The first frame goes up before anything else is begun: neither what a terminal
     // takes to say what it can do, nor what the host is asked for, holds it up.
+    if start.resume.is_none() && start.task.is_none() {
+        shared.app().choose_early_tip();
+    }
     if let Err(error) = shared.draw() {
         shared.give_back().await;
         return Err(error);
@@ -879,7 +880,7 @@ async fn settle(
         match project {
             Project::OfStart => control.startup().await,
             Project::At(dir) => control.startup_in(dir).await,
-            Project::Settled => Ok(StartupStep::Ready(StartupAnswer::proceed())),
+            Project::Settled => Ok(StartupStep::ready(StartupAnswer::proceed())),
         }
     };
     let step = tokio::select! {
@@ -888,7 +889,7 @@ async fn settle(
         step = asked => step?,
     };
     let question = match step {
-        StartupStep::Ready(answer) => return Ok(Some((answer, false))),
+        StartupStep::Ready(answer) => return Ok(Some((*answer, false))),
         StartupStep::Ask(question) => question,
         // It may be something a person has to agree to, so no session is opened.
         _ => {
@@ -922,12 +923,7 @@ async fn read(
     let folded = std::time::Instant::now();
     let (mut app, stream) = join(&*session, start.model.as_deref(), warnings).await?;
     app.set_theme(start.theme.clone());
-    app.commands = start.presentation.commands;
-    app.transcript = start.presentation.transcript;
-    app.submit_while_running = start.presentation.submit_while_running;
-    app.edit_as(start.presentation.editing_mode);
-    app.diff_tint = start.presentation.diff_tint;
-    app.notifications = start.presentation.notifications;
+    app.present(&start.presentation);
     Beside::of(&*session).show(&mut app);
     Ok(Ready {
         session,
