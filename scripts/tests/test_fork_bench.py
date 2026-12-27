@@ -84,7 +84,7 @@ class ForkBenchTest(unittest.TestCase):
         self.assertEqual(result["take_ms"]["p95"], 3.0)
         lines = bench.report(result)
         self.assertNotIn("target", lines[1] + lines[2])
-        self.assertIn("(target 300ms)", lines[3])
+        self.assertIn("(target 700ms median)", lines[3])
         self.assertIn("2ms median", lines[5])
 
 

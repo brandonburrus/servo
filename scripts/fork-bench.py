@@ -43,8 +43,8 @@ IN_TURN, IN_FORK = 20, 100
 # How many files a folder of the repository has.
 IN_FOLDER = 20
 
-# The targets, in milliseconds.
-TARGETS = {"beyond_ms": 300, "snapshot_ms": 150, "take_ms": 500}
+# The targets, in milliseconds, for the medians on macOS.
+TARGETS = {"beyond_ms": 700, "snapshot_ms": 300, "take_ms": 850}
 
 # Changes the files named after it, as an edit does.
 EDIT = "import sys\nfor path in sys.argv[1:]:\n    open(path, 'a').write('changed\\n')\n"
@@ -212,7 +212,7 @@ def report(result):
         ("snapshot_ms", f"recording a turn, {IN_TURN} files"),
         ("take_ms", f"taking {IN_FORK} files"),
     ):
-        target = f" (target {TARGETS[name]}ms)" if name in TARGETS else ""
+        target = f" (target {TARGETS[name]}ms median)" if name in TARGETS else ""
         lines.append(f"{what + ':':<29} {tui.spread(result[name], 0)}{target}")
     return lines
 

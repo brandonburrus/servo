@@ -89,7 +89,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M9 | Detached sessions | open | none |
 | M10 | Agent visibility | open | none |
 | M11 | Providers | open | `F185` |
-| M12 | Session management | open | `F8`, `F26`, `F135` |
+| M12 | Session management | open | `F26`, `F135` |
 | M13 | Hardening and release | open | `F61`, `F62`, `F64`, `F75`, `F76`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
 | M15 | Automations | open | `F100` |
@@ -109,7 +109,6 @@ Every open feature, by priority, with deferred ones last:
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
-| [F8](roadmap/open/e01-core.md) | Forked workspace isolation | P2 | M12 | `F7`, `F101` |
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M12 |  |
 | [F135](roadmap/open/e02-cli.md) | Storage and memory limits | P2 | M12 |  |
 | [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M13 |  |
@@ -174,7 +173,7 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [29](roadmap/delivered/e01-core.md) |
+| E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [30](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [5](roadmap/open/e02-cli.md) | [20](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [3](roadmap/open/e03-tui.md) | [25](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |

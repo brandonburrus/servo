@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22. Built, with the [performance targets](#performance-targets) still to be met (`S840`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
 `/fork` copies a conversation, and a copy that edited the same files would get in the way of its
@@ -230,13 +230,14 @@ of a fork counts only those after its own `session.moved`.
 ## Performance targets
 
 Measured with `scripts/fork-bench.py` (`task bench:forks`), which runs the real binary in a generated repository.
-On macOS every target is missed (`S840`). In a Linux container without a sandbox all three are met.
+The targets are for the medians on macOS, where the sandbox runs. The owner set them on 2026-12-27, just above what was
+measured, so that a change that makes one slower shows. A busy Mac can miss them.
 
-| Metric, in a repository of 10,000 files | Target | macOS, median | Linux container, p95 |
+| Metric, in a repository of 10,000 files | Target | macOS, median | Linux container without a sandbox, median |
 |---|---|---|---|
-| Forking, beyond `git worktree add` | At most 300 ms | 687 ms | 109 ms |
-| A turn snapshot, with 20 files changed | At most 150 ms | 299 ms | 58 ms |
-| `take` of 100 files | At most 500 ms | 831 ms | 304 ms |
+| Forking, beyond `git worktree add` | At most 700 ms | 687 ms | 98 ms |
+| A turn snapshot, with 20 files changed | At most 300 ms | 299 ms | 55 ms |
+| `take` of 100 files | At most 850 ms | 831 ms | 294 ms |
 
 The macOS numbers are 20 runs of a `dist` build on 2026-12-27, the slower of two rounds, on an Apple M1 Pro with macOS
 26.6, while other work ran on it. A plain `git worktree add` took about 1050 ms there, and 118 ms in the container.
