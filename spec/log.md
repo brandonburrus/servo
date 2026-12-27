@@ -12,6 +12,8 @@
 
 ## 2026-12-26
 
+- Servo has its own [icon](tech/docs-site.md), a cog with three spokes and nine teeth that the owner chose, in place of the
+  Lucide `cog`. The master SVGs are in `docs/brand/`.
 - The owner chose what the [Mac app](tech/mac-app.md) has in its first release: everything the terminal does with a session, voice
   and a read-only inspector included, with sessions grouped by workspace, a file tree, search over everything, and a settings
   window. Proposed for it, and waiting for the owner: `files.*`, `workspaces.*`, `inspect.*`, and `voice.*` in

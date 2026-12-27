@@ -1,9 +1,20 @@
 ---
+// The archived editions draw their mocks with this component too, so a part that is newer
+// than they are is drawn only when a page asks for it, and a default stays as it was.
 interface Props {
   cwd?: string;
   branch?: string;
+  /** Token counts, which only archived editions show. */
   usage?: string;
+  context?: string;
+  cost?: string;
   model?: string;
+  effort?: string;
+  /** How long the turn took, which closes the transcript. */
+  took?: string;
+  /** The first tip, which an empty conversation has. */
+  tip?: boolean;
+  placeholder?: string;
   prompt?: string;
   status?: 'idle' | 'busy';
   readout?: string;
@@ -18,7 +29,13 @@ const {
   cwd = '~/src/servo',
   branch,
   usage,
+  context,
+  cost,
   model = 'claude-sonnet-5',
+  effort,
+  took,
+  tip = false,
+  placeholder,
   prompt = '',
   status = 'idle',
   readout,
@@ -33,6 +50,7 @@ const busy = status === 'busy' || queued.length > 0;
 const hasPrompt = prompt.trim().length > 0;
 const action = hasPrompt ? (busy ? 'steer' : 'send') : 'idle';
 const queuedShown = queued.slice(0, 2);
+const figures = [usage, context, cost].filter(Boolean);
 const moreCount = queued.length - queuedShown.length;
 ---
 
@@ -57,12 +75,30 @@ const moreCount = queued.length - queuedShown.length;
           </span>
         )}
       </div>
-      {usage && <span class="tui-mock-muted tui-mock-usage">{usage}</span>}
+      {figures.length > 0 && (
+        <span class="tui-mock-muted tui-mock-usage">
+          {figures.map((figure) => <span>{figure}</span>)}
+        </span>
+      )}
     </div>
 
     <div class="tui-mock-transcript">
       <slot />
+      {took && (
+        <div class="tui-end">
+          <span class="tui-end-mark" aria-hidden="true">✓</span>
+          <span>Completed in {took}</span>
+          {cost && <span class="tui-end-cost">{cost}</span>}
+        </div>
+      )}
     </div>
+
+    {tip && (
+      <div class="tui-mock-readout">
+        <span aria-hidden="true">⟡</span>
+        <span>Tip: <span class="tui-mock-accent">/help</span> explains everything by topic</span>
+      </div>
+    )}
 
     {queuedShown.length > 0 && (
       <div class="tui-mock-queue" role="group" aria-label="Queued messages">
@@ -87,8 +123,11 @@ const moreCount = queued.length - queuedShown.length;
 
     <div class="tui-mock-field" data-action={action}>
       <span class="tui-mock-prompt">
-        {hasPrompt ? prompt : '\u00a0'}
-        {action !== 'idle' && <span class="tui-mock-caret" aria-hidden="true"></span>}
+        {hasPrompt ? prompt : !placeholder && '\u00a0'}
+        {(action !== 'idle' || placeholder) && (
+          <span class="tui-mock-caret" aria-hidden="true"></span>
+        )}
+        {!hasPrompt && placeholder && <span class="tui-mock-placeholder">{placeholder}</span>}
       </span>
       <span class="tui-mock-action">
         {action === 'steer' && <span class="tui-mock-queue-word">Steer</span>}
@@ -97,7 +136,9 @@ const moreCount = queued.length - queuedShown.length;
     </div>
 
     <div class="tui-mock-status">
-      <span class="tui-mock-model">{model}</span>
+      <span class="tui-mock-model"
+        >{model}{effort && <span class="tui-mock-effort">{effort}</span>}</span
+      >
       <span class="tui-mock-hints">
         <span class="tui-mock-hint">
           <kbd>Shift</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
