@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
+  by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`
   are delivered, and with them `F75`. All five files are attested, crates.io accepted the sign-in for all 31 crates, and the install script put
   it on Linux and macOS.
