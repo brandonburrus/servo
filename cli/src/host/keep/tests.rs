@@ -405,6 +405,18 @@ impl Keeping {
             .await
             .expect("the record says it in the end")
     }
+
+    /// Wait for the record to say `line`.
+    async fn until_line(&self, line: &str) {
+        let written = async {
+            while read(self.home.path()).line.as_deref() != Some(line) {
+                tokio::time::sleep(LOOK / 10).await;
+            }
+        };
+        tokio::time::timeout(LOOK * 80, written)
+            .await
+            .expect("the record says it in the end");
+    }
 }
 
 #[tokio::test]
@@ -542,9 +554,7 @@ async fn the_file_says_in_words_what_the_session_does() {
         told.busy = true;
         told.logged = vec![started("a", "Building with hunter2")];
     });
-    looks().await;
-    let line = || read(kept.home.path()).line;
-    assert_eq!(line().as_deref(), Some("Building with [redacted]"));
+    kept.until_line("Building with [redacted]").await;
 
     kept.session.set(|told| {
         told.busy = false;
@@ -555,24 +565,23 @@ async fn the_file_says_in_words_what_the_session_does() {
         })];
         told.last = turn(TurnReason::Completed, "\n## Built the docs\n\nMore of it.");
     });
-    looks().await;
-    assert_eq!(line().as_deref(), Some("Built the docs"));
+    kept.until_line("Built the docs").await;
 }
 
 #[tokio::test]
 async fn words_that_change_while_it_works_are_written_once_a_second() {
     let kept = Keeping::start().await;
+    // From before the first words are written, so a slow machine only makes it longer.
+    let began = Instant::now();
     kept.session.set(|told| {
         told.busy = true;
         told.logged = vec![started("a", "First")];
     });
-    looks().await;
+    kept.until_line("First").await;
     kept.session
         .set(|told| told.logged = vec![started("b", "Second")]);
-    tokio::time::sleep(LOOK + LOOK / 2).await;
-    assert_eq!(read(kept.home.path()).line.as_deref(), Some("First"));
-    tokio::time::sleep(WORDS_APART).await;
-    assert_eq!(read(kept.home.path()).line.as_deref(), Some("Second"));
+    kept.until_line("Second").await;
+    assert!(began.elapsed() >= WORDS_APART, "{:?}", began.elapsed());
 }
 
 #[tokio::test]
