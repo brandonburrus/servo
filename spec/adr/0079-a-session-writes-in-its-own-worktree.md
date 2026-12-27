@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Date**: 2026-12-23
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0015](0015-macos-containment-policy-and-egress.md) · [ADR-0028](0028-worktree-plugin.md)
-**Amended by**: [ADR-0080](0080-a-directory-that-became-a-link-is-refused.md)
+**Amended by**: [ADR-0080](0080-a-directory-that-became-a-link-is-refused.md) · [ADR-0108](0108-a-chat-is-a-session-in-a-folder-of-its-own.md)
 
 ## Context
 

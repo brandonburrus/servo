@@ -14,7 +14,7 @@ use servo_agent_sdk::{ConfigScope, PermissionMode};
 use super::files::{self, Origins};
 use super::model::ResolvedModel;
 use super::{
-    ConfigError, KeySource, OVERRIDE_SOURCE, PermissionsConfig, Preset, ProjectConfigPolicy,
+    ConfigError, KeySource, OVERRIDE_SOURCE, PermissionsConfig, ProjectConfigPolicy,
     ProjectTrustGate, ProviderConfig, ReviewerModel, Sources, env_model, extract, leaf_paths,
     loaded, model, narrow_project_bash, narrow_project_permissions, narrow_project_rows,
     narrow_project_sandbox, overridden_keys, override_layer, trust_error,
@@ -546,7 +546,9 @@ fn mark_invalid(layer: &mut ConfigLayerDiagnosis, error: &ConfigError) {
 
 fn declared_key(provider: &ProviderConfig) -> Option<KeySource> {
     match (&provider.api_key_env, &provider.api_key_secret) {
-        (None, None) if provider.preset.is_some_and(Preset::is_local) => Some(KeySource::Unneeded),
+        (None, None) if provider.preset.is_some_and(|preset| !preset.needs_key()) => {
+            Some(KeySource::Unneeded)
+        }
         (Some(env), None) => Some(KeySource::Env(env.clone())),
         (None, Some(secret)) => Some(KeySource::Secret(secret.clone())),
         (None, None) => None,

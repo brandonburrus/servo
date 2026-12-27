@@ -65,7 +65,8 @@ fn a_resume_with_only_children_is_pointed_at_their_ids() {
     };
     assert_eq!(
         super::hint(&empty),
-        "start one without --resume; servo session ls --all shows every session"
+        "start one without --resume; servo session ls --all shows every session, and \
+         --archived those that are archived"
     );
 }
 
@@ -123,12 +124,14 @@ fn a_listing_names_the_branch_each_session_is_on() {
             meta: &on_branch,
             branch: Some("servo/fix".to_owned()),
             running: None,
+            archived: false,
             status: "idle",
         },
         Row {
             meta: &off_branch,
             branch: None,
             running: None,
+            archived: false,
             status: "idle",
         },
     ];
@@ -155,6 +158,7 @@ fn a_json_row_adds_the_branch_only_when_there_is_one() {
         meta: &session,
         branch: None,
         running: None,
+        archived: false,
         status: "idle",
     })
     .expect("json");
@@ -163,6 +167,7 @@ fn a_json_row_adds_the_branch_only_when_there_is_one() {
         meta: &session,
         branch: Some("servo/fix".to_owned()),
         running: None,
+        archived: false,
         status: "idle",
     })
     .expect("json");

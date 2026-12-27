@@ -5,9 +5,61 @@
 - The last performance targets are measured, which completes `F64`: a bash call, a hosted command, and a streamed reply are
   [inside them](tech/quality.md#commands-and-streamed-replies) on macOS. The base prompt is held to its budget for the published binary, and
   counts from four tokenizers show that the estimate needs no correction for it. An idle terminal with its session is 1MB over its target.
+- The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
+  An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
+- In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and
+  kept in the keychain, with a settings page. The owner chose a GitHub App that can only read over an OAuth app ([ADR-0110](adr/0110-servo-signs-in-to-github.md), `S882`, `S883`).
 
 ## 2026-12-26
 
+- The owner chose what the [Mac app](tech/mac-app.md) has in its first release: everything the terminal does with a session, voice
+  and a read-only inspector included, with sessions grouped by workspace, a file tree, search over everything, and a settings
+  window. Proposed for it, and waiting for the owner: `files.*`, `workspaces.*`, `inspect.*`, and `voice.*` in
+  [`servo rpc`](tech/rpc.md), [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and how a chat becomes a
+  project. The owner chose that a chat works in a folder of its own ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
+- The owner decided for the [Mac app's settings](tech/mac-app.md#settings) that providers are global, and that a project has defaults of
+  its own in `.servo.json`, in the first release. After their review of the canvas a session's row has its pull request at the left and its status at
+  the right, Markdown is drawn in full, and color is on icons and states only. Proposed for it: `workspaces.create`,
+  `workspaces.pulls`, `scope` in `config.set`, `model.effort`, and `mermaid` drawn by its own library (`S879`).
+- Proposed for the [Mac app](tech/mac-app.md#outside-the-window), with the canvas: where a notification keeps its answers, the three
+  looks and the menu of the menu bar item, the quick window's list and its shortcut, and the steps of the first start. A
+  project cannot set the backup model, which stays the owner's.
+- The owner reviewed the [Mac app's canvas](tech/mac-app.md) again: each workspace has a settings page of its own below the
+  others, skills and plugins are apart, permission modes say what they do, the context goes from green to red, and sessions can be filtered by
+  pull request. It also takes over the terminal's new prompts, turn summary, `/cost`, `/undo`, and `/btw`. Proposed for it, and
+  waiting for the owner: [`agents.*`](tech/rpc.md#about-agents) with a page that writes `~/.servo/agents/`, and `budget.set`.
+- The owner reviewed the [Mac app's canvas](tech/mac-app.md#the-sidebar) once more: filters take several choices, `Show` adds the
+  repository and the branch to a row, a session's ID can be copied, back and forward go through what the window showed, there is no sidebar before the first
+  session, and a project's agents, skills, and MCP servers are on its workspace's page only. Proposed for it: `scope` in
+  [`agents.write`](tech/rpc.md#about-agents), so that this page can also write the project's agents.
+- The owner asked for [a card about a session](tech/mac-app.md#a-card-about-a-session) under the pointer in the Mac app, with what it does, its
+  branch, pull request, changes, cost, and context. Sessions can also be sorted by the state of their pull request, a message shows its images
+  above its text, and the panel's tabs have icons. Proposed for the card: [`sessions.card`](tech/rpc.md#about-sessions).
+- Proposed for the [Mac app](tech/mac-app.md#forks), with the canvas: dialogs for forking with a choice of files and bringing a
+  fork's changes over, for exporting and deleting a session, archiving with an undo, a [storage](tech/mac-app.md#storage) page, and a
+  window for [what is new](tech/mac-app.md#what-is-new). They need `sessions.fork`, `sessions.take`, `sessions.export`, and `changelog` in
+  [`servo rpc`](tech/rpc.md).
+- A session can be deleted for good (`S283`, [session library](tech/session-library.md#deleting)) with `servo session rm`,
+  `/sessions rm`, and `Delete` in the list of `Ctrl+K`, which completes the session library (`F23`). Decided while building it:
+  what changed since the question is asked about again, and a worktree stays while a `worktree_remove` hook is configured.
+- A session can be exported and archived (`S60`, `S61`, [session library](tech/session-library.md#exporting)), from the shell, with
+  `/sessions export|archive|unarchive`, and from the list of `Ctrl+K` in `/sessions`, which keeps a session's files too. Decided
+  while building it: an export takes secrets out again, so one that was learned after the session ran is not in it.
+- `Ctrl+R` lists the prompts typed before, in any session, to put one in the prompt field (`S580`,
+  [session library](tech/session-library.md#recalling-a-prompt)). In vim's NORMAL mode it stays redo.
+- Searching is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`): `servo session
+  search`, and `/` or `/sessions search` in the [sessions screen](tech/sessions-screen.md), which opens a session at the match. The
+  owner approved a mock of all of the library's screens, with the shapes it adds to `SessionLibrary` and what `--json` prints.
+- `servo session search` is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`).
+  Searching in `/sessions` waits for the owner's review of a mock.
+- [GitHub Copilot](tech/copilot.md) is a provider (`F185`, [ADR-0106](adr/0106-github-copilot-through-its-own-runtime.md)), Copilot
+  Fusion included, through the Copilot CLI that the user installed. `usage.charged_nano_usd` is the cost where a provider
+  states one. Fusion itself has not run yet: `S857` waits for an account with credits left. The owner chose GitHub's Rust
+  SDK over a client written by hand. It makes `serde_json` keep key order in the whole build, so request bodies, settings, and
+  the hashes of MCP approvals are now [sorted explicitly](tech/providers.md).
+- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
+  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
+  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
 - The [system prompt](tech/agent-loop.md#system-prompt) closes with what a reply may be written in, GFM markdown with
   `mermaid`, in place of asking for a summary. The owner wants structure rather than paragraphs.
 - The main view of the terminal is a [column](DESIGN.md#layout) of at most 120 cells with a margin (`F186`), from a mock that the

@@ -3,6 +3,7 @@
 //! What can go, and from which sessions, is core's to decide. This reads the settings,
 //! asks, and says what happened.
 
+use servo_agent_sdk::json::sorted;
 use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
@@ -114,7 +115,7 @@ pub(crate) fn run(
             }
             let mut out = Out::stdout();
             match json {
-                true => out.line(printable_json(shown.json(&context).to_string()))?,
+                true => out.line(printable_json(sorted(shown.json(&context)).to_string()))?,
                 false => out.text(text(&shown.report(&context)))?,
             }
             Ok(0)
@@ -601,7 +602,14 @@ fn warn(line: &str) {
 
 /// What Servo will not do: the two lines, and exit `1`.
 fn refuse(refusal: &TrimRefusal) -> Result<u8, Fail> {
-    let hint = match refusal {
+    eprintln!("{}", style::error(refusal));
+    eprintln!("{}", style::hint(hint(refusal)));
+    Ok(1)
+}
+
+/// What can be done about a refusal.
+pub(crate) fn hint(refusal: &TrimRefusal) -> String {
+    match refusal {
         TrimRefusal::Busy => "try again in a moment".to_owned(),
         TrimRefusal::Open(_) => "close it first, everywhere it is open".to_owned(),
         TrimRefusal::Kept(id) => format!("servo session keep {id} --off lets it go"),
@@ -610,10 +618,7 @@ fn refuse(refusal: &TrimRefusal) -> Result<u8, Fail> {
         }
         TrimRefusal::Agent { top, .. } => format!("name {top}, which it goes with"),
         TrimRefusal::Store(error) => sessions::hint(error).to_owned(),
-    };
-    eprintln!("{}", style::error(refusal));
-    eprintln!("{}", style::hint(hint));
-    Ok(1)
+    }
 }
 
 /// What a frontend asks about storage, under the settings of this command.
@@ -677,7 +682,7 @@ fn failed(fail: Fail) -> Error {
 }
 
 /// A refusal is what a person can act on; what the store could not do is a failure.
-fn refused(refusal: TrimRefusal) -> Error {
+pub(crate) fn refused(refusal: TrimRefusal) -> Error {
     match refusal {
         TrimRefusal::Store(error) => failed(sessions::fail(error)),
         refusal => Error::Invalid(refusal.to_string()),

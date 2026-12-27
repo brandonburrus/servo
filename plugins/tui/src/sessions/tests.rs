@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions};
+use servo_agent_sdk::{FrontendHost, RunningState, SessionLibrary, Sessions, StorageAdmin};
 use std::sync::Arc;
 
 use super::fake::{FakeLibrary, failed, finished, runs, saved};
@@ -12,8 +12,11 @@ use crate::history::History;
 use crate::surface::Shared;
 use crate::view::View;
 
+mod archiving;
 mod compose;
+mod deleting;
 mod preview;
+mod searching;
 
 /// 2026-12-26T12:00:00Z.
 const NOW: u64 = 1_798_286_400_000;
@@ -47,7 +50,8 @@ impl Surface {
         let shared = Shared::detached_with(
             App::new(String::new(), History::at(None)),
             FrontendHost::new(Arc::clone(&library) as Arc<dyn Sessions>)
-                .with_library(Arc::clone(&library) as Arc<dyn SessionLibrary>),
+                .with_library(Arc::clone(&library) as Arc<dyn SessionLibrary>)
+                .with_storage(Arc::clone(&library) as Arc<dyn StorageAdmin>),
         );
         app.sessions = Some(Screen::new(&app, HERE.into(), open, shared.drafts()));
         app.sessions.as_mut().expect("it is up").now_ms = NOW;
@@ -127,6 +131,10 @@ impl Surface {
             "Stop" => Act::Stop,
             "Mark as seen" => Act::Seen,
             "Rename" => Act::Rename,
+            "Keep its files" | "Stop keeping its files" => Act::Keep,
+            "Export as Markdown" => Act::Export,
+            "Archive" | "Unarchive" => Act::Archive,
+            "Delete" => Act::Delete,
             _ => Act::Scope,
         };
         let at = self
@@ -345,12 +353,13 @@ async fn letters_move_in_the_list_until_a_search_begins() {
     assert_eq!(surface.picked(), "long");
 
     surface.press(KeyCode::Char('/'));
-    assert_eq!(surface.screen().mode(), Mode::Search { any: true });
+    assert_eq!(surface.screen().mode(), Mode::Search(Hit::Title));
     let frame = surface.frame(80, 24);
     assert!(
-        frame.contains("Title or folder") && frame.contains("Esc Back"),
+        frame.contains("Words from a title or a conversation") && frame.contains("Esc Clear"),
         "{frame}"
     );
+    assert!(frame.contains("Every project"), "{frame}");
     surface.types("docs/jk");
     assert_eq!(surface.ids(), Vec::<&str>::new(), "they are text now");
     for _ in 0..3 {
@@ -374,25 +383,23 @@ async fn letters_move_in_the_list_until_a_search_begins() {
 #[tokio::test(start_paused = true)]
 async fn what_is_typed_searches_titles_and_folders() {
     let mut surface = Surface::over(a_day()).await;
-    surface.finds("API rate");
+    surface.finds("LIMITER rate");
     assert_eq!(surface.ids(), ["long"]);
     surface.ctrl('c');
     assert_eq!(surface.ids().len(), 8, "the search is cleared first");
 
     surface.finds("invoice");
+    assert_eq!(surface.ids(), ["far"], "a search is in every project");
     let frame = surface.frame(80, 24);
     assert!(
-        frame.contains("No session has that in its title or folder"),
+        frame.contains("Titles") && frame.contains("/work/billing"),
         "{frame}"
     );
-    assert_eq!(surface.press(KeyCode::Enter), None, "there is none to open");
     surface.press(KeyCode::Tab);
-    assert_eq!(surface.ids(), ["far"], "a search is in every project too");
-    let frame = surface.frame(80, 24);
-    assert!(
-        frame.contains("Saved in all projects") && frame.contains("/work/billing"),
-        "{frame}"
-    );
+    surface
+        .until("Nothing matches in this project. Tab searches every project")
+        .await;
+    assert_eq!(surface.press(KeyCode::Enter), None, "there is none to open");
     for _ in 0..7 {
         surface.press(KeyCode::Backspace);
     }
@@ -534,9 +541,8 @@ async fn a_session_that_finished_can_be_marked_as_seen() {
         surface.turn().await;
     }
     assert!(surface.library.did().contains(&"saw done".to_owned()));
-    assert_eq!(surface.ids(), Vec::<&str>::new(), "it is another project's");
-
     surface.ctrl('c');
+    assert!(!surface.ids().contains(&"done"), "it is another project's");
     surface.finds("bump");
     surface.library.refuses("the disk is full");
     surface.does("Mark as seen");
@@ -581,12 +587,29 @@ async fn a_session_is_renamed() {
 async fn the_other_actions_are_those_that_fit_the_session() {
     let mut surface = Surface::over(a_day()).await;
     let acts = |surface: &Surface| surface.screen().acts();
-    assert_eq!(acts(&surface), [Act::Stop, Act::Rename, Act::Scope]);
+    assert_eq!(
+        acts(&surface),
+        [Act::Stop, Act::Rename, Act::Keep, Act::Export, Act::Scope]
+    );
     surface.finds("screen");
-    assert_eq!(acts(&surface), [Act::Rename, Act::Scope]);
+    assert_eq!(
+        acts(&surface),
+        [Act::Rename, Act::Keep, Act::Export, Act::Scope]
+    );
     surface.ctrl('c');
     surface.finds("flaky");
-    assert_eq!(acts(&surface), [Act::Seen, Act::Rename, Act::Scope]);
+    assert_eq!(
+        acts(&surface),
+        [
+            Act::Seen,
+            Act::Rename,
+            Act::Keep,
+            Act::Export,
+            Act::Archive,
+            Act::Delete,
+            Act::Scope
+        ]
+    );
     surface.ctrl('c');
     surface.finds("nothing like it");
     assert_eq!(acts(&surface), [Act::Scope]);

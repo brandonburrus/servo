@@ -10,8 +10,9 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    ConfigAdmin, Error, FrontendServices, Result, RunningSession, SessionHandle, SessionId,
-    SessionLibrary, SessionMeta, Warning, resume,
+    ConfigAdmin, Deleted, Deletion, Error, ExportRequest, FrontendServices, Result, RunningSession,
+    SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
+    Warning, resume,
 };
 
 use super::looking::{Look, Looking};
@@ -22,6 +23,9 @@ use crate::surface::Shared;
 /// How often the sessions that run are read while the screen is up.
 const REFRESH: Duration = Duration::from_secs(1);
 
+/// How long after a letter the conversations are searched.
+const SETTLES: Duration = Duration::from_millis(80);
+
 /// What was asked of a session, once it is done or refused.
 pub(crate) enum Told {
     Stopped {
@@ -30,6 +34,15 @@ pub(crate) enum Told {
     },
     Renamed(Result<String>),
     Seen(Result<()>),
+    /// Whether its files are to be kept, and what came of it.
+    Kept(bool, Result<bool>),
+    /// The file that a session was written to.
+    Exported(Result<PathBuf>),
+    /// Whether it is to be archived, and what came of it.
+    Archived(bool, Result<bool>),
+    /// What would go with the session called so, to ask about.
+    Deletion(String, Result<Deletion>),
+    Deleted(String, Result<Deleted>),
     Sent {
         id: SessionId,
         title: String,
@@ -62,6 +75,15 @@ pub(crate) enum News {
     Stored(Result<Stored>),
     Told(Told),
     Look(Look),
+    /// What a search came upon, or that it is over.
+    Sought(Option<Result<SearchItem>>),
+}
+
+impl News {
+    /// Whether a session was deleted.
+    pub(crate) fn has_deleted_one(&self) -> bool {
+        matches!(self, Self::Told(Told::Deleted(_, Ok(_))))
+    }
 }
 
 /// What came of something that was waited for.
@@ -85,8 +107,39 @@ pub(crate) struct Watch {
     /// Whether what is stored may be other than what the screen shows.
     stale: Option<bool>,
     asked: FuturesUnordered<BoxFuture<'static, Told>>,
+    /// The search that goes on, and what it is for. It stays once it is over, so that it is
+    /// not begun again.
+    seeking: Option<Seeking>,
     /// The session in the preview.
     looking: Looking,
+}
+
+/// A search of the host. Dropping it ends it.
+struct Seeking {
+    text: String,
+    only: bool,
+    /// `None` once it is over.
+    stream: Option<SearchStream>,
+}
+
+impl Seeking {
+    fn begin(text: &str, only: bool, project: &Path, library: &Arc<dyn SessionLibrary>) -> Self {
+        let query = SessionQuery::new(text).with_project(only.then(|| project.to_path_buf()));
+        let library = Arc::clone(library);
+        let stream = async move {
+            // Most letters are followed by another one at once.
+            tokio::time::sleep(SETTLES).await;
+            match library.search(query).await {
+                Ok(stream) => stream,
+                Err(error) => futures::stream::once(async { Err(error) }).boxed(),
+            }
+        };
+        Self {
+            text: text.to_owned(),
+            only,
+            stream: Some(futures::stream::once(stream).flatten().boxed()),
+        }
+    }
 }
 
 impl Watch {
@@ -102,6 +155,7 @@ impl Watch {
             self.stored = None;
             self.listed = false;
             self.stale = None;
+            self.seeking = None;
             self.looking = Looking::default();
             return false;
         };
@@ -121,6 +175,13 @@ impl Watch {
             let (library, project) = (Arc::clone(library), screen.project().to_path_buf());
             self.stored = Some(Box::pin(async move { read(&*library, project).await }));
         }
+        let wanted = screen.wanted();
+        let had = self.seeking.as_ref().map(|now| (&*now.text, now.only));
+        if wanted != had {
+            self.seeking =
+                wanted.map(|(text, only)| Seeking::begin(text, only, screen.project(), library));
+            screen.seeks();
+        }
         self.looking.follow(screen.preview.as_deref_mut(), library)
     }
 
@@ -138,6 +199,35 @@ impl Watch {
                 Box::pin(async move { Told::Renamed(library.rename(&id, &name).await) })
             }
             Ask::Seen(id) => Box::pin(async move { Told::Seen(library.mark_seen(&id).await) }),
+            Ask::Keep { id, kept } => {
+                let storage = shared.storage();
+                Box::pin(async move {
+                    let none = "this surface cannot say what stored sessions take";
+                    Told::Kept(
+                        kept,
+                        match storage {
+                            Some(storage) => storage.keep(&id, kept).await,
+                            None => Err(Error::Invalid(none.to_owned())),
+                        },
+                    )
+                })
+            }
+            Ask::Export(id) => {
+                Box::pin(
+                    async move { Told::Exported(library.export(&id, ExportRequest::new()).await) },
+                )
+            }
+            Ask::Archive { id, archived } => {
+                Box::pin(
+                    async move { Told::Archived(archived, library.archive(&id, archived).await) },
+                )
+            }
+            Ask::Deletion { id, title } => {
+                Box::pin(async move { Told::Deletion(title, library.deletion(&id).await) })
+            }
+            Ask::Delete { title, deletion } => {
+                Box::pin(async move { Told::Deleted(title, library.delete(&deletion).await) })
+            }
             Ask::Send(send) => {
                 let session = self.looking.session(&send.id);
                 Box::pin(sends(*send, session, library, Arc::clone(shared)))
@@ -165,7 +255,7 @@ impl Watch {
                     Told::Answered { title, came }
                 })
             }
-            Ask::Open(_) => return,
+            Ask::Open(_) | Ask::Go(_) => return,
         });
     }
 
@@ -178,6 +268,12 @@ impl Watch {
             running = crate::agents::due(&mut self.running) => News::Running(running),
             stored = crate::agents::due(&mut self.stored) => News::Stored(stored),
             Some(told) = self.asked.next() => News::Told(told),
+            item = async {
+                match self.seeking.as_mut().and_then(|now| now.stream.as_mut()) {
+                    Some(stream) => stream.next().await,
+                    None => std::future::pending().await,
+                }
+            } => News::Sought(item),
             look = self.looking.next() => News::Look(look),
         }
     }
@@ -198,6 +294,9 @@ impl Watch {
                     "{title} could not be stopped: {}",
                     super::why(&error)
                 )),
+                News::Told(Told::Deleted(title, Err(error))) => {
+                    Some(format!("{title} was not deleted: {}", super::why(&error)))
+                }
                 News::Told(Told::Renamed(Err(error))) => Some(format!(
                     "The session was not renamed: {}",
                     super::why(&error)
@@ -259,6 +358,12 @@ impl Watch {
                     Told::Sent {
                         id, sent: Ok(()), ..
                     } if !self.looking.runs() => {
+                        // What comes of the message is at the end.
+                        if let Some(preview) = &mut screen.preview
+                            && preview.id == *id
+                        {
+                            preview.found = None;
+                        }
                         self.looking.again(id);
                     }
                     // Its box is closed, so what it asks now is read again.
@@ -270,6 +375,15 @@ impl Watch {
                     _ => {}
                 }
                 open = screen.told(told);
+                true
+            }
+            News::Sought(item) => {
+                if item.is_none()
+                    && let Some(now) = &mut self.seeking
+                {
+                    now.stream = None;
+                }
+                screen.sought(item);
                 true
             }
             News::Look(look) => self.looking.heard(screen.preview.as_deref_mut(), look),
@@ -339,10 +453,14 @@ async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
     let list = library.stored().await?;
     let sorted = tokio::task::spawn_blocking(move || {
         let mut project = Project::of(&dir);
+        let archived: BTreeSet<SessionId> = list.archived.into_iter().collect();
+        let kept: BTreeSet<SessionId> = list.kept.into_iter().collect();
         let projects = projects(&list.listing.entries);
         let entries = list.listing.entries.into_iter();
         let sessions = entries.map(|meta| Saved {
             here: project.has(&meta.cwd),
+            archived: archived.contains(&meta.id),
+            kept: kept.contains(&meta.id),
             meta,
         });
         Stored {

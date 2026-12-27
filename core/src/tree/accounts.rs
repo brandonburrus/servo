@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use servo_agent_sdk::{
     LimitReached, ModelRef, PriceTable, Pricing, SessionId, Spend, SpendCap, SpendLimit, Usage,
+    cost_of_reply,
 };
 
 /// As many sessions as can sit one below another. The bound keeps a log that names
@@ -327,13 +328,14 @@ impl Accounts {
         } = bill.usage;
         // A reply that says it used nothing did not say what it used, so it has no
         // cost to miss either.
-        if input_tokens == 0 && output_tokens == 0 {
+        if input_tokens == 0 && output_tokens == 0 && bill.usage.charged_nano_usd.is_none() {
             return;
         }
         let price = self.price(session, &bill.model);
-        let cost = price.as_ref().map_or(0, |price| price.cost_of(bill.usage));
+        let cost = cost_of_reply(bill.usage, price.as_ref());
         let account = self.account(session);
-        account.unpriced |= price.is_none();
+        account.unpriced |= cost.is_none();
+        let cost = cost.unwrap_or_default();
         let share = account.share(origin);
         share.spent += Spend::new(0, input_tokens.saturating_add(output_tokens), cost);
         share.bills.push(bill);

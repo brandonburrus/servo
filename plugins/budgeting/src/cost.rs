@@ -11,11 +11,12 @@
 //! cache, the part it wrote into it, and the rest, each at its own rate.
 
 use servo_agent_sdk::protocol::Usage;
-use servo_agent_sdk::{COST_UNITS_PER_USD, Pricing};
+use servo_agent_sdk::{COST_UNITS_PER_USD, Pricing, cost_of_reply};
 
-/// What `usage` costs at `price`, in units. The host counts the same way.
-pub(crate) fn of_usage(usage: Usage, price: &Pricing) -> u128 {
-    price.cost_of(usage)
+/// What a reply with `usage` cost, in units: what its provider says it charged, else
+/// what it comes to at `price`. The host counts the same way.
+pub(crate) fn of_usage(usage: Usage, price: Option<&Pricing>) -> Option<u128> {
+    cost_of_reply(usage, price)
 }
 
 /// What `tokens` of input cost at `price`, in units, for a request not yet sent.

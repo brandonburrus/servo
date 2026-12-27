@@ -113,8 +113,9 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # a resume records them
     reaped                        # what a resume found running in run/, until it
                                   # records it (ADR-0009)
-    storage.json                  # what was trimmed, and whether the session is kept
-                                  # (storage.md)
+    storage.json                  # what was trimmed, whether the session is kept
+                                  # (storage.md), and when it was archived
+                                  # (session-library.md)
     unsaved                       # only in a run that is not saved: the id of its top
                                   # session (visibility.md)
     blobs/<sha256>                # system prompts, persisted parsed replies, and the
@@ -182,7 +183,7 @@ temporary fallback, its parent directory.
 
 None of this is built, and these specs own it:
 
-- [Session library](session-library.md) (`F23`): search, export, archiving, and deletion.
+- [Session library](session-library.md) (`F23`): searching, exporting, archiving, and deleting sessions.
 - [Storage](storage.md) (`F135`): the limit on stored sessions, what is trimmed, and keeping a session.
 - [Sessions screen](sessions-screen.md) (`F139`): the list, and switching between sessions.
 
