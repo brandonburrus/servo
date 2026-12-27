@@ -232,16 +232,16 @@ A session that opens in a terminal starts like this:
 
 | Method | Params | Answer |
 |---|---|---|
-| `hello` | `protocol`, `version`, `client` (`surface` for a terminal, `preview` for a look from somewhere else, `script` for a command; only a `surface` counts as somebody who can answer), `env?` with the five [variables that follow the terminal](/reference/configuration/environment-variables/), each at most 4,096 bytes | `protocol`, `version`, `session_id`, `running` {`turn`, `queued`, `jobs`, `agents`, `slash`}: what `stop` would end |
-| `open` | `limit?` (400, at most 4,000) or `after?`, a `seq` | `page` {`events`, `more`}, `live`, `waiting`, `queue`, `unsent?`, `position`. Events follow from there. |
+| `hello` | `protocol`, `version`, `client` (`surface` for a terminal, `preview` for a look from somewhere else, `script` for a command; only a `surface` counts as somebody who can answer), `env?` with the five [variables that follow the terminal](/reference/configuration/environment-variables/), each at most 4,096 bytes | `protocol`, `version`, `session_id`, `running` `{turn, queued, jobs, agents, slash}`: what `stop` would end |
+| `open` | `limit?` (400, at most 4,000) or `after?`, a `seq` | `page` `{events, more}`, `live`, `waiting`, `queue`, `unsent?`, `position`. Events follow from there. |
 | `history` | `before`, a `seq`, and `limit?` | `events`, `more` |
-| `place` | `from?`, the session that the next message was typed in, when this one took its place | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}: whether the session goes on in a worktree of its own. Asked before the first message. |
+| `place` | `from?`, the session that the next message was typed in, when this one took its place | `note?`, `moved?` `{session_id, cwd?, warnings?}`: whether the session goes on in a worktree of its own. Asked before the first message. |
 | `send` | `text`; `attachments?`, the ids of uploaded files; `expand?`, the byte ranges of `text` that name a file or a skill; `front?`, to go ahead of the messages that wait; `typed?`, the line the person typed when a command made `text` differ from it; `from?`, where the text came from when it is not the sender's own | `turn_id`. The message is in the log before the answer. |
 | `steer` | As `send`, without `front` | `delivery` (`steered` or `queued`), `turn_id` |
-| `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}], `expand?`. The message is then the client's. |
+| `queue.take` | `queue_id` | `text`, `attachments?` [`{attachment_id, name}`], `expand?`. The message is then the client's. |
 | `queue.drop` | `queue_id` | `{}`. Also for a message that was not sent before the session was opened again. |
 | `queue.send` | `queue_id` | `turn_id`. Only for a message that was not sent before the session was opened again. |
-| `complete` | `kind` (`file` or `arguments`), `typed`, and `command` for arguments | `rows` [{`value`, `label?`, `detail?`, `kind?`}], at most 100, and `reading`. The `kind` is `agent` for an agent among the files. |
+| `complete` | `kind` (`file` or `arguments`), `typed`, and `command` for arguments | `rows` [`{value, label?, detail?, kind?}`], at most 100, and `reading`. The `kind` is `agent` for an agent among the files. |
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name` |
 | `interrupt` | `jobs?`, to stop every background job too | `{}` |
 | `shell` | `command` | `shell_id` |
@@ -258,7 +258,7 @@ A session that opens in a terminal starts like this:
 | `page.act` | `page_id`, `action`, `rows?`, the ids of the rows it is done to. Only for a page with `open`. | `{}`, once the command has done it. Send one at a time. |
 | `page.preview` | `page_id`, `text`, what is being typed in answer to a `ui.page.ask` with `previews` | `parts`, what to show under the field |
 | `aside.close` | `aside_id` | `{}` |
-| `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` {`seq`, `verified`, `body?`, `reason?`, `hint?`} |
+| `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` `{seq, verified, body?, reason?, hint?}` |
 | `context.use` | None | `used?`, the input tokens of the last request, and `window?`, the model's context window in tokens. Each is left out when it is not known, and `used` also after an edit of the context. Answered while a turn runs. |
 | `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch` |
 | `changes` | `view`, one of those, or `{"kind":"agent","id":"3"}` for an agent's own worktree | `view`, `about`, `files`, `notes?`. Answered while a turn runs. |
@@ -293,7 +293,7 @@ notifications.
 | `ui.submit` | `text` |
 | `ui.aside` | `aside_id`, `title`, and later `text` or `error` |
 | `ui.ask`, `ui.pick` | A slash command's question, for a line of text or a choice. |
-| `ui.model` | `offers`: the models a slash command offers, in the shape `session.models` answers. With `role` in it, the model is for that and not for the conversation. Answered with `pick?` {`model`, `effort?`, `save_default?`}, or without it when the person backed out. |
+| `ui.model` | `offers`: the models a slash command offers, in the shape `session.models` answers. With `role` in it, the model is for that and not for the conversation. Answered with `pick?` `{model, effort?, save_default?}`, or without it when the person backed out. |
 | `ui.page` | `page_id`, `title`, `content`, `open?`. Answered when it is closed. With `open` the command goes on while the page is up, and takes `page.act`. |
 | `ui.page.show` | `page_id`, `title`, `content`: what to show in place of an open page. Without `content`, close it. |
 | `ui.page.say` | `page_id`, `text`: one line to show on an open page. |
@@ -305,7 +305,7 @@ groups say how the session stands:
 
 | Group | Fields |
 |---|---|
-| `activity` | `phase` (`idle`, `working`, or `ended`), `turn_started_at_ms?`, `last_turn?` {`turn_id`, `reason`, `stopped_by?`}, `standing?` {`finished`, `empty`, `used`}. `finished` means that nothing runs or waits that would still report. `empty` means that nothing is left in the session at all, background jobs included. `used` means that a person has done something in it, such as send a message or choose a model. |
+| `activity` | `phase` (`idle`, `working`, or `ended`), `turn_started_at_ms?`, `last_turn?` `{turn_id, reason, stopped_by?}`, `standing?` `{finished, empty, used}`. `finished` means that nothing runs or waits that would still report. `empty` means that nothing is left in the session at all, background jobs included. `used` means that a person has done something in it, such as send a message or choose a model. |
 | `surfaces` | How many terminals show the session, this one included. |
 
 ### Order and slow clients
