@@ -141,12 +141,12 @@ COPILOT_CLI_PATH=/path/to/copilot cargo test -p servo-agent-plugin-copilot -- --
 
 None of these can run Fusion, which exists only on GitHub's side. The owner asked a question on Fusion
 Standard, High, and Max with a real account on 2026-12-26. Each was answered in one reply without a command, and High and
-Max chose the Single pattern, as their logs say. `S857` is what is left for a signed-in
+Max chose the Single pattern, as their logs say. On High the owner then had a turn run 8 commands: Single again, and
+Copilot named the one model it used. `S857` is what is left for a signed-in
 account to show:
 
-- All three tiers finish a turn that runs commands with `bash` as the only tool, Cascade and Critique too, and the commands of the
+- Standard and Max finish a turn that runs commands with `bash` as the only tool, as do Cascade and Critique, and the commands of the
   steps that review the work reach Servo.
 - A turn goes through Fusion when it goes on from imported history alone.
-- The model that Copilot reports for a Fusion turn is a concrete one. The logs of those runs do not hold it.
 - The credits Servo shows are the ones GitHub billed.
 - `copilot login` is found through the keychain, and the list says what the account can use.
