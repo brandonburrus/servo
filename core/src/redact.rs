@@ -53,6 +53,14 @@ impl Redactions {
         Self::from_values(values)
     }
 
+    /// These, for text that the owner reads again: a link stays, as it does in the log.
+    pub(crate) fn with_links(self) -> Self {
+        Self {
+            redactor: PatternRedactor::new(),
+            ..self
+        }
+    }
+
     pub(crate) fn with_values<I, S>(&self, values: I) -> Self
     where
         I: IntoIterator<Item = S>,

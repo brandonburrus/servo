@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- `servo session search` is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`).
+  Searching in `/sessions` waits for the owner's review of a mock.
 - [GitHub Copilot](tech/copilot.md) is a provider (`F185`, [ADR-0106](adr/0106-github-copilot-through-its-own-runtime.md)), Copilot
   Fusion included, through the Copilot CLI that the user installed. `usage.charged_nano_usd` is the cost where a provider
   states one. Fusion itself has not run yet: `S857` waits for an account with credits left. The owner chose GitHub's Rust

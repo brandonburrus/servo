@@ -379,13 +379,13 @@ fn survey_with(
 }
 
 /// Which session started which.
-struct Family {
+pub(crate) struct Family {
     /// Every stored session, with the one that started it.
     parents: HashMap<SessionId, Option<SessionId>>,
 }
 
 impl Family {
-    fn of(stored: &[SessionMeta]) -> Self {
+    pub(crate) fn of(stored: &[SessionMeta]) -> Self {
         let parents = stored
             .iter()
             .map(|meta| (meta.id.clone(), meta.parent_id.clone()))
@@ -395,7 +395,7 @@ impl Family {
 
     /// The session at the top of the one `id` is in. An agent whose parent is gone is a
     /// unit of its own.
-    fn top(&self, id: &SessionId) -> SessionId {
+    pub(crate) fn top(&self, id: &SessionId) -> SessionId {
         let mut top = id;
         let mut seen = HashSet::from([id]);
         while let Some(Some(parent)) = self.parents.get(top) {

@@ -9,10 +9,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Session library
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. `servo session search` is built, and the rest is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-Sessions pile up, and today they cannot be searched, exported, archived, or deleted. This spec
+Sessions pile up, and today they can be searched only from the shell, and not exported, archived, or deleted. This spec
 adds finding one by what was said in it, writing one to a file, hiding it, and deleting it. Limits
 on space are in [storage](storage.md).
 
@@ -62,6 +62,9 @@ Sessions                                                     All projects
   noise, and neither are the contents of files, skills, and references that a prompt brought in. `user.message`
   [records the typed text by itself](auto-permissions.md#what-the-reviewer-sees) for this. In older
   logs, the blocks that a mention, a reference, or a skill added are left out by their markers.
+- **`--here`** is this repository with its worktrees, or this folder outside Git, which is also what comes
+  first without it. `--since` goes by the UTC day on which something was said, and for a title by when
+  the session was last used.
 - **How it matches**: every word has to be in the same message, in any order and also inside a longer
   word, ignoring case in every language. `"two words"` keeps words together, across a line break too,
   and `\"` is a quote mark. There are no patterns.
@@ -75,17 +78,19 @@ Sessions                                                     All projects
 - **What is shown is redacted again** and has control characters removed, as is everything exported.
   Servo uses the secrets it can know without unlocking the keychain: variables, patterns, and any it
   has already read.
-- `--json` prints one object for each match: the session's ID, title, folder, and state, and the event's
-  number, kind, time, and line. Finding nothing is not an error.
+- `--json` prints one object for each match, and not only for the newest three of a session: `session_id`, `agent_id` when an
+  agent said it, `title`, `cwd`, `state`, `kind` (`title`, `prompt`, `reply`, or `command`), `seq`, `at`, and
+  `line`. Finding nothing is not an error.
 
 **There is no index.** A search reads the logs, so nothing can be out of date and nothing more is
 stored. In two trials on about 1 GB of made-up logs, a scan took 0.1 to 0.5 seconds with every
 core and up to 3 with one, with the files already in memory. Logs are read with the SDK's
 `visit_committed`, which gives one line at a time and refuses links and logs from a newer Servo.
 Lines are checked as bytes first, for the words as they are written in JSON, and only those that
-can match are read as events. Two cases skip that check, because the bytes differ where the letters
-match: a word with letters outside ASCII, and a line that holds one of the 19 characters outside ASCII
-that match plain letters when case is ignored, such as the Kelvin sign for `k` or `ß` for `ss`. A search
+can match are read as events. Some lines are read whatever their bytes are, because the bytes differ
+where the letters match: a line that holds one of the 19 characters outside ASCII that match plain
+letters when case is ignored (such as the Kelvin sign for `k`, or `ß` for `ss`), an escaped control
+character, or a skill's text. A word with letters outside ASCII is not checked as bytes either. A search
 never loads a whole log into memory, and a new letter cancels the one before.
 
 ### Recalling a prompt
@@ -185,8 +190,8 @@ it, and the next start of Servo finishes what was not done. The folders go in th
 | Metric | Target | Measured by |
 |---|---|---|
 | Titles filtered, 5,000 sessions | At most 50 ms for each letter | In-process test |
-| First result of a search in 1 GB of logs, files in memory, every core | At most 300 ms | Criterion bench |
-| All results of the same | At most 1 s | Criterion bench |
+| First result of a search in 1 GB of logs, files in memory, every core | At most 300 ms | Criterion bench `sessions/1gb_search_first` |
+| All results of the same | At most 1 s | Criterion bench `sessions/1gb_search_all` |
 | Memory added by a search | At most 20 MB | Criterion bench |
 
 From a disk that has not been read yet, a search is as fast as the disk. That was not measured.

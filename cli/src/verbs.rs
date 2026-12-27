@@ -49,6 +49,7 @@ pub(crate) enum Denial {
     SessionTake,
     SessionMove,
     SessionKeep,
+    SessionSearch,
     StorageTrim,
     Config,
     PluginToggle,
@@ -128,6 +129,10 @@ impl Denial {
             Self::SessionKeep => Fail::new(
                 "servo session keep is not available from a bash tool call",
                 "ask a person which sessions to keep",
+            ),
+            Self::SessionSearch => Fail::new(
+                "servo session search is not available from a bash tool call",
+                "ask a person to look through earlier sessions",
             ),
             Self::StorageTrim => Fail::new(
                 "servo storage trim is not available from a bash tool call",
@@ -881,6 +886,26 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: LISTS_SESSIONS,
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "search",
+        aliases: &[],
+        topic: HelpTopic::SessionSearch,
+        access: denied(Denial::SessionSearch),
+        parse: args::session_search,
+        help: args::SESSION_SEARCH_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(
+            &[Value::Text],
+            &[
+                switch(&["--here"]),
+                always(&["--since"], Value::Text),
+                always(&["--limit"], Value::Text),
+                JSON,
+            ],
+        ),
     },
     Verb {
         parent: HelpTopic::Session,
