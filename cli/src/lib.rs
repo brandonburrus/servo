@@ -26,6 +26,7 @@ mod inspect;
 mod logging;
 mod manager;
 mod mcp;
+mod memory;
 mod out;
 mod permissions_cmd;
 mod plan;

@@ -39,6 +39,8 @@ pub struct StorageReport {
     pub parts: Vec<StoragePart>,
     /// What the host keeps that the limit does not count.
     pub outside: Vec<StoragePart>,
+    /// The memory that the running parts of the host use now, which is not on the disk.
+    pub memory: Vec<StoragePart>,
     /// The largest sessions, the largest first.
     pub largest: Vec<StoredSize>,
     /// What the next cleanup removes, or why it removes nothing, in a sentence.
@@ -57,6 +59,7 @@ impl StorageReport {
         with_limit => limit: Option<u64>,
         with_parts => parts: Vec<StoragePart>,
         with_outside => outside: Vec<StoragePart>,
+        with_memory => memory: Vec<StoragePart>,
         with_largest => largest: Vec<StoredSize>,
         with_next => next: String,
     );

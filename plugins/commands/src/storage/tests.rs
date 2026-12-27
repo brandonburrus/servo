@@ -167,6 +167,7 @@ fn host() -> Host {
                 StoragePart::new("checkpoints", Some(1 << 30)).with_note("2 sessions".to_owned()),
             ])
             .with_outside(vec![StoragePart::new("logs", None)])
+            .with_memory(vec![StoragePart::new("this terminal", Some(30 << 20))])
             .with_largest(vec![old, kept])
             .with_next("Next trim: nothing to remove".to_owned()),
         trimmed: TrimReport::new(1 << 30).with_freed(vec![TrimmedSession::new(
@@ -188,6 +189,8 @@ async fn storage_only_prints_the_report() {
         "**Stored sessions: 2.0 GiB of 16 GiB**",
         "| checkpoints | 1.0 GiB | 50% | 2 sessions |",
         "| logs | ? |  |",
+        "**Memory in use**",
+        "| this terminal | 30 MiB |  |",
         "Next trim: nothing to remove",
         "`/storage sessions`",
         "`/storage trim`",

@@ -172,9 +172,15 @@ fn report_markdown(report: &StorageReport) -> String {
             cell(&part.note)
         );
     }
-    if !report.outside.is_empty() {
-        text.push_str("\n**Outside the limit**\n\n| | Size | |\n| - | -: | - |\n");
-        for part in &report.outside {
+    for (title, parts) in [
+        ("Outside the limit", &report.outside),
+        ("Memory in use", &report.memory),
+    ] {
+        if parts.is_empty() {
+            continue;
+        }
+        let _ = write!(text, "\n**{title}**\n\n| | Size | |\n| - | -: | - |\n");
+        for part in parts {
             let _ = writeln!(
                 text,
                 "| {} | {} | {} |",

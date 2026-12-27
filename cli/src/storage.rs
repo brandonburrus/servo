@@ -30,7 +30,7 @@ use crate::out::Out;
 use crate::table::{self, printable, printable_json};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
-use crate::{app, manager, plugins, sessions, style};
+use crate::{app, manager, memory, plugins, sessions, style};
 
 /// What the shell offers after `servo storage trim`: the kinds of the default build.
 pub(crate) const KINDS: &[&str] = &["checkpoints", "snapshots", "outputs", "jobs"];
@@ -192,7 +192,7 @@ fn deleting_whole(count: usize) -> String {
     )
 }
 
-fn counted(count: usize, what: &str) -> String {
+pub(crate) fn counted(count: usize, what: &str) -> String {
     match count {
         1 => format!("1 {what}"),
         many => format!("{many} {what}s"),
@@ -498,6 +498,8 @@ pub(crate) struct Health {
     pub(crate) least: u64,
     /// A name in `session.storage.trim` that nothing goes by, and which names there are.
     pub(crate) unknown: Option<(String, String)>,
+    /// The memory that running sessions use.
+    pub(crate) memory: memory::Sessions,
 }
 
 /// Look at the storage without changing it.
@@ -524,6 +526,7 @@ pub(crate) fn health(sources: &Sources) -> Result<Health, Fail> {
         free,
         least: total.saturating_sub(due.bytes + due.temporary + due.deleted_bytes),
         unknown: unknown.map(|(name, hint)| (name.to_owned(), hint)),
+        memory: memory::of_sessions(&context.home),
     })
 }
 
@@ -808,8 +811,16 @@ impl Admin {
 #[async_trait]
 impl StorageAdmin for Admin {
     async fn storage(&self) -> servo_agent_sdk::Result<StorageReport> {
-        self.beside(|context| Ok(Shown::read(context).map_err(failed)?.report(context)))
-            .await
+        self.beside(|context| {
+            let report = Shown::read(context).map_err(failed)?.report(context);
+            let sessions = memory::of_sessions(&context.home);
+            let running = counted(sessions.running, "session");
+            Ok(report.with_memory(vec![
+                StoragePart::new("this terminal", memory::of_this()),
+                StoragePart::new("running sessions", sessions.bytes).with_note(running),
+            ]))
+        })
+        .await
     }
 
     async fn trim(&self, request: TrimRequest) -> servo_agent_sdk::Result<TrimReport> {
