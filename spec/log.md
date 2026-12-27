@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+- A bare `http` or `https` address in a reply is a [link](DESIGN.md) too, not only a Markdown link (`S615`).
 - The [performance targets of forks](tech/fork-worktrees.md#performance-targets) are measured in a release build with
   `scripts/fork-bench.py`. A fork and a `take` are about 45% faster on macOS, and start fewer programs. The owner set new targets from what was measured there, and all three are met, which completes `F8`.
 - `session.storage.over_limit` can be `delete`: whole sessions go when trimming is not enough, except those that

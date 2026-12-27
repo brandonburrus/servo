@@ -1864,7 +1864,9 @@ What the person has to act on comes first. It stands under a screen too, without
   text; an image shows its alt text and its target the same way, with no `[image]`
   marker. An `http`, `https`, or `mailto` target is also written as an OSC 8 link
   around the text and the address, over every row they wrap to, so a terminal that
-  takes one opens it on a click. Any other scheme is drawn and never linked, so a
+  takes one opens it on a click. A bare `http` or `https` address in prose is a link
+  to itself, in any inline style, without the punctuation of the sentence around it;
+  one in code stays code. Any other scheme is drawn and never linked, so a
   reply cannot put a `file:` or an application's own link behind words of its
   choosing. Bytes outside printable ASCII are percent-encoded in the escape, and
   there is no setting to turn linking off.

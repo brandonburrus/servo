@@ -596,7 +596,62 @@ enum InlineStop {
     Item,
 }
 
+/// The inline content of a block, with the addresses written out in it made links.
 fn parse_inline(cur: &mut Cursor<'_>, modifiers: Modifier, stop: InlineStop) -> Vec<Token> {
+    link_addresses(parse_tokens(cur, modifiers, stop))
+}
+
+/// `tokens` with every bare web address in their text as a link to itself.
+///
+/// Only the top level is read, so an address used as the words of a link still
+/// opens what that link names. The parser cuts text at any character that might
+/// have been markup, such as the `_` of an address, so texts that follow one
+/// another in one style are joined before they are read.
+fn link_addresses(tokens: Vec<Token>) -> Vec<Token> {
+    let mut joined: Vec<Token> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if let Token::Text { text, em } = &token
+            && let Some(Token::Text {
+                text: before,
+                em: same,
+            }) = joined.last_mut()
+            && same == em
+        {
+            before.push_str(text);
+            continue;
+        }
+        joined.push(token);
+    }
+
+    let mut out = Vec::with_capacity(joined.len());
+    for token in joined {
+        let Token::Text { text, em } = token else {
+            out.push(token);
+            continue;
+        };
+        let words = |part: &str| Token::Text {
+            text: part.to_owned(),
+            em,
+        };
+        let mut shown = 0;
+        for address in crate::links::addresses(&text) {
+            if address.start > shown {
+                out.push(words(&text[shown..address.start]));
+            }
+            out.push(Token::Link {
+                url: text[address.clone()].to_owned(),
+                children: vec![words(&text[address.clone()])],
+            });
+            shown = address.end;
+        }
+        if shown < text.len() || shown == 0 {
+            out.push(words(&text[shown..]));
+        }
+    }
+    out
+}
+
+fn parse_tokens(cur: &mut Cursor<'_>, modifiers: Modifier, stop: InlineStop) -> Vec<Token> {
     let mut tokens: Vec<Token> = Vec::new();
     while let Some(event) = cur.peek().cloned() {
         match event {
@@ -653,24 +708,24 @@ fn parse_inline(cur: &mut Cursor<'_>, modifiers: Modifier, stop: InlineStop) -> 
             Event::Start(Tag::Emphasis) => {
                 cur.next();
                 let em = with_modifier(modifiers, Modifier::ITALIC);
-                let inner = parse_inline(cur, em, InlineStop::End);
+                let inner = parse_tokens(cur, em, InlineStop::End);
                 tokens.extend(inner);
             }
             Event::Start(Tag::Strong) => {
                 cur.next();
                 let em = with_modifier(modifiers, Modifier::BOLD);
-                let inner = parse_inline(cur, em, InlineStop::End);
+                let inner = parse_tokens(cur, em, InlineStop::End);
                 tokens.extend(inner);
             }
             Event::Start(Tag::Strikethrough) => {
                 cur.next();
                 let em = with_modifier(modifiers, Modifier::CROSSED_OUT);
-                let inner = parse_inline(cur, em, InlineStop::End);
+                let inner = parse_tokens(cur, em, InlineStop::End);
                 tokens.extend(inner);
             }
             Event::Start(Tag::Link { dest_url, .. }) => {
                 cur.next();
-                let children = parse_inline(cur, modifiers, InlineStop::End);
+                let children = parse_tokens(cur, modifiers, InlineStop::End);
                 tokens.push(Token::Link {
                     url: dest_url.to_string(),
                     children,
@@ -678,7 +733,7 @@ fn parse_inline(cur: &mut Cursor<'_>, modifiers: Modifier, stop: InlineStop) -> 
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
                 cur.next();
-                let alt = parse_inline(cur, modifiers, InlineStop::End);
+                let alt = parse_tokens(cur, modifiers, InlineStop::End);
                 tokens.push(Token::Image {
                     url: dest_url.to_string(),
                     alt,
