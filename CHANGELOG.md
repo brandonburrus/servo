@@ -7,6 +7,131 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
+### Added
+
+- **Find a session by what was said in it.** `servo session search <text>`
+  looks through the titles, what you typed, the replies, and the commands of
+  every project, and finds messages that hold every word, in any order and in
+  any case; quotes keep words together. Each session shows its newest three
+  matching lines, and `--here`, `--since YYYY-MM-DD`, `--limit N`, and `--json`
+  narrow or reshape what is listed. In `/sessions`, `/` searches the same
+  titles and conversation, and `Enter` opens the session at the match, or its
+  agent's page when an agent said it; `Tab` limits the search to this project
+  and `Right` shows what is around the match first. Archived sessions are found
+  too, a fork does not repeat the messages it copied, and the secrets Servo
+  knows are removed.
+- **Recall a prompt from any session with Ctrl+R.** `Ctrl+R` in the prompt
+  lists what you sent before, in any session, newest first. Type to narrow the
+  list, move with `Up` and `Down`, `PgUp` and `PgDn`, or `Ctrl+R`, and press
+  `Enter` or `Tab` to put the prompt in the field without sending it; `Esc`
+  closes the list with your draft as it was. In vim editing, `Ctrl+R` searches
+  in INSERT and stays redo in NORMAL.
+- **Export a session to read or share.** `servo session export <id>` writes the
+  conversation as Markdown: your messages, the replies, each command with its
+  output, what agents answered, and notes where a command was refused, a reply
+  interrupted, or the conversation compacted or forked. `--out <file>` writes a
+  new file only you can read instead of standard output and never overwrites
+  one, and `--thinking` includes what the model thought; `--json` writes the
+  session's events instead. `/sessions export` writes the session you are in to
+  `~/.servo/exports/`, or to the name or path you give, and `Ctrl+K` has
+  `Export as Markdown` for another session. Secrets Servo knows are removed,
+  including those learned after the session ran; read an export before you
+  share it.
+- **Archive sessions you are done with.** `servo session archive <id>...` hides
+  sessions, each with its agents, from `servo session ls` and `/sessions`
+  without deleting anything. Going on in one brings it back, as do
+  `servo session unarchive`, `/sessions unarchive`, and `Unarchive` in the
+  list's `Ctrl+K` menu. `servo session ls --archived` lists them, a search still
+  finds them and says they are archived, and a resume with no id passes over
+  them. A running session cannot be archived.
+- **Delete a session for good.** `servo session rm <id>...` (also `remove` and
+  `delete`) says what goes and what stays, then deletes the sessions with their
+  agents, prompts, and cost in `servo usage`; `--yes` skips the question. A
+  worktree with uncommitted, unmerged, or ignored files, one another session
+  works in, and an unmerged branch stay, and the question names them. Servo
+  refuses a session you keep, one whose deletion could lose the only copy of
+  changes you never committed, and a running one, naming the process to stop
+  first, and deletes nothing. `/sessions rm` and `Delete` in the list's `Ctrl+K`
+  menu do the same from the terminal. An interrupted deletion still leaves the
+  session in no list, and the next start of Servo finishes it.
+- **Use GitHub Copilot and Copilot Fusion.** The new `copilot` plugin makes
+  GitHub Copilot a provider through the installed Copilot CLI, signed in once
+  with `copilot login`; no key is needed, `COPILOT_CLI_PATH` names a program off
+  your `PATH`, and `copilot.disabled: true` turns the plugin off.
+  `/provider add` offers **GitHub Copilot** as `Uses its own sign-in`, and the
+  `copilot` preset sets it up. Servo's system prompt and `bash` tool take the place of
+  the CLI's own tools, instructions, skills, MCP servers, memory, and
+  compaction, and every command runs under your permission mode and sandbox.
+  Copilot Fusion (`copilot/fusion`) uses several models for one turn, with its
+  tier as the effort level: `standard`, `high`, or `max`. Each step and the
+  model that took it shows as thinking, the reply is what Fusion settled on,
+  and a command any step asks for runs under your permissions. Copilot states
+  what each reply charged in AI credits, and Servo counts one US cent per
+  credit, every step included; `/cost` shows it as **As billed**, and a cost
+  limit on Fusion needs a `pricing` entry, which can be zero.
+- **Arrange the title line and the status line.** `tui.components.titleline`
+  and `tui.components.statusline` each take `left`, `center`, and `right` lists
+  of templates such as `{model}`, `{effort}`, `{context.percent}`, `{cost}`,
+  `{diff.added}` and `{diff.removed}`, `{permission_mode}`, `{sandbox}`,
+  `{jobs}`, `{agents}`, `{branch}`, `{cwd}`, `{title}`, `{vim}`, or `{hints}`,
+  and a color after a colon as in `{branch:green}`. A template whose values are
+  all empty is left out with its words. An entry can be a program instead:
+  Servo shows the first line it prints, gives it the values as `SERVO_LINE_*`
+  environment variables and none of Servo's other settings, runs it again when
+  they change or every `every_s` seconds, and turns one that fails three times
+  off until `/reload`. `command` hands a whole line to one program. A project
+  can arrange templates and never name a program, a list holds at most 8
+  entries, and the two lines run at most 4 programs. Changes apply on
+  `/reload`. The defaults show the folder, branch, context, and cost on the
+  title line, and the vim mode, model, effort, and keys on the status line.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.18.** Plugins and applications
+  built against `servo-agent-sdk` 0.17 need to depend on 0.18 and be rebuilt to
+  work with this release.
+- **Models are known by their display names.** Wherever a person reads a model
+  or a provider, Servo now calls it by a short name such as `Opus 5.6` or
+  `GPT-5.2`, from your config, the catalog, or its ID, and puts the provider's
+  name before it only when two usable models read the same. Set `display_name`
+  on a provider or a model to choose your own; commands, flags, and config keep
+  using the ID.
+- **A calmer main view.** The conversation stands in a column at most
+  `tui.max_width` columns wide (120 by default, 60 or more, or `"full"`), with a
+  clear cell at both edges, and screens a command opens use the whole width.
+  Boxes that ask something take the prompt field's place, or stand above it
+  when you type to filter, instead of covering the transcript. What needs you
+  now shows on a line of its own above the status line, and `● Recording` sits
+  at the end of the prompt's top edge. Each turn closes with how it ended and
+  how long it took, what it cost, and the lines it changed, and the cost keeps
+  up while its agents work. A thought being written takes one row unless
+  `tui.thinking_verbosity` is `"block"`, and `Ctrl+P` says the new permission
+  mode in the conversation unless one of the lines shows `{permission_mode}`.
+  The completion list shows `tui.max_completions` rows (8 by default, 0 turns
+  it off), scrolling down goes past the end until one row is left with
+  `Ctrl+End` to return, and your question stays on the first row with how many
+  rows up it is while you read a longer answer. An empty conversation shows a
+  tip, each once, unless `tui.tips` is false, and its opening question changes
+  with the time of day. On terminals of 130 columns or more, the `/btw` sidebar
+  stands beside the conversation, which moves over and wraps again.
+- **Replies may use Markdown and mermaid.** The system prompt now tells the
+  model it may reply in GFM Markdown with mermaid, in place of asking for an
+  overview summary.
+
+### Removed
+
+- **Breaking: /system-prompt is gone.** The prompt is the System prompt step in
+  `/inspect`, with each contribution under its name; `servo session inspect
+  --system-prompt` still prints the prompt and the size of its parts.
+
+### Fixed
+
+- **Opening /agents stays on the newest agent.** A session in a process of its
+  own could answer before its newest agent was in the list, so the screen
+  opened on an older one; it now waits for the newest.
+
 ## [0.17.0] - 2026-12-27
 
 ### Added
@@ -1724,7 +1849,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/brandonburrus/servo/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/brandonburrus/servo/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/brandonburrus/servo/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/brandonburrus/servo/compare/v0.14.0...v0.15.0
