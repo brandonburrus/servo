@@ -47,7 +47,6 @@ rust-version = "1.94"
 authors = ["Brandon Burrus"]
 repository = "https://github.com/brandonburrus/servo"
 homepage = "https://getservo.dev/"
-readme = "README.md"
 publish = false
 
 [workspace.dependencies]
