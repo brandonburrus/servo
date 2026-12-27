@@ -144,6 +144,8 @@ fn a_listing_names_the_session_it_could_not_read() {
         "the diagnostic names it: {}",
         listing.warnings[0].message
     );
+    assert_eq!(listing.unread.len(), 1);
+    assert_eq!(listing.unread[0].id, id);
 }
 
 fn meta(id: &str, updated_at: &str) -> servo_agent_sdk::SessionMeta {

@@ -42,6 +42,57 @@ fn a_skipped_session_is_named_with_its_reason() {
     assert!(line.contains("expected value at line 1"), "{line}");
 }
 
+fn newer(id: &str, written_by: Option<&str>) -> Skipped {
+    Skipped {
+        id: SessionId::from(id.to_owned()),
+        error: StoreError::NewerLog {
+            schema_version: 99,
+            written_by: written_by.map(str::to_owned),
+        },
+    }
+}
+
+/// Going back to an older build passes over every session of the newer one, all for the
+/// same reason, so that is said once. A broken session has a reason of its own.
+#[test]
+fn sessions_of_a_newer_servo_are_one_warning_and_a_broken_one_keeps_its_own() {
+    let broken = Skipped {
+        id: SessionId::from("01DEAD".to_owned()),
+        error: StoreError::NotInitialized(SessionId::from("01DEAD".to_owned())),
+    };
+    let said = skipped_warnings(&[
+        newer("01A", Some("0.9.1")),
+        broken,
+        newer("01B", Some("0.10.0")),
+        newer("01C", None),
+    ]);
+
+    let said: Vec<_> = said.iter().map(|warning| &*warning.message).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(
+        said[0],
+        "skipped 3 sessions written by a newer Servo (up to 0.10.0); \
+         servo session ls --unreadable lists them"
+    );
+    assert!(said[1].starts_with("skipped 01DEAD: "), "{said:?}");
+}
+
+#[test]
+fn the_one_warning_names_a_version_only_when_a_log_does() {
+    let same = skipped_warnings(&[newer("01A", Some("0.9.1")), newer("01B", Some("0.9.1"))]);
+    assert!(same[0].message.contains("a newer Servo (0.9.1); "));
+    let none = skipped_warnings(&[newer("01A", None), newer("01B", Some("odd"))]);
+    assert!(none[0].message.contains("a newer Servo; "));
+    assert!(skipped_warnings(&[]).is_empty());
+}
+
+#[test]
+fn one_session_of_a_newer_servo_is_named() {
+    let said = skipped_warnings(&[newer("01A", Some("0.9.1"))]);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].message.starts_with("skipped 01A: "));
+}
+
 /// A directory holding only children is not an empty one, and the person is
 /// told where they went; an empty one keeps the advice to start a session.
 /// A child resumes by id only while the session that started it is stored, so
@@ -473,4 +524,32 @@ fn an_ambiguous_prefix_asks_for_more_of_the_id() {
         "{}",
         error.message()
     );
+}
+
+/// What a newer Servo runs has one cause, and a file that is broken has its own.
+#[test]
+fn sessions_a_newer_servo_runs_are_one_line() {
+    let id = |id: &str| SessionId::from(id.to_owned());
+    let newer = || HostError::Newer {
+        path: PathBuf::from("/h/host/x.json"),
+        schema: 7,
+    };
+    let broken = HostError::Unreadable {
+        path: PathBuf::from("/h/host/b.json"),
+        reason: "it is empty".to_owned(),
+    };
+    let said = unknown(&[
+        (id("01A"), newer()),
+        (id("01B"), broken),
+        (id("01C"), newer()),
+    ]);
+    assert_eq!(
+        said,
+        [
+            "whether 01A and 01C are running is not known: a newer Servo started them",
+            "whether 01B is running is not known: /h/host/b.json: it is empty",
+        ]
+    );
+    let one = unknown(&[(id("01A"), newer())]);
+    assert!(one[0].starts_with("whether 01A is running is not known: /h/host/x.json"));
 }

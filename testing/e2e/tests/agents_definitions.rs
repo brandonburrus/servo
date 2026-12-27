@@ -96,12 +96,14 @@ fn a_name_belongs_to_the_first_folder_that_has_it_and_the_other_file_is_named() 
             "{name}: {prompt}"
         );
         let warning = format!(
-            "two agent definitions are called {name}: {} is used and {} is not",
+            "{name}, where {} is used and {} is not",
             first.display(),
             second.display()
         );
         assert!(said.contains(&warning), "{warning}: {said}");
     }
+    let once = "agent definitions have a name that is taken: ";
+    assert_eq!(said.matches(once).count(), 1, "{said}");
 }
 
 #[test]
@@ -273,7 +275,10 @@ fn an_agent_starts_with_the_skills_its_definition_names() {
         assert!(result.contains(problem), "{problem}: {result}");
     }
     assert!(
-        stderr(&whole).contains("no skill named nowhere, so the session works without it"),
+        stderr(&whole).contains(
+            "no skill named nowhere; the skill held can only be run by the user, so the session \
+             works without them"
+        ),
         "{whole:?}"
     );
 }

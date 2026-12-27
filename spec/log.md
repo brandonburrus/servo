@@ -8,6 +8,9 @@
   100. The owner approved the whole rendered prompt.
 - A model's call that runs `nohup`, or leaves something behind with `&`, is not run where `job` exists
   ([ADR-0119](adr/0119-a-call-leaves-no-process-behind.md)), as the owner asked.
+- Sessions that a newer Servo wrote are one warning with a count, where each had its own (`S902`), as the owner asked.
+  `servo session ls --unreadable` lists every [session that cannot be read](tech/sessions.md) and why. Other warnings that say one thing of several items
+  (agent files, shadowed names, keybinds, storage, jobs, attachments) name them all in [one line](DESIGN.md).
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`

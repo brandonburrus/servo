@@ -136,3 +136,17 @@ fn an_untrusted_project_is_still_located() {
     assert!(!dirs.project_trusted);
     assert_eq!(dirs.project.len(), 9, "so its skills can be counted");
 }
+
+#[test]
+fn entries_that_need_a_home_share_a_warning() {
+    let said = |entries: &[&str]| {
+        let entries: Vec<String> = entries.iter().map(|it| (*it).to_owned()).collect();
+        without_home(&entries)
+    };
+    assert_eq!(said(&[]), None);
+    let why = "skipped: this session has no home directory to resolve ~/ against";
+    let one = format!("skills.global_dirs entry ~/a was {why}");
+    assert_eq!(said(&["~/a"]), Some(one));
+    let two = format!("skills.global_dirs entries ~/a and ~/b were {why}");
+    assert_eq!(said(&["~/a", "~/b"]), Some(two));
+}

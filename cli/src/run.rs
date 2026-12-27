@@ -17,7 +17,7 @@ use servo_agent_core::{Inherited, LastReply, ProjectContent, RunTrust, TuiConfig
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel};
+use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{Reaped, SessionSurfaces as _, Warning};
@@ -849,13 +849,22 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<War
         let marker = format!("{BACKGROUND_RECORD_PREFIX}{}", background_pending.len());
         merge_verdict(&mut background_pending, Some(&marker), outcome);
     }
-    for job in &background.unverified {
-        recovery.push(Warning::new(
-            format!(
-                "background job {} may still be running: {}",
-                job.id, job.reason
+    let unverified = background.unverified.iter();
+    for (ids, reason) in grouped(unverified.map(|job| (&job.id, &job.reason))) {
+        let (jobs, hint) = match ids.len() {
+            1 => (
+                "background job",
+                "check whether that background job is still running and stop it before resuming",
             ),
-            "check whether that background job is still running and stop it before resuming",
+            _ => (
+                "background jobs",
+                "check whether those background jobs are still running and stop them before \
+                 resuming",
+            ),
+        };
+        recovery.push(Warning::new(
+            format!("{jobs} {} may still be running: {reason}", joined(&ids)),
+            hint,
         ));
     }
     recovery.extend(background.failed.iter().cloned().map(|message| {

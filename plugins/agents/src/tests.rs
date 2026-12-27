@@ -241,3 +241,38 @@ fn a_whole_run_can_be_set_up_from_a_definition() {
         "no agent definition is called nobody; there is full, mine, ours"
     );
 }
+
+/// A folder of files with one problem is one warning that names each of them.
+#[test]
+fn files_with_the_same_problem_share_a_warning() {
+    let workspace = Workspace::new();
+    for name in ["one", "two"] {
+        let binary = workspace.path(&format!("home/.claude/agents/{name}.md"));
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, [0xff, 0xfe]).unwrap();
+        workspace.write(
+            &format!("home/.servo/agents/x{name}.md"),
+            &format!("x{name}"),
+            "",
+        );
+        workspace.write(
+            &format!("project/.servo/agents/x{name}.md"),
+            &format!("x{name}"),
+            "",
+        );
+    }
+    let contributions = register(&workspace.config(true, json!({}))).unwrap();
+    let path = |path: &str| workspace.path(path).display().to_string();
+    let said = warnings(&contributions);
+    assert_eq!(
+        said[0],
+        format!(
+            "no agent was loaded from {} and {}: it is not valid UTF-8",
+            path("home/.claude/agents/one.md"),
+            path("home/.claude/agents/two.md")
+        )
+    );
+    assert!(said[1].starts_with("2 agent definitions have a name that is taken: xone, where "));
+    assert!(said[1].contains("; xtwo, where "), "{said:?}");
+    assert_eq!(said.len(), 2, "{said:?}");
+}
