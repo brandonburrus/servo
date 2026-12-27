@@ -7,21 +7,50 @@
 
 ## Install
 
-Get the latest release by installing from crates.io:
+On macOS or Linux, on arm64 or x86_64:
+
+```sh
+curl -fsSL https://getservo.dev/install.sh | sh
+```
+
+> **Note:** the install script works from release 0.20.0 on. Until that is out, install with Cargo.
+
+The script checks the download against the checksum of its release and puts `servo` in `~/.local/bin`. It never uses `sudo`. `servo update` installs newer releases later.
+
+With a Rust toolchain, 1.94 or newer, you can build Servo from crates.io instead:
+
 ```sh
 cargo install servo-agent
 ```
 
-This installs the `servo` binary with the default-on terminal UI and OTLP trace export. You can verify installation by calling `servo --version` and get started with `servo help`.
+Add `--no-default-features` to leave out the terminal interface, voice input, and OpenTelemetry trace export, for a machine that only runs `servo run`.
 
-To install without the built-in TUI and OTLP export:
-```bash
-cargo install servo-agent --no-default-features
+Check that it works with `servo --version`. [Installing Servo](https://getservo.dev/docs/install/) has more, such as choosing a version or folder.
+
+## First-time Setup
+
+Open a terminal in a project folder and start Servo:
+
+```sh
+servo
 ```
 
-## First-time Config Setup
+With no model configured, it leads you through setting one up:
 
-Servo reads its user config from `~/.servo/config.json`. For a first-time setup using OpenAI, create the file with:
+1. **Pick a provider.** One whose API key is already in your environment is marked, and so is a model server running on your machine.
+2. **Give its key.** Servo uses the environment variable it found, or keeps a key you paste in your operating system's keychain.
+3. **Choose a model.** Servo checks the key by asking the provider for its models, and new sessions start on the one you pick.
+
+Your choices are saved in `~/.servo/config.json`. `/provider add` adds another provider later, and `/model` switches between their models.
+
+To set up from a script, without questions:
+
+```sh
+export ANTHROPIC_API_KEY="your-key-here"
+servo provider add anthropic --model claude-opus-5-6 --default
+```
+
+You can also write the file yourself:
 
 ```json
 {
@@ -30,22 +59,14 @@ Servo reads its user config from `~/.servo/config.json`. For a first-time setup 
   },
   "providers": {
     "openai": {
-      "base_url": "https://api.openai.com/v1",
+      "preset": "openai",
       "api_key_env": "OPENAI_API_KEY"
     }
   }
 }
 ```
 
-Then export the API key named by `api_key_env`:
-
-```sh
-export OPENAI_API_KEY="your-api-key"
-```
-
-To use another OpenAI-compatible endpoint, add a provider under `providers`
-with its `base_url` and `api_key_env`, and point `model.default` at it as
-`<provider>/<model-id>`.
+[Set Up a Model Provider](https://getservo.dev/docs/setup-provider/) covers GitHub Copilot, gateways, and providers that are not listed.
 
 Servo supports OpenAI-compatible Chat Completions APIs, the Anthropic Messages API, the OpenAI Responses API, and Google's Interactions and Generate Content APIs.
 

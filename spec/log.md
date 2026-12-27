@@ -309,7 +309,7 @@
   The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
   the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
 - Built the [install script](tech/distribution.md#the-install-script) (`S711`), and the site and the install page lead with
-  it. A release candidate no longer deploys the site, which would offer the script before a release has files. The README waits for 0.20.0.
+  it. A release candidate no longer deploys the site, which would offer the script before a release has files. The README offers it with a note that it works from 0.20.0 on, which goes when that is out.
 - The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
   [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
   names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and
