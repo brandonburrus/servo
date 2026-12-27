@@ -10,7 +10,7 @@
   also one that the model made itself, and what the owner declines is not suggested again. When not all memories fit in the list of a new session, the ones that earlier
   sessions needed are listed, which reflection finds out and code puts in order.
   `reflection.changes` limits it to some kinds of change, such as memory only.
-  `/reflect review` opens a session to talk a suggestion over, and `/reflect auto` turns the background passes on or off. It comes after workflows (`F58`). The owner approved memory with its screens. Reflection waits for their review.
+  `/reflect review` opens a session to talk a suggestion over, and `/reflect auto` turns the background passes on or off. It comes after workflows (`F58`). The owner approved both, with their screens.
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`

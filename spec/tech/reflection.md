@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Reflection
 
-**Status**: Draft for the owner's edits, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-27, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0123](../adr/0123-reflection-edits-memory-and-proposes-the-rest.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
@@ -17,7 +17,7 @@ Reflection reads sessions that are over and asks what would have made them go be
 
 The owner decided on 2026-12-27 that reflection **edits memory without asking**, because memory is the owner's own and not part of the code base,
 and that **everything else waits for their approval**. Also by their decision, **one correction is enough** for a suggestion, and **a declined one is not made again**: an owner
-who has to correct the same thing two or three times is frustrated already. The [screens](#what-the-owner-sees) are proposals until the owner approves them.
+who has to correct the same thing two or three times is frustrated already.
 
 ## How it works
 
@@ -368,8 +368,6 @@ It covers context files and skills as far as [`changes`](#what-it-may-change) ha
 be a shorter file.
 
 ## What the owner sees
-
-**These are proposals.**
 
 The attention line says `2 suggestions · /reflect` when a session starts, once for each new set. `/reflect` is a [page to look
 through](../DESIGN.md#a-page-to-look-through):
