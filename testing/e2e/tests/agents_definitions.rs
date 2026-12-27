@@ -275,7 +275,10 @@ fn an_agent_starts_with_the_skills_its_definition_names() {
         assert!(result.contains(problem), "{problem}: {result}");
     }
     assert!(
-        stderr(&whole).contains("no skill named nowhere, so the session works without it"),
+        stderr(&whole).contains(
+            "no skill named nowhere; the skill held can only be run by the user, so the session \
+             works without them"
+        ),
         "{whole:?}"
     );
 }
