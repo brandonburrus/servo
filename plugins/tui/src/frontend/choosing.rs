@@ -37,9 +37,10 @@ impl Attended<'_> {
         let chosen = match ask {
             Ask::Open(chosen) => chosen,
             Ask::Go(place) => {
+                let starts = crate::agents::start::offered(&self.shared);
                 let mut app = self.shared.app();
                 app.sessions = None;
-                return place.go(&mut app);
+                return place.go(&mut app, starts);
             }
             ask => return self.choosing.ask(ask, &self.shared),
         };
@@ -64,10 +65,16 @@ impl Attended<'_> {
     }
 
     /// Put away what is written in the session on screen, which another one takes the place
-    /// of because the person picked it from the list. After a command the field was empty,
+    /// of because the person picked it from the list. Its comments on changes are kept
+    /// whatever took its place. After a command the field was empty,
     /// so what is in it was written for the session that the command opens.
     pub(super) fn keep_draft(&mut self) {
         let mut app = self.shared.app();
+        app.close_diff();
+        let comments = std::mem::take(&mut app.comments);
+        self.shared
+            .drafts()
+            .keep_comments(&self.session.id(), comments);
         if app.sessions.take().is_none() {
             return;
         }
@@ -79,13 +86,18 @@ impl Attended<'_> {
     /// was opened.
     pub(super) fn go_to_place(&mut self) {
         if let Some(place) = self.shared.places().take(&self.session.id()) {
-            place.go(&mut self.shared.app());
+            let starts = crate::agents::start::offered(&self.shared);
+            place.go(&mut self.shared.app(), starts);
         }
     }
 
     /// Give the session that is on screen now what was written in it before, ahead of what
     /// has been written since.
     pub(super) fn bring_draft(&mut self) {
+        let comments = self.shared.drafts().take_comments(&self.session.id());
+        if !comments.is_empty() {
+            self.shared.app().comments = comments;
+        }
         let Some(mut kept) = self.shared.drafts().take(&self.session.id()) else {
             return;
         };

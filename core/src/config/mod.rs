@@ -17,6 +17,7 @@
 //!   an unset variable never turns into a failure on the first request.
 
 mod apply;
+mod backup;
 mod diagnose;
 mod edit;
 mod entries;
@@ -36,6 +37,7 @@ mod presets;
 mod request;
 mod resolved;
 mod schema;
+mod settings;
 pub(crate) mod source;
 mod theme;
 mod types;
@@ -69,6 +71,7 @@ use files::Origins;
 use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
 
 pub use apply::applies;
+pub use backup::{BackupSwitch, Backups};
 pub use diagnose::{
     ConfigDiagnosis, ConfigDiagnosisSettings, ConfigLayerDiagnosis, ConfigLayerState,
     ProviderDiagnosis, RoleDiagnosis, diagnose,
@@ -90,6 +93,7 @@ pub use presets::{PRESETS, Preset};
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
 pub use resolved::{LayerRule, ResolvedSetting, resolved_value};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
+pub use settings::settings;
 pub use source::FactSource;
 pub use theme::{list_themes, load_theme};
 

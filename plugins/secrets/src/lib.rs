@@ -119,7 +119,7 @@ impl Plugin for Secrets {
         Manifest::new(
             "secrets",
             env!("CARGO_PKG_VERSION"),
-            "OS keychain secret storage and redaction for provider credentials and command output",
+            "Keeps keys in your keychain and out of the transcript.",
         )
     }
 

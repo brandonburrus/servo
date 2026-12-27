@@ -275,6 +275,11 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       - name: Run end-to-end tests
+        env:
+          # As the toolchain action sets for `dev`, so that the tests use what was
+          # compiled for the binaries. Set here alone: for the whole job, it would
+          # be part of the cache's key and lose the cache that `main` saved.
+          CARGO_PROFILE_TEST_DEBUG: "0"
         run: task test:e2e -- --no-fail-fast --partition slice:${{ matrix.part }}/3
 
   # Required on `main`, as the job `Test` is.

@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use servo_agent_sdk::{ChangeStatus, LineSide};
 
-use super::super::agent::{Sandboxes, Scratch, start};
+use super::super::agent::{Owner, Sandboxes, Scratch, start};
 use super::super::testing::{commit, repository, run};
 use super::*;
 
@@ -354,9 +354,16 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
         dir: scratch.path(),
         unread: &|_| false,
     };
-    let held = start(&world.repo, &root, Some("csv"), "ses_1", scratch, run_in)
-        .expect("starts")
-        .worktree;
+    let held = start(
+        &world.repo,
+        &root,
+        Owner::Agent(Some("csv")),
+        "ses_1",
+        scratch,
+        run_in,
+    )
+    .expect("starts")
+    .worktree;
     let tree = Tree::find(&held, Some(&root)).unwrap().unwrap();
     let path = tree.attach(&sandboxed).expect("attached");
     tree.fill(&path, &sandboxed).expect("filled");
@@ -368,6 +375,7 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
     let found = agent(&compared).expect("compares");
     assert_eq!(said_of(&found.files), ["A export +2 -0"], "not mine");
     assert_eq!(found.from, From::Agent { there: true });
+    assert_eq!(found.root.as_deref(), Some(&*path), "its own copy");
     assert!(matches!(
         compared.hunks(&found.files[0]),
         Ok(FileDiff::Hunks { .. })
@@ -379,6 +387,7 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
     let found = agent(&compared).expect("compares");
     assert_eq!(said_of(&found.files), ["A export +2 -0"]);
     assert_eq!(found.from, From::Agent { there: false });
+    assert_eq!(found.root, None);
 
     run(&world.repo, &["branch", "-D", "agents/csv"]);
     assert!(agent(&compared).unwrap_err().problem.contains("gone"));

@@ -121,6 +121,8 @@ pub struct PluginContributionsListing {
     pub dictations: Vec<String>,
     /// Ids of the sources of what changed in the files.
     pub change_sources: Vec<String>,
+    /// Ids of the sources of what was spent.
+    pub spending_sources: Vec<String>,
     /// Secret-store ids.
     pub secret_stores: Vec<String>,
     /// Redactor ids.
@@ -146,6 +148,7 @@ impl PluginContributionsListing {
         with_statuses => statuses: Vec<PluginStatusListing>,
         with_dictations => dictations: Vec<String>,
         with_change_sources => change_sources: Vec<String>,
+        with_spending_sources => spending_sources: Vec<String>,
         with_secret_stores => secret_stores: Vec<String>,
         with_redactors => redactors: Vec<String>,
         with_executors => executors: Vec<String>,
@@ -172,6 +175,9 @@ pub struct PluginListing {
     /// Whether it supplies a frontend, which stays true while it is disabled and
     /// contributes nothing.
     pub owns_frontend: bool,
+    /// Why the session that was asked about cannot do without it, as a sentence for the
+    /// person. `None` when it can be turned off, and in a listing that is about no session.
+    pub needed: Option<String>,
     /// Every contribution it made while enabled; empty when disabled.
     pub contributions: PluginContributionsListing,
 }
@@ -208,6 +214,7 @@ impl PluginListing {
             enabled: false,
             required: false,
             owns_frontend: false,
+            needed: None,
             contributions: PluginContributionsListing::default(),
         }
     }
@@ -216,6 +223,7 @@ impl PluginListing {
         with_enabled => enabled: bool,
         with_required => required: bool,
         with_owns_frontend => owns_frontend: bool,
+        with_needed => needed: Option<String>,
         with_contributions => contributions: PluginContributionsListing,
     );
 }
@@ -317,6 +325,89 @@ impl ConfigEntry {
         Self {
             key: key.into(),
             value,
+        }
+    }
+}
+
+/// What the value of a [`ConfigSetting`] is, which is how a person is asked for one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConfigSettingKind {
+    /// One of these.
+    Choice(Vec<String>),
+    /// `true` or `false`.
+    Switch,
+    Number,
+    Text,
+    /// A list or an object, written as JSON.
+    Json,
+}
+
+/// One setting a person can change, whether or not their config sets it.
+///
+/// A map whose names the person chooses, such as `providers`, is one setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ConfigSetting {
+    /// The key path as it is typed.
+    pub key: String,
+    /// What it does, as an editor shows it in the config file.
+    pub about: String,
+    pub kind: ConfigSettingKind,
+    /// What it is when nothing sets it. `None` when no one value says that, and `about`
+    /// may then say it in words.
+    pub default: Option<serde_json::Value>,
+    /// What the user config file sets it to.
+    pub set: Option<serde_json::Value>,
+    /// What wins over the user config file for the session.
+    pub overridden: Option<ConfigOverridden>,
+    /// When a change to it reaches a running `servo`.
+    pub apply: ConfigApply,
+}
+
+impl ConfigSetting {
+    /// The setting `key`, which nothing sets and which has no default.
+    #[must_use]
+    pub fn new(
+        key: impl Into<String>,
+        about: impl Into<String>,
+        kind: ConfigSettingKind,
+        apply: ConfigApply,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            about: about.into(),
+            kind,
+            default: None,
+            set: None,
+            overridden: None,
+            apply,
+        }
+    }
+
+    with_fields!(
+        with_default => default: Option<serde_json::Value>,
+        with_set => set: Option<serde_json::Value>,
+        with_overridden => overridden: Option<ConfigOverridden>,
+    );
+}
+
+/// The value that is used in place of the user config file's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ConfigOverridden {
+    pub value: serde_json::Value,
+    /// What sets it: the path of a project's file, a variable such as `$SERVO_MODEL`, or
+    /// `-c`.
+    pub source: String,
+}
+
+impl ConfigOverridden {
+    #[must_use]
+    pub fn new(value: serde_json::Value, source: impl Into<String>) -> Self {
+        Self {
+            value,
+            source: source.into(),
         }
     }
 }
@@ -464,6 +555,12 @@ pub struct SettingEdit {
     /// session's configuration reads. `None` writes the project root's `.servo.json`.
     /// Always `None` for [`ConfigScope::User`].
     pub file: Option<PathBuf>,
+    /// For [`ConfigScope::Project`], whether the project stays trusted with this change in
+    /// it. Set it only for a change that the person made and was shown: they trusted the
+    /// files as they were, and Servo asks about every other change to them. The change is
+    /// refused when the project is not trusted as it is, and trust is renewed for no more
+    /// than this change.
+    pub keep_trust: bool,
 }
 
 impl SettingEdit {
@@ -481,10 +578,14 @@ impl SettingEdit {
             change,
             scope,
             file: None,
+            keep_trust: false,
         }
     }
 
-    with_fields!(with_file => file: Option<PathBuf>);
+    with_fields!(
+        with_file => file: Option<PathBuf>,
+        with_keep_trust => keep_trust: bool,
+    );
 }
 
 /// What an edit did.

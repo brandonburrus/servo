@@ -1,0 +1,269 @@
+---
+title: Choosing a Model
+description: "Switch models, set reasoning effort, send files, and recover from a failed request."
+order: 20
+---
+
+Servo sends each session to the provider and model you configure. This page
+shows how to choose a model, adjust how hard it thinks, attach files, and
+recover when a request fails.
+
+## Switch models in a session
+
+Run `/model` to see the models of every provider you have set up. Press `/` to search, and
+`Enter` to use one. The conversation carries over. A running turn has to finish or be
+interrupted before a switch takes effect.
+
+Each row shows how many tokens the model holds and what it costs. For the one you are on,
+the list also shows which files it reads, its effort levels, and roughly what reading this
+conversation again would cost. Press `←` or `→` to change the effort, and `Ctrl+S` to start
+new sessions on the model too. What Servo does not know is left out or called unknown.
+
+If you know the name, skip the list:
+
+<Prompt>
+  /model anthropic/claude-opus-5-6
+</Prompt>
+
+If Servo cannot resolve the new model name, the session stays on its current
+model and reports why. An explicit reasoning effort is remembered per provider
+and model, so a switch restores the level previously set for the target model.
+When none is remembered, the target model's configured default applies.
+
+<Callout type="warning" label="Switching models causes a cache loss">
+Switching to another model sends the whole session to the new model, so you pay
+the cost of a cache loss.
+</Callout>
+
+A model that cannot call tools cannot run Servo, and one that holds fewer tokens than your
+conversation cannot continue it. The list says so and does not let you choose them.
+
+## Set reasoning effort
+
+Reasoning effort tells a model how much time to spend before it answers. Each model
+accepts its own set of levels.
+
+Run `/effort` without an argument to see the current effort, the levels the
+model supports, and who lists them. Set one with a level name:
+
+<Prompt>
+  /effort high
+</Prompt>
+
+`/thinking` is an alias for `/effort`. An explicit level outranks the model's
+`default_reasoning_effort`, and when neither is set, requests carry no effort.
+
+Servo reads the levels from the [models.dev](https://models.dev) catalog, so most
+models need no setup. It refuses a level the model is not listed with and leaves the
+session unchanged. If the list is wrong, declare the levels under
+`providers.<name>.capabilities.reasoning.efforts` or on one model. The
+[config.json reference](/reference/configuration/config-json/#reasoning-effort) lists the
+fields.
+
+When nothing lists a model's levels, Servo sends the one you set and warns you once. If
+the provider rejects it, the session goes back to the level it had.
+
+The terminal interface remembers an effort level per provider and model. To start
+at a level, or on another model, say so on the command line:
+
+```sh
+servo -m openai/gpt-6.2-sol --effort high
+servo run --effort high "Refactor the parser."
+```
+
+Both options also work when you reopen a session with `servo -r`.
+
+`--thinking` works as an alias.
+
+## Check what Servo knows about a model
+
+Servo combines what your config, your provider, and the models.dev catalog say about a
+model, such as its context window and the files it reads. To see the result, name the
+provider:
+
+```sh
+servo provider test openai
+```
+
+It asks the provider for its list of models, which costs nothing, and prints each value
+with its source. Servo keeps the list and uses it in later sessions.
+
+If you still do not know which effort levels a model takes, add `--probe`. It sends a few
+short requests that your provider bills, and tells you how many first.
+[`servo provider`](/reference/commands/provider/) explains the output.
+
+## Choose a default model
+
+Press `Ctrl+S` on a model in the `/model` list, or set `model.default` in
+`~/.servo/config.json`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  }
+}
+```
+
+Every model reference uses `<provider>/<model>`, where the provider part matches
+a key under `providers`. The
+[config.json reference](/reference/configuration/config-json/) covers every
+provider field, including gateways, headers, extra body fields, and cache modes.
+
+## Send images, PDFs, and audio
+
+`servo run --attach` sends files with a task, and `servo --attach` puts them in the prompt
+field of a new session, to go with your first message. Servo accepts PNG, JPEG, GIF, and
+WebP images, PDF documents, and WAV or MP3 recordings.
+
+Whether a model can read a file depends on the endpoint behind it. Declare
+`capabilities.parts` on a provider or one model to list which of `text`,
+`image`, `pdf`, and `audio` it accepts.
+
+- If a kind is declared and missing, Servo refuses a new attachment of that kind
+  before storing anything.
+- If no parts are declared, Servo sends the file unless your provider's saved model
+  list and the [models.dev](https://models.dev) catalog say the model does not read
+  that kind. The refusal names who says so, and declaring the kind overrides it.
+- If the endpoint then refuses a file you have not declared, the session records
+  one warning naming the setting to declare.
+- If you switch to a model that cannot read a kind the session already holds,
+  Servo sends a note in the file's place and says so once per turn. The file is
+  sent again if you switch back.
+
+Servo redacts secrets from text. It does not read inside a file, so anything in
+an image, PDF, or recording is sent as it is.
+
+## Match an endpoint's Chat Completions flavor
+
+Endpoints that speak Chat Completions differ in small ways. A model may expect
+`developer` as its first message role, expect its reasoning in a particular
+field on later requests, or accept only some request options.
+
+Declare those differences when a request fails because of one. Set
+`capabilities.system_role`, `capabilities.reasoning.echo`, and
+`capabilities.request_params` on the provider or model, and set request options
+such as `tool_choice` or `seed` under `models.<id>.request`.
+
+Your declaration wins. Failing that, Servo uses what your provider's saved model list
+and the [models.dev](https://models.dev) catalog say about the model, and otherwise
+sends the usual default. A request option the model is known to lack fails at startup
+with the setting named.
+
+Servo refuses requests for more than one answer, log probabilities, spoken
+output, or search annotations. It reads one text answer and would discard the
+rest. The [config.json reference](/reference/configuration/config-json/#dialect-and-request-knobs)
+lists every key and value.
+
+## Use Claude with its own API
+
+Anthropic's API carries Claude's thinking from one step to the next and caches your
+conversation, which costs less than sending it fresh each time. Servo uses it for
+Anthropic, and for Claude models on OpenRouter, the Vercel AI Gateway, and OpenCode. For
+another gateway that serves it, set `"api": "messages"` on the provider.
+
+Compacting the conversation leaves some of Claude's earlier thinking out of later
+requests, because Claude rejects thinking when something before it has changed.
+The messages and results themselves are still sent.
+
+## Use OpenAI models with the Responses API
+
+OpenAI's Responses API carries a reasoning model's thinking from one step to the next.
+Servo uses it for OpenAI. For another endpoint that serves it, set `"api": "responses"` on
+the provider.
+
+The thinking comes back encrypted, so only the model that wrote it can read it. When you
+switch models, Servo leaves the earlier model's thinking out until you switch back. Servo
+sends the whole conversation each time and asks OpenAI not to store it.
+
+## Use Gemini with its own API
+
+Google's API carries Gemini's thinking from one step to the next and caches your
+conversation. Servo uses it for Google.
+Compacting or editing the conversation keeps the thinking that is still in it.
+
+For a gateway that serves Gemini through Google's Generate Content API, set
+`"api": "generate_content"` instead.
+
+## Understand reply warnings
+
+Servo tells you when an endpoint answers differently than you asked. These
+appear as warnings and are recorded in the session.
+
+- A reply that ends in a refusal is still shown as its text, with a `refusal`
+  warning.
+- An ending Servo cannot name, such as a content filter, still completes the
+  turn with a `content_filter` or `finish_reason` warning. Commands in that
+  reply are not run, and Servo records them as interrupted.
+- A reply from a model other than the one you asked for raises `served_model`
+  once per model. A dated build or an `@` or `:` tag counts as the same model;
+  a suffix such as `-mini` does not.
+- A change in the endpoint's reported `system_fingerprint` raises `prompt_cache`
+  when prompt caching is enabled, once per new fingerprint in a session. A
+  model switch or a reload starts the comparison over.
+
+The [warning codes](/reference/servo-events/) explain each warning.
+
+## When a request fails
+
+A request can fail from network trouble, an HTTP error, or a stream that stops
+early. Servo retries transient failures according to `model.retry`. Each failed
+attempt is recorded in the session.
+
+Servo makes up to 6 attempts. While it waits, the line above the prompt counts
+down to the next one and gives the endpoint's reason.
+
+The endpoint can ask for a wait of its own with `retry-after-ms` or
+`Retry-After`. Servo cuts a wait over one minute to one minute and tries again.
+Two kinds of limit are not retried:
+
+- **A wait the remaining attempts cannot cover**, which is more than 5 minutes
+  on the first failure. A subscription that has used up its monthly allowance is
+  the usual case. The turn ends at once and the error names the wait.
+- **Spent credit**, when a 402 or 429 response reports
+  `insufficient_quota`. Waiting does not restore credit, so it is recorded as a
+  quota failure.
+
+To keep working before a limit resets, switch to another provider with `/model`.
+
+A link in the endpoint's error message is shortened to the site, such as
+`https://example.com`, because the rest of it can name your account. Sign in to
+that site to find the page. Secrets you configured are removed as well.
+
+A request refused for exceeding the model's context window is recorded as a
+context-length failure. Until the next reply, the context meter says the
+endpoint refused the last request as too long, in place of a percentage, and
+[`!context usage`](/docs/use/context-management/#read-the-context-meter) says
+the same.
+
+Servo does not wait forever on a silent endpoint. It allows 15 seconds to
+connect, 120 seconds for response headers, and 120 seconds between pieces of a
+streaming reply. A slow stream that keeps producing is never cut for its total
+length. A reply that is not streamed has 600 seconds.
+
+An error the endpoint sends inside a stream is treated like the matching HTTP
+error. A numeric `code` from 400 to 599 counts as that status, and an error that
+carries only a message is retried as a broken stream. One that names a type or
+code Servo does not recognize is not retried. A stream that ends
+without saying why it finished counts as broken, not as a completed reply.
+
+If the model still fails, the turn ends with an error. The session remains
+valid, and you can resume it or inspect what happened. Earlier turns and the
+failed attempt stay in its history.
+
+## Recap
+
+- Use `/model` between turns to search every provider's models; switching sends the whole conversation and costs a
+  cache loss.
+- Use `/effort` or `--effort` to set reasoning effort.
+- Run `servo provider test <name>` to see what Servo knows about your models.
+- Set `model.default` to `<provider>/<model>` in your config.
+- `servo run --attach` sends images, PDFs, and audio when the model accepts them.
+- Failed requests retry according to `model.retry`, then end the turn with an
+  error.
+
+## Next
+
+- [Budgets](/docs/use/budgets/)
+- [Configuration and Trust](/docs/customize/configuration-and-trust/)
+- [Managing Sessions](/docs/use/sessions/)

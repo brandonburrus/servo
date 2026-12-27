@@ -106,6 +106,7 @@ impl std::error::Error for PluginError {}
 /// then shared behind an `Arc`, so it is immutable by construction.
 #[derive(Debug)]
 pub struct PluginSet {
+    linked: Vec<Arc<dyn Plugin>>,
     installed: Vec<Installed>,
     contributions: Contributions,
     warnings: Vec<Warning>,
@@ -289,11 +290,21 @@ impl PluginSet {
         warnings.extend(yielded);
 
         Ok(Self {
+            linked: plugins.to_vec(),
             installed,
             dormant_frontends,
             contributions,
             warnings,
         })
+    }
+
+    /// The plugins themselves, in load order, enabled or not.
+    ///
+    /// A session's reload registers these again, so that one can hand what it holds, such
+    /// as its running servers, to what it registers next.
+    #[must_use]
+    pub fn linked(&self) -> &[Arc<dyn Plugin>] {
+        &self.linked
     }
 
     /// Every plugin the build links, in load order, enabled or not.
@@ -372,6 +383,12 @@ impl PluginSet {
     #[must_use]
     pub fn change_sources(&self) -> &[servo_agent_sdk::RegisteredChangeSource] {
         self.contributions.change_sources()
+    }
+
+    /// The sources of what was spent, in registration order.
+    #[must_use]
+    pub fn spending_sources(&self) -> &[servo_agent_sdk::RegisteredSpendingSource] {
+        self.contributions.spending_sources()
     }
 
     /// The spend limits the config sets, and `None` when no enabled plugin keeps a
@@ -2602,7 +2619,7 @@ impl Plugin for CorePlugin {
         Manifest::new(
             "core",
             env!("CARGO_PKG_VERSION"),
-            "The agent loop, the built-in providers and executor, and the system prompt",
+            "Runs the agent loop and reaches the built-in model providers.",
         )
     }
 

@@ -179,9 +179,12 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             provider,
             model,
             api,
-        } => {
+            reason,
+            ..
+        } if reason.is_owner() => {
             // The list shows the model a session is on now, not the one it
-            // started on.
+            // started on. A backup is not it: a resume goes back to the model the
+            // owner chose.
             meta.model = safe_string(model.clone());
             meta.provider = safe_string(provider.clone());
             meta.api = safe_string(api.clone());
@@ -212,11 +215,14 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
 }
 
 /// The timestamp by which an event dates a session, or `None` for a rename, a
-/// move, or an event recorded without a time.
+/// move, a take, or an event recorded without a time.
 pub(super) fn activity_ts(event: &Event) -> Option<&str> {
     if matches!(
         event.payload,
-        EventPayload::SessionRenamed { .. } | EventPayload::SessionMoved { .. }
+        EventPayload::SessionRenamed { .. }
+            | EventPayload::SessionMoved { .. }
+            | EventPayload::ForkTaken { .. }
+            | EventPayload::ForkUntaken { .. }
     ) {
         return None;
     }

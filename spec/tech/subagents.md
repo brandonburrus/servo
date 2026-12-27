@@ -488,10 +488,16 @@ name, model, description, and commands of each definition. The model is the one 
 started with, or `inherit`, and the description is cut to its first sentence and 120 characters.
 
 
-- It lists every agent in the tree with its state, label, requests, cost, elapsed time, and
-  what it is doing now.
-- Enter opens one agent's live transcript. From there the owner can type a message to it.
-- `x` stops the selected agent after a confirmation.
+- It is a [page to look through](../DESIGN.md#a-page-to-look-through): the agents at work, then the ones that
+  ended, the newest first in each, with an agent under the one that started it. A diamond in the mention
+  purple marks one at work. The definitions come last, under `You can start`.
+- Beside the list are the agent's task, what it is doing now, its state, model, cost, requests, branch, and
+  number, and its answer once it has ended. The answer is read from its log for the row the cursor is on.
+- Enter opens one agent's live transcript. From there the owner can type a message to it. On a definition it
+  asks for a task and runs `/agents start --agent <name>` with it.
+- `x` stops the selected agent and those it started, after a question that starts on keeping it.
+- The terminal reads the definitions from the `help_section` of the `agents` command
+  ([plugin system](plugin-system.md)), so it knows nothing of definition files. With the plugin off there are none.
 - `/agents start [options] <task>` starts one without the model, with the options of
   `agent start`. Its answer arrives in the conversation like any other.
 
@@ -500,7 +506,8 @@ visual system for a future surface that draws agent or subagent messages inline;
 nothing emits it today and no log or protocol value carries it yet.
 
 **The parent is told when the owner steps in.** A message to an agent, a stop, or a start is
-noted at the parent's next request. The note does not start a turn, except for a stop when the
+noted at the parent's next request. ([Agent mentions](agent-mentions.md#contracts), `F178`, move the owner's words out of that
+note and into a `user` message.) The note does not start a turn, except for a stop when the
 parent is an agent itself, which may be waiting for the one that was stopped.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
@@ -644,5 +651,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-`/cost` comes with `F125`. [`/diff`](visibility.md#diff) shows what an agent changed in its own
-worktree.
+[`/cost`](visibility.md#cost) shows what each agent spent, and [`/diff`](visibility.md#diff) what one
+changed in its own worktree.

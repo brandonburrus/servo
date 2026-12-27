@@ -14,15 +14,22 @@ terminal it opens a screen that keeps itself up to date. It comes from the
 
 ## The screen
 
-The list has every agent of the session and every agent those started, with its
-state, elapsed time, requests, cost when one is known, and what it is doing now.
-`3.1` is the first agent that agent 3 started.
+The list has the agents at work, then the ones that ended, the newest first in each.
+An agent that another agent started stands under it. After them come the
+[definitions](/reference/built-in-plugins/agents/#definition-files) you can start an
+agent from.
+
+Beside the list are the agent's task, what it is doing now, how it stands, when it
+started, its model, its cost and requests, its branch, and its number. An agent that
+ended also shows its answer. Below 110 columns the list has the whole width, and
+`Enter` opens the details first.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between agents. |
-| `Enter` | Open the agent's conversation, which grows as it works. |
-| `x` | Stop the agent and everything it started, after a confirmation. |
+| `Enter` | Open the agent's conversation, which grows as it works. On a definition, ask for a task and start an agent. |
+| `x` | Stop the agent and everything it started, after a question that starts on keeping it. |
+| `/` | Search the agents, their tasks, and the definitions. |
 | `Esc` / `Ctrl+C` | Close the screen. |
 
 In a conversation, type a message and press `Enter` to send it to that agent. `Esc`

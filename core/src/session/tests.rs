@@ -23,7 +23,9 @@ use super::{
     SessionSettings, ToolCall,
 };
 
+mod backup;
 mod cache_key;
+mod every_api;
 mod thinking;
 
 /// A spill that could not be written leaves `output_path` empty while the text
@@ -1088,6 +1090,9 @@ async fn a_resume_after_a_half_written_switch_uses_the_targets_own_level() {
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     );
 
@@ -1114,6 +1119,9 @@ async fn a_resume_flag_after_a_half_written_switch_is_recorded_for_the_target() 
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     );
     let mut set = effort_settings(&cwd, "gamma/multi");
@@ -1133,6 +1141,9 @@ async fn gamma_remembers_a_withdrawn_level() -> Vec<servo_agent_sdk::Event> {
         provider: provider.to_owned(),
         model: model.to_owned(),
         api: "chat_completions".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     };
     let level = |effort: &str| CommittedPayload::ReasoningChanged {
         reasoning_effort: servo_agent_sdk::ReasoningEffort::parse(effort).ok(),
@@ -2521,6 +2532,60 @@ async fn cancelling_while_the_provider_prepares_leaves_no_user_message() {
         ),
         "{events:?}"
     );
+}
+
+/// Whoever changes the files from outside is let finish before the model is asked, and a
+/// person who does not want to wait can interrupt.
+#[tokio::test]
+async fn a_turn_waits_while_its_files_are_changed_from_outside() {
+    let temp = tempfile::tempdir().expect("temp");
+    let answer = || saying("done", FinishReason::STOP);
+    let provider = Plays::new([answer(), answer()]);
+    let mut session = session_with(temp.path(), &Keeps::default(), provider.clone());
+    session.settings.session_dir = Some(temp.path().to_path_buf());
+    let take = || crate::store::TurnLock::take(temp.path()).expect("a lock");
+    let waits = std::time::Duration::from_millis(200);
+
+    let held = take().expect("no turn runs");
+    let cancel = CancellationToken::new();
+    {
+        let mut sending = Box::pin(session.send("hello", &cancel));
+        let early = tokio::time::timeout(waits, &mut sending).await;
+        assert!(early.is_err(), "the turn did not wait");
+        assert!(provider.asked().is_empty());
+        cancel.cancel();
+        let turn = sending.await.expect("interrupted");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+    }
+
+    let cancel = CancellationToken::new();
+    let mut sending = Box::pin(session.send("again", &cancel));
+    let early = tokio::time::timeout(waits, &mut sending).await;
+    assert!(early.is_err(), "the turn did not wait");
+    drop(held);
+    let turn = sending.await.expect("a turn");
+    assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+    assert!(take().is_some(), "it is free once the turn is over");
+}
+
+/// A side question runs in the folder of the session it is about, beside its turn.
+#[tokio::test]
+async fn turns_of_one_folder_do_not_wait_for_each_other() {
+    use crate::store::TurnLock;
+    let temp = tempfile::tempdir().expect("temp");
+    let first = TurnLock::wait(temp.path()).await.expect("a share");
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        TurnLock::wait(temp.path()),
+    )
+    .await
+    .expect("no wait")
+    .expect("a share");
+
+    drop(first);
+    assert!(TurnLock::take(temp.path()).expect("a lock").is_none());
+    drop(second);
+    assert!(TurnLock::take(temp.path()).expect("a lock").is_some());
 }
 
 /// Asking for the model already in use is not a change, so it costs no event
@@ -9858,14 +9923,15 @@ async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warni
     else {
         panic!("the last request cites the list it sent: {requests:?}");
     };
-    let stored: Vec<Message> =
-        serde_json::from_slice(&captures.bytes(blob)).expect("the list is stored");
+    let sent = Message::User {
+        content: vec![text_part(note), text_part("what is this?")],
+        name: None,
+    };
+    let stored: serde_json::Value =
+        serde_json::from_slice(&captures.bytes(blob)).expect("the change is stored");
     assert_eq!(
-        stored[0],
-        Message::User {
-            content: vec![text_part(note), text_part("what is this?")],
-            name: None
-        }
+        stored,
+        serde_json::json!({ "changes": [{ "at": 0, "removed": 1, "messages": [sent] }] })
     );
 }
 
@@ -10243,6 +10309,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
+        reference_sources: Vec::new(),
         approval: None,
         permissions: None,
         review: None,
@@ -14391,6 +14458,9 @@ async fn a_model_change_after_the_last_reply_leaves_a_resume_nothing_to_read() {
         provider: "test".to_owned(),
         model: "other".to_owned(),
         api: "openai-chat".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     });
     let mut set = settings(&std::env::temp_dir());
     set.model = "other".to_owned();
@@ -14765,7 +14835,7 @@ async fn an_attachment_is_stored_and_read_back_off_the_runtime() {
 async fn the_list_a_request_cites_is_stored_off_the_runtime() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
-    // A view the log cannot reproduce is stored whole.
+    // A view the log cannot be trusted to reproduce always cites a blob.
     let mut session = session_with(&cwd, &keeps, Arc::new(Answers::default()))
         .with_context_policy(Arc::new(OwnView));
     session.settings.blobs = Some(Arc::new(AsksTheRuntime {

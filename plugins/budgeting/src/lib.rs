@@ -21,6 +21,7 @@ mod cost;
 mod hooks;
 mod ledger;
 mod settings;
+mod spending;
 mod totals;
 pub mod usage;
 
@@ -79,8 +80,7 @@ impl Plugin for Budgeting {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Session budgets: stops further turns and model requests at the turns, requests, \
-             tokens, or cost limits the owner sets",
+            "Stops a session at the cost or token limits you set.",
         )
         .with_narrow(NARROW_RULES)
     }
@@ -98,6 +98,7 @@ impl Plugin for Budgeting {
             servo_home: host.servo_home().map(ToOwned::to_owned),
         });
         registry.limit_spending(shared.limits.cap());
+        registry.spending_source(Arc::new(spending::Logs::new(Arc::clone(&shared))));
         let gates = |registry: &mut Registry| {
             registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
             registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));

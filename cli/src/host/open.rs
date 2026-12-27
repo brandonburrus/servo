@@ -193,9 +193,16 @@ impl Hosts {
     /// Start a host for the run that `start` has, and leave it to itself once it has the
     /// task. There is none when another process has the session.
     ///
-    /// The start can wait for its owner at the keychain, so it has as long as it takes.
+    /// The start can wait for its owner at the keychain, so it has as long as it takes. Only
+    /// from a screen, which cannot say what is waited for, it has a limit.
     pub(crate) async fn begin(&self, start: &Start) -> std::result::Result<Option<Begun>, Fail> {
-        match self.start(start, Duration::MAX).await? {
+        let from_screen = start.run.as_ref().is_some_and(|run| run.from_screen);
+        let limit = match from_screen {
+            // Its config may ask for a worktree.
+            true => PATIENCE_WITH_GIT,
+            false => Duration::MAX,
+        };
+        match self.start(start, limit).await? {
             Launched::Locked => Ok(None),
             Launched::Ready(starting, ready) => {
                 starting.let_go();

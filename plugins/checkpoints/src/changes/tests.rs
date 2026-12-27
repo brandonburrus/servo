@@ -6,7 +6,11 @@ use crate::testing::{Project, Shape};
 use servo_agent_sdk::{ChangeStatus, ChangedFile, LineSide, StorageRoom};
 
 async fn set(project: &Project, view: ChangeView) -> ChangeSet {
-    Turns.files(&*project.handle, &view).await.expect("files")
+    let set = Turns.files(&*project.handle, &view).await.expect("files");
+    let there = |root: &PathBuf| root.join(".git").exists();
+    assert!(set.root.as_ref().is_none_or(there), "{:?}", set.root);
+    assert!(set.files.is_empty() || set.root.is_some());
+    set
 }
 
 /// Each file as `git diff --stat` would say it.

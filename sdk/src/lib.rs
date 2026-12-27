@@ -82,6 +82,8 @@ mod mention;
 #[cfg(feature = "plugin")]
 mod offers;
 #[cfg(feature = "plugin")]
+mod page_actions;
+#[cfg(feature = "plugin")]
 pub mod paths;
 #[cfg(feature = "plugin")]
 mod permissions;
@@ -100,6 +102,8 @@ mod providers;
 #[cfg(feature = "plugin")]
 pub mod redaction;
 #[cfg(feature = "plugin")]
+mod reference;
+#[cfg(feature = "plugin")]
 pub mod resume;
 #[cfg(feature = "plugin")]
 mod review;
@@ -115,6 +119,8 @@ mod session;
 pub mod signals;
 #[cfg(feature = "plugin")]
 mod spend;
+#[cfg(feature = "plugin")]
+pub mod spending;
 #[cfg(feature = "plugin")]
 mod status;
 #[cfg(feature = "plugin")]
@@ -142,10 +148,10 @@ pub use warning::Warning;
 
 #[cfg(feature = "plugin")]
 pub use admin::{
-    ConfigApply, ConfigChange, ConfigEntry, HookListing, PluginAdornmentListing, PluginApply,
-    PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
-    PluginStatusListing, PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry,
-    ThemeList,
+    ConfigApply, ConfigChange, ConfigEntry, ConfigOverridden, ConfigSetting, ConfigSettingKind,
+    HookListing, PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
+    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, SettingChange,
+    SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
 #[cfg(feature = "plugin")]
 pub use agents::{
@@ -205,7 +211,7 @@ pub use frontend::{
     FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession, Page,
     PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
+    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -232,10 +238,10 @@ pub use library::{
 };
 #[cfg(feature = "plugin")]
 pub use manager::{
-    ConfigAdmin, CreateOpts, ForkOpts, Forked, ListFilter, Listing, OpenOptions, Opened, Placed,
-    PluginAdmin, Presentation, ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions,
-    StartupAnswer, StartupQuestion, StartupStep, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
+    Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, ResumeOpts, ResumeTarget,
+    SessionControl, SessionSurfaces, Sessions, StartupAnswer, StartupQuestion, StartupStep, Taken,
+    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
@@ -243,10 +249,15 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
-pub use mention::{MentionedFile, mention_block, split_mentions};
+pub use mention::{MentionedFile, mention_block, reference_block, split_mentions};
 #[cfg(feature = "plugin")]
 pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
+};
+#[cfg(feature = "plugin")]
+pub use page_actions::{
+    OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
+    PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;
@@ -257,15 +268,15 @@ pub use paths::{
     LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
     PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
     SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE, THEMES_DIR, TRUST_FILE, UNSAVED_FILE,
-    WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links, lock_beside,
-    network_denials_path, resolve_links, resolve_read_deny,
+    SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE,
+    UNSAVED_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
+    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
     CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry,
-    ProjectMode, ReviewedLine, ReviewerReport,
+    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -273,9 +284,10 @@ pub use plugin::{
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
     RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt,
-    RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor, RegisteredReviewer,
-    RegisteredSecretStore, RegisteredSlashCommand, RegisteredStatus, RegisteredUndoCheck, Registry,
-    SettingsLayer,
+    RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor, RegisteredReferenceSource,
+    RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
+    RegisteredSlashCommandSource, RegisteredSpendingSource, RegisteredStatus, RegisteredUndoCheck,
+    Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
@@ -293,8 +305,11 @@ pub use provider::{
 #[cfg(feature = "plugin")]
 pub use providers::{
     ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
-    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, SetupKey,
+    ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, ReviewerChoice,
+    ReviewerChoices, SetupKey,
 };
+#[cfg(feature = "plugin")]
+pub use reference::{Reference, ReferenceSource};
 #[cfg(feature = "plugin")]
 pub use review::{
     Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,
@@ -319,16 +334,21 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, Delivery, EventStream, HistoryPage,
-    InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection, PromptSize,
-    ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef,
-    Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome, WatchFrom,
-    Watched,
+    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery, EventStream,
+    HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection,
+    PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
+    SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome,
+    WatchFrom, Watched,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
     COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
     format_count, format_usd,
+};
+#[cfg(feature = "plugin")]
+pub use spending::{
+    SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage, SpendingReport,
+    SpendingSession, SpendingSource,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

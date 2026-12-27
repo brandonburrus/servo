@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use http::{HeaderName, HeaderValue};
@@ -14,7 +13,7 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use servo_agent_sdk::SecretsHandle;
 use url::Url;
 
-use crate::client::{self, Client, ElicitationBridge, StartError};
+use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
 use crate::config::OAuthConfig;
 use crate::error::{Kind, McpError};
 use crate::http::{HttpClient, HttpError, SSE_IDLE_TIMEOUT, oauth_http_client};
@@ -40,7 +39,7 @@ pub(crate) struct RemoteRequest<'a> {
     /// Where processes coordinate credential refreshes, when the host names a home.
     pub lock_dir: Option<&'a Path>,
     /// Set when the server reports that its tool list changed.
-    pub stale: Arc<AtomicBool>,
+    pub stale: Arc<Stale>,
     /// Where the client asks the session's owner for elicitation input.
     pub elicitation: Arc<ElicitationBridge>,
 }

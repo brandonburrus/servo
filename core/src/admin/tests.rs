@@ -595,6 +595,49 @@ fn disabling_the_store_a_provider_key_is_read_from_is_refused() {
 }
 
 #[test]
+fn a_session_is_told_why_it_needs_a_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = load(executable(dir.path()), PluginSettings::new());
+    let key = kept_key();
+    let needed = |view: &PluginRuntimeView, key: Option<&StoredKey>, id: &str| {
+        let rows = session_listing(&set, &["core"], view, key);
+        rows.into_iter().find(|row| row.id == id).unwrap().needed
+    };
+    let nothing = runtime(None, None, None, None);
+
+    assert_eq!(
+        needed(&nothing, None, "core").as_deref(),
+        Some("Servo does not start without it.")
+    );
+    assert_eq!(needed(&nothing, None, "alpha"), None);
+    for (view, key, why) in [
+        (
+            runtime(Some("alpha-frontend"), None, None, None),
+            None,
+            "You are looking at it, so it can't be turned off here.",
+        ),
+        (
+            runtime(None, Some("alpha_api"), None, None),
+            None,
+            "It reaches the model this session uses.",
+        ),
+        (
+            runtime(None, None, Some("alpha_mode"), None),
+            None,
+            "This session runs its commands through it.",
+        ),
+        (
+            nothing,
+            Some(&key),
+            "It holds the key of the provider kept.",
+        ),
+    ] {
+        assert_eq!(needed(&view, key, "alpha").as_deref(), Some(why));
+        assert_eq!(needed(&view, key, "plain"), None);
+    }
+}
+
+#[test]
 fn a_plugin_without_the_store_can_be_disabled_while_a_key_is_stored() {
     let dir = tempfile::tempdir().unwrap();
     let set = load(executable(dir.path()), PluginSettings::new());

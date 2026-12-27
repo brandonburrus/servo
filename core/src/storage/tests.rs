@@ -447,6 +447,27 @@ fn a_resume_waits_for_the_session_that_is_being_trimmed() {
     drop(elsewhere);
 }
 
+/// The pass can let go between a resume finding the session taken and asking who has it.
+#[test]
+fn a_resume_gets_a_session_that_is_let_go_while_it_asks() {
+    let home = Home::new();
+    let id = home.session(40);
+    let pass = index::Pass::begin(&home.store)
+        .expect("the lock")
+        .expect("free");
+    let survey = survey(&home.store, &home.kinds).expect("a survey");
+    for _ in 0..500 {
+        let Ok(held) = hold(&home.store, &home.kinds, &pass, &survey.units[0], false) else {
+            panic!("nobody has it");
+        };
+        std::thread::scope(|scope| {
+            let resume = scope.spawn(|| home.store.lock_only(&id).map(drop));
+            drop(held);
+            resume.join().expect("no panic").expect("it is free");
+        });
+    }
+}
+
 #[test]
 fn what_a_crash_left_goes_with_the_next_pass() {
     let home = Home::new();
