@@ -121,7 +121,8 @@ export default defineConfig({
         const { pathname } = new URL(page);
         if (pathname === '/docs/' || pathname === '/reference/') return false;
         // Archives are noindex: near-copies of the current pages would compete with them.
-        return !pathname.startsWith('/v/');
+        // The notes of a candidate are noindex too: its release repeats them.
+        return !pathname.startsWith('/v/') && !/^\/changelog\/.+-/.test(pathname);
       },
       serialize: (item) => ({ ...item, lastmod: modified.get(new URL(item.url).pathname) }),
     }),

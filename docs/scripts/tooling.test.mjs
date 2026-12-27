@@ -105,6 +105,23 @@ test('annotating cratesPublished preserves the existing release date', (t) => {
   assert.equal(manifest.releases[1].released, '2026-02-01');
 });
 
+test('a candidate is added without archiving or replacing the current release', (t) => {
+  const root = fixture();
+  cleanup(t, root);
+  assert.throws(() => releaseVersion(root, '0.2.0-rc.1'), /missing changelog entry/);
+  writeFileSync(join(root, 'content', 'changelog', '0-2-0-rc-1.md'), '0.2.0-rc.1\n');
+
+  const { manifest } = releaseVersion(root, '0.2.0-rc.1', { date: '2026-02-01' });
+
+  assert.equal(manifest.current, '0.1.0');
+  assert.deepEqual(manifest.releases.map((r) => [r.version, r.archived]), [
+    ['0.1.0', false],
+    ['0.2.0-rc.1', false],
+  ]);
+  archiveVersion(root, '0.1.0');
+  assert.equal(releaseVersion(root, '0.2.0').manifest.current, '0.2.0');
+});
+
 test('release refuses to advance while previous current is not archived', (t) => {
   const root = fixture();
   cleanup(t, root);

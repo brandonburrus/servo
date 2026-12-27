@@ -254,6 +254,9 @@ export function validateManifest(manifest: Manifest): Manifest {
     }
     seen.add(release.version);
   }
+  if (isPrerelease(manifest.current)) {
+    throw new Error(`versions.json current version "${manifest.current}" is a release candidate; keep the latest stable release`);
+  }
   const current = manifest.releases.find((release) => release.version === manifest.current);
   if (!current) throw new Error(`versions.json has no release entry for current ${manifest.current}`);
   return manifest;
@@ -291,6 +294,29 @@ export function compareVersions(a: string, b: string): number {
   if (left.pre === '') return 1;
   if (right.pre === '') return -1;
   return left.pre.localeCompare(right.pre, undefined, { numeric: true });
+}
+
+export function isPrerelease(version: string): boolean {
+  return version.includes('-');
+}
+
+/** The release a candidate leads to: `0.20.0` for `0.20.0-rc.1`. */
+export function stableOf(version: string): string {
+  return version.split('-')[0];
+}
+
+/** Candidates of a release that is still to come, newest first. */
+export function upcomingCandidates(manifest: Manifest): Release[] {
+  return allReleases(manifest).filter(
+    ({ version }) => isPrerelease(version) && compareVersions(stableOf(version), manifest.current) > 0,
+  );
+}
+
+/** Candidates that led to a release, oldest first. */
+export function candidatesOf(manifest: Manifest, version: string): Release[] {
+  return allReleases(manifest)
+    .filter((release) => isPrerelease(release.version) && stableOf(release.version) === version)
+    .reverse();
 }
 
 export function isCurrent(manifest: Manifest, version: string): boolean {
@@ -369,6 +395,7 @@ export function versionOptions(
   });
   return releases
     .filter((release) => release.version === manifest.current || release.archived)
+    .filter((release) => !isPrerelease(release.version) || release.version === activeVersion)
     .map((release) => {
       const targetSlugs = new Set(slugs.get(release.version) ?? []);
       return {
@@ -381,12 +408,13 @@ export function versionOptions(
     });
 }
 
-export function changelogHref(version: string): string {
-  return `/changelog/#${changelogAnchor(version)}`;
-}
-
 export function changelogAnchor(version: string): string {
   return `v${version.replace(/[^0-9A-Za-z]+/g, '-').replace(/-+$/g, '')}`;
+}
+
+/** The page that holds the notes of one release. */
+export function releaseNotesHref(version: string): string {
+  return `/changelog/${version}/`;
 }
 
 export function docsRsUrl(version: string): string {

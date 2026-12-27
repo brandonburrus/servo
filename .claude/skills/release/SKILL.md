@@ -44,7 +44,7 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
      ```
 
      Verify `$PREV_TAG` is an ancestor of `HEAD` with `git merge-base --is-ancestor "$PREV_TAG" HEAD`. If there is no final tag, stop and ask for the baseline version.
-   - Read `docs/versions.json`. Its `current` version must match either `$PREV_TAG` without the leading `v` or the latest tag's version when an rc release is current; otherwise stop and report the drift.
+   - Read `docs/versions.json`. Its `current` version must match `$PREV_TAG` without the leading `v`; an rc release never becomes `current`. Otherwise stop and report the drift.
 
 2. **Choose the version.** Inspect the changes with `git log --no-merges --format='%h %s%n%b' "$PREV_TAG..HEAD"` and `git diff --stat "$PREV_TAG..HEAD"`. Review what changed and choose minor or patch per the rules above, and state the chosen version plus the commits that drove it. If there are no changes, stop.
    - Check local and remote tags: both `git tag --list "v$VERSION"` and `git ls-remote --tags origin "refs/tags/v$VERSION"` must be empty. A tag left by a version that was given up takes its number with it: use the next patch number.
@@ -116,7 +116,8 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
      level-two category headings (`## Added`, `## Changed`, and so on).
 
 4. **Advance the docs and manifests.**
-   - Read the outgoing version from `docs/versions.json` (`current`). If that release is not archived, run `task docs:archive -- "$OUTGOING"`. It snapshots `docs/content/latest` from the `v$OUTGOING` tag, not the working tree, which already documents the new release; if the tag is missing locally, fetch it, and never copy the pages by hand. If the release is already archived, skip; never edit frozen archives.
+   - For an rc release, skip the archive: the site stays on the latest stable release and only lists the candidate as upcoming in its changelog. The notes of a candidate may link only to pages that the stable docs already have.
+   - Otherwise read the outgoing version from `docs/versions.json` (`current`). If that release is not archived, run `task docs:archive -- "$OUTGOING"`. It snapshots `docs/content/latest` from the `v$OUTGOING` tag, not the working tree, which already documents the new release; if the tag is missing locally, fetch it, and never copy the pages by hand. If the release is already archived, skip; never edit frozen archives.
    - Advance the manifest and mark crates published in the same release PR because the GitHub Release that deploys docs is created only after publishing:
 
      ```sh
@@ -174,7 +175,7 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
 
 1. **Confirm the merged release state.** Check that `git status --porcelain` is empty and `HEAD` equals `origin/main` after `git fetch origin`. Read the workspace version from `Cargo.toml` (`[workspace.package] version`) or `cargo metadata --locked --no-deps --format-version 1`. Set `VERSION` and `SLUG` for it, then verify:
    - `CHANGELOG.md` contains a `## [$VERSION]` section, and `docs/content/changelog/$SLUG.md` exists.
-   - `docs/versions.json` names `$VERSION` as `current` with `cratesPublished: true`.
+   - `docs/versions.json` names `$VERSION` as `current` with `cratesPublished: true`. An rc release is only listed there with `cratesPublished: true`.
    - Resolve `RELEASE_COMMIT` with the same subject lookup as Phase 1, using `VERSION`. It must be non-empty and an ancestor of `HEAD` (`git merge-base --is-ancestor "$RELEASE_COMMIT" HEAD`). If `main` advanced past the release commit, tag `$RELEASE_COMMIT`, not `HEAD`.
    - Check local and remote tags. If the remote tag exists and the local tag does not, fetch it with `git fetch origin "refs/tags/v$VERSION:refs/tags/v$VERSION"`. If `v$VERSION` exists, verify `git rev-list -n 1 "v$VERSION"` equals `$RELEASE_COMMIT`; stop if not. If the GitHub Release is public, report that the release is already complete and stop. If it is a draft, continue with the first step below that is not done.
 
@@ -189,7 +190,7 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
 
 3. **Create the draft, then push the tag.** Look at what is there first (`gh release view "v$VERSION" --json isDraft,assets`), and make only what is missing. The draft comes first, because the tag starts a workflow that uploads to it.
    - The tag publishes the crates once the binaries pass, so push it only when everything above has passed.
-   - Create the draft from the changelog body with its frontmatter stripped, and links within the site made whole, since `/docs/` leads nowhere on GitHub. The site does not show a candidate, so link to its GitHub release instead of `/changelog/#v…-rc-…`:
+   - Create the draft from the changelog body with its frontmatter stripped, and links within the site made whole, since `/docs/` leads nowhere on GitHub. Link to the notes of a candidate as `/changelog/<version>/`:
 
      ```sh
      awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' \
@@ -225,7 +226,7 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
      && gh release edit "v$VERSION" --draft=false
    ```
 
-   This locks the files and the tag, and triggers `.github/workflows/docs-pages.yml`, which skips a prerelease. Report the release URL and, when asked to verify deployment, check the resulting docs workflow run.
+   This locks the files and the tag, and triggers `.github/workflows/docs-pages.yml`, which for a prerelease deploys the stable docs again with the candidate's notes. Report the release URL and, when asked to verify deployment, check the resulting docs workflow run.
 
 ## Recovery
 
