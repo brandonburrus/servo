@@ -125,6 +125,9 @@ struct Tip {
     says: &'static str,
 }
 
+/// What a tip calls an agent, where any other `@` is a file's.
+const AN_AGENT: &str = "@name";
+
 const fn tip(id: &'static str, says: &'static str) -> Tip {
     Tip { id, says }
 }
@@ -223,6 +226,10 @@ const TIPS: &[Tip] = &[
     tip(
         "agents",
         "{/agents start} hands off a task and reports back here",
+    ),
+    tip(
+        "mention",
+        "Name one of your agents with {@name} to give it a task",
     ),
     tip(
         "permissions",
@@ -340,6 +347,7 @@ fn works(part: Part, app: &App) -> bool {
             offers(app, "voice") && app.keymap.first(KeyAction::Dictate).is_some()
         }
         Part::Key(action) => app.keymap.first(action).is_some(),
+        Part::Typed(AN_AGENT) => offers(app, "agents"),
         Part::Typed(typed) => match typed.strip_prefix('/').filter(|rest| !rest.is_empty()) {
             Some(command) => offers(app, command.split(' ').next().unwrap_or(command)),
             None => true,
@@ -364,6 +372,8 @@ fn used(part: Part, app: &App) -> bool {
         Part::Key(action) => app.tips.known.contains(&action.to_string()),
         Part::Typed("/") => typed.iter().any(|line| line.starts_with('/')),
         Part::Typed("!") => typed.iter().any(|line| line.starts_with('!')),
+        // What was typed does not say which names were agents.
+        Part::Typed(AN_AGENT) => false,
         Part::Typed(sign) if sign.starts_with('@') => typed
             .iter()
             .any(|line| line.starts_with('@') || line.contains(" @")),
@@ -482,6 +492,7 @@ pub(crate) fn draw(
         }
         Part::Typed(typed) => {
             let role = match typed.chars().next() {
+                Some('@') if typed == AN_AGENT => Role::Agent,
                 Some('@') => Role::User,
                 Some('!') => Role::Shell,
                 _ => Role::Accent,

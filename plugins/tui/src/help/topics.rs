@@ -103,12 +103,18 @@ pub(super) struct Sign {
     pub(super) role: Role,
 }
 
-pub(super) const SIGNS: [Sign; 3] = [
+pub(super) const SIGNS: [Sign; 4] = [
     Sign {
         sign: "@",
         does: "Mention a file, anywhere in a message",
         also: "files path",
         role: Role::Steer,
+    },
+    Sign {
+        sign: "@",
+        does: "Mention one of your agents to give it a task",
+        also: "agent subagent delegate",
+        role: Role::Agent,
     },
     Sign {
         sign: "!",

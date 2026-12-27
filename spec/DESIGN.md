@@ -791,7 +791,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **An empty conversation has one tip**, on the row where the first reply will start: `⟡ Tip:` in `DIM` and the tip in `DIM`,
   with what a person can type in its own tone, as it is drawn elsewhere: a key in `PROSE`, a slash command or a shell command
-  in `ACCENT`, `@` in `STEER`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
+  in `ACCENT`, `@` in `STEER`, the `@name` of an agent in `AGENT`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
   first message takes it away.
 - **They go from first steps to advanced ones**, `/help` first, and after the last to any of them. Each is shown once. One about something
   that the person has used, or that this Servo does not have, is passed over.

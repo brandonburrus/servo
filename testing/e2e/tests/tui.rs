@@ -4326,16 +4326,18 @@ fn help_lists_the_commands_this_build_has_and_writes_the_one_chosen() {
     surface.wait_for("Files and git");
     surface.wait_for("/worktree");
 
+    // The edge is part of the count, for the whole list can have 41.
+    let one = "\u{2570} 1 found";
     // A search finds what a plugin of this build added, which names no topic.
     surface.type_at("/fixture-thing");
-    surface.wait_for("1 found");
+    surface.wait_for(one);
     surface.wait_for("Other › /fixture-thing");
     surface.type_at("\u{1b}");
-    surface.wait_until_gone("1 found");
+    surface.wait_until_gone(one);
 
     // An agent of the person's own shows its instructions, and is written ready for a task.
     surface.type_at("/checker");
-    surface.wait_for("1 found");
+    surface.wait_for(one);
     surface.take_the_row("Check it twice.");
     surface.type_at("\r");
     surface.wait_until_gone("Check it twice.");
