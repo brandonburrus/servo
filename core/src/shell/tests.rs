@@ -1003,6 +1003,29 @@ async fn cancelling_stops_the_command() {
 /// A shell that saves whatever it leaves out into `outputs`.
 fn saving_shell(root: &Path, outputs: &Path) -> Shell {
     let mut settings = ShellSettings::new(root);
+/// The shell that waits for a child exits on the interrupt, which the child ignores. The
+/// call still leaves nothing running.
+#[tokio::test]
+async fn a_timeout_kills_what_the_command_started() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let mut settings = ShellSettings::new(dir.path());
+    settings.grace = Duration::from_millis(200);
+    let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+    let stubborn =
+        "bash -c 'trap \"\" INT; while :; do echo beat >> beats; sleep 0.05; done' & wait";
+    let outcome = shell
+        .run(call(stubborn, 1), &CancellationToken::new())
+        .await
+        .expect("a timed out command still reports");
+    assert_eq!(outcome.stopped, Some(Stop::Timeout));
+
+    let beats = || std::fs::read(dir.path().join("beats")).map_or(0, |beats| beats.len());
+    let written = beats();
+    assert!(written > 0, "the child was at work");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(beats(), written, "the child went on after the call ended");
+}
+
     settings.outputs_dir = Some(outputs.to_owned());
     settings.inline_output_lines = 20;
     Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new())
