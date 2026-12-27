@@ -28,24 +28,6 @@ function initPage() {
     }
   }
 
-  /* ---------- Header scroll state ---------- */
-  const siteHeader = document.querySelector('.site-header');
-  if (siteHeader) {
-    let headerTicking = false;
-    const updateHeader = () => {
-      headerTicking = false;
-      siteHeader.dataset.scrolled = window.scrollY > 12 ? 'true' : 'false';
-    };
-    const onHeaderScroll = () => {
-      if (!headerTicking) {
-        headerTicking = true;
-        requestAnimationFrame(updateHeader);
-      }
-    };
-    updateHeader();
-    window.addEventListener('scroll', onHeaderScroll, { passive: true, signal });
-  }
-
   /* ---------- Footer docking ---------- */
   const footer = document.querySelector('.liquid-root--footer');
   if (footer) {
