@@ -5,9 +5,9 @@
     <stop offset="1" stop-color="#155e58"/>
   </linearGradient>
   <rect width="1024" height="1024" rx="230" fill="url(#servo-tile)"/>
-  <g fill="none" stroke="#e6ecf2" stroke-width="76.8" stroke-linecap="round">
-    <path d="M512 512L921.6 512 M730.17 695.07L825.77 775.29 M561.46 792.47L583.13 915.38 M512 512L307.2 866.72 M244.38 609.41L127.1 652.09 M244.38 414.59L127.1 371.91 M512 512L307.2 157.28 M561.46 231.53L583.13 108.62 M730.17 328.93L825.77 248.71"/>
-    <circle cx="512" cy="512" r="284.8"/>
-    <circle cx="512" cy="512" r="83.2" fill="#e6ecf2" stroke="none"/>
+  <g fill="none" stroke="#e6ecf2" stroke-width="70.4" stroke-linecap="round">
+    <path d="M512 512L880 512 M710.56 678.61L793.9 748.55 M557.01 767.26L575.9 874.41 M512 512L328 830.7 M268.43 600.65L166.19 637.86 M268.43 423.35L166.19 386.14 M512 512L328 193.3 M557.01 256.74L575.9 149.59 M710.56 345.39L793.9 275.45"/>
+    <circle cx="512" cy="512" r="259.2"/>
+    <circle cx="512" cy="512" r="80" fill="#e6ecf2" stroke="none"/>
   </g>
 </svg>
