@@ -751,7 +751,8 @@ fn a_wake_on_all_agents_reads_their_answers_in_one_turn() {
 
 #[test]
 fn a_command_that_never_ends_does_not_hold_the_answers_of_a_wake() {
-    // The first answer is there a second before the other, and waits for it and no more.
+    // The first answer is there two seconds before the other, and waits for it and no more. It
+    // is not there before this turn ends, or the turn would read it by itself.
     let mock = Mock::start(vec![
         runs(
             "job start -- sleep 300\n\
@@ -763,8 +764,9 @@ fn a_command_that_never_ends_does_not_hold_the_answers_of_a_wake() {
         // The run would stay open for the command, so stop it, which wakes nobody.
         runs("job kill 1"),
         says("noted"),
+        to("a short task", runs("sleep 2")),
         to("a short task", says("that was quick")),
-        to("a long task", runs("sleep 1")),
+        to("a long task", runs("sleep 4")),
         to("a long task", says("that was not")),
     ]);
     servo(&mock, &["run", "greet me", "--max-time", "20s"]);
