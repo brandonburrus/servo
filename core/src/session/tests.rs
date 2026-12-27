@@ -9091,19 +9091,169 @@ async fn a_redacted_tool_call_name_streams_before_its_arguments_and_stream_ends(
             _ => None,
         })
         .collect();
-    assert_eq!(
-        deltas.len(),
-        2,
-        "metadata once, then the full call: {deltas:?}"
-    );
     assert_eq!(deltas[0].name.as_deref(), Some("bash"));
-    assert!(deltas[0].arguments.is_none());
-    assert_eq!(deltas[1].name.as_deref(), Some("bash"));
-    let arguments = deltas[1].arguments.as_deref().expect("full arguments");
-    assert!(arguments.contains("[redacted]"), "{arguments}");
-    assert!(!arguments.contains("session-secret"), "{arguments}");
+    let arguments: Vec<Option<&str>> = deltas
+        .iter()
+        .map(|delta| delta.arguments.as_deref())
+        .collect();
+    assert_eq!(
+        arguments,
+        [
+            None,
+            Some("{\"description\":\"[redacted]\""),
+            Some(",\"command\":\"true\"}"),
+        ],
+        "metadata once, the description once it is whole, then the rest"
+    );
     let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
     assert!(!all_events.contains("session-secret"), "{all_events}");
+}
+
+/// What is shown of a reply's call in the order it is shown, with the events that
+/// `redaction` lets out while the reply streams and those it holds until the end.
+fn shown_of_call(
+    prose: &str,
+    fragments: &[&str],
+    redaction: &crate::plugins::RedactionBoundary,
+) -> (Vec<String>, Vec<String>) {
+    let pass = redaction.pass().expect("a redactor");
+    let req_id = servo_agent_sdk::ReqId::from("req_1");
+    let mut stream = super::StreamedReply::default();
+    let mut reply = super::Reply::default();
+    let mut live = Vec::new();
+    let said = (!prose.is_empty()).then(|| ModelDelta::Text(TextDelta::new(prose)));
+    let calls = fragments
+        .iter()
+        .enumerate()
+        .map(|(at, fragment)| ModelDelta::ToolCall {
+            index: 0,
+            id: (at == 0).then(|| CallId::from("call_1")),
+            name: (at == 0).then(|| "bash".to_owned()),
+            arguments: Some((*fragment).to_owned()),
+            opaque: None,
+        });
+    for delta in said.into_iter().chain(calls) {
+        live.extend(stream.push(&req_id, &delta, &pass));
+        reply.apply(delta);
+    }
+    let mut late = stream.finish(&req_id, &pass);
+    late.extend(super::redacted_tool_call_events(
+        &req_id,
+        &reply,
+        &stream.tool_calls,
+        &pass,
+    ));
+    let words = |events: Vec<servo_agent_sdk::TransientPayload>| {
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                servo_agent_sdk::TransientPayload::ModelDelta {
+                    text,
+                    tool_call_delta,
+                    ..
+                } => text.or_else(|| tool_call_delta?.arguments),
+                _ => None,
+            })
+            .collect()
+    };
+    (words(live), words(late))
+}
+
+#[test]
+fn a_description_is_shown_before_the_command_it_leads_is_written() {
+    let (live, late) = shown_of_call(
+        "",
+        &[
+            "{\"descri",
+            "ption\": \"List \\\"it",
+            "\\\"\",",
+            "\"command\":\"ls",
+        ],
+        &test_redaction(),
+    );
+    assert_eq!(live, ["{\"description\": \"List \\\"it\\\"\""]);
+    assert_eq!(late, [",\"command\":\"ls"], "a call that was cut off");
+}
+
+#[test]
+fn a_secret_is_never_shown_in_a_description_or_in_the_command_after_it() {
+    let (live, late) = shown_of_call(
+        "",
+        &[
+            "{\"description\":\"Use session-",
+            "secret\",\"command\":\"echo session-",
+            "secret\"}",
+        ],
+        &test_redaction(),
+    );
+    assert_eq!(live, ["{\"description\":\"Use [redacted]\""]);
+    assert_eq!(late, [",\"command\":\"echo [redacted]\"}"]);
+
+    let (live, late) = shown_of_call(
+        "",
+        &["{\"description\":\"Go\",\"command\":\"echo session-secret"],
+        &test_redaction(),
+    );
+    assert_eq!(live, ["{\"description\":\"Go\""]);
+    assert_eq!(late, [",\"command\":\"echo [redacted]"]);
+}
+
+#[test]
+fn a_call_that_starts_with_its_command_waits_for_the_end() {
+    for call in [
+        "{\"command\":\"ls\",\"description\":\"List\"}",
+        "{\"description\":7}",
+        "[]",
+    ] {
+        let (live, late) = shown_of_call("", &[call], &test_redaction());
+        assert_eq!(live, [""; 0], "{call}");
+        assert_eq!(late, [call]);
+    }
+}
+
+/// The words before a call can end in what could be the start of a secret. They are
+/// let go when the call starts, so the description does not wait for them.
+#[test]
+fn a_description_does_not_wait_for_words_held_before_it() {
+    let call = "{\"description\":\"List\",\"command\":\"ls\"}";
+    for redaction in [streaming_test_redaction(), test_redaction()] {
+        let (live, late) = shown_of_call("See session-", &[call], &redaction);
+        assert_eq!(live.concat(), "See session-{\"description\":\"List\"");
+        assert_eq!(late, [",\"command\":\"ls\"}"]);
+    }
+}
+
+#[test]
+fn words_after_a_call_are_shown_unless_they_finish_a_secret_from_before_it() {
+    let pass = streaming_test_redaction().pass().expect("a redactor");
+    let req_id = servo_agent_sdk::ReqId::from("req_1");
+    for (after, shown) in [("then more", Some("then more")), ("secret", None)] {
+        let mut stream = super::StreamedReply::default();
+        let call = ModelDelta::ToolCall {
+            index: 0,
+            id: Some(CallId::from("call_1")),
+            name: Some("bash".to_owned()),
+            arguments: None,
+            opaque: None,
+        };
+        stream.push(
+            &req_id,
+            &ModelDelta::Text(TextDelta::new("See session-")),
+            &pass,
+        );
+        assert_eq!(stream.push(&req_id, &call, &pass).len(), 2);
+        let late = ModelDelta::Text(TextDelta::new(after));
+        assert!(stream.push(&req_id, &late, &pass).is_empty());
+        let texts: Vec<String> = stream
+            .finish(&req_id, &pass)
+            .into_iter()
+            .filter_map(|event| match event {
+                servo_agent_sdk::TransientPayload::ModelDelta { text, .. } => text,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.first().map(String::as_str), shown);
+    }
 }
 
 #[tokio::test]

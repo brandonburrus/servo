@@ -6184,6 +6184,10 @@ impl StreamedProse {
         opaque: Option<&ProviderOpaque>,
         pass: &RedactionPass,
     ) -> Shown {
+    /// What the field was given, for reading what comes late beside it.
+    raw: String,
+    /// What came after a tool call took over from words still held back.
+    late: Option<String>,
         if let Some(opaque) = opaque {
             self.opaque = Some(opaque.clone());
         }
@@ -6207,7 +6211,11 @@ impl StreamedProse {
         opaque: Option<&ProviderOpaque>,
         pass: &RedactionPass,
     ) -> Shown {
-        if self.field.withheld || self.field.stream.is_some() || pass.streamer().is_some() {
+        if self.late.is_some()
+            || self.field.withheld
+            || self.field.stream.is_some()
+            || pass.streamer().is_some()
+        {
             return self.push(fragment, opaque, pass);
         }
         if let Some(opaque) = opaque {
@@ -6219,7 +6227,19 @@ impl StreamedProse {
 
     fn finish(&mut self, pass: &RedactionPass) -> Shown {
         let opaque = self.opaque.take();
-        match self.field.finish(pass) {
+        let text = match self.late.take() {
+            Some(late) => self.beside_what_was_shown(&late, pass),
+            None => self.field.finish(pass),
+        };
+        match text {
+        if let Some(late) = &mut self.late {
+            late.push_str(fragment);
+            return self
+                .opaque
+                .take()
+                .map(|opaque| (String::new(), Some(opaque)));
+        }
+        self.raw.push_str(fragment);
             Some(text) => Some((text, opaque)),
             None => opaque.map(|opaque| (String::new(), Some(opaque))),
         }
@@ -6228,15 +6248,16 @@ impl StreamedProse {
 
 /// The ordered live stream of a reply when a redactor is active.
 ///
-/// Reasoning precedes answer text, and both precede tool-call metadata. A field
-/// that arrives while an earlier field still holds buffered bytes is deferred so
-/// redacting one field never lets a later field overtake it on screen.
+/// Reasoning precedes answer text, and both precede tool calls. Text that arrives
+/// while reasoning still holds buffered bytes is deferred, so redacting one field
+/// never lets a later field overtake it on screen. A tool call lets go of what the two
+/// hold instead, because its arguments can take minutes to write.
 #[derive(Default)]
 struct StreamedReply {
     reasoning: StreamedProse,
     text: StreamedProse,
     deferred_text: Vec<TextDelta>,
-    tool_meta: StreamedToolMeta,
+    tool_calls: StreamedToolCalls,
 }
 
 impl StreamedReply {
@@ -6246,10 +6267,23 @@ impl StreamedReply {
         delta: &ModelDelta,
         pass: &RedactionPass,
     ) -> Vec<TransientPayload> {
+        self.raw.push_str(fragment);
         let mut events = Vec::new();
         match delta {
             ModelDelta::Reasoning(ReasoningDelta {
                 text,
+    /// Show the words still held back, because a tool call follows them and is not
+    /// to wait for the end of the reply. Any that come later are shown there.
+    fn settle(&mut self, pass: &RedactionPass) -> Shown {
+        if !self.field.has_pending() {
+            return None;
+        }
+        let shown = self.finish(pass);
+        self.field = StreamedField::default();
+        self.late = Some(String::new());
+        shown
+    }
+
                 block,
                 opaque,
                 ..
@@ -6257,6 +6291,20 @@ impl StreamedReply {
                 if self.reasoning.returns(*block) {
                     if let Some(opaque) = opaque.clone() {
                         show_thought(req_id, *block, (String::new(), Some(opaque)), &mut events);
+
+    /// `late` as it is redacted right after the words before it. `None` where the two
+    /// hold a secret between them, half of which was shown: the committed record has
+    /// the rest, redacted whole.
+    fn beside_what_was_shown(&self, late: &str, pass: &RedactionPass) -> Option<String> {
+        if late.is_empty() {
+            return None;
+        }
+        let mut shown = self.raw.clone();
+        pass.text(&mut shown);
+        let mut whole = format!("{}{late}", self.raw);
+        pass.text(&mut whole);
+        whole.strip_prefix(&shown).map(str::to_owned)
+    }
                     }
                 } else {
                     if let Some((left, opaque)) = self.reasoning.turn_to(*block) {
@@ -6276,12 +6324,8 @@ impl StreamedReply {
                 }
             }
             ModelDelta::ToolCall { .. } => {
-                if !self.reasoning.field.has_pending()
-                    && self.deferred_text.is_empty()
-                    && !self.text.field.has_pending()
-                    && let Some(event) = self.tool_meta.push(req_id, delta, pass)
-                {
-                    events.push(event);
+                if let Some(shown) = self.reasoning.settle(pass) {
+                    show_thought(req_id, self.reasoning.block, shown, &mut events);
                 }
             }
             ModelDelta::Served(_) | ModelDelta::Notice { .. } | ModelDelta::Finish { .. } => {}
@@ -6316,6 +6360,11 @@ impl StreamedReply {
         req_id: &ReqId,
         pass: &RedactionPass,
         events: &mut Vec<TransientPayload>,
+                self.release_deferred_text(req_id, pass, &mut events);
+                if let Some(shown) = self.text.settle(pass) {
+                    show_text(req_id, self.text.block, shown, &mut events);
+                }
+                events.extend(self.tool_calls.push(req_id, delta, pass));
     ) {
         if self.reasoning.field.has_pending() {
             return;
@@ -6373,20 +6422,19 @@ fn show_text(
     events.extend(delta_event(req_id, &ModelDelta::Text(delta)));
 }
 
-/// Tool-call metadata that can stream while the redactor holds the arguments.
+/// What of the tool calls streams while the redactor holds the arguments.
 ///
 /// Arguments must be redacted as a whole document, so they stay buffered until
 /// the attempt ends. The call's id and name carry no command content and can
-/// still open the composing row at once, so the surface shows the action while
-/// its arguments arrive.
-type ToolCallMeta = (Option<CallId>, Option<String>, Option<ProviderOpaque>);
-
+/// still open the composing row at once, and a description written ahead of the
+/// command follows as soon as it is whole, so the surface says what the call does
+/// while its command arrives.
 #[derive(Default)]
-struct StreamedToolMeta {
+struct StreamedToolCalls {
     seen: BTreeMap<u32, ToolCallMeta>,
 }
 
-impl StreamedToolMeta {
+impl StreamedToolCalls {
     fn push(
         &mut self,
         req_id: &ReqId,
@@ -6417,10 +6465,86 @@ impl StreamedToolMeta {
         let name = name.clone().map(|mut name| {
             pass.text(&mut name);
             name
+    descriptions: BTreeMap<u32, StreamedDescription>,
+}
+
+type ToolCallMeta = (Option<CallId>, Option<String>, Option<ProviderOpaque>);
+
+/// The start of a call's arguments, up to the end of a description that comes first.
+enum StreamedDescription {
+    /// What was written so far of one that may still be coming.
+    Writing(String),
+    /// How much of the arguments it took, and how it was shown.
+    Shown { len: usize, text: String },
+    /// Something else came first.
+    None,
+}
+
+impl StreamedDescription {
+    /// Take in more of the arguments, and answer what can be shown once it can.
+    fn push(&mut self, fragment: &str, pass: &RedactionPass) -> Option<String> {
+        let Self::Writing(raw) = self else {
+            return None;
+        };
+        raw.push_str(fragment);
+        match leading_description(raw) {
+            Leading::Unfinished => None,
+            Leading::Other => {
+                *self = Self::None;
+                None
+            }
+            Leading::Ends(len) => {
+                // Closed, it is a document of its own, so it is redacted the way the
+                // whole one will be.
+                let mut text = format!("{}}}", &raw[..len]);
+                pass.arguments(&mut text);
+                // A notice about what was taken out would follow the brace.
+                let shown = text.strip_suffix('}').map(str::to_owned);
+                *self = match &shown {
+                    Some(text) => Self::Shown {
+                        len,
+                        text: text.clone(),
+                    },
+                    None => Self::None,
+                };
+                shown
+            }
+        }
+    }
+}
+
+/// Whether a call's arguments start with a description.
+enum Leading {
+    Unfinished,
+    /// The offset right after its closing quote.
+    Ends(usize),
+    Other,
+}
+
+fn leading_description(raw: &str) -> Leading {
+    let mut rest = raw;
+    for token in ["{", "\"description\"", ":", "\""] {
+        rest = rest.trim_start_matches([' ', '\t', '\n', '\r']);
+        match rest.strip_prefix(token) {
+            Some(after) => rest = after,
+            None if token.starts_with(rest) => return Leading::Unfinished,
+            None => return Leading::Other,
+        }
+    }
+    let mut escaped = false;
+    for (at, byte) in rest.bytes().enumerate() {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => return Leading::Ends(raw.len() - rest.len() + at + 1),
+            _ => {}
+        }
+    }
+    Leading::Unfinished
         });
         let name_changed = name.is_some() && name != prior_name;
         let opaque_changed = opaque.is_some() && *opaque != prior_opaque;
-        if !id_changed && !name_changed && !opaque_changed {
+        if !id_changed && !name_changed && !opaque_changed && description.is_none() {
             return None;
         }
         self.seen.insert(
@@ -6430,11 +6554,18 @@ impl StreamedToolMeta {
                 if name_changed {
                     name.clone()
                 } else {
+            arguments,
                     prior_name
                 },
                 if opaque_changed {
                     opaque.clone()
                 } else {
+        let description = arguments.as_deref().and_then(|fragment| {
+            self.descriptions
+                .entry(*index)
+                .or_insert_with(|| StreamedDescription::Writing(String::new()))
+                .push(fragment, pass)
+        });
                     prior_opaque
                 },
             ),
@@ -6443,7 +6574,7 @@ impl StreamedToolMeta {
             index: *index,
             id: if id_changed { id } else { None },
             name: if name_changed { name } else { None },
-            arguments: None,
+            arguments: description,
             opaque: if opaque_changed { opaque.clone() } else { None },
         };
         delta_event(req_id, &metadata)
@@ -6461,8 +6592,7 @@ fn redacted_tool_call_events(
     for (index, call) in &reply.calls {
         let mut name = call.name.clone();
         pass.optional(&mut name);
-        let mut arguments = call.arguments.clone();
-        pass.arguments(&mut arguments);
+        let arguments = streamed.rest(*index, &call.arguments, pass);
         if name.is_none() && arguments.is_empty() {
             continue;
         }
@@ -6480,6 +6610,23 @@ fn redacted_tool_call_events(
     events
 }
 
+
+    /// The part of a call's arguments that has not been shown, redacted.
+    fn rest(&self, index: u32, arguments: &str, pass: &RedactionPass) -> String {
+        let mut whole = arguments.to_owned();
+        pass.arguments(&mut whole);
+        let Some(StreamedDescription::Shown { len, text }) = self.descriptions.get(&index) else {
+            return whole;
+        };
+        if let Some(rest) = whole.strip_prefix(text.as_str()) {
+            return rest.to_owned();
+        }
+        // Arguments that were cut off are redacted as text, which can come out
+        // differently. What was shown stays, and what follows is read by itself.
+        let mut rest = arguments.get(*len..).unwrap_or_default().to_owned();
+        pass.text(&mut rest);
+        rest
+    }
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
     let (block, reasoning, text, tool_call_delta, opaque) = match delta {
         // A delta that carries only structured entries has no thought to draw,
@@ -6487,11 +6634,11 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
         ModelDelta::Reasoning(ReasoningDelta {
             text, opaque: None, ..
         }) if text.is_empty() => return None,
+    streamed: &StreamedToolCalls,
         ModelDelta::Reasoning(ReasoningDelta {
             text,
             block,
             opaque,
-            ..
         }) => (*block, Some(text.clone()), None, None, opaque.clone()),
         // Who served the reply is a fact for the committed record, not something
         // a surface draws as it streams.

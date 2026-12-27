@@ -476,7 +476,7 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
         )
             .into_response();
     }
-    // The streamed reply: the text in pieces, one chunk per tool call, then the
+    // The streamed reply: the text in pieces, one chunk per tool call unless the reply has pauses, then the
     // ending and the usage in chunks of their own, and finally the terminator. A
     // scripted reply is still written as one whole answer in the scenario file;
     // this is what puts it on the wire.
@@ -497,12 +497,24 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
         }
     }
     for (index, call) in reply.tool_calls.iter().enumerate() {
+        let arguments = call.arguments.to_string();
+        // A reply with pauses writes its calls in pieces too, for them to fall between.
+        let (first, rest) = match reply.piece_ms {
+            0 => (arguments.as_str(), Vec::new()),
+            _ => ("", pieces(&arguments)),
+        };
         events.push(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
             "index": index,
             "id": format!("call_{index}"),
             "type": "function",
-            "function": {"name": call.name, "arguments": call.arguments.to_string()},
+            "function": {"name": call.name, "arguments": first},
         }]}}]}));
+        for piece in rest {
+            events.push(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+                "index": index,
+                "function": {"arguments": piece},
+            }]}}]}));
+        }
     }
     events.push(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]}));
     // Usage comes in a chunk with no choices, which is the one shape the client
