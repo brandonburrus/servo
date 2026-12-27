@@ -3325,7 +3325,7 @@ fn a_text_page_wraps_to_the_width_and_says_where_it_is() {
         .collect::<Vec<_>>()
         .join("\n");
     let open = Pager::new(Page::text("System prompt", text), 16);
-    let blocks = vec![turn("/system-prompt")];
+    let blocks = vec![turn("/long-page")];
     let status = Status::Idle;
     let view = reading(&blocks, &status, &open);
     insta::assert_snapshot!(drawn_at(&view, 60, 16));
