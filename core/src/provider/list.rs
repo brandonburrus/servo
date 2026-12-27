@@ -143,7 +143,7 @@ struct ListRequest<'a> {
 impl ListRequest<'_> {
     async fn every_page<D: Decoder>(&self, max_bytes: usize) -> Result<Option<Vec<ListedModel>>> {
         let headers = build_headers(&self.endpoint.headers)?;
-        let client = super::shared_http_client()
+        let client = super::shared_http_client(&self.url)
             .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
         let key = self.endpoint.api_key.as_deref().unwrap_or_default();
         let mut models = Vec::new();

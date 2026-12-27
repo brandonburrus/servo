@@ -322,6 +322,18 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             None
         }
     };
+    let owners = loaded::owners(&layer_sources);
+    let described = default.as_ref().and_then(|model| {
+        loaded::env_provider(
+            &sources.env,
+            &merged,
+            &origins,
+            &owners,
+            &providers,
+            &model.provider,
+        )
+    });
+    let described = |provider: &str| described.as_deref() == Some(provider);
     // The one refusal a load makes that extraction does not: a request knob its model
     // is listed as not taking.
     let cache = super::catalog_cache(&sources.env);
@@ -330,14 +342,11 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
     if let Err(error) = extract::check_request_against_facts(
         &providers,
         |provider, model| {
-            let session_provider = default
-                .as_ref()
-                .is_some_and(|model| model.provider == provider);
             let endpoint = extract::endpoint_for(
                 (provider, Some(model)),
                 &mut providers.clone(),
                 &sources.env,
-                session_provider,
+                described(provider),
                 &overridden,
             )
             .ok();
@@ -359,7 +368,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             &model.provider,
             &providers,
             &sources.env,
-            true,
+            described(&model.provider),
             &overridden,
             &origins,
             &mut diagnosis.errors,
@@ -406,7 +415,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                             &role.provider,
                             &providers,
                             &sources.env,
-                            false,
+                            described(&role.provider),
                             &overridden,
                             &origins,
                             &mut diagnosis.errors,
@@ -435,7 +444,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             (&model.provider, Some(&model.id)),
             &mut defined,
             &sources.env,
-            true,
+            described(&model.provider),
             &overridden,
         );
         match super::Backups::read(&merged, &defined, &origins) {
@@ -448,7 +457,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                             &backup.provider,
                             &providers,
                             &sources.env,
-                            false,
+                            described(&backup.provider),
                             &overridden,
                             &origins,
                             &mut diagnosis.errors,
@@ -466,7 +475,6 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         }
     }
 
-    let owners = loaded::owners(&layer_sources);
     let reviewer = match loaded::reviewer(sources, &owners, &origins, &providers, true) {
         Ok(reviewer) => reviewer,
         Err(error) => {
@@ -479,12 +487,11 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         // The key of the model that the mode falls back to is needed only in it.
         Some(chosen) if auto || chosen.chosen_by == "model.permissions" => {
             let model = &chosen.model;
-            let on_default = diagnosis.model.as_ref().map(|default| &default.provider);
             let key = endpoint_key(
                 &model.provider,
                 &providers,
                 &sources.env,
-                on_default == Some(&model.provider),
+                described(&model.provider),
                 &overridden,
                 &origins,
                 &mut diagnosis.errors,

@@ -45,7 +45,7 @@ impl LoadedConfig {
     /// project files that are not trusted say about it.
     ///
     /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` set keys of the provider that serves
-    /// the default model, so they have no entry while no model resolves.
+    /// the owner's default model, so they have no entry while no model resolves.
     #[must_use]
     pub fn resolved_settings(&self, rules: &[LayerRule]) -> Vec<ResolvedSetting> {
         let mut found = Settings::merged(&self.layers.value, &self.layers.origins);
@@ -87,7 +87,17 @@ impl LoadedConfig {
                 found.set(key, value, &format!("${name}"));
             }
         }
-        let Some(provider) = self.default_provider() else {
+        let described = self.default_provider().and_then(|selected| {
+            super::loaded::env_provider(
+                env,
+                &self.layers.value,
+                origins,
+                &super::loaded::owners(&self.layers.sources),
+                &self.providers(),
+                &selected,
+            )
+        });
+        let Some(provider) = described else {
             return;
         };
         let key = |field| ["providers", provider.as_str(), field];

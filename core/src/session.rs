@@ -2576,11 +2576,12 @@ impl Session {
         };
         let emitter = self.emitter.clone();
         let identity = self.identity.clone();
+        let redaction = self.redaction.clone();
         let prompt = prompt.to_owned();
         self.title_task = Some(tokio::spawn(async move {
             // A title that cannot be had is not an event: the session is fine and
             // the first line of its first message is still its title.
-            let Ok(title) = crate::titler::generate(&*providers, &prompt).await else {
+            let Ok(title) = crate::titler::generate(&*providers, &redaction, &prompt).await else {
                 return;
             };
             // The record that names the session is in the log before a name can
