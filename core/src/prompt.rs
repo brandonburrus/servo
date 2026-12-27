@@ -20,7 +20,7 @@ use servo_agent_sdk::{
 ///
 /// A test enforces it. The base prompt is the part every session pays for, so it
 /// is the one size that may not drift.
-pub const BASE_PROMPT_MAX_TOKENS: u64 = 100;
+pub const BASE_PROMPT_MAX_TOKENS: u64 = 125;
 
 /// What `budgets.system_prompt_warn_limit` defaults to.
 pub const SYSTEM_PROMPT_WARN_LIMIT: u64 = 10000;
@@ -43,6 +43,10 @@ pub const INDEX_ORDER: i32 = 100;
 
 const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 
+/// How to work. The rest of what a model does is left to the model.
+const HABITS: &str = "Keep going until the task is done, and check your work by running it. Do what was \
+asked and no more. In your last message, say what changed and name anything you could not finish or check.";
+
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
 before first use.";
 
@@ -51,7 +55,7 @@ const CLOSING: &str = "You can reply in GFM markdown (with mermaid).";
 /// The most bytes of workspace path the environment block prints, ellipsis included.
 ///
 /// The base prompt budget is fixed while a valid checkout path is not, so the one
-/// variable part is bounded: with the rest of the base at 135 bytes a 120-byte
+/// variable part is bounded: with the rest of the base at about 325 bytes a 120-byte
 /// path keeps the whole contribution well inside [`BASE_PROMPT_MAX_TOKENS`].
 const CWD_MAX_BYTES: usize = 120;
 
@@ -287,7 +291,7 @@ impl PromptContribution for Base {
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         Some(PromptBlock::new(format!(
-            "{INTRODUCTION}\n\nEnvironment:\n- os: {} ({})\n- cwd: {}",
+            "{INTRODUCTION}\n\n{HABITS}\n\nEnvironment:\n- os: {} ({})\n- cwd: {}",
             env.os,
             env.arch,
             clip_cwd(&env.workspace_root)

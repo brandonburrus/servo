@@ -315,3 +315,37 @@ fn what_a_fork_is_told_has_no_control_characters() {
     transcript.apply(&said("another way"));
     assert!(!notes(&transcript)[0].contains('\u{1b}'));
 }
+
+#[test]
+fn a_command_that_became_a_job_is_no_error_and_says_where_it_went() {
+    let finished = |output: &str| EventPayload::ToolFinished {
+        call_id: crate::CallId::from("call_1"),
+        shell_reset: false,
+        shell: crate::protocol::ShellRecord::default(),
+        cwd: None,
+        outcome: ExecOutcome::new(120_000, output.to_owned()).with_job(Some("3".to_owned())),
+        annotations: Vec::new(),
+    };
+    let note = "running job=3 120.0s\n[This command reached the default time limit, so it goes on \
+                as background job 3. Nothing was stopped. A wake is armed for it, so you can \
+                safely end your turn. `job logs 3` shows its output and `job kill 3` stops it.]";
+    for (output, text) in [
+        ("", note.to_owned()),
+        ("\u{1b}[1mso far\u{1b}[0m\n", format!("{note}\nso far\n")),
+    ] {
+        let event = finished(output);
+        let written = serde_json::to_value(&event).unwrap();
+        assert_eq!(written["job"], "3");
+        assert!(written.get("exit_code").is_none());
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(written).unwrap(),
+            event
+        );
+
+        let mut transcript = Transcript::new();
+        transcript.apply(&event);
+        let message = serde_json::to_value(&transcript.snapshot().messages[0]).unwrap();
+        assert_eq!(message["content"][0]["text"], text);
+        assert_ne!(message["is_error"], true);
+    }
+}

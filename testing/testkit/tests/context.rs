@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    ChildHost, ChildRequest, Children, CurrentSession, Emitter, Hosting, LocalExecutor, Prompt,
-    ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SharedContext,
-    Shell, ShellSettings, StoredLog, fold, render,
+    ChildHost, ChildRequest, Children, CurrentSession, Emitter, EventSink, Hosting, LocalExecutor,
+    Prompt, ResumeFindings, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings,
+    SharedContext, Shell, ShellSettings, StoredLog, fold, render,
 };
 use servo_agent_sdk::{
-    ContextEdit, ContextInfo, EditContextPolicy, Error, Message, ModelDelta, PromptEnv,
-    RegisteredHook, Result, SessionCtx, SessionOps, ToolBeforeAnswer, ToolBeforeHook,
+    ContextEdit, ContextInfo, EditContextPolicy, Error, Event, EventPayload, Message, ModelDelta,
+    PromptEnv, RegisteredHook, Result, SessionCtx, SessionOps, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, Usage,
 };
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
@@ -394,6 +394,47 @@ async fn a_command_reads_the_ids_the_usage_and_the_limit_its_session_published()
     );
     drop(seen);
     std::fs::remove_dir_all(&rig.dir).ok();
+}
+
+/// What the session had published each time a turn ended.
+struct AtTheEnd {
+    shared: SharedContext,
+    read: Mutex<Vec<Option<u64>>>,
+}
+
+impl EventSink for AtTheEnd {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        if matches!(event.payload, EventPayload::TurnFinished { .. }) {
+            let read = self.shared.get().last_input_tokens;
+            self.read.lock().unwrap().push(read);
+        }
+        Ok(())
+    }
+}
+
+/// A surface asks how full the context is as soon as it is told that a turn ended.
+#[tokio::test]
+async fn the_usage_of_a_turn_is_there_when_its_end_is_told() {
+    let dir = tempdir();
+    let shared = SharedContext::default();
+    let sink = Arc::new(AtTheEnd {
+        shared: shared.clone(),
+        read: Mutex::default(),
+    });
+    let mut session = Session::start(
+        settings(&dir, Vec::new()),
+        prompt(&dir),
+        ScriptedProvider::new([Script::Deltas(used(text_reply("an answer")))]),
+        shell(&dir),
+        Emitter::new(Arc::clone(&sink) as Arc<dyn EventSink>),
+    );
+    session.share_context(&shared);
+    session
+        .send("a question", &CancellationToken::new())
+        .await
+        .expect("the turn");
+    assert_eq!(*sink.read.lock().unwrap(), [Some(1234)]);
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// A reading describes the context its request carried, so an edit made since is

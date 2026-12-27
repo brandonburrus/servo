@@ -10,8 +10,8 @@ use servo_agent_sdk::{
     ExportRequest, ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input,
     ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
     SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
-    SessionStatus, Sessions, StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest,
-    UsageNews, UsageQuery, UsageStream, Warning,
+    SessionStatus, Sessions, Skipped, StorageAdmin, StorageReport, StoredList, TrimReport,
+    TrimRequest, UsageNews, UsageQuery, UsageStream,
 };
 
 use crate::agents::fake::FakeTree;
@@ -86,9 +86,10 @@ impl SessionLibrary for FakeLibrary {
         let mut listing = Listing::default();
         listing.entries = self.stored.lock().expect("not poisoned").clone();
         for _ in 0..*self.unread.lock().expect("not poisoned") {
-            listing
-                .warnings
-                .push(Warning::new("a log could not be read", ""));
+            listing.unread.push(Skipped::new(
+                "01BAD".to_owned().into(),
+                "a log could not be read",
+            ));
         }
         let ended = self.ended.lock().expect("not poisoned").clone();
         let archived = self.archived.lock().expect("not poisoned").clone();

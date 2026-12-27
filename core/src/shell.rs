@@ -28,10 +28,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::dispatch::Root;
+use crate::dispatch::{CallScope, Pass, Root};
 
 use crate::attached_env::{AttachedEnv, Lent};
-use crate::background::Background;
+use crate::background::{Adopted, Background, Berth, JobLog, LogRedaction};
 use crate::config::{BashConfig, Config};
 use crate::permissions::is_program;
 use crate::storage::Room;
@@ -456,6 +456,20 @@ pub struct ShellCall<'a> {
     pub named: Option<&'a ShellState>,
     /// Told which process the command runs as.
     pub(crate) root: Option<&'a Root>,
+    /// Have the command go on as a background job at the default timeout, rather than
+    /// kill it. A `timeout_s` of its own still does.
+    pub(crate) soft: Option<&'a Handover<'a>>,
+}
+
+/// What a command that outlives the default timeout is as a background job.
+#[derive(Debug)]
+pub(crate) struct Handover<'a> {
+    /// What the job is called, redacted.
+    pub(crate) label: String,
+    /// The command as its record shows it, redacted.
+    pub(crate) line: String,
+    /// What the commands in it are allowed.
+    pub(crate) scope: Option<&'a CallScope>,
 }
 
 impl<'a> ShellCall<'a> {
@@ -473,6 +487,7 @@ impl<'a> ShellCall<'a> {
             env: &[],
             named: None,
             root: None,
+            soft: None,
         }
     }
 }
@@ -520,6 +535,9 @@ pub struct Outcome {
     /// For a call in a named shell, what it leaves for the next one, or why that
     /// is not known.
     pub state: Option<Result<ShellState, String>>,
+    /// The background job the command goes on as. It has not exited, so `status` says
+    /// nothing, and `output` is what it wrote until now.
+    pub job: Option<String>,
 }
 
 impl Outcome {
@@ -529,6 +547,9 @@ impl Outcome {
     /// they happened. A cancelled call never produces a result at all — the loop
     /// ends the turn instead — so cancellation has no spelling here.
     pub fn header(&self) -> String {
+        if let Some(job) = &self.job {
+            return format!("running job={job} {:.1}s", self.duration.as_secs_f64());
+        }
         result_header(
             self.status.code_or_signal(),
             self.status.signal,
@@ -971,7 +992,7 @@ impl Shell {
                 None => tokio::time::sleep(budget).await,
             }
         };
-        let (status, stopped) = match run_to_exit(
+        let ended = run_to_exit(
             &mut child,
             output.as_mut(),
             &mut capture,
@@ -979,8 +1000,18 @@ impl Shell {
             &mut live,
             deadline,
         )
-        .await?
-        {
+        .await?;
+        let soft = call.soft.filter(|_| call.timeout_s.is_none());
+        if let (Ended::Stopped(Stop::Timeout), Some(soft)) = (&ended, soft) {
+            let ran = clock.map_or_else(|| started.elapsed(), CallClock::elapsed);
+            if let Some(berth) = self.berth(&mut child, soft, ran).await {
+                live.flush(true);
+                return Ok(self
+                    .go_on(berth, (child, output), capture, (soft, channel), (ran, cwd))
+                    .await);
+            }
+        }
+        let (status, stopped) = match ended {
             Ended::Exited(status) => (status, None),
             Ended::Stopped(stop) => (
                 self.stop_reading(&mut child, output.as_mut(), &mut capture, &mut live)
@@ -1030,6 +1061,61 @@ impl Shell {
         // and recovery's no-verdict note is what covers it.
         child.disarm();
         Ok(outcome)
+    }
+
+    /// The job that a command which reached the default timeout can go on as. `None` when
+    /// it cannot, and then it is stopped as any other.
+    async fn berth(
+        &self,
+        child: &mut Supervisor,
+        soft: &Handover<'_>,
+        ran: Duration,
+    ) -> Option<Berth<'_>> {
+        let adopted = Adopted {
+            label: soft.label.clone(),
+            line: soft.line.clone(),
+            ran,
+        };
+        self.background.as_ref()?.berth(child, adopted).await.ok()
+    }
+
+    /// Have the command go on as the job of `berth`, whose log starts with what it has
+    /// written already.
+    async fn go_on(
+        &self,
+        mut berth: Berth<'_>,
+        (child, output): (Supervisor, Box<dyn AsyncRead + Send + Unpin>),
+        capture: Capture,
+        (soft, channel): (&Handover<'_>, Option<Result<Channel, String>>),
+        (ran, cwd): (Duration, PathBuf),
+    ) -> Outcome {
+        let id = berth.id().to_owned();
+        let path = berth.log_path();
+        // The child is still this call's here, so one that is dropped stops it.
+        let (log, redaction) = berth.log();
+        let view = capture.hand_over(log, redaction).await;
+        // What a command in a named shell reports has to have somewhere to go, or it
+        // would wait there when it ends.
+        let held: (Option<Pass>, _) = (soft.scope.map(CallScope::hand_over), channel);
+        let named = held.1.is_some();
+        berth.take(child, output, Box::new(held));
+        let shortened = view.binary || view.truncation.is_some();
+        Outcome {
+            denials: Vec::new(),
+            status: ExitStatus::new(None, None),
+            stopped: None,
+            duration: ran,
+            cwd,
+            output: view.text(Some(&self.named(&path)), None),
+            truncation: view.truncation,
+            output_path: shortened.then_some(path),
+            output_warning: None,
+            output_bytes: view.bytes,
+            output_lines: view.lines,
+            binary: view.binary,
+            state: named.then(|| Err(format!("the command became job {id}"))),
+            job: Some(id),
+        }
     }
 
     /// The pipe a command in a named shell reports through, in the session's scratch
@@ -1168,6 +1254,7 @@ impl Shell {
             output_lines: view.lines,
             binary: view.binary,
             state: None,
+            job: None,
         }
     }
 
@@ -1562,7 +1649,7 @@ fn incomplete_tail(bytes: &[u8]) -> usize {
 /// `0` means "as short as possible", not "no limit", and nothing exceeds
 /// `bash.max_timeout_s`. A config whose default is above its ceiling keeps the
 /// default, because a default the user chose should not silently shrink.
-fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
+pub(crate) fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
     let ceiling = max_s.max(1);
     let fallback = default_s.clamp(1, ceiling);
     requested.unwrap_or(fallback).clamp(1, ceiling)
@@ -1750,6 +1837,28 @@ async fn write_capped(
     Ok(())
 }
 
+/// Write what `file` holds, which is at `path`, to the log of a job.
+async fn copy_into(
+    log: &mut JobLog,
+    file: Option<tokio::fs::File>,
+    path: &Path,
+    mut redaction: Option<&mut LogRedaction>,
+) -> std::io::Result<()> {
+    if let Some(mut file) = file {
+        file.flush().await?;
+    }
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut chunk = vec![0; 8 * CHUNK];
+    while !log.is_full() {
+        let count = file.read(&mut chunk).await?;
+        if count == 0 {
+            break;
+        }
+        log.write(&chunk[..count], redaction.as_deref_mut()).await;
+    }
+    Ok(())
+}
+
 /// A spilled output, saved as it arrives.
 ///
 /// With a redaction pass active the named file only ever holds what the pass
@@ -1876,6 +1985,43 @@ impl Spill {
         }
         self.raw = None;
         self.redacted = None;
+        let _ = tokio::fs::remove_file(&self.path).await;
+    }
+
+    /// Move the saved output into `log`, which goes on from the end of it. `decoder` holds
+    /// the bytes of a character that has not arrived whole.
+    async fn hand_over(
+        mut self,
+        decoder: Vec<u8>,
+        log: &mut JobLog,
+        redaction: &mut Option<LogRedaction>,
+    ) {
+        let (file, capped, resumed) = match self.redacted.take() {
+            // The file has only what the pass let through, and it still holds the rest.
+            Some(red) => {
+                let resumed = LogRedaction::resume(red.stream, decoder);
+                (Some(red.file), red.capped, Some(resumed))
+            }
+            None => (self.raw.take(), self.raw_capped, None),
+        };
+        let through = match resumed {
+            Some(_) => None,
+            None => redaction.as_mut(),
+        };
+        if let Err(error) = copy_into(log, file, &self.path, through).await {
+            log.gap(&format!("some output is missing here: {error}"))
+                .await;
+        }
+        if resumed.is_some() {
+            *redaction = resumed;
+        }
+        if capped {
+            log.gap(&format!(
+                "some output is missing here: its save was capped at {} bytes",
+                self.cap
+            ))
+            .await;
+        }
         let _ = tokio::fs::remove_file(&self.path).await;
     }
 
@@ -2057,6 +2203,43 @@ impl Capture {
                 self.spill = SpillState::Disabled;
             }
         }
+    }
+
+    /// Move what was collected into the log of the job that the command goes on as, and
+    /// have `redaction` go on from there. Answers what the model is shown of it.
+    async fn hand_over(self, log: &mut JobLog, redaction: &mut Option<LogRedaction>) -> View {
+        let binary = self.junk * 100 > self.chars;
+        let lines = self.view.lines();
+        let mut view = self.view.into_view(self.raw_bytes, lines);
+        match self.spill {
+            SpillState::Inactive => log.write(&self.raw_prefix, redaction.as_mut()).await,
+            SpillState::Active(spill) if spill.failed.is_none() => {
+                spill.hand_over(self.decoder, log, redaction).await;
+            }
+            SpillState::Active(_) | SpillState::Disabled => {
+                let kept = view.text(
+                    None,
+                    Some("not kept, because the full output was not saved"),
+                );
+                log.write(kept.as_bytes(), redaction.as_mut()).await;
+                log.write(&self.decoder, redaction.as_mut()).await;
+                log.mark_truncated();
+            }
+        }
+        if binary {
+            view.binary = true;
+            view.truncation = None;
+            view.head.clear();
+            view.tail.clear();
+        } else if let Some(pass) = &self.redaction {
+            // What is still to come can make a secret of the last words.
+            let end = match view.truncation {
+                Some(_) => &mut view.tail,
+                None => &mut view.head,
+            };
+            end.truncate(pass.stream(end).consumed);
+        }
+        view
     }
 
     async fn finish(mut self) -> FinishedCapture {

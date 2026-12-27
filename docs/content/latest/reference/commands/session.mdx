@@ -27,7 +27,7 @@ Where a command takes `<id>`, enough of the id to name a single session is enoug
 A command the model runs in a `bash` call is refused `search`, `resume`, `stop`, `send`, `wait`,
 `fork`, `take`, `move`, `export`, `archive`, `unarchive`, `keep`, and `rm`.
 
-## `servo session ls [--all] [--running] [--archived] [--limit N] [--json]`
+## `servo session ls [--all] [--running] [--archived] [--unreadable] [--limit N] [--json]`
 
 Aliases: `list`. By default only sessions started
 [here](#which-sessions-are-here), including the ones a plugin spawned.
@@ -37,6 +37,7 @@ Aliases: `list`. By default only sessions started
 | `--all` | List sessions from every directory. |
 | `--running` | List only the sessions that are running, from every directory. |
 | `--archived` | List only the [archived](#servo-session-archive-id) sessions of the ones the other flags choose. The listing leaves them out otherwise. |
+| `--unreadable` | List only the sessions whose logs cannot be read, from every directory, with the reason for each. It cannot be used with `--running` or `--archived`. |
 | `--json` | Print one JSON object per session. |
 
 The table's `STATUS` column says what a session is doing, or how it ended:
@@ -59,11 +60,20 @@ servo session ls --limit 10
 servo session ls --all --limit 1 --json
 ```
 
-A session whose log cannot be read, or whose `session.created` names a schema
-newer than this build reads, is skipped with a warning on stderr and the
-command still exits 0, so one unreadable session does not hide the others. A
-newer-schema warning names the schema and writer and tells you to upgrade
-Servo. `--json` prints only the listed sessions.
+A session whose log cannot be read is skipped with a warning on stderr. The
+command still exits 0, so one unreadable session does not hide the others.
+`--json` prints only the listed sessions.
+
+After you go back to an older Servo, it may be unable to read the sessions of the
+newer one. When there are several, one warning counts them and names the newest
+version that wrote one:
+
+```
+warning: skipped 14 sessions written by a newer Servo (up to 0.19.0); servo session ls --unreadable lists them
+```
+
+Update Servo to open them. `servo session ls --unreadable` prints the ID of each session
+that cannot be read and the reason. With `--json`, each is an object with `id` and `reason`.
 
 The table's `BRANCH` column shows the git branch each session's directory is on
 now. It is read from git when you list, not recorded with the session, so a
@@ -829,15 +839,15 @@ stands in `prompt`, as byte offsets with `end` not included.
 {
   "schema_version": 1,
   "system_prompt_warn_limit": 10000,
-  "base_budget_tokens": 100,
-  "base_tokens": 55,
-  "total_tokens": 260,
+  "base_budget_tokens": 125,
+  "base_tokens": 81,
+  "total_tokens": 409,
   "over_system_prompt_warn_limit": false,
-  "contributions": [{ "id": "core.base", "bytes": 223, "tokens": 55 }],
-  "commands": [{ "name": "job", "summary": "Run work in the background." }],
-  "tools": [{ "name": "bash", "bytes": 1717, "tokens": 429 }],
+  "contributions": [{ "id": "core.base", "bytes": 325, "tokens": 81 }],
+  "commands": [{ "name": "job", "summary": "Run a command in the background, …" }],
+  "tools": [{ "name": "bash", "bytes": 1390, "tokens": 347 }],
   "prompt": "…",
-  "sections": [{ "id": "core.base", "start": 0, "end": 147 }],
+  "sections": [{ "id": "core.base", "start": 0, "end": 278 }],
   "tool_schema": [{ "type": "function", "function": { "name": "bash" } }]
 }
 ```

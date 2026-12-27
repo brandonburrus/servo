@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BlobRef, ContextPolicy, Error, Event, EventPayload, ExecChild, Executor, ExecutorInfo,
-    Provider, Result, SessionHandle, SpawnSpec,
+    Provider, Result, SessionHandle, SpawnSpec, ToolDefinition,
 };
 
 use crate::actor::start;
@@ -53,6 +53,9 @@ pub(crate) struct Seed {
     pub(crate) redaction: RedactionBoundary,
     /// Whether the session offers the model no tool at all.
     pub(crate) tools_disabled: bool,
+    /// The tools it offers. What they say depends on its settings and its commands,
+    /// and a copy has neither.
+    pub(crate) tools: Vec<ToolDefinition>,
 }
 
 impl AsideSeed {
@@ -156,6 +159,7 @@ impl AsideSeed {
         if seed.tools_disabled {
             session.disable_tools();
         }
+        session.copy_tools(seed.tools);
         session.refuse_tools();
         let hosting = Hosting::new(id, depth, cwd)
             .with_model(session.shared_model())

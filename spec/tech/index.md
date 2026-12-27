@@ -23,6 +23,7 @@ the topic that owns the contract you are changing.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The planned github plugin: signing in to GitHub or using gh's login, pull requests by branch, composer #<number> references, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it.
 * [Agent visibility](visibility.md) - The /diff, /cost, and /usage screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
+* [Usage records](usage-records.md) - The planned records that bring /usage closer to a provider's bill: side questions, titles, and requests that were cut off, the price of one-hour cache writes, and what stays when a session is deleted.
 * [Permissions](permissions.md) - The permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
 * [Auto permissions](auto-permissions.md) - The auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.
 * [Fork worktrees](fork-worktrees.md) - The isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.
@@ -33,6 +34,7 @@ the topic that owns the contract you are changing.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
 * [Subagents](subagents.md) - The agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
+* [Long commands](long-commands.md) - What happens when a `bash` call reaches the default time limit: it goes on as a background job, with its output, its permissions, and a wake.
 * [Wakes](wakes.md) - The `wake` command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once.
 * [Agent mentions](agent-mentions.md) - The `@agent` mention in the prompt field: what counts as one, and what the main session, which does the delegating, is told.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.

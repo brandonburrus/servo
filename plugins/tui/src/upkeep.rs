@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::{ContextInfo, TurnId};
+use servo_agent_sdk::protocol::{ContextUse, TurnId};
 use servo_agent_sdk::{
     ChangeView, ModelNames, RowValue, SessionHandle, SessionId, SessionSurfaces,
 };
@@ -16,7 +16,7 @@ use servo_agent_sdk::{
 use crate::app::App;
 use crate::figures::{self, Lines};
 use crate::readout::script::{Ended, Scripts};
-use crate::readout::{About, ContextUse, wants};
+use crate::readout::{About, wants};
 
 /// One thing that is asked for.
 struct Asked<K, T> {
@@ -115,7 +115,7 @@ impl Upkeep {
             let of = (app.beats.spent, app.model.clone());
             self.context.follow(of, || {
                 let session = Arc::clone(session);
-                Box::pin(async move { session.context().await.ok().map(|info| used(&info)) })
+                Box::pin(async move { session.context_use().await.ok() })
             });
         }
         if let Some(turn) = app.ended_turn().cloned() {
@@ -149,17 +149,6 @@ impl Upkeep {
             News::Figures(figure) => figures::heard(app, figure),
             News::Printed(ended) => self.scripts.heard(app, ended),
         }
-    }
-}
-
-/// What is known of how full the context is. An edit since the last request makes its count
-/// one of another context.
-fn used(info: &ContextInfo) -> ContextUse {
-    ContextUse {
-        used: info
-            .last_input_tokens
-            .filter(|_| info.edits.len() <= info.measured_edits),
-        window: info.limit,
     }
 }
 

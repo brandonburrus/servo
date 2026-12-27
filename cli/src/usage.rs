@@ -16,7 +16,7 @@ use servo_agent_plugin_budgeting::usage::{
 };
 use servo_agent_sdk::{
     PriceTable, Result as Answer, SessionId, Skipped, Usage, UsageNews, UsageReport, UsageRow,
-    Warning, resume,
+    Warning, grouped, joined, resume,
 };
 
 use crate::app::sources_for;
@@ -135,11 +135,7 @@ fn gather(
             },
             None => Scope::All(found),
         };
-        let mut warnings: Vec<Warning> = listed
-            .skipped
-            .iter()
-            .map(sessions::skipped_warning)
-            .collect();
+        let mut warnings = sessions::skipped_warnings(&listed.skipped);
         if gone > 0 {
             let counted = match gone {
                 1 => "1 session whose folder is gone cannot be placed and is".to_owned(),
@@ -225,23 +221,26 @@ fn say(
 
     let report = outcome.report.with_skipped(gathered.skipped);
     let mut warnings = gathered.warnings;
-    for unreadable in &outcome.unreadable {
-        // The one session a person asked for cannot be passed over: an empty
-        // report would read as a session that used nothing.
-        if single {
-            return Err(Fail::new(
-                format!(
-                    "the log of session {} could not be read: {}",
-                    unreadable.id, unreadable.reason
-                ),
-                "check that the session directory is readable",
-            ));
-        }
-        warnings.push(Warning::new(
+    // The one session a person asked for cannot be passed over: an empty
+    // report would read as a session that used nothing.
+    if let (true, Some(unreadable)) = (single, outcome.unreadable.first()) {
+        return Err(Fail::new(
             format!(
-                "skipped {}: could not read its log: {}",
+                "the log of session {} could not be read: {}",
                 unreadable.id, unreadable.reason
             ),
+            "check that the session directory is readable",
+        ));
+    }
+    let unreadable = outcome.unreadable.iter();
+    for (ids, reason) in grouped(unreadable.map(|it| (&it.id, &it.reason))) {
+        let logs = if ids.len() == 1 {
+            "its log"
+        } else {
+            "their logs"
+        };
+        warnings.push(Warning::new(
+            format!("skipped {}: could not read {logs}: {reason}", joined(&ids)),
             "check that the session directory is readable, then run servo usage again",
         ));
     }

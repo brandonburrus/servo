@@ -8,7 +8,7 @@ fn bash_schema_matches_the_spec() {
         "type": "function",
         "function": {
             "name": "bash",
-            "description": bash_tool_description(),
+            "description": bash_tool_description(DefaultTimeout::default()),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -30,20 +30,22 @@ fn bash_schema_matches_the_spec() {
                     },
                     "shell": {
                         "type": "string",
-                        "description": "Name of a shell. Commands with the same name share \
-                            a folder and exported variables. Omit to start clean."
+                        "description": SHELL_PARAM
                     }
                 },
-                "required": ["command", "description"]
+                "required": ["description", "command"]
             }
         }
     });
-    assert_eq!(serde_json::to_value(bash_tool_schema()).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_value(bash_tool_schema(DefaultTimeout::default())).unwrap(),
+        expected
+    );
 }
 
 #[test]
 fn dir_is_optional_and_timeout_is_in_seconds() {
-    let schema = serde_json::to_value(bash_tool_schema()).unwrap();
+    let schema = serde_json::to_value(bash_tool_schema(DefaultTimeout::default())).unwrap();
     let parameters = &schema["function"]["parameters"];
     assert_eq!(parameters["properties"]["dir"]["type"], "string");
     assert_eq!(parameters["properties"]["timeout"]["type"], "integer");
@@ -58,6 +60,50 @@ fn dir_is_optional_and_timeout_is_in_seconds() {
             .iter()
             .any(|name| name == "dir"),
         "dir is optional"
+    );
+}
+
+/// A model writes the arguments in this order, and the description is what a person
+/// reads while the command is still on its way.
+#[test]
+fn the_description_is_declared_first() {
+    let schema = bash_tool_schema(DefaultTimeout::default());
+    let declared: Vec<&String> = schema.function.parameters["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .collect();
+    assert_eq!(
+        declared,
+        ["description", "command", "dir", "timeout", "shell"]
+    );
+}
+
+#[test]
+fn the_default_timeout_it_states_is_the_one_given() {
+    let schema = bash_tool_schema(DefaultTimeout::Kills(45));
+    assert_eq!(
+        schema.function.parameters["properties"]["timeout"]["description"],
+        "Seconds before the command is killed. Default 45."
+    );
+}
+
+/// Where a long command becomes a job, the model reads when that happens, and that only
+/// a `timeout` of its own kills one.
+#[test]
+fn a_default_that_makes_a_job_says_so() {
+    let function = bash_tool_schema(DefaultTimeout::BecomesJob(45)).function;
+    assert!(
+        function.description.contains(
+            "Without it, a command still running after 45 seconds goes on as a background job, \
+             and you are woken when it ends."
+        ),
+        "{}",
+        function.description
+    );
+    assert_eq!(
+        function.parameters["properties"]["timeout"]["description"],
+        "Seconds before the command is killed. Omit to let a long command go on as a job."
     );
 }
 
@@ -122,7 +168,7 @@ fn a_tilde_without_a_home_stays_literal() {
 /// optional.
 #[test]
 fn description_is_required() {
-    let schema = serde_json::to_value(bash_tool_schema()).unwrap();
+    let schema = serde_json::to_value(bash_tool_schema(DefaultTimeout::default())).unwrap();
     let required = schema["function"]["parameters"]["required"]
         .as_array()
         .expect("required is an array")
@@ -143,7 +189,7 @@ fn offers_exactly_one_tool() {
 /// `session` is the one deliberate deviation from the spec's schema.
 #[test]
 fn omits_the_session_parameter() {
-    let schema = serde_json::to_value(bash_tool_schema()).unwrap();
+    let schema = serde_json::to_value(bash_tool_schema(DefaultTimeout::default())).unwrap();
     assert!(schema["function"]["parameters"]["properties"]["session"].is_null());
 }
 

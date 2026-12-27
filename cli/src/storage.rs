@@ -20,7 +20,7 @@ use servo_agent_core::{
 pub(crate) use servo_agent_sdk::readable_size as size;
 use servo_agent_sdk::{
     Error, LOGS_DIR, SessionHandle, SessionId, StorageAdmin, StoragePart, StorageReport,
-    StoredSize, TrimReport, TrimRequest, TrimmedSession,
+    StoredSize, TrimReport, TrimRequest, TrimmedSession, grouped, joined,
 };
 
 use crate::app::Given;
@@ -137,8 +137,8 @@ pub(crate) fn run(
     match args {
         StorageArgs::Show { json } => {
             let shown = Shown::read(&context)?;
-            for (id, why) in &shown.survey.unmeasured {
-                warn(&format!("session {id} could not be measured: {why}"));
+            for line in each_failed(&shown.survey.unmeasured, "measured") {
+                warn(&line);
             }
             let mut out = Out::stdout();
             match json {
@@ -707,8 +707,8 @@ fn listed(would: &Trimmed) -> String {
 
 /// Name the sessions something could not be removed from, and answer the exit code.
 fn failures(done: &Trimmed) -> u8 {
-    for (id, why) in &done.failed {
-        warn(&format!("session {id} could not be trimmed: {why}"));
+    for line in each_failed(&done.failed, "trimmed") {
+        warn(&line);
     }
     if let Some(held) = held_back(&done.holding) {
         warn(&held);
@@ -717,6 +717,22 @@ fn failures(done: &Trimmed) -> u8 {
         warn(&still_there(why));
     }
     u8::from(!done.failed.is_empty() || !done.left.is_empty())
+}
+
+/// Which sessions could not be `done`, those with the same reason in one line.
+fn each_failed<W: std::fmt::Display>(failed: &[(SessionId, W)], done: &str) -> Vec<String> {
+    let failed = failed.iter();
+    grouped(failed.map(|(id, why)| (id, why.to_string())))
+        .into_iter()
+        .map(|(ids, why)| {
+            let sessions = if ids.len() == 1 {
+                "session"
+            } else {
+                "sessions"
+            };
+            format!("{sessions} {} could not be {done}: {why}", joined(&ids))
+        })
+        .collect()
 }
 
 /// Which sessions were not deleted since they hold work, the first few by name.
@@ -991,11 +1007,8 @@ fn summarize(pass: &Pass, limit: Option<u64>) -> Vec<Said> {
     said.extend(held_back(&pass.trimmed.holding).map(Said::Warning));
     let left = pass.trimmed.left.iter();
     said.extend(left.map(|why| Said::Warning(still_there(why))));
-    for (id, why) in &pass.trimmed.failed {
-        said.push(Said::Warning(format!(
-            "session {id} could not be trimmed: {why}"
-        )));
-    }
+    let failed = each_failed(&pass.trimmed.failed, "trimmed");
+    said.extend(failed.into_iter().map(Said::Warning));
     if let (false, Some(limit)) = (pass.over.is_empty(), limit) {
         let largest: Vec<String> = pass
             .over

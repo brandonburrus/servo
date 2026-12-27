@@ -64,7 +64,7 @@ impl Recipe {
         Self {
             prompt: prompt.to_owned(),
             messages,
-            tools: ToolDefinition::bash(),
+            tools: uncited_tools(),
             cited: cited.iter().map(|id| (*id).to_owned()).collect(),
             params: Map::new(),
             reasoning_effort: None,
@@ -395,7 +395,7 @@ fn a_recorded_request_replays_to_the_bytes_that_were_sent() {
         .encode(&ModelRequest::new(
             PROMPT.to_owned(),
             messages,
-            ToolDefinition::bash(),
+            uncited_tools(),
             Map::new(),
             None,
             false,
@@ -424,7 +424,7 @@ fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
 
     let replayed = seeded.replay(seq).expect("the record replays");
     assert!(replayed.verified());
-    assert_eq!(replayed.encoder_version, 8);
+    assert_eq!(replayed.encoder_version, 9);
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
     assert_eq!(body["reasoning_effort"], "high");
 }
@@ -687,7 +687,7 @@ fn a_marked_body_recorded_without_the_flag_does_not_replay() {
         .encode(&ModelRequest::new(
             PROMPT.to_owned(),
             messages.clone(),
-            ToolDefinition::bash(),
+            uncited_tools(),
             Map::new(),
             None,
             true,
@@ -795,7 +795,7 @@ fn a_request_to_read_says_what_is_new_in_it_and_has_the_body_it_was_sent_with() 
     assert_eq!((one.earlier, one.messages.len()), (0, 1));
     assert_eq!((two.earlier, two.messages.len()), (1, 2));
     assert_eq!(two.system_prompt, PROMPT);
-    assert_eq!(two.tools, ToolDefinition::bash());
+    assert_eq!(two.tools, uncited_tools());
     assert_eq!((two.attempt, two.rewritten), (1, false));
     assert_eq!(two.unverified, None);
     let replayed = seeded.replay(second).expect("it replays");
@@ -1439,7 +1439,7 @@ fn a_record_of_a_request_this_build_would_refuse_to_send_still_verifies() {
         .encode(&servo_agent_sdk::ModelRequest::new(
             PROMPT.to_owned(),
             messages.clone(),
-            ToolDefinition::bash(),
+            uncited_tools(),
             Map::new(),
             None,
             false,
@@ -2212,4 +2212,16 @@ fn a_replay_states_whether_its_bytes_match_the_record() {
         !replayed.verified(),
         "a length that disagrees is not verified"
     );
+}
+
+/// A request recorded before every request cited its tools carried the `bash` schema of
+/// that time, down to the byte.
+#[test]
+fn a_request_that_cites_no_tools_replays_with_the_schema_it_was_sent_with() {
+    let tools = serde_json::to_vec(&uncited_tools()).expect("serializes");
+    assert_eq!(
+        sha256_hex(&tools).as_str(),
+        "08f590455bfca0611c6f862aebbf40419dfc10a9d7b15cc9ee71c62bb2aaca35"
+    );
+    assert_ne!(uncited_tools(), ToolDefinition::bash());
 }

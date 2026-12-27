@@ -405,6 +405,8 @@ pub(crate) struct Tool {
     pub(crate) shell: Option<String>,
     pub(crate) output: String,
     pub(crate) state: ToolState,
+    /// The background job it goes on as, when it is one.
+    pub(crate) job: Option<String>,
     pub(crate) exit: Option<i32>,
     pub(crate) duration_ms: Option<u64>,
     pub(crate) output_bytes: Option<u64>,
@@ -455,7 +457,8 @@ pub(crate) struct Tool {
     /// How many background jobs this call started cleanly.
     ///
     /// Counted when the nested `job start` invocation records a zero exit, so a
-    /// failed or unclosed start is not rolled up as a job.
+    /// failed or unclosed start is not rolled up as a job. A call that became a job is
+    /// one more.
     pub(crate) background_jobs: usize,
     /// How many MCP tools this call ran cleanly, counted as
     /// [`Tool::background_jobs`] is.
@@ -475,6 +478,8 @@ pub(crate) enum ToolState {
     Composing,
     Running,
     Ok,
+    /// It reached the default time limit and goes on as a background job.
+    Job,
     Failed,
     Stopped,
 }
@@ -490,6 +495,7 @@ impl Tool {
             shell: None,
             output: String::new(),
             state: ToolState::Running,
+            job: None,
             exit: None,
             duration_ms: None,
             output_bytes: None,
@@ -745,7 +751,7 @@ pub(crate) fn groupable(block: &Block) -> bool {
             !tool.person
                 && matches!(
                     tool.state,
-                    ToolState::Composing | ToolState::Running | ToolState::Ok
+                    ToolState::Composing | ToolState::Running | ToolState::Ok | ToolState::Job
                 )
         }
         Block::Skill { .. } => true,
@@ -890,7 +896,7 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
-            Block::Tool(tool) if tool.state == ToolState::Ok => {
+            Block::Tool(tool) if matches!(tool.state, ToolState::Ok | ToolState::Job) => {
                 let mut ordinary = true;
                 if tool.skill_load().is_some() {
                     summary.skills += 1;
@@ -1548,7 +1554,7 @@ pub(crate) struct App {
     /// What the session says of itself, for the title line and the status line.
     pub(crate) about: crate::readout::About,
     /// How full its context is.
-    pub(crate) context: Option<crate::readout::ContextUse>,
+    pub(crate) context: Option<servo_agent_sdk::protocol::ContextUse>,
     /// What was spent and what changed, for the title row.
     pub(crate) figures: crate::figures::Figures,
     /// What the programs of the two lines printed.

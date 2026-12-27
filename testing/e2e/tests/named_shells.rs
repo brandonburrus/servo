@@ -132,7 +132,8 @@ fn a_command_leaves_its_state_however_it_ends() {
         "if then",
         "set -e; false; echo unreached",
         "set -C",
-        "sleep 30 & disown",
+        // Servo turns down a line that it can see leaves a process behind.
+        "eval \"$(echo 'sleep 30 & disown')\"",
         "unset PATH",
     ];
     let mut replies = Vec::new();

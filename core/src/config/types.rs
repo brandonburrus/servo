@@ -919,7 +919,8 @@ impl NotifyDetached {
 /// Timeouts and truncation for the `bash` tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BashConfig {
-    /// Timeout when the model does not name one.
+    /// Seconds a command gets when the model names no timeout. It then goes on as a
+    /// background job, or is killed when the `jobs` plugin is off.
     pub default_timeout_s: u64,
     /// The ceiling every requested timeout is clamped to.
     pub max_timeout_s: u64,
@@ -2575,6 +2576,8 @@ pub struct PromptSetup {
     pub pricing: PriceTable,
     /// The terminal surface settings, read from the same layers.
     pub tui: TuiConfig,
+    /// What a `bash` call without a `timeout` gets, in seconds, which the tool states.
+    pub default_timeout_s: u64,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.

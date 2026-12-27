@@ -18,9 +18,9 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
-    CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
-    ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID, PluginRef,
-    PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
+    CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
+    ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID,
+    PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
     ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind,
     StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
@@ -97,8 +97,8 @@ use crate::provider::{signs_text, takes_cache_key, thinking_rule};
 use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{
-    CallClocks, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError, ShellState,
-    Stop,
+    CallClocks, Handover, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError,
+    ShellState, Stop, applied_timeout,
 };
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
@@ -1002,6 +1002,8 @@ pub struct Session {
     rejected_for_length: bool,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
+    /// The tools another session offers, where this one asks the way that one does.
+    tools_copied: Option<Vec<ToolDefinition>>,
     /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
     tools_refused: bool,
     /// Whether every request asks for no `response_format`. See
@@ -1169,6 +1171,7 @@ impl Session {
             measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
+            tools_copied: None,
             tools_refused: false,
             response_format_omitted: false,
             served_models_noted: BTreeSet::new(),
@@ -2023,6 +2026,7 @@ impl Session {
             context_policy: Arc::clone(&self.context_policy),
             redaction: self.redaction.clone(),
             tools_disabled: self.tools_disabled,
+            tools: self.request_tools(),
         });
     }
 
@@ -2034,6 +2038,14 @@ impl Session {
     /// the two sessions' requests differ from the first byte after the prompt.
     pub(crate) fn refuse_tools(&mut self) {
         self.tools_refused = true;
+        self.publish_prompt();
+    }
+
+    /// Offer the model `tools`, word for word, in place of what this session's own
+    /// settings and commands would have the tool say.
+    pub(crate) fn copy_tools(&mut self, tools: Vec<ToolDefinition>) {
+        self.tools_copied = Some(tools);
+        self.publish_aside();
         self.publish_prompt();
     }
 
@@ -2161,8 +2173,16 @@ impl Session {
     fn request_tools(&self) -> Vec<ToolDefinition> {
         if self.tools_disabled {
             Vec::new()
+        } else if let Some(tools) = &self.tools_copied {
+            tools.clone()
         } else {
-            ToolDefinition::bash()
+            let settings = self.shell.settings();
+            let seconds = applied_timeout(None, settings.default_timeout_s, settings.max_timeout_s);
+            ToolDefinition::bash_with_timeout(if self.has_jobs() {
+                DefaultTimeout::BecomesJob(seconds)
+            } else {
+                DefaultTimeout::Kills(seconds)
+            })
         }
     }
 
@@ -2860,8 +2880,6 @@ impl Session {
         self.untried_effort = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
-        self.publish_aside();
-        self.publish_prompt();
         if let Some(on_commit) = refresh.on_commit {
             on_commit();
         }
@@ -2872,6 +2890,9 @@ impl Session {
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
+        // After the commands, because the tool's text depends on them.
+        self.publish_aside();
+        self.publish_prompt();
         self.install_checkpoint();
         let cleared = chosen.filter(|_| withdrawn);
         self.warn_of_reload(&mut report, cleared, confinement, &cache_causes);
@@ -3364,6 +3385,7 @@ impl Session {
         payload.exit_code = output.exit_code;
         payload.signal = output.signal;
         payload.timed_out = Some(output.timed_out);
+        payload.job = output.job.clone();
         payload.truncated = Some(output.truncated);
         payload.output_path = output
             .output_path
@@ -3716,14 +3738,14 @@ impl Session {
         self.let_go_of_media();
         // First, so what the log has as steered after this record was not for this turn.
         self.turn.steering.shut();
+        // What a surface asks of an idle session is read from here, so it has to
+        // include the turn that just ended, and a surface asks once it is told of the end.
+        self.sync_context();
         self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
             stopped_by: stopped_by.clone(),
         });
-        // What a surface asks of an idle session is read from here, so it has to
-        // include the turn that just ended.
-        self.sync_context();
         self.hooks
             .run_turn_end(TurnEndInput::new(turn_id.clone(), reason))
             .await;
@@ -4836,6 +4858,10 @@ impl Session {
         // Every run of the call starts from this, and only the last one's report is
         // kept.
         let state = args.shell.as_deref().map(|name| self.shells.state(name));
+        if self.leaves_a_process(&args, state.as_ref()).await {
+            self.finish_tool(unrun_finished(call_id, LEAVES_A_PROCESS.to_owned()));
+            return None;
+        }
         // After the hooks, because one of them may have rewritten the command, and
         // before anything of it starts.
         let mut permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
@@ -4890,7 +4916,9 @@ impl Session {
         // written twice.
         let pass = self.redaction.pass();
         let tap = RedactingTap::tool(&self.emitter, call_id.clone(), pass.clone());
+        let handover = self.handover(&args, scope.as_ref());
         let call = ShellCall {
+            soft: handover.as_ref(),
             dir: args.dir.as_deref(),
             timeout_s: args.timeout,
             files: Some(&files),
@@ -4930,6 +4958,22 @@ impl Session {
         self.permissions.unanswered().map(stopped_for)
     }
 
+    /// Whether the session has the command that looks after background jobs.
+    fn has_jobs(&self) -> bool {
+        let dispatcher = self.settings.dispatcher.as_ref();
+        dispatcher.is_some_and(|dispatcher| dispatcher.hosts(JOB_COMMAND))
+    }
+
+    /// What a call that sets no timeout goes on as at the default one, when the session
+    /// has the command that looks after jobs.
+    fn handover<'a>(&self, args: &BashArgs, scope: Option<&'a CallScope>) -> Option<Handover<'a>> {
+        (self.has_jobs() && args.timeout.is_none()).then(|| Handover {
+            label: self.scrubbed(args.description.clone()),
+            line: self.scrubbed(args.command.clone()),
+            scope,
+        })
+    }
+
     /// Hold what a command left for the next one in its named shell, and say so for
     /// the record. Whether the shell was new comes with it.
     fn leave_shell(
@@ -4952,6 +4996,22 @@ impl Session {
             .with_unsaved(unsaved)
             .with_replaced(replaced);
         (record, new)
+    }
+
+    /// Whether a call would leave a process running that `job` would have kept track of.
+    /// Without that command there is no better way to run one.
+    async fn leaves_a_process(&self, args: &BashArgs, state: Option<&ShellState>) -> bool {
+        if !args.command.contains('&') && !args.command.contains("nohup") {
+            return false;
+        }
+        let around = self.surroundings(args.dir.as_deref(), args.shell.as_deref().zip(state));
+        if !around.hosted.contains_key(JOB_COMMAND) {
+            return false;
+        }
+        let line = args.command.clone();
+        tokio::task::spawn_blocking(move || crate::permissions::leaves_a_process(&line, &around))
+            .await
+            .unwrap_or(false)
     }
 
     /// Hold a line against the owner's permissions, and ask when they say to.
@@ -5224,7 +5284,8 @@ impl Session {
             )
             .with_output_bytes(output.output_bytes)
             .with_output_lines(output.output_lines)
-            .with_binary(output.binary),
+            .with_binary(output.binary)
+            .with_job(output.job),
             annotations,
         }
     }
@@ -5670,6 +5731,14 @@ fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
     }
 }
 
+/// The command that runs others in the background, where a plugin has one.
+const JOB_COMMAND: &str = "job";
+
+/// What the model is told of a call that would leave a process behind.
+const LEAVES_A_PROCESS: &str = "Not run: this would leave a process running that Servo can't track or stop. \
+     Use `job start -- <command>`, or add `wait` if it should finish within this call. For shell \
+     syntax, use `job start -- bash -c '<command>'`.";
+
 /// Whether a call's `shell` is a name a shell can have, or what the model is told.
 fn named_well(args: &BashArgs) -> std::result::Result<(), String> {
     if args.has_valid_shell() {
@@ -5732,6 +5801,7 @@ fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
         outcome.output_lines,
         outcome.binary,
     )
+    .with_job(outcome.job.clone())
 }
 
 /// Report what background reconciliation found in the guard directory.
@@ -6151,6 +6221,10 @@ struct StreamedProse {
     opaque: Option<ProviderOpaque>,
     /// The numbered blocks shown so far.
     numbered: BTreeSet<u32>,
+    /// What the field was given, for reading what comes late beside it.
+    raw: String,
+    /// What came after a tool call took over from words still held back.
+    late: Option<String>,
 }
 
 /// Words and provider data ready to be shown.
@@ -6187,6 +6261,14 @@ impl StreamedProse {
         if let Some(opaque) = opaque {
             self.opaque = Some(opaque.clone());
         }
+        if let Some(late) = &mut self.late {
+            late.push_str(fragment);
+            return self
+                .opaque
+                .take()
+                .map(|opaque| (String::new(), Some(opaque)));
+        }
+        self.raw.push_str(fragment);
         if let Some(text) = self.field.push(fragment, pass) {
             return Some((text, self.opaque.take()));
         }
@@ -6207,36 +6289,72 @@ impl StreamedProse {
         opaque: Option<&ProviderOpaque>,
         pass: &RedactionPass,
     ) -> Shown {
-        if self.field.withheld || self.field.stream.is_some() || pass.streamer().is_some() {
+        if self.late.is_some()
+            || self.field.withheld
+            || self.field.stream.is_some()
+            || pass.streamer().is_some()
+        {
             return self.push(fragment, opaque, pass);
         }
         if let Some(opaque) = opaque {
             self.opaque = Some(opaque.clone());
         }
+        self.raw.push_str(fragment);
         self.field.pending.push_str(fragment);
         None
     }
 
+    /// Show the words still held back, because a tool call follows them and is not
+    /// to wait for the end of the reply. Any that come later are shown there.
+    fn settle(&mut self, pass: &RedactionPass) -> Shown {
+        if !self.field.has_pending() {
+            return None;
+        }
+        let shown = self.finish(pass);
+        self.field = StreamedField::default();
+        self.late = Some(String::new());
+        shown
+    }
+
     fn finish(&mut self, pass: &RedactionPass) -> Shown {
         let opaque = self.opaque.take();
-        match self.field.finish(pass) {
+        let text = match self.late.take() {
+            Some(late) => self.beside_what_was_shown(&late, pass),
+            None => self.field.finish(pass),
+        };
+        match text {
             Some(text) => Some((text, opaque)),
             None => opaque.map(|opaque| (String::new(), Some(opaque))),
         }
+    }
+
+    /// `late` as it is redacted right after the words before it. `None` where the two
+    /// hold a secret between them, half of which was shown: the committed record has
+    /// the rest, redacted whole.
+    fn beside_what_was_shown(&self, late: &str, pass: &RedactionPass) -> Option<String> {
+        if late.is_empty() {
+            return None;
+        }
+        let mut shown = self.raw.clone();
+        pass.text(&mut shown);
+        let mut whole = format!("{}{late}", self.raw);
+        pass.text(&mut whole);
+        whole.strip_prefix(&shown).map(str::to_owned)
     }
 }
 
 /// The ordered live stream of a reply when a redactor is active.
 ///
-/// Reasoning precedes answer text, and both precede tool-call metadata. A field
-/// that arrives while an earlier field still holds buffered bytes is deferred so
-/// redacting one field never lets a later field overtake it on screen.
+/// Reasoning precedes answer text, and both precede tool calls. Text that arrives
+/// while reasoning still holds buffered bytes is deferred, so redacting one field
+/// never lets a later field overtake it on screen. A tool call lets go of what the two
+/// hold instead, because its arguments can take minutes to write.
 #[derive(Default)]
 struct StreamedReply {
     reasoning: StreamedProse,
     text: StreamedProse,
     deferred_text: Vec<TextDelta>,
-    tool_meta: StreamedToolMeta,
+    tool_calls: StreamedToolCalls,
 }
 
 impl StreamedReply {
@@ -6276,13 +6394,14 @@ impl StreamedReply {
                 }
             }
             ModelDelta::ToolCall { .. } => {
-                if !self.reasoning.field.has_pending()
-                    && self.deferred_text.is_empty()
-                    && !self.text.field.has_pending()
-                    && let Some(event) = self.tool_meta.push(req_id, delta, pass)
-                {
-                    events.push(event);
+                if let Some(shown) = self.reasoning.settle(pass) {
+                    show_thought(req_id, self.reasoning.block, shown, &mut events);
                 }
+                self.release_deferred_text(req_id, pass, &mut events);
+                if let Some(shown) = self.text.settle(pass) {
+                    show_text(req_id, self.text.block, shown, &mut events);
+                }
+                events.extend(self.tool_calls.push(req_id, delta, pass));
             }
             ModelDelta::Served(_) | ModelDelta::Notice { .. } | ModelDelta::Finish { .. } => {}
             _ => {}
@@ -6373,20 +6492,95 @@ fn show_text(
     events.extend(delta_event(req_id, &ModelDelta::Text(delta)));
 }
 
-/// Tool-call metadata that can stream while the redactor holds the arguments.
+/// What of the tool calls streams while the redactor holds the arguments.
 ///
 /// Arguments must be redacted as a whole document, so they stay buffered until
 /// the attempt ends. The call's id and name carry no command content and can
-/// still open the composing row at once, so the surface shows the action while
-/// its arguments arrive.
-type ToolCallMeta = (Option<CallId>, Option<String>, Option<ProviderOpaque>);
-
+/// still open the composing row at once, and a description written ahead of the
+/// command follows as soon as it is whole, so the surface says what the call does
+/// while its command arrives.
 #[derive(Default)]
-struct StreamedToolMeta {
+struct StreamedToolCalls {
     seen: BTreeMap<u32, ToolCallMeta>,
+    descriptions: BTreeMap<u32, StreamedDescription>,
 }
 
-impl StreamedToolMeta {
+type ToolCallMeta = (Option<CallId>, Option<String>, Option<ProviderOpaque>);
+
+/// The start of a call's arguments, up to the end of a description that comes first.
+enum StreamedDescription {
+    /// What was written so far of one that may still be coming.
+    Writing(String),
+    /// How much of the arguments it took, and how it was shown.
+    Shown { len: usize, text: String },
+    /// Something else came first.
+    None,
+}
+
+impl StreamedDescription {
+    /// Take in more of the arguments, and answer what can be shown once it can.
+    fn push(&mut self, fragment: &str, pass: &RedactionPass) -> Option<String> {
+        let Self::Writing(raw) = self else {
+            return None;
+        };
+        raw.push_str(fragment);
+        match leading_description(raw) {
+            Leading::Unfinished => None,
+            Leading::Other => {
+                *self = Self::None;
+                None
+            }
+            Leading::Ends(len) => {
+                // Closed, it is a document of its own, so it is redacted the way the
+                // whole one will be.
+                let mut text = format!("{}}}", &raw[..len]);
+                pass.arguments(&mut text);
+                // A notice about what was taken out would follow the brace.
+                let shown = text.strip_suffix('}').map(str::to_owned);
+                *self = match &shown {
+                    Some(text) => Self::Shown {
+                        len,
+                        text: text.clone(),
+                    },
+                    None => Self::None,
+                };
+                shown
+            }
+        }
+    }
+}
+
+/// Whether a call's arguments start with a description.
+enum Leading {
+    Unfinished,
+    /// The offset right after its closing quote.
+    Ends(usize),
+    Other,
+}
+
+fn leading_description(raw: &str) -> Leading {
+    let mut rest = raw;
+    for token in ["{", "\"description\"", ":", "\""] {
+        rest = rest.trim_start_matches([' ', '\t', '\n', '\r']);
+        match rest.strip_prefix(token) {
+            Some(after) => rest = after,
+            None if token.starts_with(rest) => return Leading::Unfinished,
+            None => return Leading::Other,
+        }
+    }
+    let mut escaped = false;
+    for (at, byte) in rest.bytes().enumerate() {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => return Leading::Ends(raw.len() - rest.len() + at + 1),
+            _ => {}
+        }
+    }
+    Leading::Unfinished
+}
+
+impl StreamedToolCalls {
     fn push(
         &mut self,
         req_id: &ReqId,
@@ -6397,12 +6591,18 @@ impl StreamedToolMeta {
             index,
             id,
             name,
+            arguments,
             opaque,
-            ..
         } = delta
         else {
             return None;
         };
+        let description = arguments.as_deref().and_then(|fragment| {
+            self.descriptions
+                .entry(*index)
+                .or_insert_with(|| StreamedDescription::Writing(String::new()))
+                .push(fragment, pass)
+        });
         // A legacy decoder reports a cumulative name, so a name partway through
         // `https://user:secret@host` can look like arbitrary text until `@host`
         // makes the credential recognizable. Only the fixed supported tool name
@@ -6420,7 +6620,7 @@ impl StreamedToolMeta {
         });
         let name_changed = name.is_some() && name != prior_name;
         let opaque_changed = opaque.is_some() && *opaque != prior_opaque;
-        if !id_changed && !name_changed && !opaque_changed {
+        if !id_changed && !name_changed && !opaque_changed && description.is_none() {
             return None;
         }
         self.seen.insert(
@@ -6443,10 +6643,27 @@ impl StreamedToolMeta {
             index: *index,
             id: if id_changed { id } else { None },
             name: if name_changed { name } else { None },
-            arguments: None,
+            arguments: description,
             opaque: if opaque_changed { opaque.clone() } else { None },
         };
         delta_event(req_id, &metadata)
+    }
+
+    /// The part of a call's arguments that has not been shown, redacted.
+    fn rest(&self, index: u32, arguments: &str, pass: &RedactionPass) -> String {
+        let mut whole = arguments.to_owned();
+        pass.arguments(&mut whole);
+        let Some(StreamedDescription::Shown { len, text }) = self.descriptions.get(&index) else {
+            return whole;
+        };
+        if let Some(rest) = whole.strip_prefix(text.as_str()) {
+            return rest.to_owned();
+        }
+        // Arguments that were cut off are redacted as text, which can come out
+        // differently. What was shown stays, and what follows is read by itself.
+        let mut rest = arguments.get(*len..).unwrap_or_default().to_owned();
+        pass.text(&mut rest);
+        rest
     }
 }
 
@@ -6455,14 +6672,14 @@ impl StreamedToolMeta {
 fn redacted_tool_call_events(
     req_id: &ReqId,
     reply: &Reply,
+    streamed: &StreamedToolCalls,
     pass: &RedactionPass,
 ) -> Vec<TransientPayload> {
     let mut events = Vec::new();
     for (index, call) in &reply.calls {
         let mut name = call.name.clone();
         pass.optional(&mut name);
-        let mut arguments = call.arguments.clone();
-        pass.arguments(&mut arguments);
+        let arguments = streamed.rest(*index, &call.arguments, pass);
         if name.is_none() && arguments.is_empty() {
             continue;
         }

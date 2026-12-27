@@ -628,7 +628,9 @@ impl<'a> ModelRound<'a> {
                 .lock()
                 .expect("the reply slot is only locked here")
                 .clone();
-            for event in redacted_tool_call_events(req_id, &snapshot, pass) {
+            for event in
+                redacted_tool_call_events(req_id, &snapshot, &redacted_stream.tool_calls, pass)
+            {
                 emitter.transient(event);
             }
         }
@@ -678,12 +680,13 @@ async fn encode(provider: Arc<dyn Provider>, request: Arc<ModelRequest>) -> Resu
     .await
 }
 
-/// The blobs a rewritten request's message list and tool list are stored in.
+/// The blobs a request's message list and tool list are stored in.
 ///
 /// The messages are stored only when replay cannot recompute them from the
 /// transcript and the recorded context policy, as what differs from the `logged`
-/// ones; the tool list whenever it is not the built-in schema.
-fn rewritten(
+/// ones; the tool list always, because the text of the built-in one changes with a
+/// release and with the config.
+fn stored_lists(
     store: &dyn BlobStore,
     request: &ModelRequest,
     logged: Option<&[Message]>,
@@ -701,16 +704,10 @@ fn rewritten(
             ))
         })?);
     }
-    let mut tools = None;
-    if request.tools != ToolDefinition::bash() {
-        let bytes = listed(&request.tools, "tools")?;
-        tools = Some(store.write(&bytes).map_err(|error| {
-            Error::Other(format!(
-                "the tools a hook wrote could not be stored: {error}"
-            ))
-        })?);
-    }
-    Ok((messages, tools))
+    let tools = store
+        .write(&listed(&request.tools, "tools")?)
+        .map_err(|error| Error::Other(format!("the tool list could not be stored: {error}")))?;
+    Ok((messages, Some(tools)))
 }
 
 impl Session {
@@ -763,7 +760,7 @@ impl Session {
     }
 
     /// Store what a replay of `request` cannot recompute: a system prompt a hook
-    /// wrote, and the lists [`rewritten`] names. Off the runtime, since a list
+    /// wrote, and the lists [`stored_lists`] names. Off the runtime, since a list
     /// can be the whole conversation.
     async fn store_request(
         &self,
@@ -778,9 +775,6 @@ impl Session {
         // session stored the prompt it started with, not this one. A store that
         // cannot take it fails the round rather than cite what cannot be read.
         let store_prompt = request.system_prompt != self.prompt.text();
-        if !store_prompt && logged.is_none() && request.tools == ToolDefinition::bash() {
-            return Ok((None, None));
-        }
         let request = Arc::clone(request);
         blocking(move || {
             if store_prompt {
@@ -792,7 +786,7 @@ impl Session {
                         ))
                     })?;
             }
-            rewritten(&*store, &request, logged.as_deref())
+            stored_lists(&*store, &request, logged.as_deref())
         })
         .await
     }

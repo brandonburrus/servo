@@ -31,7 +31,7 @@ use servo_agent_sdk::{
     Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId, QuestionOutcome,
     QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams, RenameResult, Request,
     Response, Result as SdkResult, RpcError, STDIN_LIMIT, SecretResolvedParams, SessionId, Stream,
-    VERSION, Warning,
+    VERSION, Warning, joined,
 };
 use servo_agent_sdk::{
     CallTimeout, Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps,
@@ -57,7 +57,7 @@ mod callers;
 mod lineage;
 
 use callers::Callers;
-pub(crate) use callers::{Caller, Origin, Pass};
+pub(crate) use callers::{Caller, Interrupt, Origin, Pass};
 pub(crate) use lineage::Root;
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
@@ -119,6 +119,7 @@ impl std::error::Error for DispatchError {}
 /// cancellation, dropping it is what says no call is running.
 pub(crate) struct CallScope {
     active: Arc<Mutex<Option<Caller>>>,
+    callers: Arc<Callers>,
     pass: Pass,
 }
 
@@ -169,6 +170,7 @@ impl CallScope {
         *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller.clone());
         Self {
             active,
+            callers: Arc::clone(&dispatcher.callers),
             pass: dispatcher.issue(caller),
         }
     }
@@ -181,6 +183,12 @@ impl CallScope {
     /// Told which process the call runs as.
     pub(crate) fn root(&self) -> &Root {
         &self.pass.root
+    }
+
+    /// Have the call's process go on as a background job, for as long as the answer is
+    /// held.
+    pub(crate) fn hand_over(&self) -> Pass {
+        self.callers.hand_over(&self.pass)
     }
 }
 
@@ -812,6 +820,14 @@ impl Dispatcher {
         if let Some(bin) = &self.bin {
             let _ = install_shims(bin, &prepared.old);
         }
+    }
+
+    /// Whether this session hosts a command called `name`.
+    pub(crate) fn hosts(&self, name: &str) -> bool {
+        self.table
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(name)
     }
 
     /// The commands this session hosts, by the name a line calls each by.
@@ -1582,7 +1598,7 @@ async fn serve(stream: UnixStream, server: Arc<Server>, slot: &ConnectionSlot) -
 struct ModelQuestionHost {
     wiring: QuestionWiring,
     call_id: CallId,
-    cancel: CancellationToken,
+    cancel: Interrupt,
     live: Arc<AtomicBool>,
     emitter: Emitter,
     redaction: Option<crate::plugins::RedactionBoundary>,
@@ -1753,7 +1769,7 @@ impl Server {
         &self,
         params: &InvokeParams,
         caller: &Caller,
-        call: Option<&CancellationToken>,
+        call: Option<&Interrupt>,
         shutdown: &CancellationToken,
         mut hung_up: Pin<&mut impl Future<Output = ()>>,
     ) -> Result<(), String> {
@@ -2254,11 +2270,8 @@ enum End {
 }
 
 /// What already stops an invocation from starting, if anything does.
-fn already_stopped(
-    call: Option<&CancellationToken>,
-    shutdown: &CancellationToken,
-) -> Option<Stopped> {
-    if call.is_some_and(CancellationToken::is_cancelled) {
+fn already_stopped(call: Option<&Interrupt>, shutdown: &CancellationToken) -> Option<Stopped> {
+    if call.is_some_and(Interrupt::is_cancelled) {
         return Some(Stopped::CallInterrupted);
     }
     shutdown.is_cancelled().then_some(Stopped::Shutdown)
@@ -2267,7 +2280,7 @@ fn already_stopped(
 /// Wait for a command to return, or for the first thing that stops it.
 async fn wait_for(
     ran: &mut JoinHandle<SdkResult<Option<i32>>>,
-    call: Option<&CancellationToken>,
+    call: Option<&Interrupt>,
     shutdown: &CancellationToken,
     hung_up: impl Future<Output = ()>,
 ) -> End {
@@ -2732,7 +2745,7 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
         }
     }
 
-    let mut warnings = Vec::new();
+    let mut shadowed = Vec::new();
     for name in names {
         let link = bin.join(name);
         let current = std::fs::read_link(&link).ok();
@@ -2744,16 +2757,39 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
         if exe.file_name() != Some(OsStr::new(name))
             && let Some(found) = find_on_path(name)
         {
-            warnings.push(Warning::new(
-                format!(
-                    "the {name} command shadows {} inside sessions",
-                    found.display()
-                ),
-                "rename the command, or disable the plugin that hosts it in config",
-            ));
+            shadowed.push((name, found));
         }
     }
-    Ok(warnings)
+    Ok(shadows(&shadowed).into_iter().collect())
+}
+
+/// The warning of the commands that take the place of a program inside sessions, each with
+/// that program.
+fn shadows(shadowed: &[(&String, PathBuf)]) -> Option<Warning> {
+    match shadowed {
+        [] => None,
+        [(name, found)] => Some(Warning::new(
+            format!(
+                "the {name} command shadows {} inside sessions",
+                found.display()
+            ),
+            "rename the command, or disable the plugin that hosts it in config",
+        )),
+        many => {
+            let each: Vec<String> = many
+                .iter()
+                .map(|(name, found)| format!("{name} ({})", found.display()))
+                .collect();
+            Some(Warning::new(
+                format!(
+                    "{} commands shadow programs inside sessions: {}",
+                    many.len(),
+                    joined(&each)
+                ),
+                "rename the commands, or disable the plugins that host them in config",
+            ))
+        }
+    }
 }
 
 /// The first executable of that name on this process's `PATH`, if any.

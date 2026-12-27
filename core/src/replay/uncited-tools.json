@@ -1,0 +1,38 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "bash",
+      "description": "Run a bash command and return its combined stdout and stderr, then the exit code.\n\nEach call is a fresh `bash -c` at the session cwd: nothing persists between calls, so chain dependent steps with `&&`. Pass `dir` to run somewhere else. Only calls that share a `shell` name keep their folder and exported variables, and never functions or aliases, such as the `deactivate` of a virtual environment. Commands run as the user who started servo. The process group is killed after `timeout` seconds. Output over the inline limit is truncated in the middle and the full text is saved to a file whose path the truncation marker names; read that file with bash. A long job survives the call if you detach it: `nohup CMD > LOG 2>&1 &`, then read LOG.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "Bash command to run."
+          },
+          "description": {
+            "type": "string",
+            "description": "Required. One plain sentence, in the user's language, saying what this command does: active voice, and no echo of the command's text, flags or paths. The person often reads this without seeing the command, so it has to stand alone. Keep simple commands short (about 5-10 words), for example ls -> \"List files in this directory\" and git status -> \"Show working tree status\". Add context for commands that are hard to read at a glance, for example find . -name \"*.tmp\" -delete -> \"Find and delete temporary files recursively\"."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Directory to run the command in. A path starting with / is absolute, `~` is your home directory, and anything else is relative to the session cwd. It must exist and be a directory, or the command is not run."
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Seconds before the command is killed. Default 120."
+          },
+          "shell": {
+            "type": "string",
+            "description": "Name of a shell. Commands with the same name share a folder and exported variables. Omit to start clean."
+          }
+        },
+        "required": [
+          "command",
+          "description"
+        ]
+      }
+    }
+  }
+]

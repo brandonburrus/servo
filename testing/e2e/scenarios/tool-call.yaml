@@ -5,7 +5,7 @@ reply:
   - assert:
       messages: 2
       tools: true
-      tool_schema: '"description".*"dir".*"timeout"'
+      tool_schema: '"properties":\{"description".*"command".*"dir".*"timeout".*"shell"'
     tool_calls:
       - name: bash
         arguments:

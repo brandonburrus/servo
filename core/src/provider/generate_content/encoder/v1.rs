@@ -28,6 +28,14 @@ pub(super) fn encode_body(
     extra_body: &Map<String, Value>,
     req: &ModelRequest,
 ) -> Result<WireRequest> {
+    let (body, stream) = body(extra_body, req)?;
+    let body = serde_json::to_vec(&sorted(body))
+        .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
+    Ok(WireRequest::new(body).with_stream(stream))
+}
+
+/// The body before its keys are put in order, and whether it asks for a stream.
+pub(super) fn body(extra_body: &Map<String, Value>, req: &ModelRequest) -> Result<(Value, bool)> {
     let mut body = extra_body.clone();
     // Another API's field, which config says is never sent from here.
     body.remove("reasoning_effort");
@@ -83,9 +91,7 @@ pub(super) fn encode_body(
         Value::Array(Conversation::encode(req)?),
     );
 
-    let body = serde_json::to_vec(&sorted(Value::Object(body)))
-        .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
-    Ok(WireRequest::new(body).with_stream(stream))
+    Ok((Value::Object(body), stream))
 }
 
 /// Remove `key` and return its value, where `null` is the same as absent.

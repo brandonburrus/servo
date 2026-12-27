@@ -2,6 +2,21 @@
 
 ## 2026-12-27
 
+- A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
+  ([long commands](tech/long-commands.md), `F192`, [ADR-0120](adr/0120-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
+  that the terminal ends it with.
+- [Usage records](tech/usage-records.md) (`F188`, `F189`, planned) bring `/usage` closer to a provider's bill, as the owner asked: `/btw`,
+  titles, and requests that were cut off are recorded, the last with an estimate ([ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)). A deleted
+  session leaves its token counts ([ADR-0116](adr/0116-usage-outlives-its-session.md)).
+- The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
+  (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
+  The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of
+  100. The owner approved the whole rendered prompt.
+- A model's call that runs `nohup`, or leaves something behind with `&`, is not run where `job` exists
+  ([ADR-0119](adr/0119-a-call-leaves-no-process-behind.md)), as the owner asked.
+- Sessions that a newer Servo wrote are one warning with a count, where each had its own (`S902`), as the owner asked.
+  `servo session ls --unreadable` lists every [session that cannot be read](tech/sessions.md) and why. Other warnings that say one thing of several items
+  (agent files, shadowed names, keybinds, storage, jobs, attachments) name them all in [one line](DESIGN.md).
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`

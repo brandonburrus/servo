@@ -466,7 +466,7 @@ async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
         Stored {
             sessions: sessions.collect(),
             ended: list.ended,
-            unread: list.listing.warnings.len(),
+            unread: list.listing.unread.len(),
             projects,
         }
     });

@@ -65,6 +65,7 @@ mod executor;
 mod extensions;
 #[cfg(feature = "plugin")]
 mod frontend;
+mod grouping;
 #[cfg(feature = "plugin")]
 mod hooks;
 #[cfg(feature = "host")]
@@ -150,6 +151,8 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 #[cfg(feature = "plugin")]
 pub use warning::Warning;
+
+pub use grouping::{grouped, joined};
 
 #[cfg(feature = "plugin")]
 pub use admin::{

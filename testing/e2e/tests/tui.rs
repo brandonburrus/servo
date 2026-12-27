@@ -26,6 +26,8 @@ mod attachments;
 mod auto;
 #[path = "tui/backup.rs"]
 mod backup;
+#[path = "tui/composing.rs"]
+mod composing;
 #[path = "tui/cost.rs"]
 mod cost;
 #[path = "tui/diff.rs"]
@@ -5592,6 +5594,27 @@ fn wait_for_edits(surface: &mut Surface, home: &Path, count: usize) {
     }
     surface.wait_until_gone("Compaction is running");
     surface.wait_for(SETTLED);
+}
+
+/// The session runs in a process of its own, so the title line has to ask it.
+#[test]
+fn the_title_line_says_how_full_the_context_is() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    // The path of the scratch folder can leave no room for the right side.
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a servo home");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{"tui": {"components": {"titleline": {"left": []}}},
+            "providers": {"mock": {"models": {"scenario": {"context_window": 2}}}}}"#,
+    )
+    .expect("a user config");
+    let mock = Mock::start(vec![says("an answer")]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    turn(&mut surface, "a question", "an answer");
+    surface.wait_for("50% context");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
 }
 
 /// With `compaction.auto` on, the turn after the last reply nears the window starts
