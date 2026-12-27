@@ -799,6 +799,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Warnings and failures
 
+- One problem that several items have is one warning, which names or counts them. Items with
+  different problems keep a warning each, so that none is hidden.
 - **The run's vocabulary, in the transcript.** A warning or error starts with one
   `▲` in the mark column and `Warning:` or `Error:` beside it, in `WARN` or
   `ALERT`. Directly below it, `✦` and `Hint:` start in the same two columns, in

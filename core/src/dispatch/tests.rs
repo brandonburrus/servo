@@ -3845,3 +3845,17 @@ async fn a_call_that_became_a_job_keeps_its_commands_and_is_no_longer_interrupte
     assert!(!ended.is_live());
     calling.abort();
 }
+
+#[test]
+fn commands_that_shadow_programs_share_one_warning() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let warnings = install_shims(home.path(), &["echo".to_owned(), "ls".to_owned()]);
+    let warnings = warnings.expect("install");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let said = &warnings[0].message;
+    assert!(
+        said.starts_with("2 commands shadow programs inside sessions: echo (/"),
+        "{said}"
+    );
+    assert!(said.contains(" and ls (/"), "{said}");
+}

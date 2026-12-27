@@ -31,7 +31,7 @@ use servo_agent_sdk::{
     Notification, OUTPUT_CHUNK, OutputParams, QuestionHost, QuestionId, QuestionOutcome,
     QuestionReply, QuestionRequest, REQUEST_LIMIT, Refusal, RenameParams, RenameResult, Request,
     Response, Result as SdkResult, RpcError, STDIN_LIMIT, SecretResolvedParams, SessionId, Stream,
-    VERSION, Warning,
+    VERSION, Warning, joined,
 };
 use servo_agent_sdk::{
     CallTimeout, Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionOps,
@@ -2745,7 +2745,7 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
         }
     }
 
-    let mut warnings = Vec::new();
+    let mut shadowed = Vec::new();
     for name in names {
         let link = bin.join(name);
         let current = std::fs::read_link(&link).ok();
@@ -2757,16 +2757,39 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
         if exe.file_name() != Some(OsStr::new(name))
             && let Some(found) = find_on_path(name)
         {
-            warnings.push(Warning::new(
-                format!(
-                    "the {name} command shadows {} inside sessions",
-                    found.display()
-                ),
-                "rename the command, or disable the plugin that hosts it in config",
-            ));
+            shadowed.push((name, found));
         }
     }
-    Ok(warnings)
+    Ok(shadows(&shadowed).into_iter().collect())
+}
+
+/// The warning of the commands that take the place of a program inside sessions, each with
+/// that program.
+fn shadows(shadowed: &[(&String, PathBuf)]) -> Option<Warning> {
+    match shadowed {
+        [] => None,
+        [(name, found)] => Some(Warning::new(
+            format!(
+                "the {name} command shadows {} inside sessions",
+                found.display()
+            ),
+            "rename the command, or disable the plugin that hosts it in config",
+        )),
+        many => {
+            let each: Vec<String> = many
+                .iter()
+                .map(|(name, found)| format!("{name} ({})", found.display()))
+                .collect();
+            Some(Warning::new(
+                format!(
+                    "{} commands shadow programs inside sessions: {}",
+                    many.len(),
+                    joined(&each)
+                ),
+                "rename the commands, or disable the plugins that host them in config",
+            ))
+        }
+    }
 }
 
 /// The first executable of that name on this process's `PATH`, if any.

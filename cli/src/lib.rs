@@ -394,9 +394,19 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         // Settled above, before anything was refused.
         Command::Session(SessionArgs::Browse) => ExitCode::SUCCESS,
         Command::Session(SessionArgs::Ls {
+            unreadable: true,
+            json,
+            limit,
+            ..
+        }) => match sessions::ls_unreadable(json, limit) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Ls {
             all,
             running,
             archived,
+            unreadable: false,
             json,
             limit,
         }) => match sessions::ls(all, running, archived, json, limit, access) {

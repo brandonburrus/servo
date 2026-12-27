@@ -363,3 +363,20 @@ fn whole_sessions_are_named_when_they_go() {
     );
     assert!(!there(&ids[0]));
 }
+
+#[test]
+fn sessions_that_fail_alike_share_a_line() {
+    let id = |id: &str| SessionId::from(id.to_owned());
+    let failed = [
+        (id("01A"), "full"),
+        (id("01B"), "gone"),
+        (id("01C"), "full"),
+    ];
+    assert_eq!(
+        each_failed(&failed, "trimmed"),
+        [
+            "sessions 01A and 01C could not be trimmed: full",
+            "session 01B could not be trimmed: gone",
+        ]
+    );
+}
