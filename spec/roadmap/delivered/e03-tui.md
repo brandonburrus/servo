@@ -121,7 +121,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S612** — Say what the harness has to say as feedback messages: the hint diamond in the muted tone, with no label, in place of the `~` remarks and of the short lines commands printed.
   - [x] **S613** — Count MCP tool calls in the Transcript Rollup as `called N MCP tools`, apart from commands, leaving out listings and help.
   - [x] **S614** — Answer `/reload` with one line, plus a warning for anything that leaves commands less confined than asked.
-  - [x] **S615** — Make `http`, `https`, and `mailto` links in a reply clickable through OSC 8, keeping the address readable beside the text.
+  - [x] **S615** — Make `http`, `https`, and `mailto` links in a reply, and bare web addresses, clickable through OSC 8, keeping the address readable beside the text.
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
 - [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [session commands](../../../plugins/commands/src/lib.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [x] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.

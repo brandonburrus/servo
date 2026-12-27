@@ -3988,7 +3988,9 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
 #[test]
 fn a_link_in_a_reply_is_written_as_a_terminal_link() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
-    let mock = Mock::start(vec![saying("Read [the guide](https://example.com/guide).")]);
+    let mock = Mock::start(vec![saying(
+        "Read [the guide](https://example.com/guide). It is open: **https://example.com/pull/271**",
+    )]);
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
 
@@ -3998,6 +4000,8 @@ fn a_link_in_a_reply_is_written_as_a_terminal_link() {
         "the guide (https://example.com/guide)",
     );
     surface.wait_for_paint(";https://example.com/guide\u{1b}\\t\u{1b}]8;;\u{1b}\\");
+    // An address written out is one too, in bold as well.
+    surface.wait_for_paint(";https://example.com/pull/271\u{1b}\\h\u{1b}]8;;\u{1b}\\");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
