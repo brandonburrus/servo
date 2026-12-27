@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "verify-changed.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import affected  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("verify_changed", SCRIPT)
 checker = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
@@ -19,12 +23,12 @@ class VerifyChangedTest(unittest.TestCase):
     def setUp(self) -> None:
         self._temporary = tempfile.TemporaryDirectory()
         self.root = Path(self._temporary.name).resolve()
-        self.dirs = {
+        dirs = {
             "servo-agent-core": self.root / "core",
             "servo-agent-plugin-context": self.root / "plugins" / "context",
             "servo-agent-plugin-mcp": self.root / "plugins" / "mcp",
         }
-        self.manifests = {(directory / "Cargo.toml").resolve() for directory in self.dirs.values()}
+        self.crates = affected.Workspace(dirs, {name: set() for name in dirs})
 
     def tearDown(self) -> None:
         self._temporary.cleanup()
@@ -33,8 +37,7 @@ class VerifyChangedTest(unittest.TestCase):
         global_change, selected = checker.select(
             self.root,
             [Path("plugins/context/src/lib.rs")],
-            self.dirs,
-            self.manifests,
+            self.crates,
         )
         self.assertFalse(global_change)
         self.assertEqual(selected, {"servo-agent-plugin-context"})
@@ -49,22 +52,20 @@ class VerifyChangedTest(unittest.TestCase):
             Path("ruff.toml"),
         ):
             with self.subTest(path=path):
-                global_change, selected = checker.select(
-                    self.root, [path], self.dirs, self.manifests
-                )
+                global_change, selected = checker.select(self.root, [path], self.crates)
                 self.assertTrue(global_change)
                 self.assertEqual(selected, set())
 
     def test_member_manifest_is_a_gate_input_and_its_crates_business(self) -> None:
         global_change, selected = checker.select(
-            self.root, [Path("plugins/context/Cargo.toml")], self.dirs, self.manifests
+            self.root, [Path("plugins/context/Cargo.toml")], self.crates
         )
         self.assertTrue(global_change)
         self.assertEqual(selected, {"servo-agent-plugin-context"})
 
     def test_non_workspace_paths_are_ignored(self) -> None:
         global_change, selected = checker.select(
-            self.root, [Path("docs/src/lib/nav.ts")], self.dirs, self.manifests
+            self.root, [Path("docs/src/lib/nav.ts")], self.crates
         )
         self.assertFalse(global_change)
         self.assertEqual(selected, set())
@@ -75,23 +76,9 @@ class VerifyChangedTest(unittest.TestCase):
             Path("testing/docs-markdown/components.md"),
         ):
             with self.subTest(path=path):
-                global_change, selected = checker.select(
-                    self.root, [path], self.dirs, self.manifests
-                )
+                global_change, selected = checker.select(self.root, [path], self.crates)
                 self.assertFalse(global_change)
                 self.assertEqual(selected, {"servo-agent"})
-
-    def test_dependents_are_transitive(self) -> None:
-        dependents = {
-            "servo-agent-core": {"servo-agent-plugin-context", "servo-agent-plugin-mcp"},
-            "servo-agent-plugin-context": {"servo-agent-plugin-mcp"},
-            "servo-agent-plugin-mcp": set(),
-        }
-        selected = checker.with_dependents({"servo-agent-core"}, dependents)
-        self.assertEqual(
-            selected,
-            {"servo-agent-core", "servo-agent-plugin-context", "servo-agent-plugin-mcp"},
-        )
 
 
 class PlanTest(unittest.TestCase):

@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- A pull request runs the tests of the crates it changes and of their dependents, in a CI job for each group of crates
+  ([what a pull request runs](tech/quality.md#what-a-pull-request-runs)). The end-to-end programs are built once for all parts. `main`
+  and release branches still run everything, as the owner asked.
 - A provider's replies and error bodies have [size limits](tech/providers.md), a provider on this machine takes no proxy, and
   `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the owner's own default model, as the owner approved.
 - `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to
