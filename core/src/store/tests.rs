@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
-use servo_agent_sdk::{CallId, ContentPart, MsgId, TransientPayload};
+use servo_agent_sdk::{CallId, ContentPart, MsgId, PLUGIN_STATE_DIR, TransientPayload};
 
 use super::*;
 use crate::events::DiscardEvents;
@@ -297,6 +297,27 @@ fn a_fork_does_not_claim_the_children_its_source_started() {
     assert_eq!(
         store.children_of(&forked.id).expect("the fork's log reads"),
         []
+    );
+}
+
+/// A plugin's state describes the session it was made in, so a fork starts without it:
+/// it has none of its source's restore points to undo to.
+#[test]
+fn a_fork_starts_with_none_of_its_sources_plugin_state() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    let restore_points = dir.join(PLUGIN_STATE_DIR).join("checkpoints/repo");
+    fs::create_dir_all(&restore_points).expect("a plugin's state");
+    fs::write(restore_points.join("HEAD"), "ref: refs/heads/main\n").expect("a restore point");
+
+    let forked = store.fork(&source, None).expect("a fork of the whole log");
+
+    let own = store.dir(&forked.id).expect("the fork's directory");
+    assert!(own.join(EVENTS_FILE).is_file());
+    assert!(!own.join(PLUGIN_STATE_DIR).exists());
+    assert!(
+        restore_points.join("HEAD").is_file(),
+        "the source keeps its own"
     );
 }
 
@@ -3311,6 +3332,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
     (
         "0.18.0",
         include_bytes!("../../tests/fixtures/logs/0.18.0.jsonl"),
+    ),
+    (
+        "0.18.1",
+        include_bytes!("../../tests/fixtures/logs/0.18.1.jsonl"),
     ),
 ];
 

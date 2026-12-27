@@ -5383,6 +5383,50 @@ async fn a_reply_records_its_structured_thought_and_who_served_it() {
     assert_eq!(kept, Some(vec![first, second]));
 }
 
+/// What a provider tells the person is logged as it comes, and is no part of the reply.
+#[tokio::test]
+async fn a_notice_beside_a_reply_is_for_the_person_only() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([vec![
+        Ok(ModelDelta::Notice {
+            message: "Fusion picked large".to_owned(),
+            models: vec!["large".to_owned()],
+        }),
+        Ok(ModelDelta::Text(TextDelta::new("done"))),
+        finishing(FinishReason::STOP),
+    ]]);
+    let mut session = session_with(&cwd, &keeps, provider);
+    session
+        .send("go", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+
+    let told = committed_of(&keeps, |payload| {
+        matches!(payload, servo_agent_sdk::EventPayload::Notice { .. })
+    });
+    let [
+        servo_agent_sdk::EventPayload::Notice {
+            kind,
+            message,
+            models,
+        },
+    ] = &told[..]
+    else {
+        panic!("one notice: {told:?}");
+    };
+    assert_eq!(kind.as_str(), "feedback");
+    assert_eq!(message, "Fusion picked large");
+    assert_eq!(*models, ["large"]);
+    let entries = session.transcript.entries();
+    assert_eq!(entries.last().expect("a reply").message.text(), "done");
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.message.text().contains("Fusion"))
+    );
+}
+
 /// An endpoint that sends neither leaves the record exactly as it was.
 #[tokio::test]
 async fn a_reply_that_names_neither_records_neither() {

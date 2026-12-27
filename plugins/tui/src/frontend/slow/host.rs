@@ -21,7 +21,7 @@ use servo_agent_sdk::{
     SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary, SessionOps,
     SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry,
     Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
-    TurnReason, WatchFrom, Watched,
+    TurnReason, UsageQuery, UsageStream, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -340,6 +340,11 @@ impl SessionLibrary for SlowHost {
     }
 
     async fn search(&self, _: SessionQuery) -> Result<SearchStream> {
+        self.gates.pass(Call::Library).await?;
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    async fn usage(&self, _: UsageQuery) -> Result<UsageStream> {
         self.gates.pass(Call::Library).await?;
         Ok(Box::pin(futures::stream::empty()))
     }

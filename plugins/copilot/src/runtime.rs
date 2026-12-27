@@ -298,6 +298,7 @@ fn listed(answer: &Value) -> Vec<ListedModel> {
             };
             Some(
                 ListedModel::new(id)
+                    .with_name(model["name"].as_str().map(str::to_owned))
                     .with_context_window(limits["max_context_window_tokens"].as_u64())
                     .with_max_output_tokens(limits["max_output_tokens"].as_u64())
                     .with_efforts(efforts)

@@ -96,6 +96,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/slash-commands/provider': 'graph-star',
   'reference/slash-commands/effort': 'gauge',
   'reference/slash-commands/cost': 'gauge',
+  'reference/slash-commands/usage': 'gauge',
   'reference/slash-commands/keybinds': 'command',
   'reference/slash-commands/sandbox': 'scan-box',
   'reference/slash-commands/reload': 'refresh-cw',

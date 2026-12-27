@@ -2268,6 +2268,13 @@
         "message": {
           "type": "string"
         },
+        "models": {
+          "description": "The ids of the models that `message` names, of the provider that is asked. A\nsurface can show the names a person knows them by instead.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "type": {
           "type": "string",
           "const": "session.notice"
@@ -4371,6 +4378,27 @@
         }
       ]
     },
+    "Routed": {
+      "description": "What a router did with a reply.",
+      "type": "object",
+      "properties": {
+        "models": {
+          "description": "The ids of the models it used, each once, in the order they were first used.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "router": {
+          "description": "What a person calls the router, such as `Fusion`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "router",
+        "models"
+      ]
+    },
     "ServedBy": {
       "description": "What the endpoint says served a reply, which can differ from what was asked\nfor: a gateway may route a request to another model, and a dated snapshot\nanswers to an alias.",
       "type": "object",
@@ -4379,6 +4407,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "routed": {
+          "description": "The models that a router chose for the reply, when a router is what was asked. It is\napart from `model` because none of them is a surprise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Routed"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "service_tier": {

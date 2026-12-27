@@ -20,12 +20,12 @@ What the build promises, how it is measured, and what happens when a component f
 |---|---|---|
 | TUI cold start to first frame, in every kind of project below | ≤40ms p95 | `scripts/tui-bench.py --project KIND`, the first frame's `at_unix_us` |
 | TUI cold start until a prompt can be sent, the same | ≤250ms p95 | the same run, the first frame that says `ready=true` |
-| Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager (planned, `S177`) |
+| Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | `scripts/command-bench.py`, `bash` |
 | Named-shell call overhead | ≤5ms p95 | criterion bench `shell/named` less `shell/clean` in `core/benches/shell.rs` ([measured](named-shells.md#performance-targets)) |
-| Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell (planned, `S177`) |
+| Hosted command round-trip (`job list` via its shim, no jobs) | ≤15ms p95 | the same, `hosted` |
 | Keypress to render | ≤16ms | the harness's write to the frame line's `at_unix_us` |
 | Keypress to render, eight agents at work | ≤16ms | the same, with `scripts/tui-bench.py --agents 8` |
-| Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
+| Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us`, with `scripts/tui-bench.py --stream 400` |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench `resume/1k_events` in `core/benches/resume.rs` (`S178`) |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
 | A piece of a reply, from the session to a client of its [connection](protocols.md#session-connection) | ≤2ms p95 | criterion bench `connection/piece` in `core/benches/connection.rs` |
@@ -52,15 +52,43 @@ A linked worktree trusted through its main checkout has two trees to walk
 ([ADR-0097](../adr/0097-draw-before-trust.md)) and is ready later than the target. That is a known
 limit, which the owner accepted.
 
-With `--runs 5` and no `--project`, keypress to render was 0.4ms and the idle resident set 7MB. The
-harness answers the primary device attributes query itself. The surface asks it after the first
+Keypress to render was 0.6ms at p95. An idle terminal and the process of its session take 51MB together, 1MB over
+the target, with what the two share [counted twice](detached-sessions.md#performance-targets). The first start of a
+version of Servo in a home takes about a second until ready, where later ones take under 0.1. It makes the
+[copy of the program](detached-sessions.md#versions-and-updates) that sessions run from, and macOS likely checks
+that new file as it first runs, which was not measured apart. The harness answers the primary device attributes query itself. The surface asks it after the first
 frame and reads no key until the terminal answers, or for two seconds when nothing replies: a pty
 that stays silent is a terminal nobody has, and its silence would otherwise be counted in the
 keystroke. Cold start and keystroke are both read from a frame's own `at_unix_us` stamp, against the
 harness's spawn time and the harness's write, so the wait between the write and the loop reading the
 key is in the keystroke, and nothing the harness did after the frame landed is in either. The trace holds only lines written under the `servo_agent_tui` target, so another crate logging
-at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
-harness does not cover it.
+at debug is not a frame.
+
+### Commands and streamed replies
+
+Measured on 2026-12-27 on an Apple M1 Pro with macOS 26.6, against a `dist` build, while other work ran
+on the machine. Milliseconds, the higher p95 of two runs where there were two:
+
+| Measure | Median | p95 | Target |
+|---|---|---|---|
+| Bash call of `true`, `macos` executor | 18 | 20 | 20 |
+| Bash call of `true`, `none` executor | 4 | 6 | 20 |
+| Hosted command `job list`, `macos` executor | 7 | 8 | 15 |
+| Delta arrival to render | 23 | 34 | 50 |
+| Piece sent to render | 24 | 35 | |
+
+Starting `sandbox-exec` with its profile is most of a bash call under the `macos` executor, which has no
+room left below its target.
+
+`scripts/command-bench.py` runs one session of the real binary against an endpoint of its own. A bash
+call is timed from its `tool.started` event to its `tool.finished`, so the executor is in it.
+`core/benches/shell.rs` times the shell manager alone, without an executor's sandbox. A hosted command
+is timed inside the session's shell, from starting its shim to the shim's exit.
+
+`--stream` sends a reply at fifty pieces a second. The surface stamps an event when it reaches the
+terminal's own process, and the session runs in another, so `since_delta_us` leaves out the way
+between the two. The harness therefore also times each piece from its own write to the frame
+(`piece_ms`), which has no target of its own.
 
 The storage and stream criterion benches are in `task bench`. On a local macOS release build
 (`cargo bench -p servo-agent-core --bench resume --locked`, `--bench stream`, and
@@ -77,7 +105,27 @@ records.
 The CLI reports the model-facing prompt budget (base prompt ≤100 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds
 `budgets.system_prompt_warn_limit` (default `10000`) without trimming context.
-Wiring the base budget into `task verify` is separate work.
+`task verify` holds the base prompt to its budget twice: in core, and in
+`testing/e2e/tests/inspect.rs` for the published binary with every plugin it ships.
+
+The budget is checked with the estimate of a quarter of the bytes, and no provider needs a correction
+to it. Counted on 2026-12-27 with the published tokenizers of OpenAI (`o200k_base`, `cl100k_base`),
+Gemini, and Claude 2, the only one Anthropic has published:
+
+| Text | Estimate | Counted |
+|---|---|---|
+| Base prompt, short folder | 36 | 45 to 53 |
+| Base prompt, 120-byte folder of plain words | 62 | 64 to 77 |
+| Base prompt, 120-byte folder of hashes | 62 | 139 to 151 |
+| Command index | 295 | 259 to 269 |
+| `bash` tool definition | 507 | 450 to 463 |
+| 60 kB of Rust | 15,002 | 13,445 to 15,700 |
+| 60 kB of a lock file | 15,000 | 22,605 to 30,906 |
+
+So the base prompt is within 100 tokens for real except in a folder named by long hashes. The estimate is
+low for text full of hashes. The budgeting plugin scales it by what the provider reported for the session's
+last request, and compaction reads the reported usage. Newer Claude models count more tokens than Claude 2
+for the same text, and their tokenizer is not published, so they were not measured.
 
 ## Failure Modes
 
@@ -144,7 +192,7 @@ Wiring the base budget into `task verify` is separate work.
   needed.
 - **Integration, in-process against `servo-agent-testkit`:**
   - Scripted providers drive real sessions in temp workspaces, running commands through the real `none` executor (`LocalExecutor`) in the temp workspace.
-  - Target: every non-human acceptance criterion whose behavior is not process-level.
+  - Target: every non-human acceptance criterion whose behavior is not process-level. The [acceptance tests](../product/acceptance-tests.md) name the tests of each criterion, and `task spec:lint` keeps that list complete.
 - **End-to-end, against the `servo-agent-e2e` mock server:**
   - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), a plugin command starting a child session and reading its answer, HTTP retry (scripted 429/500/disconnect), a surface's rendering, the reasoning level reaching the wire across flags and resume, the model dropping and pinning its own context through the `context` command and a resume showing it the same view, compaction by `/compact` and automatically before a turn near the window (the interactive surface is the only one with more than one turn) with the summarizer's failure leaving the session untouched and a build without the plugin never compacting, the secrets plugin's provider override, redaction, disabled-plugin, and unconfigured-key behavior with a fixture keychain backend, and skills: the model loading one through its `skill` command, `servo skill` over a trusted and an untrusted project, a configured directory list, and a `SKILL.md` that links out of its directory (`testing/e2e/tests/skills.rs`, `skill-load.yaml`), and the budgeting plugin's stop: a request limit ending a model that keeps calling tools, and a turn limit holding across a resume, each exiting `4` with its reason on stderr (`budget-requests.yaml`, `budget-resume.yaml`), a cost limit with and without predictive stopping, where the mock reports the tokens each reply used so the spend is exact (`budget-cost.yaml`), a cost limit on an unpriced model failing closed while the same model runs under a request limit without a cost limit (`budget-unpriced.yaml`), a trusted project lowering a limit, raising one being refused, and an untrusted one refused (`budget-project.yaml`), a session log the plugin cannot read stopping the turn (`budget-failclosed.yaml`), and `servo usage` over two sessions the mock model made: the scope line, the table, `--json`, `--since`, `--session` by prefix, the `SERVO_SESSION_ID` default, `SERVO_BASH`, and a disabled plugin (`testing/e2e/tests/usage.rs`), and `servo doctor` human, JSON, diagnostic-bundle, failure-exit, read-only/no-network, and agent-access behavior (`testing/e2e/tests/doctor.rs`).
   - Tests never open the developer's real OS keychain: CLI unit tests replace the secrets plugin with its in-memory fixture backend, the secrets plugin's own tests inject memory or failing backends, and `servo-fixture` always installs the file-backed fixture backend.
@@ -160,8 +208,8 @@ Wiring the base budget into `task verify` is separate work.
 - **Benches:** the Performance Targets above, run with `task bench`. The terminal rows are
   measured by `scripts/tui-bench.py` (`S175`), and storage rows by the criterion benches in
   `core/benches/resume.rs` and `core/benches/sessions.rs` (`S178`), with the scripted-stream
-  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate, because a shared runner is too noisy for a limit in milliseconds. `--limit-first-frame MS` fails a run by hand whose first frame is over it at p95. The fresh-shell and hosted-command rows remain planned
-  (`F64`, `S177`). Criterion output is compared against the target budget and,
+  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate, because a shared runner is too noisy for a limit in milliseconds. `--limit-first-frame MS` fails a run by hand whose first frame is over it at p95. The bash call and hosted command rows are measured by `scripts/command-bench.py`
+  (`task bench:commands`, `S177`). Criterion output is compared against the target budget and,
   once a prior measurement is kept, against that prior estimate: a change that regresses
   a measured row by more than 20% is reverted or justified in the commit message, the same
   rule the Performance Targets preamble applies to a budget. The benches set no new
@@ -192,14 +240,21 @@ Wiring the base budget into `task verify` is separate work.
     claiming benchmark results; that does not block the closed measurable-runs gate (`F15`, `F22`).
 - **Coverage:** line coverage over the unit and integration suite, measured with `cargo llvm-cov nextest` over the same suite as `task test:unit` and excluding `servo-agent-e2e` by package (`--exclude servo-agent-e2e`, not nextest's `-E` test filter, which still builds its `servo-fixture` binary under instrumentation), so the number describes the tests the gate already runs rather than a second suite. The end-to-end suite is out: it drives separate binaries built with a different feature set, and counting it would report on code the run never exercises.
   - **Floors are per crate**, because a workspace percentage lets a crate lose half its tests behind another crate's growth. `servo-agent-core` holds 95% and every other crate 85%, compared as integers (`covered * 100 >= floor * total`) so 84.995% fails an 85% floor. A crate with no executable lines is skipped rather than divided by zero.
-  - **The suite runs once, in two halves.** `nextest --partition` splits it over two jobs, and the job `Test` counts a line as covered when either half ran it. The coverage measurement *is* the test run: it runs the same package selection the unit suite always has, under instrumentation, and enforces the floors from that run. A second, uninstrumented test job would build the workspace twice to execute the same assertions.
+  - **The suite runs once, in a job for each group of crates.** The groups are core with the testkit, the terminal, the CLI, and the SDK with the plugins (`GROUPS` in `scripts/affected.py`), and each job compiles only what its crates need, with every feature of theirs but `fuzz`, since some tests exist only with one. The job `Test` counts a line as covered when any group ran it. The coverage measurement *is* the test run: it runs the same package selection the unit suite always has, under instrumentation, and enforces the floors from that run. On a pull request it holds the changed crates to their floors, since all the tests that cover those ran; the others were measured by a part of their tests. A second, uninstrumented test job would build the workspace twice to execute the same assertions.
   - **The report stays in the repository.** CI writes the table to the run summary and publishes the lcov reports as artifacts for 14 days. It leaves out the HTML report, which `task coverage` writes, because that takes most of a minute. No third-party service sees the code, and no token has to be kept.
   - **A red suite still reports.** The run leaves profile data rather than a report, so the report is written from that data after it: a failing test produces the table and the artifact exactly when the numbers are how the failure gets read.
   - **Test-only crates are measured, not gated.** `servo-agent-fixture-plugin` exists to be installed by tests, so its lines are mostly the fakes its own tests must declare and a floor there would grade the scaffolding. It stays in the table so a drop is visible, and its real behaviour is the end-to-end suite's. It is the only crate reported without a floor.
   - **The failure names the gap.** A crate under its floor reports how many covered lines it still needs, so the fix is a number rather than a review. `task coverage` reproduces the gate locally; `coverage:run` executes the suite, `coverage:lcov` and `coverage:report` merge what it left behind, and `coverage:collect` does both.
   - **macOS-gated tests stay well above the floor.** A macOS `task coverage` run with the platform-gated native sandbox tests included passed all 4862 tests and measured `servo-agent-plugin-sandbox` at 96.94% (5162 of 5325 lines), above its 85% floor, so the floor stays 85%.
 - **Timing and containment:** `.config/nextest.toml` gives every nextest run a 60 second slow timeout, termination after two periods with a 10 second grace-period, a 500 ms leak timeout, and zero retries, so a hung test is named and terminated rather than holding its job. Only `servo-agent-e2e` retries, twice, and nextest reports a recovered failure as `FLAKY`; the e2e TUI tests share a `pty` test group capped at four concurrent processes. Timing-sensitive tests wait on the condition they need (marker file, channel event, or explicit deadline) or use a paused tokio clock (`test-util`) for cancellation and retry paths; a call that should return when a child exits is left to nextest's timeout rather than compared against a tight wall-clock bound.
-- **Verification gate:** the full gate is `task verify`: `fmt:check`, `deny`, `machete`, `deps:rule`, `invariants`, `spec:check`, `lint`, and `test` (nextest plus doctests; the doctest step searches for a fenced block in a doc comment first and only builds the rustdoc harnesses when one exists). `invariants` runs `schema:check` (the wire JSON Schema snapshot matches the SDK's protocol types), `cargo check -p servo-agent --no-default-features --locked`, the same check of `servo-agent-sdk` with only its `protocol` feature, `scripts/check-sdk-non-exhaustive.py`, the Python script unit tests, ruff check and format over `scripts/`, and the eval harness lint and tests. Taskfile tool installs are version-pinned with `--locked`, and Python tools run through uv with pinned versions. CI (`.github/workflows/ci.yml`) fans the gate into parallel jobs: `Format`; `Lint` (clippy plus `task invariants`); `Spec` (`task spec:check`: spec lint, the roadmap checks, and strict OKF validation); `Dependency audit` (`deps:rule`, `deny`, and `machete`); `Test` (the unit suite under coverage in two halves with doctests, then a job that enforces the per-crate floors); `End-to-end` (in three parts, and a job that passes when all did; `servo` is built alone, with its published features, and the suite and its two fixtures in one more build under nextest's `e2e` profile, since each selection of packages compiles the workspace again); `macOS` (platform-gated native sandbox tests); and `Docs` (current-edition docs build and link check). A newer push cancels only a pull request's earlier run, so every commit on `main` is tested. Only `main` saves the Cargo, uv, and npm caches. The full archived docs check runs weekly and before deployment in `.github/workflows/docs-pages.yml`, not on every PR. Every third-party action is pinned to a full commit SHA, every checkout sets `persist-credentials: false`, workflow permissions are read-only except the Pages deploy job, and cargo commands run `--locked`. A scheduled `.github/workflows/advisories.yml` workflow runs `cargo deny check advisories` weekly and on dispatch, `.github/workflows/fuzz.yml` fuzzes every target nightly and on dispatch, and `.github/dependabot.yml` groups weekly updates for GitHub Actions, npm, the fuzz crate, and the eval harness; the workspace's Cargo updates group only patch releases, plus `rmcp` with `sse-stream`. The ruleset on `main` requires `Format`, `Lint`, `Spec`, `Test`, `End-to-end`, `macOS`, `Docs`, and `CodeQL` (GitHub's default setup, so it has no workflow file); `Dependency audit` is advisory. Every job has a 10 minute hard cap (`timeout-minutes`) and an 8 minute soft cap that nothing measures automatically; a job that crosses the soft cap is optimized, parallelized, or sharded rather than given a longer timeout. Baseline durations from run `50682612762` were Format 28s, Lint 56s, Dependency audit 29s, Test 156s, End-to-end 176s, Docs 57s, and macOS 218s, so no job was near the soft cap. Locally the rule is the minimum the change needs: `task verify:changed` maps the diff to the crates it touches plus their dependents and runs locked formatting, clippy, and `nextest` for that set, adding the end-to-end suite (`task test:e2e`) only when `testing/e2e` itself changed, so a change to the binary leaves it to CI; an uncommitted merge diffs from the side being merged in; a build or gate input (any workspace manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `ruff.toml`, `scripts/`, `.github/`) adds `deny`, `machete`, `deps:rule`, and `invariants`. Each worktree builds its own `target/`, so a `SessionStart` hook in `.claude/settings.json` prunes idle linked worktrees' builds (`scripts/prune-targets.py`, also `task clean:stale`), and the same file turns incremental compilation off for Claude sessions to keep each build small and puts rustup's `cargo` ahead of any other on their `PATH`. The full `task verify` is left to CI, whose jobs run all of it; `task build:musl` still runs before tagging. Release and musl artifacts use the workspace `dist` profile (LTO, one codegen unit, stripped symbols, unwinding panics) with `--profile dist`; `cargo install` ignores workspace profiles and builds with Cargo's default release profile. Spec-only changes run `task spec:check` and no Rust gate.
+- **Verification gate:** the full gate is `task verify`: `fmt:check`, `deny`, `machete`, `deps:rule`, `invariants`, `spec:check`, `lint`, and `test` (nextest plus doctests; the doctest step searches for a fenced block in a doc comment first and only builds the rustdoc harnesses when one exists). `invariants` runs `schema:check` (the wire JSON Schema snapshot matches the SDK's protocol types), `cargo check -p servo-agent --no-default-features --locked`, the same check of `servo-agent-sdk` with only its `protocol` feature, `scripts/check-sdk-non-exhaustive.py`, the Python script unit tests, ruff check and format over `scripts/`, and the eval harness lint and tests. Taskfile tool installs are version-pinned with `--locked`, and Python tools run through uv with pinned versions. CI (`.github/workflows/ci.yml`) fans the gate into parallel jobs: `Format`; `Lint` (clippy plus `task invariants`); `Spec` (`task spec:check`: spec lint, the roadmap checks, and strict OKF validation); `Dependency audit` (`deps:rule`, `deny`, and `machete`); `Test` (the unit suite under coverage in a job for each group of crates, then a job that runs doctests and enforces the per-crate floors); `End-to-end` (two builds side by side, then three parts that run what they built and compile nothing, and a job that passes when all did; `servo` is built alone, with its published features, and the suite and its two fixtures in the other build under nextest's `e2e` profile, since each selection of packages compiles the workspace again); `macOS` (platform-gated native sandbox tests); and `Docs` (current-edition docs build and link check). A pull request runs [only the tests it can break](#what-a-pull-request-runs). A newer push cancels only a pull request's earlier run, so every commit on `main` is tested. Only `main` saves the Cargo, uv, and npm caches. The full archived docs check runs weekly and before deployment in `.github/workflows/docs-pages.yml`, not on every PR. Every third-party action is pinned to a full commit SHA, every checkout sets `persist-credentials: false`, workflow permissions are read-only except the Pages deploy job, and cargo commands run `--locked`. A scheduled `.github/workflows/advisories.yml` workflow runs `cargo deny check advisories` weekly and on dispatch, `.github/workflows/fuzz.yml` fuzzes every target nightly and on dispatch, and `.github/dependabot.yml` groups weekly updates for GitHub Actions, npm, the fuzz crate, and the eval harness; the workspace's Cargo updates group only patch releases, plus `rmcp` with `sse-stream`. The ruleset on `main` requires `Format`, `Lint`, `Spec`, `Test`, `End-to-end`, `macOS`, `Docs`, and `CodeQL` (GitHub's default setup, so it has no workflow file); `Dependency audit` is advisory. Every job has a 10 minute hard cap (`timeout-minutes`) and an 8 minute soft cap that nothing measures automatically; a job that crosses the soft cap is optimized, parallelized, or sharded rather than given a longer timeout. Baseline durations from run `50682612762` were Format 28s, Lint 56s, Dependency audit 29s, Test 156s, End-to-end 176s, Docs 57s, and macOS 218s, so no job was near the soft cap. Locally the rule is the minimum the change needs: `task verify:changed` maps the diff to the crates it touches plus their dependents and runs locked formatting, clippy, and `nextest` for that set, adding the end-to-end suite (`task test:e2e`) only when `testing/e2e` itself changed, so a change to the binary leaves it to CI; an uncommitted merge diffs from the side being merged in; a build or gate input (any workspace manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `ruff.toml`, `scripts/`, `.github/`) adds `deny`, `machete`, `deps:rule`, and `invariants`. Each worktree builds its own `target/`, so a `SessionStart` hook in `.claude/settings.json` prunes idle linked worktrees' builds (`scripts/prune-targets.py`, also `task clean:stale`), and the same file turns incremental compilation off for Claude sessions to keep each build small and puts rustup's `cargo` ahead of any other on their `PATH`. The full `task verify` is left to CI, whose jobs run all of it; `task build:musl` still runs before tagging. Release and musl artifacts use the workspace `dist` profile (LTO, one codegen unit, stripped symbols, unwinding panics) with `--profile dist`; `cargo install` ignores workspace profiles and builds with Cargo's default release profile. Spec-only changes run `task spec:check` and no Rust gate.
+- <a id="what-a-pull-request-runs"></a>**What a pull request runs:** the CI job `Plan` (`scripts/affected.py`) maps the changed files to crates and adds the crates that depend on them.
+  - Unit tests run for those crates only. A plugin depends on the SDK alone, so a change to it runs its own tests and the CLI's; a change to core runs core, the testkit, and the CLI; a change to the SDK runs everything.
+  - The end-to-end suite and the macOS parts run when a crate that `servo` is built from is affected, whole, because they drive the program and no dependency says which of its parts a test needs.
+  - A file outside a crate that a crate reads, such as a docs page, runs that crate's unit tests (`TEST_INPUTS`). A test of the script fails when a crate reads a file that is not listed.
+  - `Lint` is left out when only `spec/` or `docs/` changed. `Format`, `Spec`, `Docs`, and `Dependency audit` always run.
+  - Everything runs on `main`, on a branch named `release/*`, for a run started by hand, and when a pull request changes the lockfile, the toolchain, the Taskfile, the workflow, or any path the script does not know.
+  - `Test`, `End-to-end`, and `macOS`, which the ruleset requires, always report. They fail when `Plan` failed, or when a part that was wanted did not succeed.
 - **CI job durations:** measured from job start to completion, queue time excluded, over six green runs on 2026-12-22 (`gh run view <id>`: 51002315624, 51015481158, 51017902934, 51019931949, 51021282021, 51095433683). The soft cap is 8 minutes and the hard cap 10.
 
   | Job | Median | Slowest |
@@ -211,9 +266,10 @@ Wiring the base budget into `task verify` is separate work.
   | `Dependency audit` | 34s | 38s |
   | `Format` | 25s | 26s |
 
-  `macOS` runs in two parts since 2026-12-26, when it had grown to between 8m31s and the hard cap. With a saved build, the unit
-  part took 5m36s and 5m45s, and the end-to-end part 6m17s. It varies the most, because the slowest of GitHub's Macs take twice as
-  long as the fastest.
+  The parts of `Test`, `End-to-end`, and `macOS` date from 2026-12-27. The first full run took 8m44s without a saved build
+  ([52054147989](https://github.com/brandonburrus/servo/actions/runs/52054147989)): the groups of `Test` 3m12s to 6m57s, the end-to-end builds
+  4m20s and their parts 2m50s, and macOS 5m59s to 8m08s. macOS varies the most, because the slowest of GitHub's Macs take twice as long as
+  the fastest: its CLI part, nearly all of it compiling, took 9m34s on one.
 
 ## Rollout and Observability
 

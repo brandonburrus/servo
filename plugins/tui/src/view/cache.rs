@@ -358,7 +358,9 @@ fn fingerprint(blocks: BlocksRef<'_>, unit: Unit) -> Option<u64> {
                 running,
             } => (text, reasoning, thought, thinking, running).hash(&mut hasher),
             Block::Output(text) => text.hash(&mut hasher),
-            Block::Turn(ended) => (ended.cost, ended.lines, ended.took).hash(&mut hasher),
+            Block::Turn(ended) => {
+                (ended.cost, ended.lines, ended.took, &ended.routed).hash(&mut hasher)
+            }
             _ => {}
         }
     }

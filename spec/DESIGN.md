@@ -771,7 +771,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **A finished turn closes with one row**: `✓ Completed in 2m 14s` with the mark in `USER`, `■ Stopped after 21s`, or
   `✗ Failed after 8s` with the mark in `ALERT`, the words in `DIM`. Its cost in `DIM` and the lines it changed, `+18` in
-  `USER` and `−4` in `ALERT`, follow three spaces apart, each left out when it is not known. Two blank rows follow it, one more than between other blocks, so a
+  `USER` and `−4` in `ALERT`, follow three spaces apart, each left out when it is not known. When a router such as
+  Copilot Fusion was asked, `Fusion used Opus 5.6 and GPT-5.5` in `DIM` comes last: each model once, in the order they were
+  first used, and with four or more the first two and `2 more`. Two blank rows follow it, one more than between other blocks, so a
   conversation reads as its exchanges.
 
 ### Tips
@@ -819,7 +821,7 @@ inferred from the words, and the kinds never trade places.
 | Mark | Kind | Tone | What it says |
 |---|---|---|---|
 | `✦` | feedback message | `DIM` | The harness talking: what a slash command did or why it did nothing, a session started, a leftover command stopped, or a legacy warning with no stored hint. Agents that started or ended have none: the command that started one is in the transcript, and its answer has [a block of its own](#what-an-agent-answered). No label. True, and not news. |
-| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing` or `Servo activated from N agent(s) ending`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
+| `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`, `Servo activated from N agent(s) ending`, when the time of a wake is up, `Servo activated with N background job(s) still running`, or, when a job printed what a wake waited for, `Servo activated from the output of background job N`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `▰` | compaction note | `DIM` | A compaction that is running, or an outcome that needs no action: what was compacted, that it was cancelled, or that there was nothing to do. No label and no hint. |
 | `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
@@ -1324,6 +1326,21 @@ the line already ran once and was stopped at a guarded file.
   `ACCENT`, cache writes in `WARN`, and new input in `STEER`, each with its amount.
 - **The status line teaches** `Enter Steps in /inspect`, `Tab View`, `Esc Close`. In a narrow terminal it is
   `Enter Details` first, and `Esc Back to list` over the details.
+
+### The usage screen
+
+- **The frame of the cost screen**, `╭ Usage · $27.90 ─╮`, with the scopes in place of the views. The amount is `WARN` when
+  a price is missing, as `Unknown` or `At least $27.90`. Under the scopes a `DIM` row says what is counted, and at its right
+  the period or the number of messages. Inside a model or a day the breadcrumbs name it and the scopes are gone.
+- **The table** has the width of the screen. The names of its columns are `FAINT`, figures `DIM`, and the cost `PROSE`, or
+  `WARN` with `Unknown` or a `+`. `≡ Total` is first in `ACCENT`, set apart by a blank row. Under 62 columns the
+  tokens and the share from the cache are left out, and under 96 `From cache` is `Cached`.
+- **A day** reads `Sun Dec 27`, with its year when that is not this one, then a bar of at most 40 cells in `ACCENT` against
+  the most expensive day, its requests, and its cost.
+- **Notes** follow the table: a price or a log that is missing in `WARN`, and the rest in `DIM`. The last row
+  brings them into view.
+- **The status line teaches** what `Enter` does to the row, `← → Period`, `Tab Scope`, and `Esc Close`, which is `Esc Back`
+  inside a row and `Esc Stop` while logs are read.
 
 ### Page
 

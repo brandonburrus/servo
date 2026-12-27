@@ -769,7 +769,9 @@ pub(super) fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecr
         ProviderError::Timeout(text).into()
     } else if error.is_connect() {
         ProviderError::Connect(text).into()
-    } else if error.is_body() || error.is_decode() {
+    } else if error.is_request() || error.is_body() || error.is_decode() {
+        // The endpoint was reached. A connection that drops before the response headers
+        // is a failed request, and one that drops after them is a failed body.
         ProviderError::Stream(text).into()
     } else {
         Error::Other(text)

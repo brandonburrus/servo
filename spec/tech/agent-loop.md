@@ -197,7 +197,7 @@ The bash tool's mechanics — one fresh process per call, `timeout`, truncation 
 | Fresh call (no `shell`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root, unless `dir` names another one. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
 | Named call (`shell: "x"`) | A fresh `bash` that starts with the folder and exported variables the last command in `x` left, and reports its own when it exits ([named shells](named-shells.md)). The result header gives the shell and its folder. |
 | Shells per session | At most 8, kept in memory. A ninth replaces the one used longest ago. |
-| Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. |
+| Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period for `bash` to exit, then SIGKILL to the group. The SIGKILL is sent as soon as `bash` exits, because what it started in the background ignores SIGINT. An interrupt stops a command the same way. |
 | `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
 | Detached children | A call completes when the `bash` process exits. It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
 | Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
@@ -272,6 +272,6 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 
 The plugin-system spec owns the ordering rule, the duplicate-name and reserved-name errors, the builtin-name warning, and the contribution trait.
 - Budget:
-  - Base contribution: ≤100 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
+  - Base contribution: ≤100 tokens. The CLI reports it through `servo session inspect --system-prompt --json`, and the [offline tests](quality.md#performance-targets) hold it to that.
   - Base plus index plus contributions: the warning-only budget `budgets.system_prompt_warn_limit` (default 10000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors, without trimming context.
 - `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. In the TUI, `/inspect` shows the running session's own prompt, each contribution under its name, with its messages and the records behind them.

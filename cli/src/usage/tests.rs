@@ -1011,3 +1011,86 @@ fn sessions_whose_folders_are_gone_are_left_out_and_counted() {
         ["2 sessions whose folders are gone cannot be placed and are not counted"]
     );
 }
+
+/// Everything [`stream`] tells of `store`. With `stop` it was stopped before it began.
+fn streamed(
+    store: &SessionStore,
+    prices: &PriceTable,
+    project: Option<&Path>,
+    stop: bool,
+) -> Vec<UsageNews> {
+    let told = std::cell::RefCell::new(Vec::new());
+    stream(store, prices, project, &AtomicBool::new(stop), |news| {
+        told.borrow_mut().push(news.expect("it can be read"));
+        true
+    });
+    told.into_inner()
+}
+
+fn last(mut news: Vec<UsageNews>) -> UsageReport {
+    match news.pop() {
+        Some(UsageNews::Report(report)) => report,
+        other => panic!("a report comes last, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_surface_is_told_how_far_it_is_and_then_what_was_used() {
+    let (_home, store) = store_with(&[("01AAA", None), ("01BBB", Some("01AAA"))]);
+    report_usage(
+        &store,
+        "01AAA",
+        json!({"input_tokens": 1000, "output_tokens": 0,
+                "cached_tokens": 750, "cache_write_tokens": 50}),
+    );
+    std::fs::create_dir_all(store.root().join("01CCC")).unwrap();
+    std::fs::write(store.root().join("01CCC").join(EVENTS_FILE), "no log\n").unwrap();
+
+    let news = streamed(&store, &priced_with_cache_rates(), None, false);
+    assert_eq!(news[0], UsageNews::Read { done: 0, of: 2 });
+    assert_eq!(news[1], UsageNews::Read { done: 1, of: 2 });
+    let report = last(news);
+
+    assert_eq!(report.sessions, 2, "an agent is one of them");
+    let [row] = report.rows.as_slice() else {
+        panic!("one day of one model: {:?}", report.rows);
+    };
+    assert_eq!(
+        (row.day.as_str(), row.model.as_str()),
+        ("2026-12-18", "mock/scenario")
+    );
+    assert_eq!((row.turns, row.requests), (2, 2));
+    assert_eq!(
+        (row.usage.input_tokens, row.usage.output_tokens),
+        (1_010, 2)
+    );
+    assert_eq!(row.usage.cached_tokens, Some(750));
+    // $0.0350 for the first, and 12 tokens at $100 per million for the other.
+    assert_eq!(row.cost, Some(36_200_000_000));
+    assert_eq!(report.unread.len(), 1);
+    assert_eq!(report.unread[0].id, SessionId::from("01CCC"));
+}
+
+#[test]
+fn a_surface_is_told_that_a_price_is_not_known() {
+    let (_home, store) = store_with(&[("01AAA", None)]);
+    let report = last(streamed(&store, &PriceTable::new(), None, false));
+    assert_eq!(report.rows[0].cost, None);
+}
+
+#[test]
+fn nobody_is_told_more_once_they_stop_listening() {
+    let (_home, store) = store_with(&[("01AAA", None), ("01BBB", None)]);
+    assert_eq!(streamed(&store, &priced(), None, true), []);
+}
+
+#[test]
+fn a_surface_can_have_the_project_alone_and_how_many_have_none() {
+    let (_scratch, root) = projects();
+    let store = stored_in(&root, &[("01AAA", "main"), ("01BBB", "gone")]);
+    let main = root.join("main");
+    let report = last(streamed(&store, &priced(), Some(&main), false));
+    assert_eq!((report.sessions, report.unplaced), (1, 1));
+    let report = last(streamed(&store, &priced(), None, false));
+    assert_eq!((report.sessions, report.unplaced), (2, 0));
+}

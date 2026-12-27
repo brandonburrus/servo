@@ -7,7 +7,8 @@ use servo_agent_sdk::CallId;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
 use servo_agent_sdk::PromptAdornmentSpan;
-use servo_agent_sdk::{Page, PageRow, PickItem};
+use servo_agent_sdk::protocol::TransientPayload;
+use servo_agent_sdk::{Event, Page, PageRow, PickItem, ReqId, StreamItem};
 
 use super::*;
 use crate::keymap::{ALT, Key};
@@ -224,6 +225,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         form: None,
         agents: None,
         cost: None,
+        used: None,
         diff: None,
         behind: None,
         sessions: None,
@@ -8221,6 +8223,36 @@ fn reply_height(blocks: &[Block], width: usize) -> usize {
 fn screen_rows(app: &mut crate::app::App, width: u16) -> Vec<String> {
     let (rows, _, _) = framed(app, (width, 20));
     rows.iter().map(|row| row.trim_end().to_owned()).collect()
+}
+
+/// The width can change between any two pieces of a reply, and each frame shows every
+/// word that has arrived, once and in order, wrapped for the width it is drawn at.
+#[test]
+fn a_resize_in_the_middle_of_a_reply_reflows_it_without_losing_a_word() {
+    let mut app = surface_of(Vec::new());
+    let mut said = String::new();
+    for (index, width) in [60, 24, 100, 31, 60, 24].into_iter().enumerate() {
+        let piece = format!("piece {index} of a reply that wraps. ");
+        app.apply(StreamItem::Event {
+            event: Box::new(Event::transient(TransientPayload::ModelDelta {
+                req_id: ReqId::from("r1".to_owned()),
+                block: None,
+                reasoning: None,
+                text: Some(piece.clone()),
+                tool_call_delta: None,
+                opaque: None,
+            })),
+            queued_at_unix_us: None,
+        });
+        said.push_str(&piece);
+
+        let screen = screen_rows(&mut app, width).join(" ");
+        let words: Vec<&str> = screen.split_whitespace().collect();
+        assert!(
+            words.join(" ").contains(said.trim_end()),
+            "at {width} columns: {words:?}"
+        );
+    }
 }
 
 /// Counting the rows above the window means laying out all of them, so the

@@ -201,6 +201,8 @@ pub(crate) struct View<'a> {
     pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// The `/cost` screen, when it is over the surface.
     pub(crate) cost: Option<&'a crate::cost::Screen>,
+    /// The `/usage` screen, when it is over the surface.
+    pub(crate) used: Option<&'a crate::usage::Screen>,
     /// The `/diff` screen, when it is over the surface.
     pub(crate) diff: Option<&'a crate::diff::Screen>,
     /// What waits for an answer behind that screen.
@@ -462,8 +464,9 @@ impl<'a> From<&'a App> for View<'a> {
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
             cost: app.cost.as_ref().filter(|_| front == Front::Cost),
+            used: app.used.as_ref().filter(|_| front == Front::Usage),
             diff: app.diff.as_ref().filter(|_| front == Front::Diff),
-            behind: (app.diff.is_some() || app.cost.is_some())
+            behind: (app.diff.is_some() || app.cost.is_some() || app.used.is_some())
                 .then(|| app.asks_behind())
                 .flatten(),
             sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
@@ -657,6 +660,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         || view.agents.is_some()
         || view.diff.is_some()
         || view.cost.is_some()
+        || view.used.is_some()
         || view.sessions.is_some()
         || view.page.is_some();
     let (band, beside) = match view.aside.is_some() && !screened {
@@ -799,6 +803,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
                 && view.agents.is_none()
                 && view.diff.is_none()
                 && view.cost.is_none()
+                && view.used.is_none()
                 && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none(),
@@ -849,6 +854,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.cost {
         crate::cost::draw(frame, band, screen, &around, view.palette);
+    }
+    if let Some(screen) = view.used {
+        crate::usage::draw(frame, band, screen, &around, view.palette);
     }
     if let Some(screen) = view.sessions
         && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
@@ -1525,16 +1533,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
+        let (one, other) = (keys.first(one)?, keys.first(other)?);
+        // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
+        Some(Hint {
+            keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
+            verb: verb.into(),
+        })
+    };
     if let Some(screen) = view.diff {
         use crate::diff::Mode;
-        let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
-            let (one, other) = (keys.first(one)?, keys.first(other)?);
-            // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
-            Some(Hint {
-                keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
-                verb: verb.into(),
-            })
-        };
         let typed = |cap: &str, verb: &'static str| {
             Some(Hint {
                 keys: vec![cap.to_owned()],
@@ -1608,6 +1616,19 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             mode.on.and_then(|verb| hint(KeyAction::CostOpen, verb)),
             hint(KeyAction::CostNextView, "View").filter(|_| !mode.open),
             hint(KeyAction::CostClose, leave),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.used {
+        let mode = screen.mode();
+        return [
+            mode.on.and_then(|verb| hint(KeyAction::UsageOpen, verb)),
+            both(KeyAction::UsageShorter, KeyAction::UsageLonger, "Period")
+                .filter(|_| mode.periods),
+            hint(KeyAction::UsageNextScope, "Scope").filter(|_| mode.scopes),
+            hint(KeyAction::UsageClose, mode.leave),
         ]
         .into_iter()
         .flatten()
@@ -2620,7 +2641,8 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         || view.agents.is_some()
         || view.sessions.is_some()
         || view.diff.is_some()
-        || view.cost.is_some();
+        || view.cost.is_some()
+        || view.used.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -4330,7 +4352,8 @@ fn thought_line(wait: Duration, hide_timers: bool) -> String {
     }
 }
 
-/// The row a turn ends on: how, how long it took, what it cost, and what it changed.
+/// The row a turn ends on: how, how long it took, what it cost, what it changed, and which
+/// models a router chose for it.
 fn turn_line(ended: &TurnEnd, width: usize, ink: Ink) -> Line<'static> {
     let (mark, tone, did) = match ended.reason {
         TurnReason::Completed => ('✓', ink.mark, "Completed in"),
@@ -4357,6 +4380,10 @@ fn turn_line(ended: &TurnEnd, width: usize, ink: Ink) -> Line<'static> {
             Span::raw(" "),
             Span::styled(format!("\u{2212}{}", lines.removed), ink.alert),
         ]);
+    }
+    // Last, because it is the longest and the row is cut at its end.
+    if let Some(routed) = &ended.routed {
+        apart(vec![Span::styled(routed.said.clone(), ink.dim)]);
     }
     Line::from(cut_spans(spans, width))
 }
@@ -4990,6 +5017,7 @@ fn block_lines_stream(
         Block::Output(text) => output_lines(out, text, width, ink, cache),
         Block::Turn(ended) => out.push(turn_line(ended, width, ink)),
         Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),
+        Block::Models(note) => note_lines(out, NoteKind::Feedback, &note.said, width, ink),
         Block::Warning { message, hint } => warning_lines(out, message, hint, width, ink),
         Block::Failure { problem, hint } => failure_lines(out, problem, hint, width, ink),
         Block::Tool(tool) => {
