@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
+  before anything public, by owner decision. The skill ends at the pull request. Not yet used for a release.
 - A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
   ([long commands](tech/long-commands.md), `F192`, [ADR-0120](adr/0120-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
   that the terminal ends it with.

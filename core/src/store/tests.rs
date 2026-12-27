@@ -3363,7 +3363,7 @@ fn session_file_access_refuses_symlinks() {
 /// every earlier release readable through the store's public reads.
 const GOLDEN_V0_9_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.9.0.jsonl");
 const GOLDEN_V0_10_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.10.0.jsonl");
-/// One line per release since 0.11.1, added by the release skill.
+/// One line per release since 0.11.1, added by `scripts/prepare-release.py`.
 const RECORDED_LOGS: &[(&str, &[u8])] = &[
     (
         "0.11.1",
@@ -3434,6 +3434,7 @@ fn golden_session(store: &SessionStore) -> (SessionId, PathBuf) {
     let dir = store.dir(&id).expect("a session path");
     fs::create_dir_all(dir.join(BLOBS_DIR)).expect("blobs dir");
     fs::write(dir.join(BLOBS_DIR).join("a".repeat(64)), "the prompt").expect("a blob");
+    fs::write(dir.join(BLOBS_DIR).join("e".repeat(64)), "the tools").expect("a blob");
     fs::write(dir.join(EVENTS_FILE), GOLDEN_V0_9_0).expect("a log");
     (id, dir)
 }
