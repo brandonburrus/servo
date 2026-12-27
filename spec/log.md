@@ -11,6 +11,8 @@
 
 - The owner ran Copilot Fusion on a real account and asked for `Fusion used <model>` on the [row that closes a turn](DESIGN.md),
   from the new `served.routed`, the strategy and the models it picked as notices outside the thinking, and for [names](tech/config.md#display-names) of Copilot and its models (`F185`).
+- Servo has its own [icon](tech/docs-site.md), a cog with three spokes and nine teeth that the owner chose, in place of the
+  Lucide `cog`. The master SVGs are in `docs/brand/`.
 - The owner chose what the [Mac app](tech/mac-app.md) has in its first release: everything the terminal does with a session, voice
   and a read-only inspector included, with sessions grouped by workspace, a file tree, search over everything, and a settings
   window. Proposed for it, and waiting for the owner: `files.*`, `workspaces.*`, `inspect.*`, and `voice.*` in

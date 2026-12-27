@@ -190,8 +190,9 @@ chrome, reading, and floating layers. Glass covers the header, sidebar rail,
 footer, reading pane, and floating panels. Lucide outline icons are used
 throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
 cards take a fixed cyan accent outline and a cyan title on hover.
-The Lucide `cog` mark is the site icon and favicon. The dark accent is `#31b6a7`
-so it reads deeper on dark glass. The header nav is flat across Documentation,
+The site icon and favicon are the Servo mark, a cog with three spokes and nine
+teeth whose master SVGs are in `docs/brand/`. The dark accent is `#31b6a7` so it
+reads deeper on dark glass. The header nav is flat across Documentation,
 Reference, and Changelog, each with its icon. Compact viewports hide the
 sidebar and the header row, leaving one hamburger menu in the navbar that
 contains the area links and the current section's page index. Secrets pages use
