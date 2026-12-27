@@ -48,7 +48,7 @@ impl Frontend for OpensOne {
     async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8> {
         let control = host.control().expect("the lifecycle hooks");
         let answer = match control.startup().await? {
-            StartupStep::Ready(answer) => answer,
+            StartupStep::Ready(answer) => *answer,
             _ => control.answer_startup(self.accept).await?,
         };
         assert!(answer.proceed);

@@ -49,6 +49,9 @@ impl ModelOffers {
 pub struct ProviderOffers {
     /// What the config calls it.
     pub name: String,
+    /// What a person calls it, when something says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub state: OffersState,
     /// When it last listed its models, in seconds since 1970.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +65,7 @@ impl ProviderOffers {
     pub fn new(name: impl Into<String>, state: OffersState, models: Vec<OfferedModel>) -> Self {
         Self {
             name: name.into(),
+            display_name: None,
             state,
             listed_at: None,
             models,
@@ -69,8 +73,15 @@ impl ProviderOffers {
     }
 
     with_fields!(
+        with_display_name => display_name: Option<String>,
         with_listed_at => listed_at: Option<u64>,
     );
+
+    /// Its display name, or without one what the config calls it.
+    #[must_use]
+    pub fn called(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// Where a provider's models come from, or why it cannot be used now.
@@ -105,6 +116,9 @@ pub enum OffersState {
 pub struct OfferedModel {
     /// The id a request names it by, without the provider.
     pub id: String,
+    /// What a person calls it, when something says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// The most tokens a conversation may hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
@@ -137,7 +151,14 @@ impl OfferedModel {
         }
     }
 
+    /// Its display name, or without one its id.
+    #[must_use]
+    pub fn called(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.id)
+    }
+
     with_fields!(
+        with_display_name => display_name: Option<String>,
         with_context_window => context_window: Option<u64>,
         with_price => price: Option<OfferedPrice>,
         with_efforts => efforts: Option<Vec<String>>,

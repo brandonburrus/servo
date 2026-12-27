@@ -32,12 +32,13 @@ pub(in crate::provider) fn make_strict(tool: &mut Value) {
         .flatten()
         .filter_map(|name| name.as_str().map(str::to_owned))
         .collect();
-    // The map is sorted, so the order of `required` is the same on every run.
+    // Sorted, so the order of `required` is the same on every run.
     let mut names = Vec::new();
     if let Some(properties) = parameters
         .get_mut("properties")
         .and_then(Value::as_object_mut)
     {
+        properties.sort_keys();
         for (name, property) in properties {
             names.push(Value::String(name.clone()));
             if !required.contains(name) {

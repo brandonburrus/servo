@@ -166,7 +166,7 @@ fn the_sidebar_is_half_the_band_and_no_narrower_than_fifty_columns() {
             answered("because"),
             answered(&"a\n\n".repeat(80)),
         ] {
-            let plan = plan(Rect::new(0, 1, width, 18), &open, palette()).expect("it fits");
+            let plan = plan(over(Rect::new(0, 1, width, 18)), &open, palette()).expect("it fits");
             assert_eq!(plan.area, Rect::new(x, 1, wide, 18), "at {width}");
         }
     }

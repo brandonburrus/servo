@@ -7,7 +7,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
-    SessionId, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingReport, format_count,
+    ModelNames, SessionId, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingReport,
+    format_count,
 };
 
 use super::sum::{self, Sum, money};
@@ -215,8 +216,8 @@ fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Spans {
         && picked != Place::Everything
     {
         let said = |place: &Place| match is_agent(report, place) {
-            true => format!("Agent {}", named(report, place)),
-            false => named(report, place),
+            true => format!("Agent {}", named(report, place, &screen.names)),
+            false => named(report, place, &screen.names),
         };
         if let Place::Session(id) = &picked {
             let above = sum::above(report, id).into_iter();
@@ -244,7 +245,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// What `place` is called, in one line.
-fn named(report: &SpendingReport, place: &Place) -> String {
+fn named(report: &SpendingReport, place: &Place, names: &ModelNames) -> String {
     let name = match place {
         Place::Everything => "Whole session",
         Place::Message(None) => "Before the first message",
@@ -253,7 +254,7 @@ fn named(report: &SpendingReport, place: &Place) -> String {
             .iter()
             .find(|message| message.id == *id)
             .map_or("", |message| message.text.as_str()),
-        Place::Model(model) => model,
+        Place::Model(model) => return one_line(&names.text(model)),
         Place::Session(id) => match sum::session(report, id) {
             Some(session) if session.above.is_none() => "This session only",
             // One that a plugin started has no name.
@@ -299,7 +300,7 @@ fn listed(
         if on {
             at = rows.len();
         }
-        rows.push(place_row(report, &place, on, width, palette));
+        rows.push(place_row(report, &place, &screen.names, on, width, palette));
     }
     screen.room.set(room);
     let first = screen.first.get().clamp((at + 1).saturating_sub(room), at);
@@ -311,6 +312,7 @@ fn listed(
 fn place_row(
     report: &SpendingReport,
     place: &Place,
+    names: &ModelNames,
     on: bool,
     width: usize,
     palette: &Palette,
@@ -336,7 +338,7 @@ fn place_row(
     };
     let indent = (2 * deep).min(width / 4);
     let mark = Span::styled(mark, palette.style(tone));
-    let name = named(report, place);
+    let name = named(report, place, names);
     // What a message or a task starts with says more than how it ends.
     let name = match place {
         Place::Model(_) => name,
@@ -358,6 +360,7 @@ fn details(
 ) -> (Vec<Drawn>, Option<String>) {
     let details = Details {
         report,
+        names: &screen.names,
         place: screen.picked(),
         by: screen.view,
         width,
@@ -371,6 +374,7 @@ fn details(
 
 struct Details<'a> {
     report: &'a SpendingReport,
+    names: &'a ModelNames,
     place: Place,
     by: View,
     width: usize,
@@ -408,7 +412,10 @@ impl Details<'_> {
         };
         let left = self.width.saturating_sub(cells(&figure) + 2);
         // The list has the beginning of a message, and here is room for more of it.
-        let names = clipped(wrapped(&named(self.report, &self.place), left), left);
+        let names = clipped(
+            wrapped(&named(self.report, &self.place, self.names), left),
+            left,
+        );
         let strong = bold(self.palette.style(Role::Prose));
         let figure = Span::styled(figure, bold(self.palette.style(role)));
         let mut names = names.into_iter().map(|name| Span::styled(name, strong));
@@ -491,7 +498,7 @@ impl Details<'_> {
                 _ => true,
             });
         let unread: Vec<String> = unread
-            .map(|id| named(self.report, &Place::Session(id.clone())))
+            .map(|id| named(self.report, &Place::Session(id.clone()), self.names))
             .collect();
         if !unread.is_empty() {
             rows.push(Drawn::blank());
@@ -587,6 +594,7 @@ impl Details<'_> {
             ("Cache reads", cost.cache_reads, Role::Accent),
             ("Cache writes", cost.cache_writes, Role::Warn),
             ("New input", cost.input, Role::Steer),
+            ("As billed", cost.charged, Role::Prose),
         ];
         let most = parts.iter().map(|(_, units, _)| *units).max().unwrap_or(1);
         let mut rows = self.heading("What it went on");
@@ -675,7 +683,7 @@ impl Details<'_> {
                 });
         let requests = format!("  {}", requests.collect::<Vec<_>>().join(", "));
         let room = self.width.saturating_sub(FIGURE + 1 + cells(&requests));
-        let name = list::mid(&named(self.report, share), room);
+        let name = list::mid(&named(self.report, share, self.names), room);
         let figure = format!("{:<FIGURE$} ", sum.money());
         Drawn::plain(vec![
             Span::styled(figure, self.palette.style(role)),

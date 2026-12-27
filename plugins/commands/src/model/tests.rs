@@ -263,3 +263,25 @@ async fn choosing_nothing_changes_nothing_and_a_refused_switch_is_said() {
     assert!(!does_its_work("model", "", &surface, Arc::new(refusing)).await);
     assert!(surface.said()[0].contains("could not be switched to b/two"));
 }
+
+struct Names;
+
+impl servo_agent_sdk::SessionSurfaces for Names {
+    fn model_names(&self, _: &std::path::Path) -> servo_agent_sdk::ModelNames {
+        servo_agent_sdk::ModelNames::default().with_model("b/two", "Two 2.0", true)
+    }
+}
+
+/// What a model is called and not its ID, where the surface knows it.
+#[tokio::test]
+async fn a_chosen_model_is_said_by_its_name() {
+    let config = Arc::new(ConfigManager::new());
+    let (session, mut surface) = choosing(Some(ModelPick::new("b/two")), config);
+    surface.surfaces = Some(Arc::new(Names));
+    assert!(does_its_work("model", "", &surface, session.clone()).await);
+    assert!(does_its_work("model", "a/one", &surface, session.clone()).await);
+    assert_eq!(session.switches(), ["b/two", "a/one"]);
+    let said = surface.said();
+    assert_eq!(said[0], "The model is now Two 2.0");
+    assert_eq!(said[1], "The model is now a/one");
+}

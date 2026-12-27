@@ -63,8 +63,8 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 /// Which facts a cache holds. One written with a lower number lacks some, and is
 /// stale until a refresh writes them: 2 added the effort levels and the image and
 /// PDF inputs, and 3 the release date, the API a gateway serves the model over, and what
-/// it takes to set a provider up.
-const FACTS_VERSION: u64 = 3;
+/// it takes to set a provider up, and 4 the name of the model.
+const FACTS_VERSION: u64 = 4;
 
 /// The cache's file name under the servo home.
 const CACHE_FILE: &str = "models-dev.json";
@@ -73,6 +73,9 @@ const CACHE_FILE: &str = "models-dev.json";
 /// does not state, or that the consulted listings disagree about, is `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelFacts {
+    /// What the model is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The field the model's reasoning arrives and is echoed in: only
     /// `reasoning_content` and `reasoning_details` are published, so only those
     /// two ever appear here.
@@ -134,6 +137,11 @@ impl ModelFacts {
             inputs.map(|inputs| inputs.iter().any(|input| input.as_str() == Some(kind)))
         };
         Self {
+            name: model
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty() && name.len() <= 100)
+                .map(|name| name.trim().to_owned()),
             reasoning_field,
             tool_call: model.get("tool_call").and_then(Value::as_bool),
             structured_output: model.get("structured_output").and_then(Value::as_bool),
@@ -165,6 +173,7 @@ impl ModelFacts {
                 .flatten()
         }
         Self {
+            name: same(listings, |facts| facts.name.clone()),
             reasoning_field: same(listings, |facts| facts.reasoning_field),
             tool_call: same(listings, |facts| facts.tool_call),
             structured_output: same(listings, |facts| facts.structured_output),
@@ -517,6 +526,11 @@ impl ModelCatalog {
         models.map(|(id, facts)| (id.as_str(), facts))
     }
 
+    /// The provider the catalog calls `id`, when it can be set up.
+    pub(crate) fn provider(&self, id: &str) -> Option<&CatalogProvider> {
+        self.providers.get(id)
+    }
+
     /// Whether it lists no model, as before the first refresh.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -695,8 +709,8 @@ impl<'de> Deserialize<'de> for RawModel {
                 };
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
-                        "interleaved" | "tool_call" | "structured_output" | "modalities"
-                        | "reasoning_options" | "release_date" | "provider" => {
+                        "name" | "interleaved" | "tool_call" | "structured_output"
+                        | "modalities" | "reasoning_options" | "release_date" | "provider" => {
                             model.facts.insert(key, map.next_value::<Value>()?);
                         }
                         "limit" => {

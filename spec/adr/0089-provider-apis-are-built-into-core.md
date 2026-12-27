@@ -14,6 +14,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Deciders**: @brandonburrus
 **Supersedes**: [ADR-0004](0004-chat-completions-only-core.md)
 **Amends**: [ADR-0063](0063-provider-apis-and-thinking.md) · [ADR-0064](0064-auto-refuses-first.md)
+**Amended by**: [ADR-0106](0106-github-copilot-through-its-own-runtime.md)
 
 ## Context
 

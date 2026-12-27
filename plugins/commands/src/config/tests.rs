@@ -344,7 +344,7 @@ async fn config_get_says_a_string_value_without_its_quotes() {
 #[tokio::test]
 async fn config_get_says_any_other_value_as_compact_json() {
     let surface = Said::config(Arc::new(ConfigManager {
-        value: Some(serde_json::json!({"strip": ["A", "B"], "on": true})),
+        value: Some(serde_json::json!({"on": true, "strip": ["A", "B"]})),
         ..ConfigManager::new()
     }));
     let commands = builtins(PriceTable::default());

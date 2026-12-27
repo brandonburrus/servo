@@ -28,7 +28,7 @@ fn home(spare: &Mock, switch: &str) -> tempfile::TempDir {
     home
 }
 
-/// The owner is asked, the switch is told, and the row says that a backup answers until
+/// The owner is asked, and a line says that a backup answers until
 /// they choose a model themselves.
 #[test]
 fn the_owner_chooses_to_switch_and_sees_that_a_backup_answers() {
@@ -41,12 +41,11 @@ fn the_owner_chooses_to_switch_and_sees_that_a_backup_answers() {
     surface.type_at("do it\r");
     surface.wait_for("Go on with a backup model?");
     surface.wait_for("Keep trying mock/scenario");
-    surface.take_the_row("mock/scenario is not answering, using spare/steady");
-    surface.wait_for("carried on");
-    surface.wait_for_row("Backup", &["spare/steady"]);
+    surface.take_the_row("carried on");
+    surface.wait_for("mock/scenario is not answering, using spare/steady as your backup");
 
     surface.type_at("/model spare/steady\r");
-    surface.wait_until_gone("Backup");
+    surface.wait_until_gone("as your backup");
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(spare.failures().is_empty(), "{:?}", spare.failures());

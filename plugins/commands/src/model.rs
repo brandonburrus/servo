@@ -5,6 +5,7 @@ use servo_agent_sdk::{
     Error, FrontendServices, ModelPick, NoticeKind, Result, SessionHandle, SlashCommand,
 };
 
+use crate::names;
 use crate::turn::running;
 
 /// What it is called.
@@ -62,12 +63,14 @@ impl SlashCommand for Model {
         // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
             Ok(info) => {
+                let names = names::of(services, &*session).await;
                 services.done();
                 services.notice(
                     NoticeKind::Feedback,
-                    &format!("The model is now {}", info.model),
+                    &format!("The model is now {}", names.text(&info.model)),
                 );
             }
+            // As it was typed, which is what has to change.
             Err(error) => not_switched(services, &wanted, &error),
         }
         Ok(())
@@ -87,7 +90,7 @@ async fn choose(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle
     let offers = match session.models(false).await {
         Ok(offers) => offers,
         Err(_) => {
-            say_the_model(services, &**session);
+            say_the_model(services, &**session).await;
             return Ok(());
         }
     };
@@ -95,7 +98,7 @@ async fn choose(services: &dyn FrontendServices, session: &Arc<dyn SessionHandle
     let picked = match services.pick_model(offers).await {
         Ok(picked) => picked,
         Err(_) => {
-            say_the_model(services, &**session);
+            say_the_model(services, &**session).await;
             return Ok(());
         }
     };
@@ -116,7 +119,8 @@ pub(super) async fn switch(
     // Asked now and not before the list, which can stand open for a while.
     let same = session.model() == pick.model;
     if !same && let Err(error) = session.set_model(&pick.model).await {
-        not_switched(services, &pick.model, &error);
+        let names = names::of(services, &**session).await;
+        not_switched(services, &names.text(&pick.model), &error);
         return;
     }
     let mut problems = Vec::new();
@@ -125,10 +129,11 @@ pub(super) async fn switch(
     {
         problems.push(format!("its effort could not be set: {error}"));
     }
+    let names = names::of(services, &**session).await;
     let mut said = format!(
         "The model is {} {}",
         if same { "still" } else { "now" },
-        pick.model
+        names.text(&pick.model)
     );
     // What the session says and not what was asked: with the choice left to the model, a
     // default from the config is still sent.
@@ -148,8 +153,8 @@ pub(super) async fn switch(
     services.notice(NoticeKind::Feedback, &said);
 }
 
-fn say_the_model(services: &dyn FrontendServices, session: &dyn SessionHandle) {
-    let model = session.model();
+async fn say_the_model(services: &dyn FrontendServices, session: &dyn SessionHandle) {
+    let model = names::of(services, session).await.text(&session.model());
     services.done();
     services.notice(
         NoticeKind::Feedback,

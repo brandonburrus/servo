@@ -19,16 +19,16 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status row says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
+| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status line says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
-| `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status row names whichever key your terminal can send. |
+| `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status line names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
 | `Up` / `Down` | Move through earlier prompts when the cursor is on the first or last line; otherwise move between lines in the draft. |
 | `Left` / `Right` | Move the cursor one character. |
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
-| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all`, `auto`, or `manual`. `auto` is skipped, with the reason, when its reviewer could not work. Works while a turn runs and applies from its next command. The status row names the mode unless it is `all`. |
+| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all`, `auto`, or `manual`. `auto` is skipped, with the reason, when its reviewer could not work. Works while a turn runs and applies from its next command. A note in the conversation names the new mode. |
 | `Alt+Up` | Open the next message to be sent [in the prompt](/reference/built-in-plugins/tui/#messages-that-wait), to change or drop it. On macOS, `Option+Up`. Your draft returns when you are done. Does nothing when no message waits. |
 | `Alt+Down` | Open the newest waiting message the same way. On macOS, `Option+Down`. |
 | `Ctrl+X` | Drop every message that is queued or not sent, except the one that is open. Their text goes to the input history. |
@@ -62,7 +62,7 @@ message field of a conversation opened from `/agents`. The answer to an
 [owner question](#owner-question) is edited as without it.
 
 The prompt starts in INSERT, where every key does what the [Prompt](#prompt)
-table says. `Esc` goes to NORMAL. The status row shows `INSERT` or `NORMAL`, and
+table says. `Esc` goes to NORMAL. The status line starts with `INSERT` or `NORMAL`, and
 the cursor is a bar in INSERT and a block in NORMAL, on terminals that support
 cursor shapes.
 
@@ -131,7 +131,7 @@ while no action is bound to it.
 | `Ctrl+U` / `Ctrl+D` | Scroll up or down by half a page. |
 | `Ctrl+B` / `Ctrl+F` | Scroll up or down by a full page. |
 | `Ctrl+Home` | Jump to the top of the transcript. |
-| `Ctrl+End` | Follow the newest output again. |
+| `Ctrl+End` | Follow the newest output again. Scrolling down goes on past the end, until one row is left. |
 | `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
 
 ### Scrolling everywhere
@@ -149,7 +149,7 @@ key the box has a use of its own for keeps that use.
 The mouse wheel scrolls the transcript by two rows per notch. While a box is up,
 it moves the box instead:
 
-- A page, such as `/system-prompt`, a picker, and the `/keybinds`, `/agents`, `/diff`,
+- A page, such as `/inspect`, a picker, and the `/keybinds`, `/agents`, `/diff`,
   and `/sessions` screens take the wheel wherever the pointer is.
 - `/help` scrolls the text under the pointer, or moves the selection when the
   pointer is over the list.
@@ -170,7 +170,9 @@ list's top edge says `Commands and skills`. A `/` that begins a later word
 names only a skill, and the edge says `Skills`; taking one replaces just that
 word and keeps the rest of the prompt. A typed `@` that begins a word names a
 file in the session's workspace, and the edge says `Files`. A prompt that
-starts with `!` is offered nothing, and neither is pasted text.
+starts with `!` is offered nothing, and neither is pasted text. The list shows
+8 rows at a time, or as many as
+[`tui.max_completions`](/reference/configuration/config-json/#tui) says.
 
 After some commands and a space, the list holds what can follow, and the edge
 says `Arguments`: the levels for `/effort`, branches for `/branch`, finished
@@ -208,7 +210,7 @@ back.
 
 ## Page
 
-Commands that show something to read or look through, such as `/system-prompt` and `/inspect`, open a page over everything between the title and the status row. The prompt, the transcript and its other rows are underneath and come back as they were. The keys on the page's top edge and in the status row say what the next key does.
+Commands that show something to read or look through, such as `/inspect` and `/changelog`, open a page over everything between the title line and the status line. The prompt, the transcript and its other rows are underneath and come back as they were. The keys on the page's top edge and in the status row say what the next key does.
 
 | Key | Action |
 |---|---|
@@ -362,7 +364,7 @@ resolved or cancelled question.
 ## Answer sidebar
 
 A command that shows an answer apart from the conversation, such as `/btw`,
-opens a sidebar over the right of the transcript. The sidebar takes the keyboard
+opens a sidebar at the right of the terminal. The sidebar takes the keyboard
 while it is up: what you type is dropped, a paste is dropped, and the
 conversation behind it keeps running. Nothing it shows is added to the
 transcript.
@@ -380,7 +382,7 @@ transcript.
 | `Home` / `End` | Jump to the top or the bottom of the answer. |
 | [Scrolling keys](#scrolling-everywhere) | Scroll the answer by a row, half a page, or a page, or to either end. |
 
-The status row names the keys that work at the moment. A key held with `Shift`,
+The status line names the keys that work at the moment. A key held with `Shift`,
 `Ctrl`, or `Alt` does what the key it holds does when that key is bound, as in a
 picker, and every other key does nothing.
 
@@ -546,7 +548,7 @@ order, under a heading for the place where its keys work, such as `Prompt` or
 
 In a search, the search line counts the rows that match (`6 of 57`). When the
 list is longer than the box, the bottom edge says which rows are showing, for
-example rows 1 to 17 of 57. The status row teaches the keys that apply at each
+example rows 1 to 17 of 57. The status line teaches the keys that apply at each
 step.
 
 | Key | Does |
@@ -630,7 +632,7 @@ entries is removed. The screen writes each action's keys as a list, such as
 `"newline": ["alt+j"]`.
 
 The keys in force change with the file. The next key you press means what the
-screen said, and the status row's hints name the new key, with no restart.
+screen said, and the status line's hints name the new key, with no restart.
 
 If the file is a symbolic link, the change is written to the file it points at,
 which is made there if it does not exist yet. If the file is not valid JSONC,
@@ -685,8 +687,7 @@ each action is a key or a list of keys:
   `question`, `aside`, `force_stop`, `agents`, `diff`, `cost`, and `sessions`. The tables below
   list every action in each.
 
-The status row's hints and the key lines on the top edge of a picker, of the
-answer sidebar, and of the force-stop question show your keys: each names the first
+The status line's hints show your keys: each names the first
 key of its action, and a hint for an action with no key is left out.
 
 ### Key syntax

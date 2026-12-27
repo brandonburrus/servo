@@ -4,7 +4,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
-use crate::app::permission::tests::{app, event, report, status_row};
+use crate::app::permission::tests::{app, drawn, event, report};
 use crate::app::{App, Block};
 
 fn reviewed(line: &str, result: ReviewResult, reason: Option<&str>) -> CommittedPayload {
@@ -99,29 +99,25 @@ fn a_flagged_command_the_person_refused_is_theirs() {
 }
 
 #[test]
-fn the_status_row_says_that_the_reviewer_does_not_answer() {
+fn a_reviewer_that_does_not_answer_is_said_under_the_prompt() {
     let mut app = in_auto();
+    let said = "The permission reviewer is not answering";
     let failed = || event(reviewed("make", ReviewResult::Failed, None));
     app.apply(failed());
     app.apply(failed());
-    assert!(status_row(&mut app).contains("Auto permissions"));
-    assert!(!status_row(&mut app).contains("not answering"));
+    assert!(!drawn(&mut app, 100, 24).contains(said));
     app.apply(failed());
-    let row = status_row(&mut app);
-    assert!(
-        row.contains("Auto permissions (the reviewer is not answering)"),
-        "{row}"
-    );
+    assert!(drawn(&mut app, 100, 24).contains(said));
     app.apply(event(reviewed("make", ReviewResult::Allow, None)));
-    assert!(!status_row(&mut app).contains("not answering"));
+    assert!(!drawn(&mut app, 100, 24).contains(said));
 }
 
 #[test]
-fn the_status_row_says_what_a_call_is_waiting_for() {
+fn a_call_that_waits_for_the_reviewer_says_so() {
     let mut app = in_auto();
     let mut waits = |since: Option<Instant>| {
         app.reviews.waiting = since;
-        status_row(&mut app).contains("reviewing")
+        drawn(&mut app, 100, 24).contains("Waiting for the permission reviewer...")
     };
     let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms));
     assert!(waits(ago(1100)));
@@ -137,5 +133,5 @@ fn the_status_row_says_what_a_call_is_waiting_for() {
 
     app.reviews.waiting = ago(1100);
     app.permitted(&report(PermissionMode::Manual, None));
-    assert!(!status_row(&mut app).contains("reviewing"));
+    assert!(!drawn(&mut app, 100, 24).contains("Waiting for the permission reviewer..."));
 }

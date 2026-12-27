@@ -1,4 +1,5 @@
 use servo_agent_sdk::TextDelta;
+use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::fs;
@@ -1447,7 +1448,7 @@ fn a_record_of_a_request_this_build_would_refuse_to_send_still_verifies() {
         .expect("encodes");
     let mut sent: Value = serde_json::from_slice(&without.body).expect("json");
     sent["n"] = serde_json::json!(2);
-    let sent = serde_json::to_vec(&sent).expect("serializes");
+    let sent = serde_json::to_vec(&sorted(sent)).expect("serializes");
     // Version 4 is what recorded it: the later encoders never sent `n` above 1.
     let recipe = Recipe {
         encoder_version: 4,

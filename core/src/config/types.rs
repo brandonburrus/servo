@@ -190,6 +190,8 @@ impl CacheMode {
 /// One configured model profile.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelProfile {
+    /// What a person reads in place of its ID.
+    pub display_name: Option<String>,
     /// Default reasoning effort for new sessions using this model.
     pub default_reasoning_effort: Option<ReasoningEffort>,
     /// Model-level capability overrides.
@@ -462,6 +464,8 @@ pub struct ProviderConfig {
     /// The provider Servo ships defaults for that this entry takes them from: the one
     /// `preset` names, or the one at `base_url` when the entry says no `api` either.
     pub preset: Option<&'static Preset>,
+    /// What a person reads in place of its name in the config.
+    pub display_name: Option<String>,
     /// The encoder that speaks this endpoint's dialect, for a model nothing below
     /// says otherwise about.
     pub api: String,
@@ -516,6 +520,7 @@ impl fmt::Debug for ProviderConfig {
             .collect();
         f.debug_struct("ProviderConfig")
             .field("preset", &self.preset.map(|preset| preset.name))
+            .field("display_name", &self.display_name)
             .field("api", &self.api)
             .field("api_stated", &self.api_stated)
             .field("api_by_model", &self.api_by_model)
@@ -539,6 +544,7 @@ impl Default for ProviderConfig {
     fn default() -> Self {
         Self {
             preset: None,
+            display_name: None,
             api: DEFAULT_API.to_owned(),
             api_stated: false,
             api_by_model: BTreeMap::new(),
@@ -585,7 +591,9 @@ impl ProviderConfig {
         match (&self.api_key_env, &self.api_key_secret) {
             (Some(env), _) => KeySource::Env(env.clone()),
             (None, Some(secret)) => KeySource::Secret(secret.clone()),
-            (None, None) if self.preset.is_some_and(Preset::is_local) => KeySource::Unneeded,
+            (None, None) if self.preset.is_some_and(|preset| !preset.needs_key()) => {
+                KeySource::Unneeded
+            }
             (None, None) => KeySource::Secret(format!("provider/{name}")),
         }
     }
@@ -798,6 +806,15 @@ impl Default for SandboxConfig {
     }
 }
 
+/// `tui.max_width` until config sets it.
+pub(super) const DEFAULT_MAX_WIDTH: u16 = 120;
+/// `tui.max_completions` until config sets it.
+pub(super) const DEFAULT_MAX_COMPLETIONS: u8 = 8;
+/// The most `tui.max_completions` can ask for.
+pub(super) const MOST_COMPLETIONS: u8 = 32;
+/// The fewest columns `tui.max_width` can ask for.
+pub(super) const MIN_MAX_WIDTH: u64 = 60;
+
 /// How much of a command the terminal surface shows without being asked.
 ///
 /// The one key core reads for a surface, and it reads it because the setting has
@@ -819,6 +836,18 @@ pub struct TuiConfig {
     pub diff_tint: bool,
     /// What plain `servo` opens. User-only: a repository has no say in where a person starts.
     pub start: TuiStart,
+    /// `line` or `block`: how much of a thought shows while the model has it.
+    pub thinking_verbosity: ThinkingVerbosity,
+    /// The most columns the conversation takes, or `None` for the whole terminal.
+    /// User-only: it is how a person reads.
+    pub max_width: Option<u16>,
+    /// Whether an empty conversation shows a tip. User-only.
+    pub tips: bool,
+    /// The most options the completion list shows at once, or 0 for no list. User-only.
+    pub max_completions: u8,
+    /// What the title line and the status line show. A project may arrange them, and
+    /// only the user names a program.
+    pub components: Rows,
     /// What the owner is told while they look elsewhere, and how. User-only: a
     /// repository has no say in what appears on their screen.
     pub notifications: Notifications,
@@ -839,6 +868,11 @@ impl Default for TuiConfig {
             editing_mode: EditingMode::default(),
             diff_tint: true,
             start: TuiStart::default(),
+            thinking_verbosity: ThinkingVerbosity::default(),
+            max_width: Some(DEFAULT_MAX_WIDTH),
+            tips: true,
+            max_completions: DEFAULT_MAX_COMPLETIONS,
+            components: Rows::default(),
             notifications: Notifications::default(),
             notify_detached: NotifyDetached::default(),
             theme: Theme::default(),

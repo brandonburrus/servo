@@ -20,6 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{EventPayload, HookPoint, SessionId, ToolCall};
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
@@ -664,7 +665,7 @@ fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Opti
             })
         })
         .collect();
-    serde_json::to_string(&calls).ok()
+    Some(sorted(calls.into()).to_string())
 }
 
 fn sanitize_json_value(value: serde_json::Value, redactions: &Redactions) -> serde_json::Value {
