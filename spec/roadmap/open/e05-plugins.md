@@ -85,6 +85,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S911** — Suggest changes to context files, skills, hooks, and permissions in `/reflect`, by the ordered list of kinds, and make one when the owner accepts it, uncommitted and with the project still trusted. A declined one does not come back. Hooks wait until a handler can be found on `PATH` and run in the session's sandbox (after `S916`).
   - [ ] **S912** — Find stale, doubled, and contradicted lines in the project's context files, with `/reflect files`.
   - [ ] **S917** — Suggest a workflow when the owner directs several agents, or rounds of judging and fixing, by hand, without scripts, with limits, and checked before it is shown (after `F58`, `S911`).
+  - [ ] **S918** — Suggest an agent definition when the owner keeps describing the same helper by hand, such as a reviewer, or a change to the definition that covers it (after `S911`).
   - [ ] **S913** — Reflect in the background with `reflection.auto`, off by default, on sessions and context files, within `reflection.day_cost`, after naming the provider that gets the sessions (after `S911`).
   - [ ] **S914** — Watch an accepted change for 30 days, and suggest a stronger kind when the owner has to repeat themself (after `S911`).
   - [ ] **S915** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.

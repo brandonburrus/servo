@@ -5,7 +5,8 @@
 - [Memory](tech/memory.md) (`F131`, [ADR-0118](adr/0118-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
   (`F191`, [ADR-0119](adr/0119-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
   itself. `memory.approve` holds the model's changes, reflection's, both, or none, which is the default. Reflection edits memory without asking and proposes every
-  other change: to context files, in the kinds that hold most of a project's instructions, and also skills, permissions, hooks, and workflows for work that the owner directs by hand. It comes after
+  other change: to context files, in the kinds that hold most of a project's instructions, and also skills, permissions, hooks, workflows for work that the owner directs by hand, and agent definitions for
+  a helper that they keep describing. It comes after
   workflows (`F58`). The screens wait for the owner's approval.
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.

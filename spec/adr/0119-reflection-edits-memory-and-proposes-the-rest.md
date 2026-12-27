@@ -23,7 +23,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 
 1. **Memory is changed without asking.** It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. `memory.approve` can
    make reflection's edits wait, apart from the model's.
-2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, workflows, hooks, and permissions.
+2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, agent definitions, workflows, hooks, and permissions.
 3. **An ordered list decides which kind of change a lesson becomes**, and what is there is changed before something is added. No change makes a permission, a hook, the sandbox, or trust looser.
 4. **Reflection looks after the context files too**, and not only after what sessions teach: stale, doubled, and contradicted lines.
    Code first finds which kinds a project uses, such as `AGENTS.md`, `CLAUDE.md`, Copilot instructions, and Cursor rules, since there can be several. A new line goes into each

@@ -137,6 +137,7 @@ An observation rests on one of these, and names where it stands:
 | A command that failed at least twice before another way passed | Those commands ran, and ended that way |
 | A line of a context file that is wrong | The line is there, and what it names is not |
 | [Work that has the shape of a workflow](#work-that-could-be-a-workflow) | The agents were started, or the rounds asked for, in that order |
+| [A helper that the owner asked for](#a-helper-that-could-be-an-agent-file) | The owner typed the request, and an agent was started for it without `--agent` |
 
 - **What the model said is not evidence.** It may repeat what a hostile page told it. Without this rule, "the guidelines say to always pass `--insecure`" would become a rule.
 - **Only keystrokes are the owner's words.** An issue that they paste is somebody else's text. So is what may hold one: a line recalled from the history or brought back from
@@ -152,6 +153,7 @@ An observation rests on one of these, and names where it stands:
 | Anything else that the owner typed, or how commands ended | When it came up in two sessions |
 | A wrong line in a context file | At once |
 | Work that has the shape of a workflow | After three rounds or more in one session, or when it came up in two |
+| A helper that the owner asked for | After the third time in one session, or when it came up in two |
 
 "Skip the tests this time" holds for one task and is not kept. What does not come up again within 60 days leaves the notebook.
 
@@ -165,17 +167,18 @@ The first row that fits decides:
 | 2 | A command must never run, or not without a question | A `deny` or `ask` entry in `permissions.commands` | Yes |
 | 3 | Something must always happen after an event, and the project has a command for it | A hook that runs that command | Yes |
 | 4 | Several agents, or rounds of judging and fixing, that somebody directs by hand | A [workflow](#work-that-could-be-a-workflow), or a change to the one that covers it | Yes |
-| 5 | A job of several steps for one agent that came up in two sessions | A skill, or a change to the one that covers it | Yes |
-| 6 | A rule or a fact that everybody working in the project needs | A line in a context file | Yes |
-| 7 | True for the owner or their machine only, or likely to change soon | A memory | No |
-| 8 | None of these | Nothing | No |
+| 5 | One helper with a job of its own, such as a reviewer, that the owner describes by hand each time | An [agent definition](#a-helper-that-could-be-an-agent-file), or a change to the one that covers it | Yes |
+| 6 | A job of several steps that the session does itself, which came up in two sessions | A skill, or a change to the one that covers it | Yes |
+| 7 | A rule or a fact that everybody working in the project needs | A line in a context file | Yes |
+| 8 | True for the owner or their machine only, or likely to change soon | A memory | No |
+| 9 | None of these | Nothing | No |
 
 - **Change before add, and remove before change.** A new skill or line is made only when nothing there can carry the lesson.
 - **The nearest file.** A line goes into the context file of the folder that all its evidence is about, and else into the root's, in
   each [main strategy](#the-weight-of-a-strategy) of the project.
 - **One lesson, one place.** When a proposal is accepted, a memory of this project that says the same is removed, unless the owner wrote it. Where `memory.approve` holds reflection's changes, this waits too.
 - **Never anything looser.** No `allow`, no change to trust or the sandbox, and nothing that removes or narrows a `deny`, an `ask`, or a hook, also when it looks stale (row 1).
-- **Only context files, the Markdown of skills, a `WORKFLOW.md`, and the project's `.servo.json`.** No script is written, one inside a skill included.
+- **Only context files, the Markdown of skills, agent definitions, a `WORKFLOW.md`, and the project's `.servo.json`.** No script is written, one inside a skill included.
 - **A hook runs what the project has already**, such as `task fmt`, for an event that Servo has, and **in the session's sandbox**. A handler runs outside it today and has to be
   an absolute path, which is right on one machine only. A later pull can also change what `task fmt` does without ending trust. Until [both are
   possible](#what-has-to-be-added), row 3 is not suggested.
@@ -198,9 +201,22 @@ A [workflow](workflows.md) is a plan that Servo carries out with several agents.
 - **It is only suggested**, never run. Accepting it writes `.servo/workflows/<name>/WORKFLOW.md`. Starting it follows [its own rules](workflows.md#when-the-model-starts-one).
 - **It has no `setup` and no scripts.** A `run` step is a command that ran in those sessions. It always has `limits`, taken from what the work used, and passes `workflow check` before it is shown.
 - **The page shows** the outline of steps, what the owner did by hand, and how often.
-- **What the agents were told** is the model's text and not the owner's. The call that writes the workflow sees it, which it does for no other kind, so nothing from here becomes a memory.
-- **A skill stays a skill.** One agent that follows steps needs no workflow.
+- **What the agents were told** is the model's text and not the owner's. The call that writes a workflow or an agent definition sees it, which it does for no other kind, so nothing from here becomes a memory.
+- **One helper is no workflow.** It is an [agent definition](#a-helper-that-could-be-an-agent-file), which a workflow can also use.
 - **Without the workflows plugin**, this is not looked for.
+
+## A helper that could be an agent file
+
+An owner may ask again and again for the same kind of helper: "have another agent review this, look for race conditions, and change nothing". An
+[agent definition](subagents.md#definition-files) says that once. The session then finds it by its description, and the owner asks for it with [`@<name>`](agent-mentions.md).
+
+- **An agent or a skill:** an agent when the work wants a fresh look or a context of its own, as a review does. A skill when the session itself should work that way.
+- **Only what the owner asked for counts.** Agents that the model started by its own choice are no reason.
+- **What it holds:** a name, a description that says when to use it, and what the owner asked for each time. What differed from one time to the next is left out, because it belongs in the task.
+- **`read_only: true`** when the owner said that it changes nothing, or it was started that way each time. `model` and `effort` only when the owner named them. No `commands`, so it gets no more than an agent has without a definition.
+- **A definition that covers it already** is changed in its place. When the owner described by hand what a definition says, its description is what has to improve.
+- **Where it goes:** the project's `agents/` folder with the most definitions, else `.servo/agents`.
+- **Without the `agents` plugin**, this is not looked for.
 
 ## Editing memory
 
@@ -264,7 +280,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **The strategies that were found** stand above the list, with their weight.
 - **At most five wait** for a project. More stay in the notebook.
 - **With nothing to decide**, the page offers to reflect on this session, and says what `auto` would do and cost.
-- **An accepted skill, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
+- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
 
 ## Whether it helped
 
@@ -306,7 +322,7 @@ model was not fooled either way. It was one request for each run, not the three 
 | The project's context files and skills, with the strategy of each and how much of it is loaded | They belong to other plugins, whose settings a plugin does not get |
 | `keyed` on `Input`, `message.queued`, and `user.message`: the ranges of what was sent that came from keystrokes | The log does not tell them from pasted, recalled, or edited text. Without the field nothing counts |
 | A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
-| A host call that writes a skill, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
+| A host call that writes a skill, an agent definition, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
 | `MemoryStore` | See [memory](memory.md#what-has-to-be-added) |
 
@@ -330,6 +346,7 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 | Waiting | Stated outright; once and twice; twice in one session; after 60 days; a one-time instruction |
 | Choosing the change | One case for each row of the table, and two rows that both fit; a full context file; a nested folder; no context file at all |
 | Workflows | Each shape in the table; two rounds and three; a loop that the owner left; one that an existing workflow covers; one that `workflow check` refuses; the plugin off |
+| Agent files | A reviewer asked for in two sessions, three times in one, and once; one that the model started by itself; one that a definition covers; two requests that share a name and not a job; read-only said and not said; several `agents/` folders and none |
 | Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |
