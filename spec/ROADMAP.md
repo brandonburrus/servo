@@ -91,13 +91,13 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M11 | Providers | open | `F185` |
 | M12 | Session management | open | none |
 | M13 | Hardening and release | open | `F62`, `F75`, `F129` |
-| M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
+| M14 | Mac app | open | `F59`, `F66`, `F67`, `F86`, `F95`, `F157`, `F158` |
 | M15 | Automations | open | `F100` |
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165`, `F166` |
 | M18 | Linux app | open | `F160` |
 | M19 | Agent Plugins and editors | open | `F73`, `F80`, `F184`, `F183` |
-| M20 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
+| M20 | Workflows and web search | open | `F56`, `F58` |
 | M21 | Platforms | open | `F39`, `F40`, `F130` |
 <!-- /generated:milestones -->
 
@@ -114,9 +114,11 @@ Every open feature, by priority, with deferred ones last:
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
-| [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
+| [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M14 | `F95` |
+| [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75`, `F95` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
+| [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M14 | `F45`, `F23`, `F124` |
 | [F157](roadmap/open/e02-cli.md) | `servo rpc` | P3 | M14 | `F136`, `F139` |
 | [F158](roadmap/open/e07-desktop.md) | Mac integrations | P3 | M14 | `F66`, `F67` |
 | [F100](roadmap/open/e02-cli.md) | Local automations | P3 | M15 | `F136`, `F91`, `F38` |
@@ -135,8 +137,6 @@ Every open feature, by priority, with deferred ones last:
 | [F184](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
-| [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M20 | `F58`, `F95` |
-| [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M20 | `F45`, `F23`, `F124` |
 | [F131](roadmap/open/e05-plugins.md) | Cross-session memory (proposed) | P4 | M19 |  |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
 | [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
