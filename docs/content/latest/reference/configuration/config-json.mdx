@@ -1604,7 +1604,7 @@ The notice names a long list of keys in short, as
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
 (version 2, canonical project roots paired with a content digest of the project's
-`.servo.json`, `SKILL.md`, and agent definition files, plus an optional sorted `approvals` list of
+`.servo.json`, skill, and agent definition files, plus an optional sorted `approvals` list of
 `{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
 with [`servo trust`](/reference/commands/trust/) and
 [`servo mcp approve`](/reference/commands/mcp/). Editing those files invalidates the

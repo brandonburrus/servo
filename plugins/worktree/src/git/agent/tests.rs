@@ -1529,6 +1529,14 @@ fn a_file_the_worktree_will_not_have_is_named() {
         world.tree(&held).left_out(&files).expect("git answers"),
         [".local/SKILL.md", "link/a/SKILL.md", "local/SKILL.md"]
     );
+    // More than git is asked about at once.
+    let mut many = vec!["skills/a/SKILL.md"; 600];
+    many.insert(0, ".local/SKILL.md");
+    many.push("local/SKILL.md");
+    assert_eq!(
+        world.tree(&held).left_out(&many).expect("git answers"),
+        [".local/SKILL.md", "local/SKILL.md"]
+    );
     assert_eq!(
         world.tree(&held).left_out(&[]).expect("nothing asked"),
         Vec::<&str>::new()

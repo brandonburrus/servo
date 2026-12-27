@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # ADR-0105: Trust covers every file of a project's skills
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-26
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)

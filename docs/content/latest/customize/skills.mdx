@@ -174,8 +174,8 @@ yourself, or ask for release notes and watch the model load it.
 A skill kept in a project loads only once you
 [trust the project](/docs/customize/configuration-and-trust/#trust-a-project), so
 `servo skill ls` shows it under `not loaded` until you run `servo trust grant`.
-Adding or editing a project `SKILL.md` ends an earlier grant, so grant trust
-again before you reload.
+Adding a project skill or changing any of its files ends an earlier grant, so
+grant trust again before you reload.
 
 ## Tips for a skill that works
 
@@ -216,8 +216,12 @@ That is the same kind of power a project's config has, so it gets the same
 protection. Servo reads a project's skills only after you
 [trust the project](/docs/customize/configuration-and-trust/#trust-a-project).
 Until then the session starts, tells you how many project skills it left alone
-and how to trust the project, and never opens the files. Trust covers the files
-as they were, so a change pulled from a teammate asks you again.
+and how to trust the project, and never opens the files.
+
+Trust covers every file of the skill as it was, and not only its `SKILL.md`. When
+you pull a teammate's change to a script or a reference, Servo asks you again. See
+[what trust covers](/reference/commands/trust/#what-trust-covers) for the files
+that are left out.
 
 Your own skills do not need that step, and a skill cannot reach outside its own
 directory. One whose `SKILL.md` links to a file elsewhere is skipped.
