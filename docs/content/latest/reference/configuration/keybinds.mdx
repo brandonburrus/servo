@@ -8,7 +8,9 @@ The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
 approval question, the permission question, the trust question, the owner
 question, the answer sidebar, the force-stop question, the list of agents, the changed
-files, or the list of sessions. This page lists every built-in binding. To change one, run
+files, or the list of sessions.
+
+This page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds). The keys of a [page](#page) are
 fixed, apart from the ones that [scroll everywhere](#scrolling-everywhere).
@@ -195,12 +197,15 @@ The completion list opens while the text under the cursor is naming something it
 can finish. A prompt that starts with `/` names a command or skill, and the
 list's top edge says `Commands and skills`. A `/` that begins a later word
 names only a skill, and the edge says `Skills`; taking one replaces just that
-word and keeps the rest of the prompt. A typed `@` that begins a word names an
+word and keeps the rest of the prompt.
+
+A typed `@` that begins a word names an
 [agent definition](/reference/built-in-plugins/agents/#mentions) or a file in the
-session's workspace, and the edge says what is listed, such as `Agents and files`. A
-prompt that starts with `!` is offered nothing, and neither is pasted text. The list shows
+session's workspace, and the edge says what is listed, such as `Agents and files`.
+
+A prompt that starts with `!` is offered nothing, and neither is pasted text. The list shows
 8 rows at a time, or as many as
-[`tui.max_completions`](/reference/configuration/config-json/#tui) says.
+[`tui.max_completions`](/reference/configuration/terminal/#tui) says.
 
 The list stays open while a longer name starts with what you typed, with a name you typed in
 full as its first row: `@echo` still offers `echo2`. When nothing longer is left it closes, and
@@ -590,7 +595,7 @@ order, under a heading for the place where its keys work, such as `Prompt` or
 | Column | Shows |
 |---|---|
 | Keys | The keys that run the action, such as `Ctrl+Shift+Up`, joined with commas. Each key cap is green, the `+` and `, ` separators are ordinary text, and an action with none reads `no key`. |
-| Action | What the action does, in the accent colour when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
+| Action | What the action does, in the accent color when its keys differ from the defaults. A **Fixed** action says so at the right edge and cannot be changed. |
 
 In a search, the search line counts the rows that match (`6 of 57`). When the
 list is longer than the box, the bottom edge says which rows are showing, for
@@ -978,6 +983,7 @@ The list `/sessions` opens.
   a key runs one action across both contexts. The completion list, a picker, the
   approval question, the answer sidebar, the owner question, the force-stop
   question, the list of agents, the changed files, and the list of sessions each have their own keys.
+
   The lists, the questions, the sidebar, and the force-stop question take over the keyboard while they are open, which is by
   design and never a conflict.
 - **How a key is matched.** A key is looked up exactly as pressed. When nothing
