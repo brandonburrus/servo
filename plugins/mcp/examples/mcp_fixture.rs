@@ -6,7 +6,8 @@
 //! path and every start appends a line to it first, so a test can count how many times the
 //! program was started without depending on how long that took. Set `FIXTURE_TAGS` to the
 //! path of a JSON object and each tool is listed with the annotations it has for its name,
-//! as the file reads when the tools are asked for.
+//! as the file reads when the tools are asked for. Set `FIXTURE_OFFERS` and it has prompts and
+//! resources too.
 
 use std::sync::Arc;
 
@@ -33,7 +34,8 @@ async fn main() {
     }
     // A process that dies takes its pipes with it, which is what `die` is for.
     let fixture = server::Fixture::new(Arc::new(|| std::process::exit(1)))
-        .tagging_from(std::env::var_os("FIXTURE_TAGS").map(Into::into));
+        .tagging_from(std::env::var_os("FIXTURE_TAGS").map(Into::into))
+        .offering(std::env::var_os("FIXTURE_OFFERS").is_some());
     match fixture
         .serve((tokio::io::stdin(), tokio::io::stdout()))
         .await

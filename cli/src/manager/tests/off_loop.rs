@@ -135,6 +135,49 @@ fn listing_the_plugins_leaves_the_thread_free() {
 }
 
 #[test]
+fn listing_the_plugins_for_a_session_leaves_the_thread_free() {
+    on_one_thread(
+        "listing_the_plugins_for_a_session_leaves_the_thread_free",
+        async |config| {
+            let dir = tempfile::tempdir().expect("temp");
+            let sessions = manager();
+            let session = opened_session(&sessions, dir.path()).await;
+
+            let listed = beside(stall(config), sessions.plugins_for_session(&session))
+                .await
+                .expect("a listing");
+
+            let needed = |id: &str| {
+                let mut plugins = listed.iter();
+                plugins.find(|one| one.id == id).unwrap().needed.clone()
+            };
+            assert!(needed("core").is_some());
+            assert_eq!(needed("btw"), None);
+        },
+    );
+}
+
+#[test]
+fn listing_the_settings_leaves_the_thread_free() {
+    on_one_thread(
+        "listing_the_settings_leaves_the_thread_free",
+        async |config| {
+            let dir = tempfile::tempdir().expect("temp");
+            let sessions = manager();
+            let session = opened_session(&sessions, dir.path()).await;
+
+            let settings = beside(stall(config), sessions.config_settings(&session))
+                .await
+                .expect("the settings");
+
+            let mut settings = settings.iter();
+            let model = settings.find(|one| one.key == "model.default").unwrap();
+            assert!(model.set.is_some());
+        },
+    );
+}
+
+#[test]
 fn toggling_a_plugin_leaves_the_thread_free() {
     on_one_thread("toggling_a_plugin_leaves_the_thread_free", async |config| {
         let sessions = manager();

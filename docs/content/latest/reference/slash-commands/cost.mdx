@@ -1,0 +1,86 @@
+---
+title: /cost
+description: "See what a session and its agents have spent, by agent, by message, or by model, and how much of each limit is left."
+order: 34
+---
+
+`/cost` opens a screen with what this session and every agent below it have spent. It
+keeps up while they work. It takes no arguments and sends nothing to the model.
+
+```text
+/cost
+```
+
+The top edge has the total, such as `Cost · $1.84 of $5.00`. The second amount is your
+[cost limit](/docs/use/budgets/), when you have set one.
+
+## Views
+
+`Tab` and `Shift+Tab` move between three ways to split the total.
+
+| View | Rows |
+|---|---|
+| By agent | What the session itself spent, then each agent, under the one that started it |
+| By message | Each message you sent, with everything done for it, the work of agents included |
+| By model | Each model that was used, the most expensive first |
+
+An agent's row has its own cost. If it started other agents, its details also give the
+cost with theirs. **Before the first message** appears when the model was asked
+something before you sent one.
+
+## Details
+
+In a terminal at least 110 columns wide, the details of the selected row are beside the
+list. In a narrower one, `Enter` shows them, and `Esc` goes back.
+
+| Part | What it shows |
+|---|---|
+| Limits | How much of each [budget](/docs/use/budgets/) is used. An agent that was started with a limit of its own shows that one. From 80% on, the bar changes color. |
+| What it went on | The cost of output, cache reads, cache writes, and new input. |
+| Tokens | Tokens in and out, the share of the input that came from the provider's cache, and what the cache saved. |
+| Models | The models that the session or the agent used, with their requests and [permission reviews](/docs/use/sandbox-and-permissions/). |
+| Who worked on it | For a message or a model, which agents it was split between. |
+
+**Cache saved** is what the cached input would have cost at the plain input price, less
+what it did cost. It is negative when writing to the cache cost more than reading from
+it saved.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` | Move between rows. |
+| `Tab` / `Shift+Tab` | Show the next or previous view. |
+| `PageUp` / `PageDown` | Scroll the details. |
+| `Enter` | Show the steps of the agent or message in [`/inspect`](/reference/slash-commands/inspect/), with the cost of each. In a narrow terminal it shows the details first. |
+| `Esc` | Go back to the list, or close the screen. |
+
+The [keybinds reference](/reference/configuration/keybinds/#cost) lists every key and
+how to change it.
+
+## When there is no total
+
+A model with no known price makes the total `Unknown`, because a sum without it would
+look like the real cost. The details name the model. Set its price in your config, as
+described under [pricing](/reference/configuration/config-json/#pricing). Rows that
+used only priced models still show their cost, and a price of `0` is a known price.
+
+The total is also `Unknown` when the log of an agent cannot be read. The details say
+which one.
+
+## Where the figures come from
+
+The [budgeting plugin](/reference/built-in-plugins/budgeting/) counts them from the
+session logs, at the prices in force now. They are the same figures that
+[`servo usage`](/reference/commands/usage/) gives for each session. With the plugin
+disabled, `/cost` says that it needs it.
+
+The requests that title a session and the questions you ask with
+[`/btw`](/reference/slash-commands/btw/) are not counted.
+
+## Related
+
+- [Budgets](/docs/use/budgets/)
+- [`/inspect`](/reference/slash-commands/inspect/)
+- [`servo usage`](/reference/commands/usage/)
+- [Slash commands](/reference/slash-commands/)

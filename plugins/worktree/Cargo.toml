@@ -21,12 +21,12 @@ schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 servo-agent-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "rt", "time"] }
 
 [dev-dependencies]
 futures.workspace = true
 # Tests construct registries and session state with the host-side SDK APIs.
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-sdk = { workspace = true, features = ["host", "process"] }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

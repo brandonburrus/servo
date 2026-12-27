@@ -1,0 +1,31 @@
+---
+title: /effort
+description: "Show the reasoning effort the next turn will carry, or set another level."
+order: 21
+---
+
+With no argument, `/effort` reports the reasoning effort the next turn will
+carry: the session's stored override, the model's configured
+`default_reasoning_effort`, or that no effort is set. It then lists the levels
+the model supports and where they come from, such as `(from the models.dev catalog)`. `/thinking` is an alias and returns the same readout.
+
+Pass a level to set the override for the next turns:
+
+<Prompt>
+  /effort high
+</Prompt>
+
+The levels come from `capabilities.reasoning.efforts` in your config, else from the
+provider's saved model list, else from the models.dev catalog. A level that is not among
+them is refused with the supported levels named, and the session is left
+unchanged. When no source lists any, the level is sent as it is and the session warns once.
+
+If the provider rejects a level, that request fails and the session returns to the level
+it had before. The readout works while a turn is running; changing the effort
+applies between turns, so interrupt with `Esc` first.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [Providers and models](/docs/use/models/)
+- [Configuration](/reference/configuration/)

@@ -124,7 +124,7 @@ pub(crate) async fn run(
     // after the command is settled is also what leaves that command settled when
     // the task itself ends the run.
     let resume = match resume {
-        Some(target) if fork => Some(forked(&target, left)?),
+        Some(target) if fork => Some(forked(&target, left, &given)?),
         resume => resume,
     };
     let mut opening = match assemble::opening_without_blocking(resume.clone(), None).await {
@@ -390,12 +390,12 @@ pub(crate) async fn run(
 
 /// The copy of the session `target` names that a `--fork` goes on in. It is `left` until the
 /// run has opened it.
-fn forked(target: &Resume, left: &mut Left) -> Result<Resume, Fail> {
+fn forked(target: &Resume, left: &mut Left, given: &Given) -> Result<Resume, Fail> {
     let named = match target {
         Resume::Latest => None,
         Resume::Id(id) => Some(id.as_str()),
     };
-    let copy = sessions::fork_to_resume(named)?;
+    let copy = sessions::fork_to_resume(named, given)?;
     left.fork = Some(copy.clone());
     Ok(Resume::Id(copy.to_string()))
 }

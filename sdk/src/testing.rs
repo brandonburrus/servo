@@ -672,6 +672,9 @@ impl FakeSession {
             provider: info.provider,
             model: info.model,
             api: info.api,
+            reason: crate::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         });
     }
 
@@ -692,6 +695,9 @@ impl FakeSession {
                 provider: info.provider,
                 model: info.model,
                 api: info.api,
+                reason: crate::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             },
         );
     }

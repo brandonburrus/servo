@@ -355,7 +355,12 @@ impl Menu {
         let rows: Vec<Candidate> = candidates
             .iter()
             .filter(|candidate| {
-                candidate.name.to_ascii_lowercase().starts_with(&needle)
+                let name = candidate.name.to_ascii_lowercase();
+                // A prompt of a server is known by its own name as much as by the server's.
+                name.starts_with(&needle)
+                    || name
+                        .split_once(':')
+                        .is_some_and(|(_, own)| own.starts_with(&needle))
                     || candidate
                         .aliases
                         .iter()
@@ -429,6 +434,16 @@ impl Menu {
             scanning: files.reading(),
             range: mention.range,
         })
+    }
+
+    /// What the box calls the rows it holds.
+    fn label(&self) -> &'static str {
+        // Only a resource has something said about it.
+        let resources = self.rows.iter().any(|row| !row.summary.is_empty());
+        match self.source {
+            Source::Files if resources => "Files and resources",
+            source => source.label(),
+        }
     }
 
     /// The row `Enter` would take, when there is one.
@@ -526,7 +541,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, menu: &Menu, palette: &Pal
         '╭',
         '╮',
         width,
-        menu.source.label(),
+        menu.label(),
         palette.style(Role::Dim),
     ));
     if menu.rows.is_empty() {
@@ -614,6 +629,11 @@ fn line(
     // bytes, and the lower-casing that finds them is ASCII only, so they are the
     // same offsets in the name as it is drawn.
     let (from, to) = match row.kind {
+        // One that was found by what comes after its server's name.
+        Kind::Command if !row.name.to_ascii_lowercase().starts_with(typed) => name
+            .to_ascii_lowercase()
+            .find(typed)
+            .map_or((1, 1), |at| (at, at + typed.len())),
         Kind::Command | Kind::Skill => {
             let to = name
                 .char_indices()

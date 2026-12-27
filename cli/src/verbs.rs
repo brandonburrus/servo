@@ -45,6 +45,8 @@ pub(crate) enum Denial {
     WorktreeRm,
     PermissionsCheck,
     Provider,
+    SessionFork,
+    SessionTake,
     SessionMove,
     SessionKeep,
     SessionSearch,
@@ -111,6 +113,14 @@ impl Denial {
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
                 "ask a person to change or test providers; servo provider ls lists them",
+            ),
+            Self::SessionFork => Fail::new(
+                "servo session fork is not available from a bash tool call",
+                "ask a person to fork the session, which makes a git worktree for it",
+            ),
+            Self::SessionTake => Fail::new(
+                "servo session take is not available from a bash tool call",
+                "ask a person to bring the changes of a fork back",
             ),
             Self::SessionMove => Fail::new(
                 "servo session move is not available from a bash tool call",
@@ -650,6 +660,7 @@ pub(crate) const VERBS: &[Verb] = &[
                 always(&["--api"], APIS),
                 always(&["--model", "-m"], Value::Text),
                 switch(&["--default"]),
+                switch(&["--reviewer"]),
                 always(&["--key-env"], Value::Text),
                 switch(&["--key-stdin"]),
                 switch(&["--no-check"]),
@@ -972,12 +983,34 @@ pub(crate) const VERBS: &[Verb] = &[
         name: "fork",
         aliases: &[],
         topic: HelpTopic::SessionFork,
-        access: ALLOWED,
+        access: denied(Denial::SessionFork),
         parse: args::session_fork,
         help: args::SESSION_FORK_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[Value::Session], &[always(&["--at"], Value::Text)]),
+        takes: takes(
+            &[Value::Session],
+            &[
+                always(&["--at"], Value::Text),
+                switch(&["--here"]),
+                always(&["--files"], Value::OneOf(&["turn", "now"])),
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Session,
+        name: "take",
+        aliases: &[],
+        topic: HelpTopic::SessionTake,
+        access: denied(Denial::SessionTake),
+        parse: args::session_take,
+        help: args::SESSION_TAKE_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(
+            &[Value::Session],
+            &[switch(&["--yes"]), switch(&["--undo"])],
+        ),
     },
     Verb {
         parent: HelpTopic::Session,

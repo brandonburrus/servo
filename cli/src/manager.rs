@@ -18,14 +18,14 @@ use servo_agent_core::{
     TuiConfig,
 };
 use servo_agent_sdk::{
-    ConfigAdmin, CreateOpts, EndReason, Error, ForkOpts, Forked, HookOutcome, HookPayload,
-    HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode, PermissionModeSource,
-    Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment, Reaped, ReasoningEffort,
-    ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle,
-    SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution,
-    ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
+    HookOutcome, HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
+    PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
+    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
+    StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
 };
-use servo_agent_sdk::{SessionId, Warning};
+use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::agent::RunAs;
@@ -34,6 +34,8 @@ use crate::args::{Access, Fail, Resume};
 use crate::assemble::{self, Built, First, Installed, Opening, Request};
 use crate::child::check_limits_kept;
 use crate::config;
+use crate::forks;
+use crate::forks::take::{Fork, Log};
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::run;
@@ -104,7 +106,7 @@ struct Inner {
     cwd: OnceLock<PathBuf>,
     /// The one pass over what a killed servo left running, once made, and what it found:
     /// which session is being brought back, and where it is stored.
-    leftovers: OnceLock<Option<(SessionId, String)>>,
+    leftovers: OnceLock<Option<SessionMeta>>,
     /// The one deletion of the runs that were not to be saved that a surface makes, once
     /// made, and what there is to say about it.
     swept: OnceLock<Vec<String>>,
@@ -421,11 +423,13 @@ impl Manager {
         // It also says where the session was stored, and that is where the settings
         // come from: a resume runs in the directory the session was started in, so
         // resuming project A from project B must read A's config and not B's.
-        if let Some((id, at)) = self.settle_leftovers_once() {
+        if let Some(meta) = self.settle_leftovers_once() {
             // Refused before anything is opened or asked: a session cannot run where
             // there is no longer a folder.
-            assemble::has_its_folder(id, at).map_err(|fail| self.unsettled(fail))?;
-            let _ = self.inner.cwd.set(PathBuf::from(at));
+            forks::come_back(meta, self.given())
+                .and_then(|()| assemble::has_its_folder(&meta.id, &meta.cwd))
+                .map_err(|fail| self.unsettled(fail))?;
+            let _ = self.inner.cwd.set(PathBuf::from(&meta.cwd));
         }
         app::sources_at(
             self.inner.cwd.get().map(PathBuf::as_path),
@@ -460,7 +464,7 @@ impl Manager {
     /// There is one pass, and a caller that finds it under way waits for it. Another pass
     /// could not stand in for that: the one under way holds the session's lock, so a second
     /// is turned away at once.
-    pub(crate) fn settle_leftovers_once(&self) -> Option<&(SessionId, String)> {
+    pub(crate) fn settle_leftovers_once(&self) -> Option<&SessionMeta> {
         self.inner
             .leftovers
             .get_or_init(|| {
@@ -874,7 +878,7 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// time the resume itself has loaded it the plugin set is already built. `None`
 /// when the store cannot say — nothing stored yet, or a target that does not
 /// resolve — which leaves the settings the ones where the command was typed.
-pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, String)> {
+pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<SessionMeta> {
     let cwd = std::env::current_dir().ok()?;
     let here = workspace(&cwd).ok()?;
     let request = match target {
@@ -888,8 +892,7 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<(SessionId, Stri
     // so this is a read of the meta and not a second pass over the history.
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
     let opened = opening.locked?.into_session().ok()?;
-    let meta = opened.meta();
-    Some((meta.id, meta.cwd))
+    Some(opened.meta())
 }
 
 pub(crate) fn workspace(path: &Path) -> Result<String> {
@@ -933,6 +936,35 @@ impl Manager {
     ) -> std::result::Result<servo_agent_sdk::PluginToggle, Fail> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
+        let Uses {
+            sources,
+            set,
+            runtime,
+            stored_key,
+        } = self.uses(session)?;
+        let reload_sources = sources.clone();
+        servo_agent_core::admin::set_enabled(
+            servo_agent_core::admin::ToggleRequest {
+                sources: &sources,
+                set: &set,
+                id: name,
+                enabled,
+                required: plugins::REQUIRED,
+                runtime: &runtime,
+                stored_key: stored_key.as_ref(),
+            },
+            || plugins::validate_candidate(&sources, name, enabled),
+            || {
+                let (_, set) = plugins::load_validated(&reload_sources, enabled)?;
+                Ok(set)
+            },
+        )
+        .map_err(app::fail_plugin)
+    }
+
+    /// What `session` depends on, or a session started here now when there is none, with
+    /// the config and the plugins of the folder it works in.
+    fn uses(&self, session: Option<&Arc<dyn SessionHandle>>) -> std::result::Result<Uses, Fail> {
         // What this manager keeps about the session asking, when one is and this
         // manager opened it.
         let live = match session {
@@ -998,24 +1030,21 @@ impl Manager {
             .with_provider_api(provider_api)
             .with_executor(executor)
             .with_context_policy(Some(context_policy));
-        let reload_sources = sources.clone();
-        servo_agent_core::admin::set_enabled(
-            servo_agent_core::admin::ToggleRequest {
-                sources: &sources,
-                set: &set,
-                id: name,
-                enabled,
-                required: plugins::REQUIRED,
-                runtime: &runtime,
-                stored_key: stored_key.as_ref(),
-            },
-            || plugins::validate_candidate(&sources, name, enabled),
-            || {
-                let (_, set) = plugins::load_validated(&reload_sources, enabled)?;
-                Ok(set)
-            },
-        )
-        .map_err(app::fail_plugin)
+        Ok(Uses {
+            sources,
+            set,
+            runtime,
+            stored_key,
+        })
+    }
+
+    /// The folder `session` works in, when this manager has it open.
+    fn workspace_of(&self, session: &Arc<dyn SessionHandle>) -> Result<Option<PathBuf>> {
+        let registry = self.registry()?;
+        let registered = registry
+            .get(&session.id())
+            .filter(|registered| registered.holds(session));
+        Ok(registered.map(|registered| PathBuf::from(&registered.workspace)))
     }
 
     /// The sources a config command reads and writes: the user file this process
@@ -1181,6 +1210,7 @@ impl Manager {
         // The index read, the log repair, the config load, and the key resolution
         // block on files; they run on the blocking pool so the runtime can keep
         // driving the surface while they do.
+        let given = self.given().clone();
         let (stored, torn, prepared, stored_cwd) =
             tokio::task::spawn_blocking(move || -> std::result::Result<_, Unopened> {
                 // The index is read and the log repaired on the same lock, which is
@@ -1195,7 +1225,8 @@ impl Manager {
                     say(&warning);
                 }
                 let stored_cwd = stored.meta().cwd;
-                assemble::has_its_folder(&stored.meta().id, &stored_cwd)
+                forks::come_back(&stored.meta(), &given)
+                    .and_then(|()| assemble::has_its_folder(&stored.meta().id, &stored_cwd))
                     .map_err(Unopened::Refused)?;
                 let prepared = prepare(&stored).map_err(Unopened::Failed)?;
                 Ok((stored, torn, prepared, stored_cwd))
@@ -1598,6 +1629,49 @@ impl Manager {
     }
 }
 
+impl Manager {
+    /// Do `work` with the fork `session`, whose log it adds to. The fork can be open here,
+    /// in another process, or nowhere.
+    async fn with_fork(
+        &self,
+        session: &SessionId,
+        work: impl FnOnce(&Fork<'_>, Log<'_>) -> std::result::Result<Taken, Fail> + Send + 'static,
+    ) -> Result<Taken> {
+        let id = session.clone();
+        let here = {
+            let registry = self.registry()?;
+            registry.get(&id).and_then(|open| open.session.upgrade())
+        };
+        let mut away = None;
+        if here.is_none() {
+            let hosts = crate::host::for_script().map_err(failed)?;
+            away = hosts.running(&id).await?;
+        }
+        let open = here.or_else(|| away.clone().map(|away| away as Arc<dyn SessionHandle>));
+        let runtime = tokio::runtime::Handle::current();
+        let done = self.on_blocking_pool("the files of the fork", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            let Some(open) = open else {
+                let (fork, log) = Fork::closed(&store, &id, manager.given()).map_err(failed)?;
+                return work(&fork, log).map_err(failed);
+            };
+            let write = |take| {
+                let written = runtime.block_on(open.record_take(take));
+                written.map_err(|error| Fail::new(error.message(), "try again"))
+            };
+            // No turn can add to what is read from here on.
+            let log = Log::running(&store, &id, &write).map_err(failed)?;
+            let fork = Fork::stored(&store, &id, manager.given()).map_err(failed)?;
+            work(&fork, log).map_err(failed)
+        });
+        let done = done.await;
+        if let Some(away) = away {
+            let _ = away.leave().await;
+        }
+        done
+    }
+}
+
 #[async_trait]
 impl Sessions for Manager {
     async fn create(&self, opts: CreateOpts) -> Result<Opened> {
@@ -1648,12 +1722,73 @@ impl Sessions for Manager {
     async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
         // A fork copies files, which may be large, so it runs where a blocking
         // copy cannot stall the surface that asked for it.
-        self.on_blocking_pool("the fork", move |_| {
+        self.on_blocking_pool("the fork", move |manager| {
             let (store, _) = sessions::store().map_err(failed)?;
-            store
+            let source = store
                 .resolve(&opts.source)
-                .and_then(|source| store.fork(&source, opts.turn))
-                .map_err(|error| failed(sessions::fail(error)))
+                .map_err(|error| failed(sessions::fail(error)))?;
+            forks::Asked::of(&store, &source, &opts, manager.given())
+                .fork()
+                .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart> {
+        let opts = opts.clone();
+        // It compares files, as many as the checkout has.
+        self.on_blocking_pool("the comparison", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            let source = store
+                .resolve(&opts.source)
+                .map_err(|error| failed(sessions::fail(error)))?;
+            forks::Asked::of(&store, &source, &opts, manager.given())
+                .start()
+                .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
+        let id = session.clone();
+        self.on_blocking_pool("the comparison", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            Fork::stored(&store, &id, manager.given())
+                .and_then(|fork| fork.changes())
+                .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
+        let no_file = || Error::Invalid("there is no such file".to_owned());
+        let file = changes.files.get(file).cloned().ok_or_else(no_file)?;
+        let id = changes.session.clone();
+        self.on_blocking_pool("the comparison", move |manager| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            Fork::stored(&store, &id, manager.given())
+                .and_then(|fork| fork.file(&file))
+                .map_err(failed)
+        })
+        .await
+    }
+
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken> {
+        let seen = seen.to_owned();
+        self.with_fork(session, move |fork, log| fork.take(log, Some(&seen)))
+            .await
+    }
+
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken> {
+        let id = session.clone();
+        // Named by the session it came into, a take is found by when it was.
+        let last = self.on_blocking_pool("the search", move |_| {
+            let (store, _) = sessions::store().map_err(failed)?;
+            Fork::taken_last(&store, &id).map_err(failed)
+        });
+        let fork = last.await?;
+        self.with_fork(fork.as_ref().unwrap_or(session), |fork, log| {
+            fork.untake(log)
         })
         .await
     }
@@ -1687,9 +1822,11 @@ impl Sessions for Manager {
             }
             Ok((registered, _held)) => {
                 let ended = registered.closer.close(reason).await;
-                match registered.moved {
-                    true => forget(&session).await,
-                    false => crate::storage::ended(&*session).await,
+                if registered.moved {
+                    forget(&session).await;
+                } else {
+                    crate::storage::ended(&*session).await;
+                    self.tidy(&session).await;
                 }
                 ended
             }
@@ -1697,11 +1834,17 @@ impl Sessions for Manager {
     }
 }
 
+/// The store that holds `session`, unless it is in none.
+fn store_of(session: &Arc<dyn SessionHandle>) -> Option<SessionStore> {
+    let dir = session.dir();
+    dir.as_deref().and_then(Path::parent).map(SessionStore::at)
+}
+
 /// Delete the log of `session`, which has ended, if it has one. All it says is that a hook
 /// was asked and what was chosen, and the session that took its place has the latter.
 async fn forget(session: &Arc<dyn SessionHandle>) {
-    let (id, dir) = (session.id(), session.dir());
-    let Some(store) = dir.as_deref().and_then(Path::parent).map(SessionStore::at) else {
+    let id = session.id();
+    let Some(store) = store_of(session) else {
         return;
     };
     // One that cannot be deleted stays, as a session that says nothing.
@@ -1832,7 +1975,7 @@ impl SessionSurfaces for Manager {
         let installed = installed
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        Some(installed.slash_commands.clone())
+        Some(installed.slash_commands())
     }
 
     fn prompt_adornments(
@@ -1884,6 +2027,14 @@ impl SessionSurfaces for Manager {
     }
 }
 
+/// What a session cannot do without, and where that was read from.
+struct Uses {
+    sources: servo_agent_core::Sources,
+    set: servo_agent_core::PluginSet,
+    runtime: PluginRuntimeView,
+    stored_key: Option<servo_agent_core::StoredKey>,
+}
+
 #[async_trait]
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
@@ -1896,6 +2047,23 @@ impl PluginAdmin for Manager {
             )
             .map_err(failed)?;
             Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
+        })
+        .await
+    }
+
+    async fn plugins_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<servo_agent_sdk::PluginListing>> {
+        let session = Arc::clone(session);
+        self.on_blocking_pool("the plugin listing", move |manager| {
+            let uses = manager.uses(Some(&session)).map_err(failed)?;
+            Ok(servo_agent_core::admin::session_listing(
+                &uses.set,
+                plugins::REQUIRED,
+                &uses.runtime,
+                uses.stored_key.as_ref(),
+            ))
         })
         .await
     }
@@ -1930,6 +2098,9 @@ impl PluginAdmin for Manager {
         edit: &servo_agent_sdk::SettingEdit,
     ) -> Result<servo_agent_sdk::SettingEditReport> {
         let edit = edit.clone();
+        if edit.keep_trust {
+            for_a_person("a project's trust is not renewed")?;
+        }
         self.on_blocking_pool("the setting edit", move |manager| {
             let sources = app::sources_at(
                 manager.surface_dir().as_deref(),
@@ -1942,6 +2113,39 @@ impl PluginAdmin for Manager {
         })
         .await
     }
+
+    async fn approve_entry(
+        &self,
+        plugin: &str,
+        name: &str,
+        definition: &servo_agent_sdk::Sha256Hex,
+    ) -> Result<()> {
+        for_a_person("nothing is approved")?;
+        let (plugin, name) = (plugin.to_owned(), name.to_owned());
+        let definition = definition.clone();
+        self.on_blocking_pool("the approval", move |manager| {
+            let sources = app::sources_at(
+                manager.surface_dir().as_deref(),
+                manager.policy(),
+                &manager.inner.overrides,
+            )
+            .map_err(failed)?;
+            servo_agent_core::approve_plugin_entry(&sources, &plugin, &name, &definition)
+                .map(drop)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
+    }
+}
+
+/// Refuse what only a person may do when a command that the model ran started this process.
+fn for_a_person(what: &str) -> Result<()> {
+    match Access::from_env() {
+        Access::Human => Ok(()),
+        Access::AgentBash => Err(Error::Invalid(format!(
+            "{what} from a command that the model ran"
+        ))),
+    }
 }
 
 #[async_trait]
@@ -1950,6 +2154,24 @@ impl ConfigAdmin for Manager {
         self.on_blocking_pool("the config listing", |manager| {
             let sources = manager.config_sources().map_err(failed)?;
             config::entries(&sources).map_err(failed)
+        })
+        .await
+    }
+
+    async fn config_settings(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<servo_agent_sdk::ConfigSetting>> {
+        let session = Arc::clone(session);
+        self.on_blocking_pool("the settings", move |manager| {
+            let folder = manager.workspace_of(&session)?;
+            let sources = app::sources_at(
+                folder.or_else(|| manager.surface_dir()).as_deref(),
+                manager.policy(),
+                &manager.inner.overrides,
+            )
+            .map_err(failed)?;
+            config::settings(&sources).map_err(failed)
         })
         .await
     }

@@ -444,13 +444,40 @@ pub(super) fn edit_setting(
     keys: &[String],
     change: &Change,
 ) -> Result<ConfigEdit, ConfigError> {
+    edit_setting_if(path, lock_dir, keys, change, || Ok(())).map(|(edit, _)| edit)
+}
+
+/// What an edit replaced in a file.
+pub(super) struct Replaced {
+    /// The text that was there, or `None` when there was no file.
+    pub(super) old: Option<String>,
+    pub(super) new: String,
+}
+
+/// [`edit_setting`], refusing when `check` does, which runs under the lock the edit is made
+/// under. It also returns what a change replaced.
+pub(super) fn edit_setting_if(
+    path: &Path,
+    lock_dir: Option<&Path>,
+    keys: &[String],
+    change: &Change,
+    check: impl FnOnce() -> Result<(), ConfigError>,
+) -> Result<(ConfigEdit, Option<Replaced>), ConfigError> {
     let creates = matches!(change, Change::Set(_));
-    locked_edit(
-        path,
-        lock_dir,
-        || Ok(()),
-        || file_edit(path, creates, |text| edit_keys(text, keys, change)),
-    )
+    let replaced = std::cell::RefCell::new(None);
+    let edit = locked_edit(path, lock_dir, check, || {
+        let existed = path.exists();
+        file_edit(path, creates, |text| {
+            let new = edit_keys(text, keys, change)?;
+            replaced.replace(Some(Replaced {
+                old: existed.then(|| text.to_owned()),
+                new: new.clone(),
+            }));
+            Ok(new)
+        })
+    })?;
+    let replaced = replaced.into_inner().filter(|_| edit.changed);
+    Ok((edit, replaced))
 }
 
 /// What the file should hold, or `None` when the edit changes nothing.
