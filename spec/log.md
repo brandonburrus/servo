@@ -5,6 +5,9 @@
 - The owner dropped editing what the model sees from `/inspect` (`S332`, `S333`), and with it the same in the Mac app's
   inspector (`S875`). `/inspect` stays read-only. The model's own [`context` command](tech/plugin-system.md#context-command) and compaction
   are unchanged.
+- Delivered [`/usage`](tech/visibility.md#usage) (`S330`), which completes `F26`. The owner approved a mock that goes further than the design of
+  2026-12-24: agents count in this session, and there are a project, days, and periods. Over many sessions a missing price
+  gives `At least`, where `/cost` gives `Unknown`.
 - The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
   An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
 - In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and
