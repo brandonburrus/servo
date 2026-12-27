@@ -229,14 +229,27 @@ of a fork counts only those after its own `session.moved`.
 
 ## Performance targets
 
-A debug build in a cloud container, measured once on 2026-12-26, took about 520 ms for the first and 670 ms for the
-last. A release build has not been measured (`S840`).
+Measured with `scripts/fork-bench.py` (`task bench:forks`), which runs the real binary in a generated repository.
+On macOS every target is missed (`S840`). In a Linux container without a sandbox all three are met.
 
-| Metric | Target | Measured by |
-|---|---|---|
-| Forking a repository of 10,000 files, beyond `git worktree add` | At most 300 ms | End-to-end test |
-| A turn snapshot in it, with 20 files changed | At most 150 ms | End-to-end test |
-| `take` of 100 files | At most 500 ms | End-to-end test |
+| Metric, in a repository of 10,000 files | Target | macOS, median | Linux container, p95 |
+|---|---|---|---|
+| Forking, beyond `git worktree add` | At most 300 ms | 1213 ms | 156 ms |
+| A turn snapshot, with 20 files changed | At most 150 ms | 353 ms | 68 ms |
+| `take` of 100 files | At most 500 ms | 1480 ms | 422 ms |
+
+The macOS numbers are 8 runs of a `dist` build on 2026-12-27, on an Apple M1 Pro with macOS 26.6. The container's are 8
+runs of a release build. A plain `git worktree add` takes 956 ms on that Mac, and 141 ms in the container.
+
+Where the time goes on macOS:
+
+- **The sandbox adds about 460 ms to a fork and 495 ms to a `take`**, some 100 ms for each step that runs in it. Without
+  one they take 752 and 985 ms. A step makes an executor of its own, and each of those starts a reader of the
+  system log for its refusals, which likely is most of the 100 ms. The profile's rules slow the checkout by about 150 ms.
+- **Some twenty git commands run one after the other** in a fork, about 15 ms each and 1 to 2 ms of that in git.
+  Starting `/usr/bin/git` takes 10 ms, and the git behind it 5.
+- **`take` copies each file it is about to write** with a `cp` of its own, 260 ms for 100 files.
+- **The sandbox is not what makes a turn snapshot slow**: without one it takes 343 ms.
 
 ## Testing
 
