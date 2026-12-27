@@ -15,11 +15,12 @@ fork takes beyond that, `beyond`, which is the difference of the two in each run
 
 `take` is `servo session take --yes`, whole, after 100 files changed in the fork.
 
-    python3 scripts/fork-bench.py [--runs N] [--files N] [--binary PATH] [--json PATH]
+    python3 scripts/fork-bench.py [--runs N] [--files N] [--binary PATH]
+        [--executor ID] [--json PATH]
 
 The sessions have a home of their own, so they read no settings and store nothing of the
-person who measures. They run under the executor that is the default on this system. Every
-measure has a median, a p95 (nearest rank, so the worst of fewer than twenty runs) and a
+person who measures. They run under the executor that is the default on this system
+unless `--executor` names another. Every measure has a median, a p95 (nearest rank, so the worst of fewer than twenty runs) and a
 worst. The targets are in `spec/tech/fork-worktrees.md`.
 """
 
@@ -114,14 +115,14 @@ def snapshot_ms(home, session, events, seconds=20):
     return os.stat(record).st_mtime_ns / 1e6 - stamp * 1000
 
 
-def one(binary, root, env, files):
+def one(servo, root, env, files):
     """One session, its fork and what is taken back: the milliseconds of each measure."""
     # Spread over the repository, as an edit across a project is.
     changed = [name_of(number * files // IN_TURN) for number in range(IN_TURN)]
     forked = [name_of(number * files // IN_FORK + 1) for number in range(IN_FORK)]
     with Editor(changed) as model:
         env = env | {"SERVO_BASE_URL": model.base_url()}
-        said = tui.output([binary, "run", "--json", tui.PROMPT], root, env)
+        said = tui.output([*servo, "run", "--json", tui.PROMPT], root, env)
     events = [json.loads(line) for line in said.splitlines()]
     session = events[0]["session_id"]
     taken = {"snapshot_ms": snapshot_ms(env["SERVO_HOME"], session, events)}
@@ -132,16 +133,16 @@ def one(binary, root, env, files):
     _, taken["worktree_ms"] = timed(add, root, tui.GIT)
     git(root, "worktree", "remove", "--force", plain)
 
-    _, taken["fork_ms"] = timed([binary, "session", "fork", session], root, env)
+    _, taken["fork_ms"] = timed([*servo, "session", "fork", session], root, env)
     taken["beyond_ms"] = taken["fork_ms"] - taken["worktree_ms"]
     [worktree] = worktrees(root)
     tui.output([sys.executable, "-c", EDIT, *forked], worktree, env)
 
     fork = fork_of(env["SERVO_HOME"], session)
-    _, taken["take_ms"] = timed([binary, "session", "take", fork, "--yes"], root, env)
+    _, taken["take_ms"] = timed([*servo, "session", "take", fork, "--yes"], root, env)
     expect(root, changed + forked)
 
-    tui.end_sessions(binary, env)
+    tui.end_sessions(servo[0], env)
     git(root, "worktree", "remove", "--force", worktree)
     git(root, "reset", "--quiet", "--hard")
     return taken
@@ -168,8 +169,9 @@ def expect(root, changed):
         raise SystemExit(f"{len(listed)} files are changed in {root}, not {len(changed)}")
 
 
-def measure(binary, runs, files):
+def measure(binary, runs, files, executor=None):
     """The samples of every measure, in milliseconds."""
+    servo = [binary, *(["-c", f"sandbox.mode={executor}"] if executor else [])]
     with tempfile.TemporaryDirectory(prefix="servo-agent-fork-") as scratch:
         # The sandbox names real paths, and a temporary folder can be behind a link.
         scratch = os.path.realpath(scratch)
@@ -181,7 +183,7 @@ def measure(binary, runs, files):
         tui.output([binary, "trust", "grant"], root, env)
         try:
             # The first start in a home copies the program there, so it is not counted.
-            taken = [one(binary, root, env, files) for _ in range(runs + 1)][1:]
+            taken = [one(servo, root, env, files) for _ in range(runs + 1)][1:]
         finally:
             tui.end_sessions(binary, env)
     return {name: [run[name] for run in taken] for name in taken[0]}
@@ -220,6 +222,7 @@ def main():
     parser.add_argument("--runs", type=int, default=20)
     parser.add_argument("--files", type=int, default=10_000)
     parser.add_argument("--binary", default="target/dist/servo")
+    parser.add_argument("--executor", metavar="ID", help="what runs the commands, such as none")
     parser.add_argument("--json", help="write the measured medians and samples to this path")
     args = parser.parse_args()
     if args.runs < 1:
@@ -231,7 +234,7 @@ def main():
         raise SystemExit(f"{args.binary} is not a program: build it with `task build:release`")
 
     result = {"runs": args.runs, "files": args.files}
-    result |= summarize(measure(binary, args.runs, args.files))
+    result |= summarize(measure(binary, args.runs, args.files, args.executor))
     print("\n".join(report(result)))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as handle:
