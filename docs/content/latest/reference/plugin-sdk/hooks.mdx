@@ -273,6 +273,11 @@ and no request is sent.
 `BashOutput::set_text` updates a command's returned text and recomputes its line
 and byte counts unless the output is truncated or binary.
 
+`BashOutput::job` is set when the command reached the default time limit and goes
+on as a [background job](/reference/built-in-plugins/jobs/#commands-that-become-jobs).
+`text` is then the output so far and there is no exit code. The hook does not run
+again when the job ends.
+
 ## Related
 
 - [Hooks plugin](/reference/built-in-plugins/hooks/)

@@ -2782,7 +2782,7 @@ fn model_host(
             ids: Ids::new(),
         },
         call_id: call.clone(),
-        cancel: CancellationToken::new(),
+        cancel: CancellationToken::new().into(),
         live: Arc::new(AtomicBool::new(true)),
         emitter: Emitter::new(Arc::new(log.clone())),
         redaction,
@@ -2903,7 +2903,7 @@ async fn a_question_refuses_blank_dead_and_cancelled_calls_without_recording() {
         cancel: {
             let token = CancellationToken::new();
             token.cancel();
-            token
+            token.into()
         },
         ..host
     };
@@ -2935,7 +2935,7 @@ async fn a_question_refuses_a_failed_log_before_registering() {
             ids: Ids::new(),
         },
         call_id: call,
-        cancel: CancellationToken::new(),
+        cancel: CancellationToken::new().into(),
         live: Arc::new(AtomicBool::new(true)),
         emitter: fail,
         redaction: None,
@@ -3069,7 +3069,7 @@ async fn cancelling_a_live_call_records_cancelled_and_fails_the_question() {
     let call = CallId::from("call_1");
     let token = CancellationToken::new();
     let host = Arc::new(ModelQuestionHost {
-        cancel: token.clone(),
+        cancel: token.clone().into(),
         ..model_host(&log, &requests, &call, &clocks, None)
     });
     let asking = {
@@ -3787,6 +3787,63 @@ async fn a_question_that_hides_characters_is_refused() {
         assert!(host.ask_question(&request).await.is_err(), "{request:?}");
     }
     assert!(events(&log).is_empty());
+}
+
+/// A call that becomes a job takes the command it is running with it: the interrupt of the
+/// turn no longer reaches either, and the token now speaks for a job.
+#[tokio::test]
+async fn a_call_that_became_a_job_keeps_its_commands_and_is_no_longer_interrupted() {
+    let started = Arc::new(Notify::new());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (_fanout, dispatcher) = recorded(vec![Arc::new(Cooperates {
+        started: Arc::clone(&started),
+        stopped: Arc::clone(&stopped),
+    })]);
+    assert!(dispatcher.hosts("cooperates"));
+    assert!(!dispatcher.hosts("job"));
+    let cancel = CancellationToken::new();
+    let settled = vec![vec![Some("mcp-x".to_owned())]];
+    let clock = Arc::new(crate::shell::CallClocks::default()).register(&CallId::from("call_1"));
+    let scope = CallScope::for_model(
+        &dispatcher,
+        &CallId::from("call_1"),
+        &cancel,
+        clock.shared(),
+        settled.clone(),
+        Vec::new(),
+    );
+    let token = dispatcher.token().to_owned();
+    let calling = {
+        let (dispatcher, token) = (Arc::clone(&dispatcher), token.clone());
+        tokio::spawn(async move { call(&dispatcher, "cooperates", &[], &token).await })
+    };
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the command starts");
+
+    let job = scope.hand_over();
+    drop(scope);
+    cancel.cancel();
+    let own = job
+        .env
+        .iter()
+        .find(|(name, _)| name == TOKEN_ENV)
+        .map(|(_, token)| token.clone())
+        .expect("the job has the token of the call");
+    let caller = dispatcher.callers.find(&own).expect("it is known");
+    assert_eq!(caller.origin, Origin::Job);
+    assert_eq!(caller.call_id, None);
+    assert!(caller.is_live());
+    assert!(!caller.questions);
+    assert!(caller.clock.is_none());
+    assert_eq!(*caller.settled, settled);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!stopped.load(Ordering::SeqCst), "the command goes on");
+
+    drop(job);
+    let ended = dispatcher.callers.find(&own).expect("still told apart");
+    assert!(!ended.is_live());
+    calling.abort();
 }
 
 #[test]

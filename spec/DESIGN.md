@@ -447,7 +447,7 @@ is a glyph.
 | `✗` | failed, was signalled, or timed out |
 | `■` | stopped by the session |
 | `✓` / `○` | a done / open task list item — `ACCENT` / `DIM` |
-| `→` | the send control |
+| `→` | the send control, and in `DIM` a command that goes on as a background job |
 | `•` / `1. ` | an unordered / ordered list item |
 | `│` | a quote spine, one per quote level, in `FAINT` |
 | `─` | a markdown horizontal rule, 40 cells |
@@ -1586,7 +1586,8 @@ page's box and its rules hold here, with these of its own:
 - **Status on the right edge:** one row if it fits beside a one-row description,
   otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in
-  parentheses; `■ stopped` in `DIM`.
+  parentheses; `■ stopped` in `DIM`; `→ Job 3 · 2m` all in `DIM` for one that
+  became a [background job](tech/long-commands.md), with how long it ran until then.
 - **Running:** the spinner in `ACCENT` and, against the row's right end, what the
   call has cost so far in `DIM` — `◜ 1.4s`, the same field and the same column a
   settled call reports, so a command's row reads one number before and after the

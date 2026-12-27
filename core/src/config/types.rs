@@ -919,7 +919,8 @@ impl NotifyDetached {
 /// Timeouts and truncation for the `bash` tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BashConfig {
-    /// Timeout when the model does not name one.
+    /// Seconds a command gets when the model names no timeout. It then goes on as a
+    /// background job, or is killed when the `jobs` plugin is off.
     pub default_timeout_s: u64,
     /// The ceiling every requested timeout is clamped to.
     pub max_timeout_s: u64,
