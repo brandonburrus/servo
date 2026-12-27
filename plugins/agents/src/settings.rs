@@ -8,7 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde_json::Value;
 use servo_agent_sdk::{
-    AGENT_DEFINITION_PARENTS, Error, HostContext, PluginConfig, Result, SpendLimits,
+    AGENT_DEFINITION_PARENTS, Error, HostContext, PluginConfig, Result, SpendLimits, joined,
 };
 
 use crate::{PLUGIN_ID, limits};
@@ -217,12 +217,12 @@ impl Dirs {
         project: Option<Vec<String>>,
         host: &HostContext,
     ) -> Result<Self> {
-        let mut warnings = Vec::new();
+        let mut homeless = Vec::new();
         let global = match global {
             Some(entries) => {
                 let mut dirs = Vec::new();
                 for entry in &entries {
-                    dirs.extend(global_entry(entry, host.home(), &mut warnings)?);
+                    dirs.extend(global_entry(entry, host.home(), &mut homeless)?);
                 }
                 dirs
             }
@@ -248,7 +248,7 @@ impl Dirs {
             project_root,
             home: host.home().map(Path::to_path_buf),
             project_trusted: host.project_trusted(),
-            warnings,
+            warnings: without_home(&homeless).into_iter().collect(),
         })
     }
 }
@@ -266,14 +266,28 @@ fn default_global(servo_home: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf
     servo.into_iter().chain(others).collect()
 }
 
+/// What to say of the `global_dirs` entries that need a home there is none of.
+fn without_home(entries: &[String]) -> Option<String> {
+    let (entry, was) = match entries.len() {
+        0 => return None,
+        1 => ("entry", "was"),
+        _ => ("entries", "were"),
+    };
+    Some(format!(
+        "agents.global_dirs {entry} {} {was} skipped: this session has no home directory to \
+         resolve ~/ against",
+        joined(entries)
+    ))
+}
+
 /// One `global_dirs` entry: absolute, or `~/` under the user's home.
 ///
-/// A `~/` entry on a host that has no home is skipped with a warning rather than
+/// A `~/` entry on a host that has no home is put in `homeless`, to be warned of rather than
 /// refused: the config is right, and it is the environment that cannot answer.
 fn global_entry(
     entry: &str,
     home: Option<&Path>,
-    warnings: &mut Vec<String>,
+    homeless: &mut Vec<String>,
 ) -> Result<Option<PathBuf>> {
     if let Some(rest) = entry.strip_prefix("~/") {
         if rest.is_empty() {
@@ -284,10 +298,7 @@ fn global_entry(
             ));
         }
         if home.is_none() {
-            warnings.push(format!(
-                "agents.global_dirs entry {entry} was skipped: this session has no home directory \
-                 to resolve ~/ against"
-            ));
+            homeless.push(entry.to_owned());
         }
         return Ok(home.map(|home| home.join(rest)));
     }

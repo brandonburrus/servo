@@ -1021,6 +1021,9 @@ startup warnings, and the rest of the file still applies.
 | `` `key` now runs `context.action`, so `context.other` no longer has it `` | Your key was one a default action held. Yours wins, and the other action loses only that key. The warning adds `and has no key left` when it was its last. |
 | `` `context.a`, `context.b` all claim `key`; none of them gets it `` | Two of your entries asked for one key, so neither gets it. |
 
+Several contexts or actions with the same one of the second, fourth, or fifth
+problem share one warning that names them all.
+
 An entry with no usable key left keeps its default keys: only an explicit `[]`
 unbinds an action. Listing the same key twice in one list is not a warning.
 

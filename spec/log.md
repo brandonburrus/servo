@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- Sessions that a newer Servo wrote are one warning with a count, where each had its own (`S902`), as the owner asked.
+  `servo session ls --unreadable` lists every [session that cannot be read](tech/sessions.md) and why. Other warnings that say one thing of several items
+  (agent files, shadowed names, keybinds, storage, jobs, attachments) name them all in [one line](DESIGN.md).
 - `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
   ([agent mentions](tech/agent-mentions.md), `F178`). Two mentions of one agent ask for two. The owner dropped the line that went straight
   to an agent after trying it, because the name alone, or a task that needs the conversation, is as common. `NameSource` takes

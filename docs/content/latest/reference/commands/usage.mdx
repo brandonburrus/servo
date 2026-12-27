@@ -187,7 +187,7 @@ rate, or a cost that fell with hits, would show it.
 
 A stored session whose log cannot be read is skipped in an aggregate, because
 the rest of the store is still worth reporting. Each one is a `warning:` line on
-stderr, an entry in `skipped_sessions` in the JSON, and a note under the table,
+stderr (sessions written by a newer Servo share one line), an entry in `skipped_sessions` in the JSON, and a note under the table,
 so a script reading stdout alone can tell that the figures are an undercount.
 The report still exits `0`:
 

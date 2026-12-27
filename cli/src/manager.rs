@@ -228,19 +228,19 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 /// children included, so that newest may be a child; `resume(Latest)` takes the
 /// newest a person started and a child is resumed by its id (while the session
 /// that started it is still stored), which is why the listing is where a child is
-/// found. A session that could not be read is named in the warnings rather than
+/// found. A session that could not be read is told of rather than
 /// dropped, because the frontends show those and the manager writes to no terminal
 /// of its own.
 fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = listed.entries;
     entries.truncate(limit);
-    let warnings = listed
-        .skipped
-        .iter()
-        .map(sessions::skipped_warning)
-        .collect();
+    let warnings = sessions::skipped_warnings(&listed.skipped);
+    let unread = listed.skipped.into_iter();
+    let unread =
+        unread.map(|skipped| servo_agent_sdk::Skipped::new(skipped.id, skipped.error.to_string()));
     Listing::default()
         .with_entries(entries)
+        .with_unread(unread.collect())
         .with_warnings(warnings)
         .with_unsaved(listed.unsaved)
 }

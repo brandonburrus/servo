@@ -10,7 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
-    SessionStartAnswer, SessionStartHook, SessionStartInput,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, grouped, joined,
 };
 
 use crate::manager::{self, Host};
@@ -118,6 +118,7 @@ fn report_unverified(
     once: bool,
     skip: &HashSet<String>,
 ) {
+    let mut unverified = Vec::new();
     for record in records {
         if skip.contains(&record.id) {
             continue;
@@ -132,13 +133,22 @@ fn report_unverified(
                 continue;
             }
         }
-        let reason = ctx.redact(reason);
-        ctx.warn(
-            &format!(
-                "background job {} could not be verified: {reason}",
-                record.id
+        unverified.push((&record.id, ctx.redact(reason)));
+    }
+    for (ids, reason) in grouped(unverified) {
+        let (jobs, hint) = match ids.len() {
+            1 => (
+                "background job",
+                "run /jobs to inspect it, then check whether its process is still running",
             ),
-            "run /jobs to inspect it, then check whether its process is still running",
+            _ => (
+                "background jobs",
+                "run /jobs to inspect them, then check whether their processes are still running",
+            ),
+        };
+        ctx.warn(
+            &format!("{jobs} {} could not be verified: {reason}", joined(&ids)),
+            hint,
         );
     }
 }

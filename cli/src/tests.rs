@@ -635,6 +635,49 @@ fn an_unreadable_session_is_a_warning_and_the_listing_goes_on() {
     assert!(listed.stderr.contains("skipped"), "{}", listed.stderr);
 }
 
+/// Every command that reads the whole store says it once, and one flag names them.
+#[test]
+fn sessions_of_a_newer_servo_are_one_warning_and_can_be_listed() {
+    let home = ThrowawayHome::new();
+    store_session(&home.path(""), "01AAA1", &project(&home));
+    for id in ["01NEW1", "01NEW2", "01NEW3"] {
+        let header = json!({"seq": 1, "ts": "2026-12-18T10:00:00.000Z",
+            "type": "session.created", "schema_version": 9999, "servo_version": "99.0.0"});
+        home.write(
+            &format!("home/.servo/sessions/{id}/events.jsonl"),
+            &format!("{header}\n"),
+        );
+    }
+
+    for line in [
+        &["session", "ls"][..],
+        &["session", "ls", "--all"],
+        &["session", "search", "shed"],
+        &["usage"],
+    ] {
+        let ran = home.servo(line).exits(0);
+        let warned = ran.stderr.matches("warning:").count();
+        assert_eq!(warned, 1, "{line:?}: {}", ran.stderr);
+        let said = "skipped 3 sessions written by a newer Servo (99.0.0); ";
+        assert!(ran.stderr.contains(said), "{line:?}: {}", ran.stderr);
+    }
+
+    let listed = home.servo(&["session", "ls", "--unreadable"]).exits(0);
+    assert!(listed.stderr.is_empty(), "{}", listed.stderr);
+    for id in ["01NEW1", "01NEW2", "01NEW3", "a newer Servo (99.0.0)"] {
+        assert!(listed.stdout.contains(id), "{}", listed.stdout);
+    }
+    assert!(!listed.stdout.contains("01AAA1"), "{}", listed.stdout);
+
+    let json = home
+        .servo(&["session", "ls", "--unreadable", "--json", "--limit", "1"])
+        .exits(0);
+    let row: Value = serde_json::from_str(json.stdout.trim()).expect("one object");
+    assert_eq!(row["id"], "01NEW3");
+    let reason = row["reason"].as_str().expect("a reason");
+    assert!(reason.contains("newer Servo"), "{reason}");
+}
+
 #[test]
 fn inspecting_a_session_that_does_not_exist_is_refused() {
     let home = ThrowawayHome::new();

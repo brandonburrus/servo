@@ -120,3 +120,22 @@ fn the_first_spelling_that_there_is_is_the_one_that_is_meant() {
         Err(Refused::NotTyped)
     );
 }
+
+#[test]
+fn files_refused_for_one_reason_share_a_warning() {
+    let (mut input, mentions) = message("@a.key @b.key @c.png");
+    let read = vec![
+        Err(Refused::Denied),
+        Err(Refused::Denied),
+        Err(Refused::Changed),
+    ];
+    let refused = attach(&mut input, &mentions, read, true);
+    let said: Vec<_> = refused.iter().map(|it| &*it.message).collect();
+    assert_eq!(
+        said,
+        [
+            "`@a.key` and `@b.key` were sent as typed: a protected path is never attached",
+            "`@c.png` was sent as typed: the file changed while it was read",
+        ]
+    );
+}
