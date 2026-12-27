@@ -616,6 +616,7 @@ impl<'a> Observation<'a> {
                 .both("signal", "tool.signal", outcome.signal.map(i64::from))
                 .both("timed_out", "servo.timed_out", outcome.timed_out)
                 .both("interrupted", "servo.interrupted", outcome.interrupted)
+                .both("job", "servo.job", outcome.job.as_deref())
                 .both("shell", "servo.shell", shell.shell.as_deref())
                 .both("shell_reset", "servo.shell_reset", *shell_reset)
                 .both(

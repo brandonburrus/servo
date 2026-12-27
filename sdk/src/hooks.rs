@@ -86,6 +86,10 @@ pub struct BashOutput {
     pub output_lines: u64,
     /// Whether the output is not text. A hook that makes it text has to say so.
     pub binary: bool,
+    /// The background job the command goes on as, when it reached the default time
+    /// limit. `text` is then what it printed until now, and no hook runs at its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 impl BashOutput {
@@ -118,7 +122,15 @@ impl BashOutput {
             output_bytes,
             output_lines,
             binary,
+            job: None,
         }
+    }
+
+    /// The same output, of a command that goes on as background job `job`.
+    #[must_use]
+    pub fn with_job(mut self, job: Option<String>) -> Self {
+        self.job = job;
+        self
     }
 
     /// Replace the output the model reads, keeping the counts honest.
@@ -800,6 +812,9 @@ pub struct HookPayload {
     pub signal: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timed_out: Option<bool>,
+    /// The background job that a command which reached the default time limit goes on as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -882,6 +897,7 @@ impl HookPayload {
             exit_code: None,
             signal: None,
             timed_out: None,
+            job: None,
             output_path: None,
             trigger: None,
             tokens_before: None,

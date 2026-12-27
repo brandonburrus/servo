@@ -223,6 +223,9 @@ pub struct BackgroundEntry {
     pub wake_armed: bool,
     /// Whether a wake for all or for any leaves it out.
     pub excluded: bool,
+    /// The line of the `bash` call that this was, redacted, when it became a job by
+    /// reaching the default time limit. Nobody but the host has seen it start.
+    pub line: Option<String>,
 }
 
 impl BackgroundEntry {
@@ -239,6 +242,7 @@ impl BackgroundEntry {
             note: None,
             wake_armed: false,
             excluded: false,
+            line: None,
         }
     }
 
@@ -261,6 +265,7 @@ impl BackgroundEntry {
             note: None,
             wake_armed: false,
             excluded: false,
+            line: None,
         }
     }
 
@@ -279,6 +284,12 @@ impl BackgroundEntry {
     #[must_use]
     pub fn with_excluded(mut self, excluded: bool) -> Self {
         self.excluded = excluded;
+        self
+    }
+
+    #[must_use]
+    pub fn with_line(mut self, line: Option<String>) -> Self {
+        self.line = line;
         self
     }
 

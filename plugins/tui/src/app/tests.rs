@@ -5533,6 +5533,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -5647,6 +5648,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -5695,6 +5697,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -5778,6 +5781,7 @@ fn opening_a_reply_or_command_closes_the_other_one() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -10416,4 +10420,36 @@ fn a_hooks_text_is_one_dim_line_that_names_it() {
         &long,
     ];
     assert_eq!(notes, lines.map(|line| (NoteKind::Feedback, line)));
+}
+
+#[test]
+fn a_call_that_became_a_job_is_folded_as_a_job_that_was_started() {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    app.apply(started("c1"));
+    let CommittedPayload::ToolFinished {
+        call_id,
+        outcome,
+        shell,
+        ..
+    } = finished_payload("c1", None, "so far\n")
+    else {
+        unreachable!("it is one");
+    };
+    app.apply(event(CommittedPayload::ToolFinished {
+        call_id,
+        shell_reset: false,
+        shell,
+        cwd: None,
+        outcome: outcome.with_job(Some("3".to_owned())),
+        annotations: Vec::new(),
+    }));
+    let Some(Block::Tool(tool)) = app.blocks.last() else {
+        panic!("the call has a row");
+    };
+    assert!(tool.state == ToolState::Job);
+    assert_eq!(tool.job.as_deref(), Some("3"));
+    app.apply(turn_finished("t1"));
+    let summary = summary_stats(&app.blocks).expect("something to say");
+    assert_eq!((summary.background_jobs, summary.commands), (1, 0));
 }

@@ -1692,6 +1692,7 @@ impl Conversation {
             output_bytes,
             output_lines,
             binary,
+            job,
             ..
         } = outcome;
         if person && !self.replaying {
@@ -1783,13 +1784,17 @@ impl Conversation {
         (tool.output, tool.output_whole) = expanded.unwrap_or_else(collapsed);
         // An exit code has to say zero to be a success: a command killed by
         // a signal and one the executor could not launch have none.
-        tool.state = if interrupted {
+        tool.state = if job.is_some() {
+            tool.background_jobs += 1;
+            ToolState::Job
+        } else if interrupted {
             ToolState::Stopped
         } else if timed_out || exit_code != Some(0) {
             ToolState::Failed
         } else {
             ToolState::Ok
         };
+        tool.job = job;
         // The command is done, so the session is waiting on the model again
         // even if the next response is slow to arrive. The turn's clock is
         // the one that counts that wait; a reply's is the thought it spent,
@@ -2102,13 +2107,16 @@ impl Conversation {
 
     /// Count a nested invocation against the call that hosted it.
     ///
-    /// The invocation can close just after its bash call has finished, so both a
-    /// running and a succeeded call are still eligible.
+    /// The invocation can close just after its bash call has finished, so a running
+    /// call, a succeeded one, and one that became a job are all eligible.
     fn count_nested(&mut self, call_id: &CallId, kind: Nested) -> bool {
         let Some(at) = self.blocks.rposition(|block| {
             matches!(block, Block::Tool(tool)
-                if &tool.call_id == call_id
-                    && matches!(tool.state, ToolState::Running | ToolState::Ok))
+            if &tool.call_id == call_id
+                && matches!(
+                    tool.state,
+                    ToolState::Running | ToolState::Ok | ToolState::Job
+                ))
         }) else {
             return false;
         };
@@ -2296,6 +2304,7 @@ impl Conversation {
                     shell: None,
                     output: String::new(),
                     state: ToolState::Composing,
+                    job: None,
                     exit: None,
                     duration_ms: None,
                     output_bytes: None,

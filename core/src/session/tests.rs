@@ -10731,6 +10731,45 @@ async fn a_reload_keeps_the_secret_values_the_session_already_knew() {
     assert!(!recorded.contains("resolved-key"), "{recorded}");
 }
 
+/// The tool's text says what a long command becomes, so a reload that brings the `job`
+/// command changes it, for the session and for a copy made afterwards.
+#[tokio::test]
+async fn a_reload_that_brings_jobs_changes_what_the_tool_says_of_a_long_command() {
+    use servo_agent_sdk::DefaultTimeout::{BecomesJob, Kills};
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let (mut session, _) = knowing_a_key(cwd.path(), "after");
+    let dispatcher = crate::dispatch::Dispatcher::start(
+        None,
+        None,
+        &reload_new_command(),
+        Emitter::new(Arc::new(Keeps::default())),
+        None,
+    );
+    session.settings.dispatcher = Some(Arc::new(dispatcher.expect("a dispatcher starts")));
+    let seed = session.aside_seed();
+    assert_eq!(
+        session.request_tools(),
+        super::ToolDefinition::bash_with_timeout(Kills(120))
+    );
+    let path = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&path, reload_prompt("after"));
+        fresh.commands = vec![servo_agent_sdk::RegisteredCommand::from_command(
+            "test",
+            0,
+            servo_agent_sdk::CommandSpec::new("job", "run in the background", "help"),
+            Arc::new(ReloadNew),
+        )];
+        Ok(fresh)
+    })));
+
+    session.reload().await.expect("the reload succeeds");
+
+    let worded = super::ToolDefinition::bash_with_timeout(BecomesJob(120));
+    assert_eq!(session.request_tools(), worded);
+    assert_eq!(seed.get().expect("published").tools, worded);
+}
+
 /// Revoking `always` in config and reloading has to stop the next request
 /// from being approved on the old policy.
 #[tokio::test]

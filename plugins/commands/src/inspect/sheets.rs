@@ -402,6 +402,10 @@ impl Book {
         let outcome = Outcome::of(step);
         match &outcome {
             Outcome::Worked(ran) => result(&mut parts, "Worked".to_owned(), ran, Role::User),
+            Outcome::Job(ran, job) => {
+                let said = format!("Went on as background job {job}");
+                result(&mut parts, said, ran, Role::Dim);
+            }
             Outcome::Failed(ran) => {
                 let code = failure(ran);
                 let said = match ran.timed_out {

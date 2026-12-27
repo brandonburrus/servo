@@ -1339,6 +1339,13 @@
         "interrupted": {
           "type": "boolean"
         },
+        "job": {
+          "description": "The background job the command goes on as, when it reached the default time\nlimit. It has not ended, so it has neither an exit code nor a signal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "output_bytes": {
           "type": "integer",
           "format": "uint64",
@@ -1496,6 +1503,13 @@
         },
         "interrupted": {
           "type": "boolean"
+        },
+        "job": {
+          "description": "The background job the command goes on as, when it reached the default time\nlimit. It has not ended, so it has neither an exit code nor a signal.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "msg_id": {
           "description": "The message this result folds to, so `context.edit` can drop or\nsummarize it.",
