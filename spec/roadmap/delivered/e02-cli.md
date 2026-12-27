@@ -116,6 +116,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
   - [x] **S363** — Refuse a scripted `servo provider add` whose API no enabled plugin implements or whose name is already configured, and offer `<name>-2` in the guided setup.
   - [x] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
+- [x] **F179 — Setting up a permission reviewer** (M11) (P2) (after `F103`, `F124`) ([spec](../../tech/auto-permissions.md#systemone))
+  - [x] **S819** — Ship a `typesafe` preset with Jev's price, offered only when a reviewer is being chosen, and say who receives the commands before it is.
+  - [x] **S820** — Ask Jev over `systemone` behind the OpenRouter and OpenCode presets without naming it in `api_by_model`.
 - [x] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
   - [x] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
   - [x] **S580** — Recall a prompt from any session with `Ctrl+R`, into the field and never sent.

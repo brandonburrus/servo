@@ -671,7 +671,11 @@ async fn a_request_hook_drops_only_the_thinking_made_without_it() {
             Ok(TestOutcome::Continue)
         },
     )];
-    run.session.hooks = super::super::chain_for(&run.session.settings, run.session.emitter.clone());
+    run.session.hooks = super::super::chain_for(
+        &run.session.settings,
+        &run.session.shell,
+        run.session.emitter.clone(),
+    );
     run.say("two").await;
     run.say("three").await;
     assert_eq!(run.signatures(), [vec![], vec![], vec!["b"]]);
@@ -1172,7 +1176,11 @@ async fn a_hook_that_changes_the_prompt_on_a_switch_says_once_what_it_leaves_out
             Ok(TestOutcome::Continue)
         },
     )];
-    run.session.hooks = super::super::chain_for(&run.session.settings, run.session.emitter.clone());
+    run.session.hooks = super::super::chain_for(
+        &run.session.settings,
+        &run.session.shell,
+        run.session.emitter.clone(),
+    );
     run.switch_on("anthropic/another", servo_agent_sdk::Dialect::default())
         .await;
     assert!(

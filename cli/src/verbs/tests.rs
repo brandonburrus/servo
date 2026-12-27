@@ -366,6 +366,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::SessionSend,
         HelpTopic::SessionWait,
         HelpTopic::SessionFork,
+        HelpTopic::SessionTake,
         HelpTopic::SessionRename,
         HelpTopic::SessionMove,
         HelpTopic::SessionKeep,
@@ -446,6 +447,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::SessionSend => "session send",
             HelpTopic::SessionWait => "session wait",
             HelpTopic::SessionFork => "session fork",
+            HelpTopic::SessionTake => "session take",
             HelpTopic::SessionRename => "session rename",
             HelpTopic::SessionMove => "session move",
             HelpTopic::SessionKeep => "session keep",
@@ -638,7 +640,7 @@ fn the_before_parse_gate_leaves_allowed_and_possible_commands_to_the_parser() {
         &["help", "usage"][..],
         &["--help"][..],
         &["--version"][..],
-        &["session", "fork", "resume"][..],
+        &["session", "rename", "resume", "x"][..],
         &["run", "secret"][..],
         &["run", "--cwd", "sub", "task"][..],
         &["-c", "x=y", "run", "task"][..],
@@ -664,7 +666,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["session", "bogus"][..],
             "session bogus is not a sub-command (the sub-commands are ls, search, resume, \
-             stop, send, wait, fork, move, export, archive, unarchive, keep, rm, rename, and inspect)",
+             stop, send, wait, fork, take, move, export, archive, unarchive, keep, rm, rename, and inspect)",
         ),
         (
             &["secret", "bogus"][..],
@@ -838,6 +840,7 @@ const LINES: &[&str] = &[
     "session send a b",
     "session wait a",
     "session fork a",
+    "session take a",
     "session rename a b",
     "session inspect --system-prompt",
     "session inspect request a 1",

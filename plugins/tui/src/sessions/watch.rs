@@ -11,12 +11,12 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
     ConfigAdmin, Deleted, Deletion, Error, ExportRequest, FrontendServices, Result, RunningSession,
-    SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionQuery, Warning,
-    resume,
+    SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
+    Warning, resume,
 };
 
 use super::looking::{Look, Looking};
-use super::{Answer, Ask, Drafts, Saved, Screen, Sending, Stored};
+use super::{Answer, Ask, Chosen, Drafts, Saved, Screen, Sending, Starting, Stored, compose};
 use crate::input::Draft;
 use crate::surface::Shared;
 
@@ -54,6 +54,7 @@ pub(crate) enum Told {
         title: String,
         came: Came,
     },
+    Started(Box<Starting>, Result<SessionId>),
 }
 
 /// What came of an answer: it was refused, or it was taken and a rule could not be written.
@@ -83,6 +84,17 @@ impl News {
     pub(crate) fn has_deleted_one(&self) -> bool {
         matches!(self, Self::Told(Told::Deleted(_, Ok(_))))
     }
+}
+
+/// What came of something that was waited for.
+#[derive(Default)]
+pub(crate) struct Heard {
+    /// Whether there is something new to draw.
+    pub(crate) changed: bool,
+    /// What was refused, when the screen that would say it is gone.
+    pub(crate) refused: Option<String>,
+    /// A session that was started to be opened.
+    pub(crate) open: Option<Chosen>,
 }
 
 /// What the screen is waiting for.
@@ -220,6 +232,17 @@ impl Watch {
                 let session = self.looking.session(&send.id);
                 Box::pin(sends(*send, session, library, Arc::clone(shared)))
             }
+            Ask::Start(starting) => {
+                let shared = Arc::clone(shared);
+                Box::pin(async move {
+                    let started = async {
+                        shared.settle_in(&starting.dir).await?;
+                        library.start(&starting.dir, &starting.task).await
+                    };
+                    let started = started.await;
+                    Told::Started(starting, started)
+                })
+            }
             Ask::Answer { id, title, answer } => {
                 let session = self.looking.session(&id);
                 let config = shared.config();
@@ -255,14 +278,13 @@ impl Watch {
         }
     }
 
-    /// Put what happened on `screen`, or say what was refused in a line of its own when the
-    /// screen is gone. The first answer is whether there is something new to draw.
+    /// Put what happened on `screen`, if it is still there.
     pub(crate) fn heard(
         &mut self,
         screen: Option<&mut Screen>,
         drafts: &Drafts,
         news: News,
-    ) -> (bool, Option<String>) {
+    ) -> Heard {
         let Some(screen) = screen else {
             let refused = match news {
                 News::Told(Told::Stopped {
@@ -294,10 +316,20 @@ impl Watch {
                 News::Told(Told::Answered { title, came }) => {
                     came.problem().map(|problem| format!("{title}: {problem}"))
                 }
+                News::Told(Told::Started(starting, Err(error))) => {
+                    let title = starting.title();
+                    drafts.give_back_new(starting.draft);
+                    Some(format!("{title} did not start: {}", super::why(&error)))
+                }
                 _ => None,
             };
-            return (refused.is_some(), refused);
+            return Heard {
+                changed: refused.is_some(),
+                refused,
+                open: None,
+            };
         };
+        let mut open = None;
         let changed = match news {
             News::Running(running) => {
                 let ended = running.as_ref().is_ok_and(|now| screen.has_ended_one(now));
@@ -342,7 +374,7 @@ impl Watch {
                     }
                     _ => {}
                 }
-                screen.told(told);
+                open = screen.told(told);
                 true
             }
             News::Sought(item) => {
@@ -356,7 +388,11 @@ impl Watch {
             }
             News::Look(look) => self.looking.heard(screen.preview.as_deref_mut(), look),
         };
-        (changed, None)
+        Heard {
+            changed,
+            refused: None,
+            open,
+        }
     }
 }
 
@@ -419,6 +455,7 @@ async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
         let mut project = Project::of(&dir);
         let archived: BTreeSet<SessionId> = list.archived.into_iter().collect();
         let kept: BTreeSet<SessionId> = list.kept.into_iter().collect();
+        let projects = projects(&list.listing.entries);
         let entries = list.listing.entries.into_iter();
         let sessions = entries.map(|meta| Saved {
             here: project.has(&meta.cwd),
@@ -430,11 +467,28 @@ async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
             sessions: sessions.collect(),
             ended: list.ended,
             unread: list.listing.warnings.len(),
+            projects,
         }
     });
     sorted
         .await
         .map_err(|error| Error::Other(format!("the saved sessions could not be read: {error}")))
+}
+
+/// The folders that `sessions` work in and that are still there, each once and in their order.
+fn projects(sessions: &[SessionMeta]) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut projects = Vec::new();
+    for session in sessions {
+        if !seen.insert(PathBuf::from(&session.cwd)) {
+            continue;
+        }
+        let dir = compose::main_of(Path::new(&session.cwd));
+        if dir.is_dir() && !projects.contains(&dir) {
+            projects.push(dir);
+        }
+    }
+    projects
 }
 
 /// The project a person works in: a repository with all of its worktrees, or one folder.

@@ -90,8 +90,9 @@ for the model. [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
 covers the choices.
 
 **A request is retried.** A network or provider failure may be retried according
-to `model.retry`. Each attempt is recorded. If all attempts fail, the turn ends
-with an error and the session stays usable.
+to `model.retry`. Each attempt is recorded. If all attempts fail, the turn goes on with a
+[backup model](/docs/use/models/#keep-working-when-a-provider-is-down) when you have set
+one. Otherwise it ends with an error and the session stays usable.
 
 **A budget stops the turn.** Turn, request, token, and cost limits are checked
 as the turn runs. Crossing one closes the turn as stopped and names the limit in

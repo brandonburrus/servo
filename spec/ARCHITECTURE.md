@@ -113,7 +113,7 @@ flowchart LR
 | `plugins/mcp` | `servo-agent-plugin-mcp` | FSL | yes | MCP client: one `mcp-<server>` command per configured server over stdio, Streamable HTTP, and legacy SSE, OAuth for remote servers, and the `/mcp` slash command ([MCP client](tech/mcp.md)) | sdk |
 | `plugins/budgeting` | `servo-agent-plugin-budgeting` | FSL | yes | Session budgets: turns, requests, tokens, and cost limits that stop a session, cost priced from config or the cached models.dev catalog with cache rates, totals for the session and everything below it rebuilt from their logs ([ADR-0029](adr/0029-publish-the-budgeting-plugin.md)) | sdk |
 | `plugins/reviewer` | `servo-agent-plugin-reviewer` | FSL | yes | The questions a model answers about a command in the permission mode `auto`, and what the answers come to ([F124](ROADMAP.md), [ADR-0064](adr/0064-auto-refuses-first.md)) | sdk |
-| `plugins/btw` | `servo-agent-plugin-btw` | FSL | yes | `/btw`: a question asked of an ephemeral in-memory fork of the session and shown in an aside that leaves no trace ([F55](ROADMAP.md), [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md)) | sdk |
+| `plugins/btw` | `servo-agent-plugin-btw` | FSL | yes | `/btw`: a question asked of an ephemeral in-memory fork of the session and shown in a sidebar that leaves no trace ([F55](ROADMAP.md), [ADR-0032](adr/0032-btw-plugin-and-ephemeral-forks.md), [ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)) | sdk |
 | `plugins/voice` | `servo-agent-plugin-voice` | FSL | yes | Voice input: `/voice`, the source of spoken text for the prompt field, the download of the model and NVIDIA's program, and the helper process that records and recognizes ([F128](ROADMAP.md), [voice input](tech/voice.md), [ADR-0055](adr/0055-local-voice-input.md)) | sdk |
 | `plugins/checkpoints` | `servo-agent-plugin-checkpoints` | FSL | yes | Restore points for the session's git checkout: a shadow repository in the session's plugin state directory written by `ToolBefore`/`ToolAfter` hooks, and `/undo`, with the `checkpoints.max_history` setting ([F52](ROADMAP.md), [ADR-0034](adr/0034-checkpoints-plugin.md)) | sdk |
 | `plugins/worktree` | `servo-agent-plugin-worktree` | FSL | yes | `/worktree` and `/branch`, and the library the CLI calls to create a session's worktree and read branches ([F101](ROADMAP.md), [ADR-0028](adr/0028-worktree-plugin.md)) | sdk |
@@ -138,7 +138,7 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; async fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
 - Plugins are compiled in and listed in `servo-agent`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a top-level `<id>` config object. A plugin is enabled unless `<id>.disabled` is `true`; a project layer may set plugin/built-in entries only when the canonical project root is trusted for its current content digest in `$SERVO_HOME/trust.json` (untrusted projects are refused headlessly or asked about in the TUI's startup question box, per [ADR-0017](adr/0017-project-trust-store.md)), while TUI presentation keys remain project-settable and security-owned keys stay user-only even for a trusted project. A build marks the plugins it cannot start without (`core`) and setting `disabled` for one of those is an error.
-- Registry contributions: commands, hooks, slash commands, prompt contributions, prompt adornments, providers, executor factories, context policies, frontends, and, planned with `F95`, reference sources ([GitHub references](tech/github.md)).
+- Registry contributions: commands, hooks, slash commands, prompt contributions, prompt adornments, providers, executor factories, context policies, frontends, slash command sources, and reference sources ([MCP](tech/mcp.md#prompts-and-resources), planned for [GitHub](tech/github.md)), and, planned with `F95` and `F178`, name sources in place of reference sources ([plugin system](tech/plugin-system.md#other-contribution-traits)).
 - Hook points are 21 non-exhaustive points: `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, `tool_after`, `headless`, `instructions_loaded`, `turn_end`, `interrupt`, `pre_compaction`, `post_compaction`, `permission_request`, `worktree_create`, `worktree_remove`, `pre_model_switch`, `post_model_switch`, `mcp_elicitation`, and `mcp_elicitation_result`.
   - Plugin hooks are typed per point, for the first eight points. They run in ascending phase, then plugin id, followed by configured `hooks.handlers` in merged config order; handlers are sequential per event.
   - A plugin hook returns `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`); a configured handler may also `Allow`, `Ask`, or `Block` where its point permits. The first blocking verdict wins.
@@ -156,7 +156,7 @@ The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
 - **Session connection:** lets a surface in another process drive a session over a private Unix socket. Each interactive session has a host that opens one ([detached sessions](tech/detached-sessions.md#the-connection)).
-- **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
+- **External plugin protocol** (deferred): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests, and the
 session connection has a loopback suite in one process and an end-to-end one across two.
@@ -166,7 +166,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Decision | Chosen | Rejected | ADR |
 |---|---|---|---|
 | Model-facing tool surface | One bash tool + command index with `--help` disclosure | Many native tools; tool search; MCP-native tool lists | [0001](adr/0001-single-bash-tool-progressive-disclosure.md) |
-| Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
+| Plugin mechanism | Compile-time Rust crates; JSON-RPC subprocess plugins deferred | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider APIs | Built into core behind the `Provider` trait; a plugin can add another | A plugin per vendor; Chat Completions only | [0089](adr/0089-provider-apis-are-built-into-core.md) |
 | Process model | One process per session, apart from its terminal ([detached sessions](tech/detached-sessions.md)) | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |
@@ -183,7 +183,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | Minimal prompt underperforms on the benchmark subset | Medium | High: the premise | Compare each run with the recorded baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
 | Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
 | A named shell carries a variable that changes what a later command runs | Medium | Medium | Exported functions and `BASH_ENV` are dropped, and the read-only list applies only when every changed variable is known to be harmless ([named shells](tech/named-shells.md)). |
-| Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author; subprocess plugins need no host rebuild. |
+| Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author. Skills, MCP servers, and planned packages (`F183`) need no host rebuild. |
 | FSL deters contributors | Medium | Low | MIT for the SDK. Revisit trigger in ADR-0010. |
 | Hook API churn breaks plugins | Medium | Medium | Version `servo-agent-sdk`; keep changes additive within a published major version. |
 
@@ -191,4 +191,4 @@ session connection has a loopback suite in one process and an end-to-end one acr
 
 - **Canvas interfaces:** designed and not built ([canvases](tech/canvases.md), [browser canvas](tech/browser.md)). The contract for a plugin's own panel is tried on built-in plugins before external ones get it.
 - **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): decide based on kernel support on the owner's machines.
-- **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins prove too slow or hard to distribute.
+- **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins, themselves deferred, prove too slow or hard to distribute.

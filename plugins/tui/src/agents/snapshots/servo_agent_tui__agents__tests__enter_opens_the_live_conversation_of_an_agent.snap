@@ -3,7 +3,7 @@ source: plugins/tui/src/agents/tests.rs
 expression: "surface.frame(80, 24)"
 ---
 ~/src/servo ⤷ main
-╭ Agent 1 (reviewer)  running · read-only (not enforced) · 1m 20s ─────────────╮
+╭ Agents › reviewer  running · read-only (not enforced) · 1m 20s ──────────────╮
 │                                                                              │
 │ ◆ review the parser                                                          │
 │                                                                              │

@@ -170,22 +170,40 @@ impl Running {
 impl Attended<'_> {
     /// Run the command a `/name` line names.
     pub(super) fn run_slash(&mut self, line: String) {
-        self.dirty = true;
         echo(&self.shared, &line);
+        self.run_named(line);
+    }
+
+    /// Show `what` in `/inspect`, over the screen that asked for it. The person typed no
+    /// line for that, so none is shown or kept to recall.
+    pub(super) fn run_inspect(&mut self, what: &str) {
+        self.shared.app().begin_command(None);
+        self.run_named(format!("/inspect {what}"));
+    }
+
+    fn run_named(&mut self, line: String) {
+        self.dirty = true;
         let (name, args) = route(&line);
         // The agents of a session are its own, with or without the plugin that starts
         // them, so the screen that shows them does not wait on its command.
         if name == commands::AGENTS && args.is_empty() {
+            let starts = crate::agents::start::offered(&self.shared);
             let mut app = self.shared.app();
-            app.agents = Some(crate::agents::Screen::new(&app));
+            app.agents = Some(crate::agents::Screen::new(&app, starts));
             app.ended(Work::Command, Ending::Done);
             return;
         }
         if name == commands::DIFF
             && let Some(view) = crate::diff::view_named(args)
         {
+            let app = &mut *self.shared.app();
+            app.diff = Some(crate::diff::Screen::new(app, view));
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
+        if name == commands::COST && args.is_empty() {
             let mut app = self.shared.app();
-            app.diff = Some(crate::diff::Screen::new(&app, view));
+            app.cost = Some(crate::cost::Screen::new());
             app.ended(Work::Command, Ending::Done);
             return;
         }
@@ -242,6 +260,14 @@ impl Attended<'_> {
         if name == commands::DETACH {
             self.detach();
             return;
+        }
+        // The answer it gave last is the surface's, and in no other place.
+        if name == commands::SIDE_QUESTION && args.is_empty() {
+            let mut app = self.shared.app();
+            if app.reopen() {
+                app.ended(Work::Command, Ending::Done);
+                return;
+            }
         }
         let args = args.to_owned();
         // The screen is the surface's own, so the surface shows it: a command reaches the
@@ -335,6 +361,10 @@ impl Attended<'_> {
                 outgoing.filter(|it| it.comes_back()).map(Outgoing::typed)
             }
             Job::Command { .. } => None,
+        };
+        app.asking = match &job {
+            Job::Command { line, .. } => Some(line.clone()),
+            Job::Place(_) | Job::Open { .. } | Job::Attach { .. } => None,
         };
         app.cancellable = matches!(
             job,
@@ -489,6 +519,7 @@ impl Attended<'_> {
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
                     self.shared.take_dictate();
+                    self.shared.take_fill();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -506,6 +537,9 @@ impl Attended<'_> {
         self.refresh_after_command();
         if self.shared.take_dictate() {
             self.dictate(false);
+        }
+        if let Some(text) = self.shared.take_fill() {
+            self.shared.app().fill(&text);
         }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.

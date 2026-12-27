@@ -69,7 +69,7 @@ pub(crate) fn shipped() -> Vec<Arc<SlashCommandEntry>> {
     };
     let mut commands = builtins();
     commands.extend([
-        stands_in("fork", None, "[turn]", vec![]),
+        stands_in("fork", None, "[turn] [--here]", vec![]),
         stands_in("rename", None, "<name>", vec![]),
         stands_in("model", None, "[provider/model]", vec![]),
         stands_in("system-prompt", None, "", vec![]),

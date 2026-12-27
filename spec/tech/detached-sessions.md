@@ -353,12 +353,12 @@ It is never evidence that the owner asked for something:
 | `/copy` | Copies replies only |
 | Forks, `/aside`, resuming, and exports of the log | It stays what it is |
 | An agent | Takes none: a message to one is refused with `from` |
-| `auto` permissions | *Later*: the reviewer reads `user.message`, which this never is |
+| `auto` permissions | The reviewer reads `user.message`, which this never is. *Later* (`F100`): it is told that such text started the turn, [and not what it says](auto-permissions.md#what-the-reviewer-sees) |
 
 Its text and its name are redacted, and cleaned for display, as other text is.
 
-[Automations](automations.md#where-a-run-goes) use this for every trigger. For them, sending also takes limits and whether to wait or refuse, which hold for the
-turns that message starts.
+[Automations](automations.md#where-a-run-goes) use this for every trigger. For them, sending also takes [terms](automations.md#names-in-the-sdk), such as limits and what a
+question does, which hold for the turns that message starts.
 
 ## The connection
 
@@ -378,11 +378,12 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | ID, title, model, folder, branch, effort, sandbox, who approves, jobs, display settings, the list of slash commands, status line, prompt decorations, permissions with the mode, agents, how many screens are open, and when the turn started | Host | `state`: whole when a client connects, then only changes. A session's limits show only in the status line, which the budgeting plugin writes. `standing` in it says whether the session is [finished or empty](#what-counts-as-running) |
 | The conversation and live events | Host | `open`, then `event` |
 | Older messages | Host | `history`, in pages |
-| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. `from` in both says that the text [came from somewhere else](#sending-from-a-script). *Later* (`F100`): `limits` for an [automation](automations.md#where-a-run-goes) |
+| Sending, steering, taking back or dropping a queued message, sending one that was [not sent](#queued-messages) | Host | `send`, `steer`, `queue.take`, `queue.drop`, `queue.send`. `from` in both says that the text [came from somewhere else](#sending-from-a-script). *Later* (`F100`): `terms` in `send`, for an [automation](automations.md#names-in-the-sdk) |
 | Settling the worktree of a new session before its first message | Host | `place`, and `ui.switch` for every client that did not ask: [where a session goes on](protocols.md#where-a-session-goes-on) |
 | `@` text files and skills named in a typed prompt | Host | `complete`, and `expand` in `send` and `steer`: [where the names are](sessions.md#names-in-a-message). An image, a PDF, or a recording named with `@` is read by the client and uploaded ([terminal attachments](terminal-attachments.md)) |
 | Attached files, read by the client | Both | `attachment` |
-| Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload | Host | `interrupt`, `shell`, `set`, `reload` |
+| Interrupting, also with every job, `!` commands, model, effort, name, permission mode, reload, applying a changed config | Host | `interrupt`, `shell`, `set`, `reload`, `apply` |
+| Recording that a fork's changes were taken from outside it | Host | `session.take`, which does not wait for a turn ([forks](fork-worktrees.md#bringing-work-back)) |
 | Waiting until idle, and how the last turn ended | Client | Read from `state` |
 | Answering a question or a permission | Host | `answer`, with the scope, globs, or reason of a [permission answer](permissions.md#asking-the-owner) |
 | Opening, watching, messaging, and stopping an agent | Host | `open`, `history`, `send`, and `interrupt` with an `agent` |
@@ -390,8 +391,9 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | What a slash command shows | Client draws | `ui.print`, `ui.progress`, `ui.warn`, `ui.ask`, `ui.pick`, `ui.page`, `ui.aside`, `ui.switch`, and `ui.submit`, with which a skill sends its turn. *Later*, when a command needs it: `ui.edit` |
 | A page row whose detail is made when it is opened, and a search through what is behind the rows | Host | `page.detail`, `page.find` |
 | Closing an aside, which ends its work | Host | `aside.close` |
-| The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/cost` and `/storage` |
+| The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/storage` |
 | What changed in the files, for `/diff` | Host | `changes.views`, `changes`, and `changes.file` |
+| What the session and those below it spent, for `/cost` | Host | `spending` |
 | Leaving and ending | Host | `leave`, `stop` |
 | Themes, keybindings, clipboard, prompt history, the editor's window, focus | Client | Nothing |
 | Opening and listing sessions, and the trust question | Client | Nothing, or `ui.switch` |

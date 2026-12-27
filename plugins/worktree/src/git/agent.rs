@@ -1,5 +1,5 @@
-//! The worktree an agent works in: what it starts from, what it leaves, and how it
-//! goes.
+//! The worktree an agent or a fork works in: what it starts from, what it leaves, and how
+//! it goes.
 //!
 //! The model decides when these run, and it can write the project. So no git command
 //! here runs a hook, and each one that could run a filter of the repository goes
@@ -16,9 +16,11 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{AgentWorktree, PROJECT_FILE};
 
+use super::turns::Snapshot;
 use super::{
-    Checkout, HEAD_COMMIT, LIST, MAX_NAME, Refusal, With, checkout_of, drawn_name, head_commit,
-    is_servo_branch, parse_entries, reason, run_git_with,
+    Checkout, HEAD_COMMIT, Head, LIST, MAX_NAME, RANDOM_NAME_TRIES, Refusal, With, branch_exists,
+    checkout_of, drawn_name, head_commit, is_servo_branch, marker, parse_entries, reason,
+    run_git_with,
 };
 
 /// The first part of an agent's branch, and the folder its worktree is in.
@@ -29,11 +31,16 @@ pub const FOLDER: &str = "agents";
 /// gone, so another agent of that name would lose its worktree to the first one's end.
 pub(super) const STARTS: &str = "refs/servo/agents";
 
-/// The same for what forks started from.
-const FORKS: &str = "refs/servo/forks";
+/// Where the commit a fork started from is kept, one folder for each session. It can be the
+/// only copy of what its source had not committed.
+pub(super) const FORKS: &str = "refs/servo/forks";
+
+/// Where those of one fork keep what was taken from it.
+pub(super) const TAKEN: &str = "taken/";
 
 /// What the first line of a branch's reflog says when Servo made the branch.
 const MADE: &str = "servo: made for an agent";
+const MADE_FOR_FORK: &str = "servo: made for a fork";
 
 /// What a worktree is locked with while its files are being written or removed. What
 /// is missing from one is nobody's work.
@@ -111,7 +118,7 @@ impl fmt::Debug for Sandboxes<'_> {
 const SAME: &str = "unchanged";
 
 /// `text` as one word of a shell command.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._-+:@%,=".contains(&byte);
     if !text.is_empty() && text.bytes().all(plain) {
         text.to_owned()
@@ -121,11 +128,11 @@ fn quoted(text: &str) -> String {
 }
 
 /// A checkout's index, and where to work on a copy of it.
-struct Copied<'a> {
-    own: &'a Path,
-    copy: &'a Path,
+pub(super) struct Copied<'a> {
+    pub(super) own: &'a Path,
+    pub(super) copy: &'a Path,
     /// A file that lists the tracked files nobody may read, each ended by a NUL.
-    unread: Option<&'a Path>,
+    pub(super) unread: Option<&'a Path>,
 }
 
 /// A working tree, and what every git command run there starts with.
@@ -133,6 +140,8 @@ struct Copied<'a> {
 pub(super) struct Repo {
     dir: PathBuf,
     settings: Vec<String>,
+    /// What the environment says of where objects are, when that is not the repository alone.
+    objects: Vec<(&'static str, String)>,
 }
 
 impl Repo {
@@ -144,6 +153,7 @@ impl Repo {
         let mut repo = Self {
             dir: dir.to_path_buf(),
             settings,
+            objects: Vec::new(),
         };
         // A hook can be named in the configuration too, where `core.hooksPath` does
         // not reach it. git fails when there is none.
@@ -172,11 +182,68 @@ impl Repo {
         Ok(repo)
     }
 
+    /// The same, reading the objects in the folders `more` too, and writing them to `to`
+    /// when that is given.
+    ///
+    /// # Errors
+    ///
+    /// A path is not UTF-8.
+    pub(super) fn with_objects(
+        mut self,
+        to: Option<&Path>,
+        more: &[&Path],
+    ) -> Result<Self, Refusal> {
+        let text = |path: &Path| {
+            path.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Refusal::new(format!("{} is not a UTF-8 path", path.display())))
+        };
+        let mut read = more
+            .iter()
+            .map(|path| text(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(to) = to {
+            let own = checkout_of(&self.dir)?.common_dir.join("objects");
+            read.push(text(&own)?);
+            self.objects.push(("GIT_OBJECT_DIRECTORY", text(to)?));
+        }
+        // Several are parted by a colon, and one with a colon in it is quoted as in C.
+        let listed: Vec<String> = read
+            .iter()
+            .map(|path| match path.contains([':', '"', '\\', '\n']) {
+                false => path.clone(),
+                true => format!(
+                    "\"{}\"",
+                    path.replace('\\', "\\\\")
+                        .replace('"', "\\\"")
+                        .replace('\n', "\\n")
+                ),
+            })
+            .collect();
+        self.objects
+            .push(("GIT_ALTERNATE_OBJECT_DIRECTORIES", listed.join(":")));
+        Ok(self)
+    }
+
     fn run(&self, args: &[&str]) -> Result<Vec<u8>, Refusal> {
+        self.answer(args, b"")
+    }
+
+    /// Run git with `stdin` to read, and give what it printed.
+    pub(super) fn answer(&self, args: &[&str], stdin: &[u8]) -> Result<Vec<u8>, Refusal> {
+        let env: Vec<(&str, &str)> = OFFLINE
+            .into_iter()
+            .chain(
+                self.objects
+                    .iter()
+                    .map(|(name, value)| (*name, value.as_str())),
+            )
+            .collect();
         let with = With {
             settings: &self.settings,
-            env: &OFFLINE,
+            env: &env,
             stdout_limit: None,
+            stdin,
         };
         run_git_with(&self.dir, args, with)?
             .map(|(output, _)| output)
@@ -189,15 +256,27 @@ impl Repo {
     }
 
     /// Run git where the session's commands run, for what it writes.
-    fn write(&self, args: &[&str], sandbox: Sandbox<'_>) -> Result<(), Refusal> {
+    pub(super) fn write(&self, args: &[&str], sandbox: Sandbox<'_>) -> Result<(), Refusal> {
         written(&self.line(args), sandbox)
     }
 
     /// The command line of the same command, for a [`Sandbox`].
-    fn line(&self, args: &[&str]) -> String {
+    pub(super) fn line(&self, args: &[&str]) -> String {
         let dir = self.dir.to_string_lossy();
-        ["git", "-C", &dir]
-            .into_iter()
+        let objects: Vec<String> = match self.objects.as_slice() {
+            [] => Vec::new(),
+            objects => std::iter::once("env".to_owned())
+                .chain(
+                    objects
+                        .iter()
+                        .map(|(name, value)| format!("{name}={value}")),
+                )
+                .collect(),
+        };
+        objects
+            .iter()
+            .map(String::as_str)
+            .chain(["git", "-C", &dir])
             .chain(self.settings.iter().map(String::as_str))
             .chain(args.iter().copied())
             .map(quoted)
@@ -210,7 +289,7 @@ impl Repo {
     ///
     /// They go through the checkout's own index, or through one that starts as a copy
     /// of it, when `index` is given.
-    fn commit(
+    pub(super) fn commit(
         &self,
         index: Option<Copied<'_>>,
         parent: &str,
@@ -344,11 +423,69 @@ impl Repo {
         }
     }
 
+    /// Make a branch for the fork `session` at `start`, by a drawn name below `prefix` whose
+    /// place in `group` is free, and keep what it started from.
+    fn make_fork_branch(
+        &self,
+        group: &Path,
+        prefix: &str,
+        start: &str,
+        session: &str,
+        sandbox: Sandbox<'_>,
+    ) -> Result<String, Refusal> {
+        for _ in 0..RANDOM_NAME_TRIES {
+            let branch = drawn_name(prefix)?;
+            let reference = format!("refs/heads/{branch}");
+            let taken = || -> Result<bool, Refusal> {
+                Ok(group.join(&branch).exists()
+                    || !self
+                        .git(&["for-each-ref", "--count=1", &reference])?
+                        .is_empty())
+            };
+            if taken()? {
+                continue;
+            }
+            // Both or neither, since the owner can delete the branch.
+            let made = written(
+                &format!(
+                    "printf '%s\\n' {} {} | {}",
+                    quoted(&format!("create {reference} {start}")),
+                    quoted(&format!("create {FORKS}/{session}/start {start}")),
+                    self.line(&[
+                        "update-ref",
+                        "--create-reflog",
+                        "-m",
+                        MADE_FOR_FORK,
+                        "--stdin"
+                    ]),
+                ),
+                sandbox,
+            );
+            match made {
+                // `/worktree rm` deletes a branch that has this. The sandbox lets no command
+                // write the repository's config, and nothing of the project runs for it.
+                Ok(()) => {
+                    return self
+                        .git(&["config", &marker(&branch), &branch])
+                        .map(|_| branch);
+                }
+                // Something else took the name in between.
+                Err(_) if taken()? => {}
+                Err(refusal) => return Err(refusal),
+            }
+        }
+        Err(Refusal::new("no free name for a worktree was found"))
+    }
+
     /// Whether Servo made `branch` for an agent.
     fn made(&self, branch: &str) -> bool {
         let reference = format!("refs/heads/{branch}");
         self.git(&["log", "--walk-reflogs", "--format=%gs", &reference, "--"])
-            .is_ok_and(|log| log.lines().last() == Some(MADE))
+            .is_ok_and(|log| {
+                log.lines()
+                    .last()
+                    .is_some_and(|first| [MADE, MADE_FOR_FORK].contains(&first))
+            })
     }
 
     /// Delete `branch` if Servo made it and nobody has it checked out.
@@ -462,8 +599,33 @@ fn slug(label: &str) -> String {
         .to_owned()
 }
 
+/// Why a fork of a session in `dir` cannot have a worktree, as the end of a sentence.
+///
+/// # Errors
+///
+/// git refused for another reason, which would keep it from making a worktree too.
+pub fn no_worktree_for(dir: &Path) -> Result<Option<String>, Refusal> {
+    // Not one found further up from a folder that is gone.
+    if !dir.is_dir() {
+        return Ok(Some(format!("{} is gone", dir.display())));
+    }
+    // A folder called `.git` that has no `HEAD` is no repository.
+    let Some(checkout) = Checkout::detect(dir).filter(|checkout| checkout.head.is_some()) else {
+        return Ok(Some(format!("{} is not in a Git checkout", dir.display())));
+    };
+    let root = checkout.root.display();
+    if let Some(what) = unfinished(&checkout) {
+        return Ok(Some(format!("{root} is in the middle of {what}")));
+    }
+    let head = Repo::at(&checkout.root)?.git(HEAD_COMMIT);
+    match (head, &checkout.head) {
+        (Err(_), Some(Head::Branch(_))) => Ok(Some(format!("{root} has no commit yet"))),
+        (head, _) => head.map(|_| None),
+    }
+}
+
 /// What `checkout` is in the middle of, when that leaves its files half done.
-fn unfinished(checkout: &Checkout) -> Option<&'static str> {
+pub(super) fn unfinished(checkout: &Checkout) -> Option<&'static str> {
     [
         ("MERGE_HEAD", "a merge"),
         ("rebase-merge", "a rebase"),
@@ -510,12 +672,13 @@ impl Kept {
 /// As many refs of one session as are gone through, since each takes a git command or two.
 const MOST_KEPT: usize = 500;
 
-/// Let go of what the agents of `sessions`, which are being deleted, started from in the
+/// Let go of what `sessions`, which are being deleted, and their agents started from in the
 /// repository `source` is in, and say which refs are left. `refs` can write to the
 /// repository's refs.
 ///
-/// A commit that a branch, a tag or a remote's branch has is not lost with the ref. Any
-/// other holds changes the owner had not committed, and may be the last copy of them.
+/// A commit that a branch, a tag or a remote's branch has is not lost with the ref, and
+/// what was taken from a fork is in the files of its source. Any other holds changes the
+/// owner had not committed, and may be the last copy of them.
 ///
 /// A command the model ran can have written these refs. One that is a link to another ref
 /// goes without what it leads to.
@@ -526,8 +689,10 @@ const MOST_KEPT: usize = 500;
 pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec<Kept>, Refusal> {
     let repo = Repo::at(source)?;
     let mut kept = Vec::new();
-    for session in sessions {
-        let folder = format!("{STARTS}/{session}/");
+    let folders = sessions
+        .iter()
+        .flat_map(|session| [STARTS, FORKS].map(|starts| format!("{starts}/{session}/")));
+    for folder in folders {
         let held = repo.git(&[
             "for-each-ref",
             &format!("--count={}", MOST_KEPT + 1),
@@ -546,6 +711,9 @@ pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec
             else {
                 continue;
             };
+            let was_taken = reference
+                .strip_prefix(folder.as_str())
+                .is_some_and(|name| name.starts_with(TAKEN));
             let elsewhere = repo.git(&[
                 "for-each-ref",
                 "--count=1",
@@ -554,7 +722,7 @@ pub fn let_go(source: &Path, sessions: &[&str], refs: Sandbox<'_>) -> Result<Vec
                 "refs/tags",
                 "refs/remotes",
             ])?;
-            let only_copy = link.is_empty() && elsewhere.is_empty();
+            let only_copy = !was_taken && link.is_empty() && elsewhere.is_empty();
             if only_copy
                 || repo
                     .write(&["update-ref", "--no-deref", "-d", reference, commit], refs)
@@ -723,51 +891,26 @@ pub struct Start {
     pub untracked: Option<usize>,
 }
 
-/// Make the branch an agent of `session` called `label` will work on, at a commit that
-/// has the files of `source`'s checkout as they are now. The worktree itself comes
-/// later, below `root`.
-///
-/// # Errors
-///
-/// `source` is not in a git checkout, has no commit yet or is in the middle of a merge
-/// or a rebase, or git refused. Nothing is left behind.
-pub fn start(
-    source: &Path,
-    root: &Path,
-    label: Option<&str>,
-    session: &str,
+/// Whose worktree it is, with what its branch is named after.
+#[derive(Clone, Copy, Debug)]
+pub enum Owner<'a> {
+    /// An agent called this, if anything.
+    Agent(Option<&'a str>),
+    /// A fork, with a drawn name below this, and with the files of an earlier turn when
+    /// they are given.
+    Fork(&'a str, Option<&'a Snapshot>),
+}
+
+/// Commit the files of `checkout` as they are now on top of `head`, by way of a copy of its
+/// index. `None` when they are the ones `head` has.
+pub(super) fn as_now(
+    repo: &Repo,
+    checkout: &Checkout,
+    head: &str,
+    message: &str,
     scratch: Scratch<'_>,
-    run: Sandboxes<'_>,
-) -> Result<Start, Refusal> {
-    let checkout = checkout_of(source)?;
-    let repo = Repo::at(&checkout.root)?;
-    let head = head_commit(&checkout, repo.git(HEAD_COMMIT))?;
-    if let Some(what) = unfinished(&checkout) {
-        return Err(Refusal::hinted(
-            format!("{} is in the middle of {what}", checkout.root.display()),
-            "finish or abort it first",
-        ));
-    }
-    let top = checkout.root.to_str().ok_or_else(|| {
-        Refusal::new(format!(
-            "the checkout {} is not a UTF-8 path",
-            checkout.root.display()
-        ))
-    })?;
-    let group = root.join(checkout.repo_name()).join(FOLDER);
-    if group.join(".git").exists() {
-        return Err(Refusal::hinted(
-            format!(
-                "{} is a worktree, and those of agents go inside a folder of that name",
-                group.display()
-            ),
-            "remove that worktree, or set worktree.root to another folder",
-        ));
-    }
-    let untracked = repo
-        .git(&["ls-files", "--others", "--exclude-standard", "-z"])?
-        .split_terminator('\0')
-        .count();
+    files: Sandbox<'_>,
+) -> Result<Option<String>, Refusal> {
     // The copy is made in the sandbox too, because a command could have replaced the
     // index with a link to a file it may not read.
     let own = checkout.git_dir.join("index");
@@ -794,20 +937,90 @@ pub fn start(
         copy: &scratch.dir.join("index"),
         unread: (!kept.is_empty()).then_some(list.as_path()),
     };
-    let snapshot = repo
-        .commit(
-            Some(copied),
-            &head,
-            "Uncommitted changes, copied for an agent",
-            run.files,
-        )
+    repo.commit(Some(copied), head, message, files)
         .map_err(|refusal| {
             Refusal::new(format!(
                 "the uncommitted changes could not be copied: {refusal}"
             ))
-        })?;
+        })
+}
+
+/// Make the branch that `owner` will work on, at a commit that has the files of `source`'s
+/// checkout as they are now. `session` is the fork itself, or the session an agent belongs
+/// to. The worktree itself comes later, below `root`.
+///
+/// # Errors
+///
+/// `source` is not in a git checkout, has no commit yet or is in the middle of a merge
+/// or a rebase, or git refused. Nothing is left behind.
+pub fn start(
+    source: &Path,
+    root: &Path,
+    owner: Owner<'_>,
+    session: &str,
+    scratch: Scratch<'_>,
+    run: Sandboxes<'_>,
+) -> Result<Start, Refusal> {
+    let checkout = checkout_of(source)?;
+    let repo = Repo::at(&checkout.root)?;
+    let head = head_commit(&checkout, repo.git(HEAD_COMMIT))?;
+    if let Some(what) = unfinished(&checkout) {
+        return Err(Refusal::hinted(
+            format!("{} is in the middle of {what}", checkout.root.display()),
+            "finish or abort it first",
+        ));
+    }
+    let top = checkout.root.to_str().ok_or_else(|| {
+        Refusal::new(format!(
+            "the checkout {} is not a UTF-8 path",
+            checkout.root.display()
+        ))
+    })?;
+    let group = root.join(checkout.repo_name());
+    let (folder, whose, message) = match owner {
+        Owner::Agent(_) => (
+            group.join(FOLDER),
+            "agents",
+            "Uncommitted changes, copied for an agent",
+        ),
+        Owner::Fork(prefix, _) => (
+            group.join(prefix),
+            "forks",
+            "Uncommitted changes, copied for a fork",
+        ),
+    };
+    if folder.join(".git").exists() {
+        return Err(Refusal::hinted(
+            format!(
+                "{} is a worktree, and those of {whose} go inside a folder of that name",
+                folder.display()
+            ),
+            "remove that worktree, or set worktree.root to another folder",
+        ));
+    }
+    let mut untracked = 0;
+    let (head, snapshot) = match owner {
+        Owner::Fork(_, Some(turn)) => {
+            turn.bring(&repo, scratch, run.files)?;
+            let snapshot = (turn.commit != turn.head).then(|| turn.commit.clone());
+            (turn.head.clone(), snapshot)
+        }
+        _ => {
+            untracked = repo
+                .git(&["ls-files", "--others", "--exclude-standard", "-z"])?
+                .split_terminator('\0')
+                .count();
+            let snapshot = as_now(&repo, &checkout, &head, message, scratch, run.files)?;
+            (head, snapshot)
+        }
+    };
     let commit = snapshot.as_ref().unwrap_or(&head);
-    let branch = repo.make_branch(&group, label, commit, session, run.refs)?;
+    let branch = match owner {
+        Owner::Agent(label) => repo.make_branch(&folder, label, commit, session, run.refs)?,
+        Owner::Fork(prefix, _) => {
+            repo.make_fork_branch(&group, prefix, commit, session, run.refs)?
+        }
+    };
     let worktree = AgentWorktree::new(
         top,
         branch,
@@ -834,9 +1047,11 @@ pub struct Left {
     pub files: Vec<String>,
 }
 
-/// An agent's worktree and branch, as its repository has them now.
+/// The worktree and branch of an agent or a fork, as their repository has them now.
 #[derive(Debug)]
 pub struct Tree<'a> {
+    /// The session, when it is the worktree of a fork.
+    fork: Option<&'a str>,
     repo: Repo,
     /// Where the repository keeps what it knows of its worktrees.
     records: PathBuf,
@@ -859,6 +1074,27 @@ impl<'a> Tree<'a> {
     ///
     /// git refused.
     pub fn find(held: &'a AgentWorktree, root: Option<&Path>) -> Result<Option<Self>, Refusal> {
+        Self::look(held, root, None)
+    }
+
+    /// [`find`](Self::find), for the worktree of the fork `session`.
+    ///
+    /// # Errors
+    ///
+    /// git refused.
+    pub fn of_fork(
+        held: &'a AgentWorktree,
+        root: Option<&Path>,
+        session: &'a str,
+    ) -> Result<Option<Self>, Refusal> {
+        Self::look(held, root, Some(session))
+    }
+
+    fn look(
+        held: &'a AgentWorktree,
+        root: Option<&Path>,
+        fork: Option<&'a str>,
+    ) -> Result<Option<Self>, Refusal> {
         let source = Path::new(&held.source);
         // Not one found further up, which would be some other repository.
         let Some(checkout) = Checkout::detect(source).filter(|checkout| checkout.root == source)
@@ -876,9 +1112,13 @@ impl<'a> Tree<'a> {
             }
         });
         let entries = parse_entries(&repo.git(LIST)?);
-        // A person's worktree goes to the same folder as an agent's, on a branch that is
-        // marked where no command in the sandbox can write.
-        let taken = is_servo_branch(source, &held.branch)?;
+        // A person's worktree, also that of a fork, goes to the same folder as an agent's, on
+        // a branch that is marked where no command in the sandbox can write.
+        let marked = is_servo_branch(source, &held.branch)?;
+        let taken = match fork {
+            None => marked,
+            Some(_) => !marked && branch_exists(source, &held.branch)?,
+        };
         let on_branch = |path: &Path, branch: Option<&str>| {
             path.exists() && branch == Some(held.branch.as_str())
         };
@@ -903,6 +1143,7 @@ impl<'a> Tree<'a> {
             })
             .map(|entry| entry.path.clone());
         Ok(Some(Self {
+            fork,
             repo,
             records: checkout.common_dir.join("worktrees"),
             held,
@@ -911,6 +1152,13 @@ impl<'a> Tree<'a> {
             elsewhere,
             taken,
         }))
+    }
+
+    /// The same, made at `place` when it has to be, wherever new ones go now.
+    #[must_use]
+    pub fn at(mut self, place: &Path) -> Self {
+        self.place = Some(place.to_path_buf());
+        self
     }
 
     /// Where the worktree is, when it is there with all its files.
@@ -940,8 +1188,14 @@ impl<'a> Tree<'a> {
         }
         if self.taken {
             return Err(Refusal::hinted(
-                format!("{branch} is not this agent's branch any more"),
-                "delete or rename that branch, or start a new agent",
+                match self.fork {
+                    None => format!("{branch} is not this agent's branch any more"),
+                    Some(_) => format!("{branch} is not this fork's branch any more"),
+                },
+                match self.fork {
+                    None => "delete or rename that branch, or start a new agent",
+                    Some(_) => "delete or rename that branch, or fork the session again",
+                },
             ));
         }
         let place = self
@@ -950,10 +1204,14 @@ impl<'a> Tree<'a> {
             .ok_or_else(|| Refusal::new("there is no folder to make a worktree in"))?;
         if self.tip().is_none() {
             let reference = format!("refs/heads/{branch}");
+            let made = self.fork.map_or(MADE, |_| MADE_FOR_FORK);
             // The last word says that it must not exist.
-            let make = ["update-ref", "--create-reflog", "-m", MADE, &reference];
+            let make = ["update-ref", "--create-reflog", "-m", made, &reference];
             self.repo
                 .write(&[&make[..], &[&self.held.start, ""]].concat(), refs)?;
+            if self.fork.is_some() {
+                self.repo.git(&["config", &marker(branch), branch])?;
+            }
         }
         if self.records.is_symlink() {
             return Err(Refusal::new(format!(
@@ -1124,11 +1382,83 @@ impl<'a> Tree<'a> {
         Ok(left)
     }
 
-    /// Take back what [`start`] made, for an agent that was not started after all.
+    /// Remove the worktree of a fork that nothing was done in, with its branch, and say
+    /// whether it went. What the fork started from stays. `files` can read the worktree.
+    ///
+    /// It stays when anything in it is not what it started as, or is a file git ignores that
+    /// is not in a folder ignored as a whole, since the owner may have put it there.
+    ///
+    /// # Errors
+    ///
+    /// git refused. What is there stays.
+    pub fn end_unused(&self, run: Sandboxes<'_>) -> Result<bool, Refusal> {
+        let Some(path) = self.path() else {
+            return Ok(false);
+        };
+        if self.tip().as_deref() != Some(self.held.start.as_str())
+            || !self.is_untouched(path, run.files)?
+            || has_ignored_file(path)?
+        {
+            return Ok(false);
+        }
+        self.take_down(path)?;
+        self.drop_fork_branch(run.refs);
+        Ok(true)
+    }
+
+    /// Whether the checkout at `path` is on its branch with the files of that branch.
+    fn is_untouched(&self, path: &Path, files: Sandbox<'_>) -> Result<bool, Refusal> {
+        let Some(checkout) = Checkout::detect(path).filter(|checkout| checkout.root == path) else {
+            return Ok(false);
+        };
+        if unfinished(&checkout).is_some() || checkout.branch() != Some(self.held.branch.as_str()) {
+            return Ok(false);
+        }
+        let repo = Repo::at(path)?;
+        // A file git was told not to look at says nothing of its changes, and a repository
+        // inside this one says nothing of its commits.
+        let known = repo.git(&["ls-files", "--stage", "-v", "-z"])?;
+        let told = known.split_terminator('\0').all(|entry| {
+            entry.starts_with("H ")
+                && !(entry.starts_with("H 160000 ")
+                    && entry
+                        .split_once('\t')
+                        .is_some_and(|(_, name)| path.join(name).join(".git").exists()))
+        });
+        if !told {
+            return Ok(false);
+        }
+        let status = repo.line(&["status", "--porcelain", "--untracked-files=normal"]);
+        let line = format!(
+            "export GIT_OPTIONAL_LOCKS=0 && changed=$({status}) && \
+             if [ -z \"$changed\" ]; then echo {SAME}; fi"
+        );
+        let printed = files(&line).map_err(|printed| Refusal::new(reason(&printed)))?;
+        // Warnings come before it.
+        Ok(printed.lines().last() == Some(SAME))
+    }
+
+    /// Delete the branch of a fork, and what marks it, unless somebody has it checked out.
+    fn drop_fork_branch(&self, refs: Sandbox<'_>) {
+        self.repo.drop_branch(&self.held.branch, refs);
+        if self.tip().is_none() {
+            let _ = self
+                .repo
+                .git(&["config", "--unset-all", &marker(&self.held.branch)]);
+        }
+    }
+
+    /// Take back what [`start`] made, for an agent or a fork that was not started after all.
     /// `refs` can write to the repository's refs.
     pub fn forget(&self, refs: Sandbox<'_>) {
-        self.repo.drop_branch(&self.held.branch, refs);
-        let pattern = format!("{STARTS}/*/{}", leaf(self.held));
+        match self.fork {
+            None => self.repo.drop_branch(&self.held.branch, refs),
+            Some(_) => self.drop_fork_branch(refs),
+        }
+        let pattern = match self.fork {
+            None => format!("{STARTS}/*/{}", leaf(self.held)),
+            Some(session) => format!("{FORKS}/{session}/"),
+        };
         let kept = self
             .repo
             .git(&["for-each-ref", "--format=%(refname)", &pattern])

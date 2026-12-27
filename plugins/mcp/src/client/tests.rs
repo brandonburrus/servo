@@ -40,7 +40,7 @@ async fn a_server_that_answers_gets_a_connected_client_that_can_list_its_tools()
 
 #[tokio::test]
 async fn the_tool_list_is_not_stale_until_the_server_says_it_changed() {
-    let stale = Arc::new(AtomicBool::new(false));
+    let stale = Arc::<Stale>::default();
 
     let client = serve(
         served(),
@@ -53,12 +53,12 @@ async fn the_tool_list_is_not_stale_until_the_server_says_it_changed() {
     .expect("connects");
     client.peer().list_all_tools().await.expect("lists");
 
-    assert!(!stale.load(Ordering::SeqCst));
+    assert!(!stale.tools.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
 async fn a_list_changed_notification_marks_the_tool_list_stale() {
-    let stale = Arc::new(AtomicBool::new(false));
+    let stale = Arc::<Stale>::default();
     let client = serve(
         served(),
         "fixture",
@@ -76,7 +76,7 @@ async fn a_list_changed_notification_marks_the_tool_list_stale() {
         .expect("grows");
 
     eventually("the client noted the change", || async {
-        stale.load(Ordering::SeqCst)
+        stale.tools.load(Ordering::SeqCst)
     })
     .await;
 }
@@ -132,7 +132,7 @@ async fn a_server_that_hangs_up_during_the_handshake_fails_with_a_one_line_reaso
 #[test]
 fn the_roots_capability_and_answer_are_present_only_when_the_host_has_a_project_root() {
     let with_root = Handler {
-        stale: Arc::new(AtomicBool::new(false)),
+        stale: Arc::<Stale>::default(),
         project_root: Some("/repo/project".into()),
         server: Arc::from("fixture"),
         elicitation: Arc::new(ElicitationBridge::default()),
@@ -143,7 +143,7 @@ fn the_roots_capability_and_answer_are_present_only_when_the_host_has_a_project_
     assert_eq!(roots[0].uri, "file:///repo/project");
 
     let without_root = Handler {
-        stale: Arc::new(AtomicBool::new(false)),
+        stale: Arc::<Stale>::default(),
         project_root: None,
         server: Arc::from("fixture"),
         elicitation: Arc::new(ElicitationBridge::default()),
