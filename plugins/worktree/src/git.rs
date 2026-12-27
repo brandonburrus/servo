@@ -286,6 +286,47 @@ impl Checkout {
     }
 }
 
+/// Refuse a link on the way to `place`, where git is about to make or has a worktree of the
+/// repository `checkout` is of. One below `root`, or anywhere in the checkout, can have
+/// been made by a command, and would lead what is written there somewhere else. Links
+/// further up are the owner's own.
+fn no_link_on_the_way(
+    place: &Path,
+    root: Option<&Path>,
+    checkout: &Checkout,
+) -> Result<(), Refusal> {
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let roots: Vec<PathBuf> = root
+        .iter()
+        .flat_map(|root| [root.to_path_buf(), real(root)])
+        .collect();
+    let projects: Vec<PathBuf> = [Some(checkout.root.clone()), checkout.main()]
+        .into_iter()
+        .flatten()
+        .map(|project| real(&project))
+        .collect();
+    let link = place.ancestors().filter(|at| at.is_symlink()).find(|at| {
+        let below_root = roots
+            .iter()
+            .any(|root| at.starts_with(root) && *at != root.as_path());
+        below_root
+            || at.parent().is_some_and(|parent| {
+                let parent = real(parent);
+                projects.iter().any(|project| parent.starts_with(project))
+            })
+    });
+    match link {
+        None => Ok(()),
+        Some(link) => Err(Refusal::hinted(
+            format!(
+                "{} is a link, and the worktree would be where it leads",
+                link.display()
+            ),
+            "remove the link, or set worktree.root to another folder",
+        )),
+    }
+}
+
 /// The branch `dir`'s checkout is on, for a listing.
 #[must_use]
 pub fn branch_at(dir: &Path) -> Option<String> {
@@ -296,7 +337,8 @@ pub fn branch_at(dir: &Path) -> Option<String> {
 /// answer: a command can put a FIFO or a device there, and reading one never ends.
 fn read_small(path: &Path) -> Option<String> {
     const MOST: u64 = 4096;
-    let meta = fs::metadata(path).ok()?;
+    // git writes none of these as a link, which would read some other file.
+    let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MOST {
         return None;
     }
@@ -674,6 +716,7 @@ pub fn add_from(
     // `path` may sit a `prefix` segment deeper than `group`, so its own parent,
     // not `group`, is what has to exist before git creates the leaf itself.
     let parent = path.parent().unwrap_or(&group);
+    no_link_on_the_way(&path, Some(root), &checkout)?;
     fs::create_dir_all(parent)
         .map_err(|error| Refusal::new(format!("could not create {}: {error}", parent.display())))?;
     // Read before `git worktree add` runs, which is the one step this can

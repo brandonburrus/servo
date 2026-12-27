@@ -278,8 +278,8 @@ rest is built. All of it holds whatever the settings:
 
 ## Memory
 
-A session can go on for weeks, and many agents can work at once, so what is held in memory does not grow with
-the log. These bounds are fixed, with no setting:
+A session can go on for weeks, and many agents can work at once, so only the conversation is
+held in full, and the rest of the log is not. These bounds are fixed, with no setting:
 
 - **The conversation is held once** by the process of the session. The history kept for late listeners, the
   session itself, and what commands read of it share each message (`Transcript::share`).

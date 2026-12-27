@@ -35,8 +35,10 @@ carries the actual path.
 
 One connection per request, JSON-RPC 2.0 over newline-delimited UTF-8, one
 message per line. The socket is owner-only (`0600`). At most 64 connections are
-served at once; a connection beyond the cap is closed without a frame, and an
-idle connection is closed if its request line does not arrive within 5 seconds. Closing the session aborts the connections still open.
+served at once. A connection beyond the cap takes the place of the one that has
+gone longest without sending its request line, and is closed without a frame when
+all 64 have sent theirs. An idle connection is closed if its request line does not
+arrive within 5 seconds. Closing the session aborts the connections still open.
 
 Every request carries a `token`, whose value is in `SERVO_TOKEN`. The token is
 checked before the rest of the request is decoded, and any valid token reaches
@@ -96,7 +98,8 @@ invocation against the owner's permissions:
 | A running call or job that did not | It is decided now. A question pauses the call's timeout. |
 | A call, job, or `!` command that has ended | It is decided now, and refused if it would need a question. |
 
-A refusal is `-32003` with the reason. A lone `--help` or `-h` is never checked.
+A refusal is `-32003` with the reason. A lone `--help` or `-h` is checked as any
+other invocation is.
 
 A request that presents the running `!` command's token runs without
 `SERVO_BASH`, unless its caller set the marker.
@@ -143,7 +146,8 @@ one response and no output frames.
 
 `session.rename` names the session, as `/rename` does, and answers with the name
 as stored. [`servo session rename --current`](/reference/commands/session/) sends
-it.
+it. The token of a call, job, or `!` command that has ended is refused, here and by
+`permissions.inherit`.
 
 ```json
 { "jsonrpc": "2.0", "id": 1, "method": "secret.resolved", "params": { "token": "<hex>", "name": "provider/openai" } }

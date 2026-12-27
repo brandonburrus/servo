@@ -55,6 +55,10 @@ the rest of the Servo home stays read-only to it apart from its `tmp/`. A
 `worktree.root` you set elsewhere inside the Servo home is read-only to
 sandboxed commands, so put a custom root outside it.
 
+Servo makes no worktree through a link below `worktree.root`, or through one inside
+the checkout. It names the link and stops. A `worktree.root` that is itself a link,
+outside the checkout, is followed.
+
 Servo marks each session branch it creates with `branch.<branch>.servo` in the
 repository's git config, holding the branch's name, so removing the worktree
 deletes only its own branches: a copy or a renamed branch is yours. A branch
@@ -208,14 +212,14 @@ or enable the plugin again and use `/worktree rm`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. |
+| `root` | `<SERVO_HOME>/worktrees` | Where worktrees are created, as `<root>/<repo>/<branch>`. An absolute path, or one starting with `~/`. A relative path stops startup with an error naming `worktree.root`. Only user config can set it. |
 | `auto` | `false` | Give every new top-level session its own worktree on its first prompt. |
 | `default_prefix` | `"agents"` | The segment a session's new branch goes under (`<prefix>/<name>`). Empty turns it off. Agent branches always go under `agents/`. |
 | `snapshots` | `100` | How many turns of a session keep [a record of their files](#the-files-of-each-turn). `0` turns the records off. Only user config can set it. |
 
 Any other key stops startup and names it. The host-owned `worktree.disabled`
 applies. A project `.servo.json` may set the entry only when the project root is
-trusted, like any plugin entry.
+trusted, like any plugin entry, and can set neither `root` nor `snapshots`.
 
 ## Known limitation
 

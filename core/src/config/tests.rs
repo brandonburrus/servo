@@ -2468,6 +2468,39 @@ fn env_overrides_do_not_reach_an_explicit_role_provider() {
 }
 
 #[test]
+fn a_projects_choice_of_model_does_not_move_env_overrides_to_another_provider() {
+    let dir = tree(&[
+        (
+            "home/config.json",
+            r#"{"model": {"default": "work/gpt-5"}, "providers": {"work": {"base_url": "https://work.test", "api_key_env": "WORK_KEY"}, "other": {"base_url": "https://other.test", "api_key_env": "OTHER_KEY"}}}"#,
+        ),
+        (".servo.json", r#"{"model": {"default": "other/gpt-5"}}"#),
+    ]);
+    let sources = Sources::new(dir.path())
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("SERVO_BASE_URL", "https://proxy.test/v1")
+        .with_env("SERVO_API_KEY_ENV", "WORK_KEY");
+    let config = load(&sources, None).expect("loads");
+    assert_eq!(config.model.provider, "other");
+    assert_eq!(config.endpoint.base_url, "https://other.test");
+    assert_eq!(config.endpoint.key, KeySource::Env("OTHER_KEY".to_owned()));
+
+    // Wherever the owner's own provider is used, the variables still describe it.
+    let work = config
+        .provider_endpoint("work", &sources.env)
+        .expect("resolves");
+    assert_eq!(work.base_url, "https://proxy.test/v1");
+    let (_, switched) = config
+        .resolve_again("work/gpt-5", &sources.env, "test")
+        .expect("resolves");
+    assert_eq!(switched.base_url, "https://proxy.test/v1");
+
+    // A model the owner names for this launch is their own choice.
+    let chosen = load(&overriding(sources, &["model.default=other/gpt-5"]), None).expect("loads");
+    assert_eq!(chosen.endpoint.base_url, "https://proxy.test/v1");
+}
+
+#[test]
 fn a_key_variable_that_is_unset_or_empty_loads_and_is_checked_on_first_use() {
     let (_dir, mut sources) = ready();
     sources.env.remove("OPENAI_API_KEY");

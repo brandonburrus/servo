@@ -278,8 +278,28 @@ fn show(name: &str, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fai
         .runtime
         .provider_config(name)
         .ok_or_else(|| unknown(name, setup.runtime.named_providers()))?;
+    // What `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` put in place of the config's own,
+    // which is where a request goes, unless `-c` set the same key.
+    let env_of = |variable: &str, fields: &[&str]| {
+        let pinned = fields.iter().any(|field| {
+            overrides
+                .iter()
+                .any(|given| given.key == ["providers", name, field])
+        });
+        sources
+            .env
+            .get(variable)
+            .filter(|value| !value.is_empty())
+            .filter(|_| !pinned && setup.runtime.env_provider() == Some(name))
+    };
+    let env_url = env_of("SERVO_BASE_URL", &["base_url"]);
+    let env_key = env_of("SERVO_API_KEY_ENV", &["api_key_env", "api_key_secret"]);
+    let key_source = env_key.map_or_else(
+        || provider.key_source(name),
+        |variable| KeySource::Env(variable.clone()),
+    );
     let key = providers::key_state(
-        &provider.key_source(name),
+        &key_source,
         &sources.env,
         providers::stored_names(&plugins).as_deref(),
     );
@@ -296,23 +316,34 @@ fn show(name: &str, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fai
             .iter()
             .map(|(glob, api)| ("api by model", format!("{glob} uses {api}"))),
     );
-    rows.extend(
-        provider
-            .base_url
-            .iter()
-            .map(|url| ("address", redacted_url(url))),
-    );
-    rows.extend(
-        provider
-            .base_url_by_api
-            .iter()
-            .map(|(api, url)| ("address by api", format!("{api} at {}", redacted_url(url)))),
-    );
+    match env_url {
+        Some(url) => rows.push((
+            "address",
+            format!("{}, from $SERVO_BASE_URL", redacted_url(url)),
+        )),
+        None => {
+            rows.extend(
+                provider
+                    .base_url
+                    .iter()
+                    .map(|url| ("address", redacted_url(url))),
+            );
+            rows.extend(
+                provider.base_url_by_api.iter().map(|(api, url)| {
+                    ("address by api", format!("{api} at {}", redacted_url(url)))
+                }),
+            );
+        }
+    }
+    let shown = match key.state {
+        "" => key.source,
+        state => format!("{} ({state})", key.source),
+    };
     rows.push((
         "key",
-        match key.state {
-            "" => key.source,
-            state => format!("{} ({state})", key.source),
+        match env_key {
+            Some(_) => format!("{shown}, from $SERVO_API_KEY_ENV"),
+            None => shown,
         },
     ));
     rows.push((

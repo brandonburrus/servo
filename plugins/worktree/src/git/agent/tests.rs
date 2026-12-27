@@ -1665,3 +1665,77 @@ fn a_deleted_fork_lets_go_of_a_start_that_is_kept_elsewhere() {
     assert_eq!(let_go(&world.repo, &["ses_1"], &sandboxed), Ok(Vec::new()));
     assert_eq!(world.kept(), "");
 }
+
+/// A root inside the checkout is one a command can write, links and all.
+#[test]
+fn a_link_on_the_way_to_a_worktree_is_refused() {
+    let world = World::new();
+    let held = world.start("parser");
+    let root = world.repo.join(".worktrees");
+    let elsewhere = world.base.join("elsewhere");
+    let refused = |link: &Path, root: &Path| {
+        fs::create_dir_all(link.parent().expect("a folder")).expect("mkdir");
+        fs::create_dir_all(&elsewhere).expect("mkdir");
+        std::os::unix::fs::symlink(&elsewhere, link).expect("link");
+        let tree = Tree::find(&held, Some(root))
+            .expect("git answers")
+            .expect("the checkout is there");
+        let refusal = tree.attach(&sandboxed).expect_err("refused");
+        assert!(refusal.problem.contains("is a link"), "{}", refusal.problem);
+        assert_eq!(
+            fs::read_dir(&elsewhere).expect("a folder").count(),
+            0,
+            "nothing was written where it leads"
+        );
+        fs::remove_file(link).expect("unlink");
+    };
+    refused(&root, &root);
+    refused(&root.join("proj"), &root);
+    refused(&root.join("proj/agents"), &root);
+    refused(
+        &world.repo.join("deep"),
+        &world.repo.join("deep/.worktrees"),
+    );
+    // And below a root outside the checkout.
+    refused(&world.root().join("proj/agents"), &world.root());
+}
+
+#[test]
+fn a_worktree_that_a_link_now_leads_elsewhere_is_not_opened() {
+    let world = World::new();
+    let held = world.start("parser");
+    let path = world.open(&held);
+    let group = path.parent().expect("a folder").to_path_buf();
+    let moved = world.base.join("moved");
+    fs::rename(&group, &moved).expect("moved");
+    std::os::unix::fs::symlink(&moved, &group).expect("link");
+    let tree = world.tree(&held);
+    assert_eq!(tree.path(), None);
+    let refusal = tree.attach(&sandboxed).expect_err("refused");
+    assert!(refusal.problem.contains("is a link"), "{}", refusal.problem);
+}
+
+/// A root that is itself a link, outside any checkout, is the owner's to choose.
+#[test]
+fn a_root_that_is_the_owners_own_link_is_followed() {
+    let world = World::new();
+    let held = world.start("parser");
+    let real = world.base.join("disk");
+    fs::create_dir(&real).expect("mkdir");
+    std::os::unix::fs::symlink(&real, world.root()).expect("link");
+    let path = world.open(&held);
+    assert!(path.starts_with(&real), "{}", path.display());
+    assert_eq!(world.tree(&held).path(), Some(path.as_path()));
+}
+
+#[test]
+fn a_lock_that_is_a_link_is_not_read() {
+    let world = World::new();
+    let held = world.start("parser");
+    let path = world.open(&held);
+    let checkout = Checkout::detect(&path).expect("a checkout");
+    let outside = world.base.join("outside");
+    fs::write(&outside, MARK).expect("write");
+    std::os::unix::fs::symlink(&outside, checkout.git_dir.join("locked")).expect("link");
+    assert!(!is_marked(&path));
+}

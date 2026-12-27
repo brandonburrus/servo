@@ -245,3 +245,25 @@ fn a_changed_shell_makes_no_line_plain() {
     assert!(examined("rm a.rs", true, None).is_none());
     assert!(examined("rm a.rs", false, Some("/usr/bin")).is_none());
 }
+
+#[test]
+fn an_edit_of_what_steers_later_runs_is_reviewed() {
+    let place = place();
+    for line in [
+        "touch .github/workflows/ci.yml",
+        "echo x > .github/actions/build/action.yml",
+        "mkdir -p .claude/skills/x",
+        "tee .servo/agents/reviewer.md",
+        "cp a.rs .agents/skills/x/SKILL.md",
+        "rm -rf .github",
+        "mv src .claude",
+        "touch .circleci/config.yml",
+        "touch .gitlab-ci.yml",
+        "touch .GitHub/Workflows/ci.yml",
+    ] {
+        assert_eq!(place.edits(line), None, "{line}");
+    }
+    for line in ["touch .github/CODEOWNERS", "touch src/agents/a.rs"] {
+        assert!(place.edits(line).is_some(), "{line}");
+    }
+}

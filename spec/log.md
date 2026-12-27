@@ -4,8 +4,13 @@
 
 - `session.storage.over_limit` can be `delete`: whole sessions go when trimming is not enough, except those that
   hold work ([storage](tech/storage.md#everything-else), `S443`). `TrimRequest` and `TrimReport` name them, so a surface deletes only what the owner saw.
-- [Memory](tech/storage.md#memory) no longer grows with the log (`S569`, which completes `F135`): old events are read from the disk, a
+- [Memory](tech/storage.md#memory) holds the conversation and not the rest of the log (`S569`, which completes `F135`): old events are read from the disk, a
   conversation is held once, attachments go with their turn, and the terminal lets go of rows far from the screen. A log can be of any length.
+- A provider's replies and error bodies have [size limits](tech/providers.md), a provider on this machine takes no proxy, and
+  `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the owner's own default model, as the owner approved.
+- `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to
+  make a worktree. An agent works in the folder of its worktree that matches its parent's, and has the run's hooks
+  ([subagents](tech/subagents.md#worktrees)). Committing what an agent left has a time limit of its own.
 - The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
   An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
 - In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and
