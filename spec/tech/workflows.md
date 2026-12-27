@@ -453,7 +453,7 @@ hint: a session runs one workflow at a time; stop it with `workflow stop`, or st
   it did. Their answers go to the run and never to the coordinator, also after a restart or an `agent send`.
 - **Only a session that a person or a script started can run a workflow.** An agent, a step included, has none of these
   verbs. So hostile text that reaches a step cannot change the plan, and no run nests in another.
-- **The run is a job.** `job list` shows it with the kind `workflow`, and `job kill` stops it. `job logs` names `workflow show`, and `job wake`
+- **The run is a job.** `job list` shows it with the kind `workflow`, and `job kill` stops it. `job logs` names `workflow show`, and a [wake](wakes.md)
   is not needed, because the end is always delivered.
 - **A read-only session cannot start one**, and a headless one cannot start one that has an `ask` step.
 - **Exit codes** are those of `agent`: `0`, `2` for what cannot be read or is refused, and `1` for any other failure, a failed

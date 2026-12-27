@@ -2,6 +2,10 @@
 
 ## 2026-12-26
 
+- Designed [wakes](tech/wakes.md) (`F187`, [ADR-0111](adr/0111-waiting-is-a-command-of-its-own.md)) after a session was woken three
+  times for nothing. The owner approved one `wake` command in place of `job wake` and `agent wake`, with `--within` and
+  `--on-output`, and `job start` with `--wake` and `--exclude`. The two faults behind it come first (`S884`, `S885`). A review against
+  the code changed how agents' answers wait and who has the command. The SDK names and the new wake triggers are still to be reviewed.
 - The [system prompt](tech/agent-loop.md#system-prompt) closes with what a reply may be written in, GFM markdown with
   `mermaid`, in place of asking for a summary. The owner wants structure rather than paragraphs.
 - The main view of the terminal is a [column](DESIGN.md#layout) of at most 120 cells with a margin (`F186`), from a mock that the

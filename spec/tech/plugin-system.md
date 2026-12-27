@@ -1354,6 +1354,9 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
 Planned (`F166`): `job start --port N`, up to 4 times, lets the job listen on that port of this computer once
 the owner allowed it ([executors](executors.md#listening-on-this-computer)).
 
+Planned (`F187`): a command of its own, [`wake`](wakes.md), replaces `job wake`, and `job start` gets
+`--wake` and `--exclude`.
+
 - The host background service, not the plugin, spawns through the session's selected
   executor after awaiting its prepare hook, with the session environment and
   `grant: None`, and keeps the guard at `<session>/jobs/run/<id>.guard` and the private

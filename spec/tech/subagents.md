@@ -122,6 +122,7 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
   `wake armed for agent 1, agent 2`, `no agents are running`, or the state of an agent that
   has ended. An agent below the caller's own is refused, because it answers the agent that
   started it. Nothing arms it but a call: without one, each answer starts a turn.
+  The planned [`wake`](wakes.md) (`F187`) replaces it.
 - **The command's summary and help say what agents do and never when to use one.** How to wait
   for one is the exception: both prefer `agent wake` over `sleep`, as `job` does, because a
   session that sleeps holds its turn open for nothing. Both also prefer `start` over `run` for
