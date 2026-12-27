@@ -51,7 +51,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Accepted, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin](0038-publish-the-jobs-plugin.md) | Accepted, amends 0013, amended by 0040 | 2026-12-21 |
 | 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Accepted | 2026-12-21 |
-| 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038, amended by 0090, 0102 | 2026-12-21 |
+| 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038, amended by 0090, 0102, 0113 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Accepted, amends 0011, amended by 0053 | 2026-12-18 |
 | 0042 | [The workspace manifests define the published crate set](0042-published-set-from-manifests.md) | Accepted | 2026-12-20 |
 | 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072, 0097, 0098, 0099, 0100, 0109 | 2026-12-21 |
@@ -120,3 +120,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0110 | [Servo can sign in to GitHub itself, and only to read](0110-servo-signs-in-to-github.md) | Proposed, amends 0099 | 2026-12-27 |
 | 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Accepted, amends 0036, 0056 | 2026-12-26 |
 | 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |
+| 0113 | [A configured hook can run without a session](0113-a-configured-hook-can-run-without-a-session.md) | Accepted, amends 0040 | 2026-12-27 |

@@ -9,7 +9,7 @@ use serde_json::json;
 use servo_agent_sdk::QuestionId;
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, ConfiguredHook, Event, EventPayload, HookOutcome, OnAsk,
-    RegisteredHook, Result as PluginResult, RunTerms, SessionCtx, SessionId,
+    RegisteredHook, Result as PluginResult, RunTerms, SessionId,
 };
 
 use super::*;
@@ -185,7 +185,11 @@ impl ConfiguredHook for Fixed {
         crate::DEFAULT_HOOK_TIMEOUT
     }
 
-    async fn call(&self, _: HookPayload, _: &SessionCtx) -> PluginResult<HookOutcome> {
+    async fn call(
+        &self,
+        _: HookPayload,
+        _: &servo_agent_sdk::HandlerCtx,
+    ) -> PluginResult<HookOutcome> {
         Ok(self.outcome.clone())
     }
 }
@@ -209,7 +213,11 @@ impl ConfiguredHook for Seer {
         crate::DEFAULT_HOOK_TIMEOUT
     }
 
-    async fn call(&self, payload: HookPayload, _: &SessionCtx) -> PluginResult<HookOutcome> {
+    async fn call(
+        &self,
+        payload: HookPayload,
+        _: &servo_agent_sdk::HandlerCtx,
+    ) -> PluginResult<HookOutcome> {
         self.seen.lock().expect("seen").push(payload);
         Ok(HookOutcome::Continue)
     }

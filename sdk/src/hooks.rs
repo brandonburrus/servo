@@ -1707,6 +1707,75 @@ pub trait ToolAfterHook: Send + Sync + 'static {
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer>;
 }
 
+/// What a [`ConfiguredHook`] is given besides the event.
+///
+/// A handler can run where no session is open, as when `servo worktree rm` removes a
+/// worktree, so this has only what is there in both cases.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct HandlerCtx {
+    session: Option<SessionId>,
+    cwd: PathBuf,
+    redactor: Option<Scrubber>,
+}
+
+impl HandlerCtx {
+    /// A context in `cwd`, with no session, that scrubs nothing.
+    #[must_use]
+    pub fn new(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            session: None,
+            cwd: cwd.into(),
+            redactor: None,
+        }
+    }
+
+    /// The same context in the session `session`.
+    #[must_use]
+    pub fn with_session(mut self, session: SessionId) -> Self {
+        self.session = Some(session);
+        self
+    }
+
+    /// The same context, whose text `redactor` scrubs.
+    #[must_use]
+    pub fn with_redactor(mut self, redactor: RedactFn) -> Self {
+        self.redactor = Some(Scrubber(redactor));
+        self
+    }
+
+    /// The session the handler runs in. `None` outside a session.
+    #[must_use]
+    pub fn session_id(&self) -> Option<&SessionId> {
+        self.session.as_ref()
+    }
+
+    /// The directory of the session, or the one the command was run in.
+    #[must_use]
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// `text` with what the host would scrub from it removed. Without a redactor the
+    /// text comes back unchanged.
+    #[must_use]
+    pub fn redact(&self, text: &str) -> String {
+        match &self.redactor {
+            Some(Scrubber(redact)) => redact(text),
+            None => text.to_owned(),
+        }
+    }
+}
+
+impl fmt::Debug for HandlerCtx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HandlerCtx")
+            .field("session_id", &self.session)
+            .field("cwd", &self.cwd)
+            .finish_non_exhaustive()
+    }
+}
+
 /// One user-configured handler, run at the point it names.
 ///
 /// A handler sees a read-only [`HookPayload`] after every plugin hook at the
@@ -1714,6 +1783,9 @@ pub trait ToolAfterHook: Send + Sync + 'static {
 /// hooks, a handler fails open: an `Err` or an answer the point cannot carry is
 /// reported on `hook.completed` and the handler stays on, while a panic or a
 /// timeout turns that one handler off until `/reload`. A failure never allows.
+///
+/// [`HookPoint::WorktreeRemove`] is also reached outside a session. There is no log
+/// there, so what went wrong is told to the person instead.
 #[async_trait]
 pub trait ConfiguredHook: Send + Sync + 'static {
     /// The point the handler is configured for.
@@ -1723,7 +1795,7 @@ pub trait ConfiguredHook: Send + Sync + 'static {
     /// The longest the handler may run; the plugin's `hook_timeout_s` caps it.
     fn timeout(&self) -> Duration;
     /// Answer the point.
-    async fn call(&self, payload: HookPayload, ctx: &SessionCtx) -> Result<HookOutcome>;
+    async fn call(&self, payload: HookPayload, ctx: &HandlerCtx) -> Result<HookOutcome>;
 }
 
 /// One point's hook and the plugin that registered it.

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::bare_hooks::tests::configured;
 use crate::worktree::testing::{git_in, repository};
 
 fn entry(path: &str, main: bool) -> git::Entry {
@@ -80,7 +81,7 @@ fn repository_with_a_worktree() -> Repository {
         home: Some(base.clone()),
         worktrees,
         store: SessionStore::new(base.join("state")),
-        hooked: false,
+        hooks: configured(&[]),
     };
     Repository {
         _temp: temp,
@@ -217,10 +218,6 @@ fn what_servo_does_not_remove_is_left_where_it_is() {
     assert_eq!(repo.remove("agents/fix", true, None), Ok(1), "locked");
     git_in(&project, &["worktree", "unlock", &made]);
 
-    repo.context.hooked = true;
-    assert_eq!(repo.remove("agents/fix", true, None), Ok(1), "a hook");
-    repo.context.hooked = false;
-
     repo.context.cwd = repo.made.clone();
     let why = repo
         .remove("agents/fix", true, None)
@@ -228,4 +225,46 @@ fn what_servo_does_not_remove_is_left_where_it_is() {
     assert!(why.contains("you are in"), "{why}");
     assert!(repo.made.exists());
     assert!(theirs.exists());
+}
+
+#[test]
+fn a_hook_is_asked_after_the_answer_and_can_keep_the_worktree() {
+    let mut repo = repository_with_a_worktree();
+    let told = repo.base.join("told");
+    let script = format!("cat > {}; echo in use >&2; exit 2", told.display());
+    repo.context.hooks = configured(&[&script]);
+
+    assert_eq!(repo.remove("agents/fix", false, Some("n")), Ok(0));
+    assert!(!told.exists(), "no was the answer");
+    assert_eq!(repo.remove("agents/fix", false, Some("y")), Ok(1));
+    assert!(repo.made.exists());
+
+    let told: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(told).expect("read")).expect("json");
+    assert_eq!(told["hook_event_name"], "worktree_remove");
+    assert_eq!(told["path"], repo.made.display().to_string());
+    assert_eq!(told["branch"], "agents/fix");
+    assert_eq!(told["cwd"], repo.context.cwd.display().to_string());
+    assert!(told["root"].is_string(), "{told}");
+    assert!(told.get("session_id").is_none(), "{told}");
+
+    // One that fails has no say.
+    repo.context.hooks = configured(&["exit 1", "exit 0"]);
+    assert_eq!(repo.remove("agents/fix", true, None), Ok(0));
+    assert!(!repo.made.exists());
+}
+
+#[test]
+fn work_that_a_hook_leaves_in_the_worktree_is_not_deleted() {
+    for force in [false, true] {
+        let mut repo = repository_with_a_worktree();
+        if force {
+            fs::write(repo.made.join("new"), "text").expect("a file");
+        }
+        let late = repo.made.join("late");
+        repo.context.hooks = configured(&[&format!("echo text > {}", late.display())]);
+
+        assert_eq!(repo.remove("agents/fix", false, Some("y")), Ok(1));
+        assert!(late.exists());
+    }
 }

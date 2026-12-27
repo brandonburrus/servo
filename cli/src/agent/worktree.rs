@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 use super::blocking;
 use crate::app::{self, Given};
 use crate::args::Fail;
+use crate::bare_hooks::BareHooks;
 use crate::blocking::block_on;
 use crate::child::ChildSessions;
 use crate::forks::make_below;
@@ -64,6 +65,7 @@ const REFS: [&str; 6] = [
 pub(crate) struct Ground {
     worktrees: Worktrees,
     plugins: PluginSet,
+    hooks: BareHooks,
     sandbox: SandboxConfig,
     /// What the owner guards from the session these are made for.
     permissions: Arc<Permissions>,
@@ -191,6 +193,7 @@ impl Ground {
         };
         Ok(Self {
             worktrees,
+            hooks: BareHooks::of(&setup, &plugins),
             plugins,
             sandbox,
             permissions,

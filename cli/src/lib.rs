@@ -8,6 +8,7 @@ mod answer;
 mod app;
 mod args;
 mod assemble;
+mod bare_hooks;
 mod blocking;
 mod changelog;
 #[cfg(test)]

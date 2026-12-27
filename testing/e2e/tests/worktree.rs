@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use servo_agent_e2e::common::agents::{Terminal, Workspace, says};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, says, wait_until};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -673,14 +673,15 @@ fn a_worktree_servo_may_not_remove_is_refused_and_says_why() {
 
     let (status, why) = code(&[
         "-c",
-        "hooks.handlers=[{\"event\":\"worktree_remove\",\"type\":\"command\",\"command\":\"/bin/true\"}]",
+        "hooks.handlers=[{\"event\":\"worktree_remove\",\"type\":\"command\",\"command\":\"/bin/sh\",\
+         \"args\":[\"-c\",\"echo a demo runs there >&2; exit 2\"]}]",
         "worktree",
         "rm",
         "clean",
         "--yes",
     ]);
     assert_eq!(status, Some(1), "{why}");
-    assert!(why.contains("/worktree rm"), "{why}");
+    assert!(why.contains("a demo runs there"), "{why}");
     let (status, why) = code(&["-c", "worktree.disabled=true", "worktree", "ls"]);
     assert_eq!(status, Some(2), "{why}");
     assert!(why.contains("worktree plugin is off"), "{why}");
@@ -692,4 +693,43 @@ fn a_worktree_servo_may_not_remove_is_refused_and_says_why() {
         .args(["worktree", "ls"]);
     let outside = outside.output().expect("servo runs");
     assert_eq!(outside.status.code(), Some(2), "{outside:?}");
+}
+
+/// A hook runs in a process group of its own, which a Ctrl+C at the terminal does not reach.
+#[test]
+fn giving_up_on_a_removal_ends_its_hook_and_removes_nothing() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("one"), says("two")]);
+    let (clean, _) = two_worktrees(&work, &mock);
+    let started = work.project.parent().expect("a parent").join("hook-pid");
+    let script = format!(
+        "echo $$ > {0}.new; mv {0}.new {0}; sleep 60",
+        started.display()
+    );
+    let hooks = serde_json::json!([{"event": "worktree_remove", "type": "command",
+        "command": "/bin/sh", "args": ["-c", script], "timeout_s": 60}]);
+    let hooks = format!("hooks.handlers={hooks}");
+    let mut command = work.command(&mock);
+    command.args(["-c", &hooks, "worktree", "rm", "clean", "--yes"]);
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("servo runs");
+    wait_until("the hook runs", || started.exists());
+
+    let signal = |signal: &str, pid: &str| {
+        let sent = Command::new("kill")
+            .args([signal, pid])
+            .stderr(Stdio::null())
+            .status();
+        sent.expect("kill runs").success()
+    };
+    assert!(signal("-INT", &child.id().to_string()));
+
+    let status = child.wait().expect("it ends");
+    assert_eq!(status.code(), Some(1));
+    assert!(clean.exists());
+    let hook = std::fs::read_to_string(&started).expect("its process");
+    wait_until("the hook is gone", || !signal("-0", hook.trim()));
 }

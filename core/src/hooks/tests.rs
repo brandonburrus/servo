@@ -1292,7 +1292,11 @@ impl ConfiguredHook for Handler {
         self.timeout
     }
 
-    async fn call(&self, payload: HookPayload, _: &SessionCtx) -> PluginResult<HookOutcome> {
+    async fn call(
+        &self,
+        payload: HookPayload,
+        _: &servo_agent_sdk::HandlerCtx,
+    ) -> PluginResult<HookOutcome> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         self.payloads.lock().unwrap().push(payload);
         match &self.answer {
@@ -1788,4 +1792,82 @@ async fn an_elicitation_nobody_can_answer_is_declined_and_says_why() {
     assert_eq!(outcome.source, "policy");
     assert_eq!(outcome.reason.as_deref(), Some("no_owner"));
     assert!(outcome.content.is_none());
+}
+
+/// Ask `handlers` about a worktree with no session open.
+async fn outside(handlers: &[Arc<Handler>], cap: Option<Duration>) -> HandlersRun {
+    let registered: Vec<_> = handlers.iter().map(Handler::registered).collect();
+    let timeouts = cap
+        .map(|cap| ("hooks".to_owned(), cap))
+        .into_iter()
+        .collect();
+    let redaction = crate::RedactionBoundary::new(Some(Arc::new(Redactor)), None);
+    let payload = HookPayload::new(HookPoint::WorktreeRemove);
+    run_handlers(
+        &registered,
+        &timeouts,
+        payload,
+        Path::new("/repo"),
+        &redaction,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn handlers_outside_a_session_are_asked_until_one_blocks() {
+    let point = HookPoint::WorktreeRemove;
+    let elsewhere = Handler::new(HookPoint::WorktreeCreate, "command#0", Reply::Raise);
+    let raises = Handler::new(point, "command#1", Reply::Raise);
+    let panics = Handler::new(point, "command#2", Reply::Panic);
+    let blocks = Handler::new(
+        point,
+        "command#3",
+        Reply::Outcome(HookOutcome::Block {
+            reason: "it holds a secret".to_owned(),
+        }),
+    );
+    let last = Handler::new(point, "command#4", Reply::Outcome(HookOutcome::Continue));
+
+    let all = [&elsewhere, &raises, &panics, &blocks, &last].map(Arc::clone);
+    let run = outside(&all, None).await;
+
+    let reason = run.verdict.reason().expect("blocked");
+    assert!(!reason.contains("secret"), "{reason}");
+    assert!(matches!(&run.verdict, Verdict::Block { plugin, .. } if plugin == "command#3"));
+    let failed: Vec<&str> = run
+        .faults
+        .iter()
+        .map(|fault| fault.handler.as_str())
+        .collect();
+    assert_eq!(failed, ["command#1", "command#2"]);
+    assert_eq!((elsewhere.asked(), last.asked()), (0, 0));
+    let payloads = blocks.payloads.lock().unwrap();
+    assert_eq!(payloads[0].cwd.as_deref(), Some("/repo"));
+    assert_eq!(payloads[0].session_id, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handler_outside_a_session_that_takes_too_long_or_answers_wrong_blocks_nothing() {
+    let point = HookPoint::WorktreeRemove;
+    let slow = Handler::new(point, "http#0", Reply::Sleep(Duration::from_secs(60)))
+        .with_timeout(Duration::from_secs(30));
+    let allows = Handler::new(
+        point,
+        "command#1",
+        Reply::Outcome(HookOutcome::Allow {
+            reason: "fine".to_owned(),
+        }),
+    );
+
+    let run = outside(&[slow, allows], Some(Duration::from_secs(2))).await;
+
+    assert_eq!(run.verdict, Verdict::Continue);
+    let said: Vec<&str> = run
+        .faults
+        .iter()
+        .map(|fault| fault.message.as_str())
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].contains("within 2s"), "{said:?}");
+    assert!(said[1].contains("is not an answer"), "{said:?}");
 }

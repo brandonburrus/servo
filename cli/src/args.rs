@@ -4730,8 +4730,7 @@ Usage: servo worktree rm <name|path> [--yes]
 
 Remove a worktree Servo created, after showing what is lost and asking. Its branch
 is kept unless git has merged it. The main checkout, a locked worktree, and one a
-session is open in are never removed. While a `worktree_remove` hook is configured,
-use /worktree rm in a session, which runs it.
+session is open in are never removed. A `worktree_remove` hook can block it.
 Aliases: `remove`, `delete`.
 
 Options:

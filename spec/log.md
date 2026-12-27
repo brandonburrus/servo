@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- `worktree_remove` hooks run outside a session too, for `servo worktree rm` and when a session is deleted (`F174`). A handler there gets
+  no `session_id` ([ADR-0113](adr/0113-a-configured-hook-can-run-without-a-session.md)). The owner approved the line that `/sessions` shows when a hook keeps a worktree.
 - [Trust covers whole skills](tech/config.md) (`F177`, [ADR-0105](adr/0105-trust-covers-whole-skills.md)): changing a script or a
   reference of a project's skill asks for trust again, as changing its `SKILL.md` did.
 - The [browser canvas](tech/browser.md) is a part of the Mac app only, by owner decision

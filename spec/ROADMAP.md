@@ -114,7 +114,6 @@ Every open feature, by priority, with deferred ones last:
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
-| [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
 | [F178](roadmap/open/e05-plugins.md) | Agent mentions | P3 | M12 | `F54`, `S229` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
@@ -166,7 +165,7 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [30](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [4](roadmap/open/e02-cli.md) | [21](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [3](roadmap/open/e02-cli.md) | [22](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [2](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [10](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [17](roadmap/delivered/e05-plugins.md) |

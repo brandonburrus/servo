@@ -276,7 +276,16 @@ pub trait ConfiguredHook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;
     fn handler_id(&self) -> String;               // `<type>#<index>`
     fn timeout(&self) -> Duration;                // capped by the plugin's hook timeout
-    async fn call(&self, payload: HookPayload, ctx: &SessionCtx) -> Result<HookOutcome>;
+    async fn call(&self, payload: HookPayload, ctx: &HandlerCtx) -> Result<HookOutcome>;
+}
+
+impl HandlerCtx {
+    pub fn new(cwd: impl Into<PathBuf>) -> Self;
+    pub fn with_session(self, session: SessionId) -> Self;
+    pub fn with_redactor(self, redactor: RedactFn) -> Self;
+    pub fn session_id(&self) -> Option<&SessionId>; // None outside a session
+    pub fn cwd(&self) -> &Path;
+    pub fn redact(&self, text: &str) -> String;
 }
 
 #[non_exhaustive]
@@ -443,6 +452,12 @@ Failure never allows.
   `elicit` reach the session's `HookRunner` directly, and auto-compaction at
   turn start uses them. Operation cancellation aborts in-flight handlers; a reload clears the
   disabled handler set.
+- **Outside a session** (`F174`, [ADR-0113](../adr/0113-a-configured-hook-can-run-without-a-session.md)).
+  `servo worktree rm` and the [deletion of a session](session-library.md) ask the `worktree_remove` handlers
+  through core's `run_handlers`, with the config of the folder the command runs in, or of the main checkout for a deletion. The payload has
+  `path`, `root`, `branch`, and `cwd`, and no `session_id`. Timeouts, redaction, trust, and order are as in a session. Nothing is
+  recorded, since there is no log: the command line warns of a handler that failed, which blocks nothing. A Ctrl+C ends the handler
+  that runs: `servo worktree rm` then removes nothing, and a deletion asks again at the next start.
 - **Point semantics.** Compaction fires `pre_compaction` before summarizing and
   `post_compaction` only after a committed `Compacted` edit, never for
   `Nothing` or errors. Worktree placement fires `worktree_create` before

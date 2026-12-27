@@ -624,7 +624,7 @@ impl ConfiguredHook for Allows {
         PATIENCE
     }
 
-    async fn call(&self, _: HookPayload, _: &SessionCtx) -> Result<HookOutcome> {
+    async fn call(&self, _: HookPayload, _: &servo_agent_sdk::HandlerCtx) -> Result<HookOutcome> {
         Ok(HookOutcome::Allow {
             reason: "as always".to_owned(),
         })

@@ -95,6 +95,19 @@ observation-only event ignores a handler's decision.
 | `mcp_elicitation` | MCP server name | Deny the request. |
 | `mcp_elicitation_result` | MCP server name | Observe. |
 
+### Outside a session
+
+`worktree_remove` also runs where no session is open: for
+[`servo worktree rm`](/reference/commands/worktree/), and when you delete a session whose worktree
+would go with it. The payload has no `session_id` there. `cwd` is the folder you ran the command in, or
+the repository's main checkout when a session is deleted. Deleting old sessions to free space does
+not run it: a worktree stays while such a hook is configured.
+
+There is no session to record `hook.completed` in. When a handler fails, the command prints a warning
+that names it, and the removal goes on.
+
+### Agents
+
 An [agent](/reference/built-in-plugins/agents/) runs the handlers of the session
 that started it. Handlers that only the folder it works in names do not run for it.
 
@@ -102,7 +115,7 @@ that started it. Handlers that only the folder it works in names do not run for 
 
 The payload is one JSON object sent on stdin to a command or as the POST body to
 an HTTP handler. It always carries `hook_event_name`, and may carry
-`session_id`, `cwd`, `root`, `branch`, and fields describing the event such as
+`session_id` (absent [outside a session](#outside-a-session)), `cwd`, `root`, `branch`, and fields describing the event such as
 `tool_name`, `tool_input`, `prompt`, `source`, `name`, `reason`, `trigger`,
 `target`, `server`, `request_id`, `mode`, `message`, and `requested_schema`. The payload passes the
 session's redaction boundary first, so session secrets are not handed to a
@@ -193,8 +206,7 @@ an error fails open for that invocation and stays enabled. A timeout or panic
 disables only that handler until `/reload`, where it can run again.
 
 Configured handlers never rewrite a payload. Only Rust hooks can change a tool
-call, model request, prompt, or turn. `SessionCtx::redact` and the session
-context available to plugins behave the same for configured handlers.
+call, model request, prompt, or turn.
 
 Cancelling an operation aborts its in-flight handlers. Terminal events
 (`interrupt`, `turn_end`, `session_end`) run after cancellation with their own
