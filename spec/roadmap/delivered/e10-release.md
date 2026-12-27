@@ -33,6 +33,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S449** — Serve current and frozen versioned docs with version-aware links, slug-preserving switching, and guarded archives.
   - [x] **S450** — Gate docs with type checks, tooling tests, production build, and link and artifact verification.
   - [x] **S451** — Publish built docs to GitHub Pages at `getservo.dev` on releases or manual dispatch.
+- [x] **F75 — Distribution and first run** (M13) (P2) ([ADR-0081](../../adr/0081-release-binaries-built-in-ci.md), [spec](../../tech/distribution.md))
+  - [x] **S201** — Build macOS and Linux musl binaries in CI from the release tag, with checksums and attestations, into a draft release that `/release` checks and publishes.
+  - [x] **S890** — Publish the crates from the release workflow through crates.io trusted publishing, after the draft is checked. ([ADR-0114](../../adr/0114-crates-are-published-by-the-release-workflow.md))
+  - [x] **S711** — Install a release binary with a script at `getservo.dev/install.sh` that checks it, uses no `sudo`, and edits no profile, and document each way to install.
 - [x] **F76 — Self-update** (M13) (P2) (after `F75`, `F136`) ([ADR-0081](../../adr/0081-release-binaries-built-in-ci.md), [spec](../../tech/distribution.md#servo-update))
   - [x] **S203** — Check an update against the checksums of its release, over HTTPS from GitHub only, and keep the working installation on any failure.
   - [x] **S367** — Add `servo update [--check] [--version <v>]`, installing only on explicit request and leaving an installation by Cargo or from source alone.

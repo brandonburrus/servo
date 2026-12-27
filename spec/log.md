@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`
+  are delivered, and with them `F75`. All five files are attested, crates.io accepted the sign-in for all 31 crates, and the install script put
+  it on Linux and macOS.
 - [`experimental`](tech/config.md#experimental-settings) in the user config mirrors the root of the file and ignores what a build does not take
   (`F190`, [ADR-0117](adr/0117-experimental-mirrors-the-config.md)), as the owner asked. New settings live there until their feature is released.
 - `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
