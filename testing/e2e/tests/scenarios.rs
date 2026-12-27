@@ -594,3 +594,8 @@ fn background_jobs_start_wake_log_list_and_stop_with_the_session() {
 fn a_background_job_left_by_a_killed_session_is_reaped_on_resume_with_the_plugin_off() {
     servo_agent_e2e::common::run("background-jobs-crash-resume");
 }
+
+#[test]
+fn a_call_that_would_leave_a_process_behind_is_turned_down_before_it_runs() {
+    servo_agent_e2e::common::run("left-running");
+}

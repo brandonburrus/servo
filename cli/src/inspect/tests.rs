@@ -1,8 +1,8 @@
 use super::*;
 use servo_agent_core::{PluginSet, PluginSettings, render};
 use servo_agent_sdk::{
-    AssistantBlock, BlobRef, CallId, FinishReason, MsgId, PromptEnv, ReqId, SessionId, Sha256Hex,
-    ToolCall, TurnId, Usage, bash_tool_schema,
+    AssistantBlock, BlobRef, CallId, DEFAULT_TIMEOUT_S, FinishReason, MsgId, PromptEnv, ReqId,
+    SessionId, Sha256Hex, ToolCall, TurnId, Usage, bash_tool_schema,
 };
 
 use crate::plugins;
@@ -28,7 +28,7 @@ fn sample() -> (Prompt, Vec<ToolDefinition>, Vec<IndexEntry>) {
     let env = PromptEnv::new("macos", "aarch64", "/repo");
     let commands = plugins.index();
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
-    (prompt, vec![bash_tool_schema()], commands)
+    (prompt, vec![bash_tool_schema(DEFAULT_TIMEOUT_S)], commands)
 }
 
 #[test]
@@ -70,7 +70,12 @@ fn the_human_report_spells_bidi_controls_in_the_prompt() {
     let commands = plugins.index();
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
 
-    let text = human(&prompt, &[bash_tool_schema()], 80, &plain());
+    let text = human(
+        &prompt,
+        &[bash_tool_schema(DEFAULT_TIMEOUT_S)],
+        80,
+        &plain(),
+    );
 
     assert!(!text.contains('\u{202e}'), "{text}");
     assert!(text.contains(r"/re\u{202e}po"), "{text}");

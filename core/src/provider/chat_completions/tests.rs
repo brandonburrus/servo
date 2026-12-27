@@ -2730,7 +2730,7 @@ fn no_encoder_version_sends_output_annotations() {
 fn the_encoder_version_is_pinned() {
     // Changing this without changing the bytes, or the other way round, makes
     // stored `body_sha256` values uninterpretable.
-    assert_eq!(subject(Map::new()).encoder_version(), 8);
+    assert_eq!(subject(Map::new()).encoder_version(), 9);
     assert_eq!(subject(Map::new()).id(), "chat_completions");
 }
 
@@ -3434,7 +3434,7 @@ mod dialect {
             String::from_utf8(wire.body).expect("utf-8"),
             r#"{"messages":[{"content":"You are servo.","role":"system"},{"content":"make notes.txt","role":"user"}],"model":"test-model","stream":true,"stream_options":{"include_usage":true}}"#
         );
-        assert_eq!(ENCODER_VERSION, 8);
+        assert_eq!(ENCODER_VERSION, 9);
     }
 
     #[test]
@@ -3725,7 +3725,7 @@ mod dialect {
         function["strict"] = json!(true);
         function["parameters"]["additionalProperties"] = json!(false);
         function["parameters"]["required"] =
-            json!(["command", "description", "dir", "shell", "timeout"]);
+            json!(["description", "command", "dir", "timeout", "shell"]);
         function["parameters"]["properties"]["dir"]["type"] = json!(["string", "null"]);
         function["parameters"]["properties"]["shell"]["type"] = json!(["string", "null"]);
         function["parameters"]["properties"]["timeout"]["type"] = json!(["integer", "null"]);
@@ -3760,7 +3760,7 @@ mod dialect {
                 "path": {"type": "string"},
                 "depth": {"type": ["integer", "null"]}
             },
-            "required": ["depth", "path"],
+            "required": ["path", "depth"],
             "additionalProperties": false
         });
         let tools = strict_body(vec![tool(already.clone())])["tools"].clone();
@@ -3774,7 +3774,7 @@ mod dialect {
         );
         assert_eq!(
             tools[0]["function"]["parameters"]["required"],
-            json!(["depth", "path"])
+            json!(["path", "depth"])
         );
         assert_eq!(tools[0]["function"]["strict"], true);
 

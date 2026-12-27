@@ -882,7 +882,7 @@ impl Reader<'_> {
         }
         let seq = event.seq().unwrap_or_default();
         let tools = match (blob, self.log.dir) {
-            (None, _) => Ok(ToolDefinition::bash()),
+            (None, _) => Ok(replay::uncited_tools()),
             (Some(blob), Some(dir)) => {
                 replay::blob_json::<Vec<ToolDefinition>>(dir, blob, seq, "tools")
                     .map_err(|error| format!("They could not be read: {error}"))

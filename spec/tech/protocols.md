@@ -224,9 +224,13 @@ logs exactly as it did before. While host redaction is active, reply text and
 reasoning deltas are emitted incrementally as the redactor releases each safe
 prefix, holding back only a tail that may still complete a secret, so a secret
 split across chunks cannot leak; tool-call id and name metadata is streamed as
-it arrives so the live row opens, while its argument fragments are buffered
-until the attempt ends and emitted redacted, and the redacted `model.response`
-remains the committed record.
+it arrives so the live row opens. A `description` that comes first in the
+arguments follows as soon as it is whole, redacted, so the row says what the call
+does while its command is still being written. The rest of the arguments is
+buffered until the attempt ends and emitted redacted. A tool call also releases
+the tail held before it: words that come after one are then shown when the
+attempt ends, or not at all when they complete a secret with that tail. The
+redacted `model.response` remains the committed record.
 
 `reasoning_effort` is a free-form single-token level, absent when none is in force
 ([configuration](config.md) says which levels a model takes). The fold's stored
