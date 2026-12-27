@@ -18,8 +18,8 @@ use crate::background::{describe_status, line_has};
 const NAME: &str = "wake";
 /// The commands that start something to wait for. A session has `wake` when it has one.
 const STARTS_JOBS: [&str; 2] = ["job", "agent"];
-const SUMMARY: &str = "Use when you have to wait for background jobs or agents: arms a wake and \
-     returns, so you can safely end your turn and be woken when they end (prefer it over `sleep`).";
+const SUMMARY: &str = "Wait for jobs or agents without `sleep` or polling: it returns at once, you can \
+     safely end your turn, and a new turn starts when they end.";
 const USAGE: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]
        wake <id> --on-output TEXT [--within TIME]";
 /// The longest line `wake` prints of a log that has the text already.

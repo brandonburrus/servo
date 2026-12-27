@@ -23,7 +23,7 @@ pub(crate) const AUTO: &str = "auto";
 pub(crate) const TIERS: [&str; 3] = ["standard", "high", "max"];
 
 /// Bumped with any change to the bytes [`encode`] makes.
-pub(crate) const ENCODER_VERSION: u32 = 1;
+pub(crate) const ENCODER_VERSION: u32 = 2;
 
 /// What leads a developer message, which the runtime has no role for.
 const DEVELOPER_PREFIX: &str =
@@ -176,7 +176,9 @@ pub(crate) fn encode(model: &str, req: &ModelRequest) -> Result<Vec<u8>> {
             .map(|tool| Tool {
                 name: tool.function.name.clone(),
                 description: tool.function.description.clone(),
-                parameters: sorted(tool.function.parameters.clone()),
+                // In the order they are declared in, which is the order a model
+                // writes them in.
+                parameters: tool.function.parameters.clone(),
             })
             .collect(),
         response_format: response_format(&req.params)?.map(sorted),

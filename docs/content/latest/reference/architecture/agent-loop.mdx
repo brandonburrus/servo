@@ -72,6 +72,10 @@ call carries a description and a command; Servo sends the command through the
 session's executor, captures the exit status and output, and returns the result
 to the model.
 
+The tool lists `description` before `command`, because a model tends to write a
+call's arguments in the order they are listed in. You can then read what a long
+command does while the model is still writing it.
+
 A new model-facing capability is always a command reachable through `bash`,
 never a second tool definition. That keeps the provider request shape stable
 across plugins and surfaces, and command discovery stays in one place instead of
@@ -134,6 +138,13 @@ Limits apply per command:
   most `bash.max_output_bytes` (64 MiB); past that the command keeps running and
   its bytes are still counted, while the result names the cap warning.
 - Binary output is detected and reported rather than pasted into the transcript.
+
+A call that would leave a process running is not run. That is one that uses
+`nohup`, or that sends something to the background with `&` and has no `wait`,
+`kill`, `pkill`, or `killall` later in the line. The model is told to use
+[`job start`](/reference/built-in-plugins/jobs/#the-job-command), whose processes Servo
+lists, logs, and stops with the session. Commands you run yourself are never turned
+down this way, and neither is anything when the jobs plugin is off.
 
 Timed-out, interrupted, and signalled commands are recorded as failures with the
 outcome named. Every call starts a fresh `bash -c` process, so the working

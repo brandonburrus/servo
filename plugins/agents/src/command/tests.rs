@@ -68,9 +68,9 @@ fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
     assert_eq!(spec.name, "agent");
     assert!(spec.summary_words() <= 60);
     for hint in [
-        "wait for them with `wake`, not `sleep`",
-        "prefer `start` over `run` for most uses",
-        "use `run` to pipe the answer into another command",
+        "reports its answer back here by itself",
+        "Use `agent start`",
+        "`agent run` waits and prints the answer, for a pipe",
     ] {
         assert!(spec.summary.contains(hint), "{hint}");
     }

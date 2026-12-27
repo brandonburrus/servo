@@ -3,8 +3,14 @@
 ## 2026-12-27
 
 - A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
-  ([long commands](tech/long-commands.md), `F191`, [ADR-0118](adr/0118-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
+  ([long commands](tech/long-commands.md), `F192`, [ADR-0120](adr/0120-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
   that the terminal ends it with.
+- The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
+  (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
+  The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of
+  100. The owner approved the whole rendered prompt.
+- A model's call that runs `nohup`, or leaves something behind with `&`, is not run where `job` exists
+  ([ADR-0119](adr/0119-a-call-leaves-no-process-behind.md)), as the owner asked.
 - Sessions that a newer Servo wrote are one warning with a count, where each had its own (`S902`), as the owner asked.
   `servo session ls --unreadable` lists every [session that cannot be read](tech/sessions.md) and why. Other warnings that say one thing of several items
   (agent files, shadowed names, keybinds, storage, jobs, attachments) name them all in [one line](DESIGN.md).

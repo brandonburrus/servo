@@ -577,9 +577,19 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
-    let app::Rendered { prompt, plugins } = rendered;
+    let app::Rendered {
+        prompt,
+        plugins,
+        default_timeout_s,
+    } = rendered;
     let commands = app::with_program(plugins.index());
-    let tools = vec![servo_agent_sdk::bash_tool_schema()];
+    let tools = servo_agent_sdk::ToolDefinition::bash_with_timeout(
+        if commands.iter().any(|command| command.name == "job") {
+            servo_agent_sdk::DefaultTimeout::BecomesJob(default_timeout_s)
+        } else {
+            servo_agent_sdk::DefaultTimeout::Kills(default_timeout_s)
+        },
+    );
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.
     if json {

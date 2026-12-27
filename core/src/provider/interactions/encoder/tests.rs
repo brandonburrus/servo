@@ -87,7 +87,7 @@ fn a_plain_request_stores_nothing_and_asks_for_summaries() {
     assert_eq!(body["tools"][0]["name"], "bash");
     assert_eq!(body["tools"][0]["parameters"]["type"], "object");
     assert_eq!(body.as_object().map(Map::len), Some(7), "{body}");
-    assert_eq!(ENCODER_VERSION, 1);
+    assert_eq!(ENCODER_VERSION, 2);
 }
 
 #[test]

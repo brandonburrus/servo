@@ -12,6 +12,7 @@ mod interactions;
 mod list;
 mod messages;
 mod offers;
+mod order;
 mod probe;
 mod responses;
 mod systemone;

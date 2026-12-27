@@ -3,7 +3,9 @@
 # ended. It is listed like a job that `job start` made, and its log has the output
 # from before the limit too. A `timeout` that the model sets still kills.
 reply:
-  - tool_calls:
+  - assert:
+      tool_schema: 'Omit to let a long command go on as a job'
+    tool_calls:
       - name: bash
         arguments:
           command: "echo began; until [ -e go ]; do sleep 0.1; done; echo ended; exit 3"

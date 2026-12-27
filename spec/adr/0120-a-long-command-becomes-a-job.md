@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0118: A command that reaches the default time limit becomes a job"
+title: "ADR-0120: A command that reaches the default time limit becomes a job"
 description: The default time limit of a bash call hands the running process to the session's background jobs, and only a timeout that the model sets kills it.
 tags: [spec, adr, jobs, bash]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
-# ADR-0118: A command that reaches the default time limit becomes a job
+# ADR-0120: A command that reaches the default time limit becomes a job
 
 **Status**: Accepted
 **Date**: 2026-12-27

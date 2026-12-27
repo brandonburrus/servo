@@ -167,9 +167,9 @@ The lines of the three commands in the prompt's [command index](agent-loop.md):
 
 | Command | Line |
 |---|---|
-| `wake` | Use when you have to wait for background jobs or agents: arms a wake and returns, so you can safely end your turn and be woken when they end (prefer it over `sleep`). |
-| `job` | Use when work should continue in the background, or a background job's status, output, or cleanup is needed: start, list, read logs of, or kill session jobs, agents included (wait for them with `wake`, not `sleep`). |
-| `agent` | Start, follow, redirect, and stop agents: other sessions that each work on one task in a conversation of their own and report their answer back to this one (wait for them with `wake`, not `sleep`; prefer `start` over `run` for most uses; use `run` to pipe the answer into another command). |
+| `wake` | Wait for jobs or agents without `sleep` or polling: it returns at once, you can safely end your turn, and a new turn starts when they end. |
+| `job` | Run a command in the background, such as a server or a long build (use this, not `nohup` or `&`), and list, read the log of, or kill background jobs. |
+| `agent` | Give a self-contained task to another session, which works in its own context and reports its answer back here by itself. Use `agent start`; `agent run` waits and prints the answer, for a pipe. |
 
 ## Changes to `job` and `agent`
 

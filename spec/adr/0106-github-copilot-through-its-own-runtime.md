@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 **Date**: 2026-12-26
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0089](0089-provider-apis-are-built-into-core.md)
+**Amended by**: [ADR-0118](0118-a-tools-parameters-keep-their-order.md)
 
 ## Context
 

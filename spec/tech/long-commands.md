@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 # Long commands
 
 **Status**: Delivered · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F191`) · **Decisions**: [ADR-0118](../adr/0118-a-long-command-becomes-a-job.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F192`) · **Decisions**: [ADR-0120](../adr/0120-a-long-command-becomes-a-job.md)
 
 A `bash` call that reaches the default time limit goes on as a background job. The model reads what the command printed so far and the
 number of the job, and it is woken when the job ends.
@@ -47,6 +47,9 @@ number of the job, and it is woken when the job ends.
 - **`tool_after` hooks** run when it is handed over, with `job` set and no exit code. They do not run again when it ends.
 
 ## What the model reads
+
+The [tool's text](agent-loop.md#bash-tool) says when this happens, with the configured number of seconds, wherever the session has the `job` command.
+At the limit the result is:
 
 ```text
 running job=3 120.0s

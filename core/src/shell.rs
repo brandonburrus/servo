@@ -1649,7 +1649,7 @@ fn incomplete_tail(bytes: &[u8]) -> usize {
 /// `0` means "as short as possible", not "no limit", and nothing exceeds
 /// `bash.max_timeout_s`. A config whose default is above its ceiling keeps the
 /// default, because a default the user chose should not silently shrink.
-fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
+pub(crate) fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
     let ceiling = max_s.max(1);
     let fallback = default_s.clamp(1, ceiling);
     requested.unwrap_or(fallback).clamp(1, ceiling)
