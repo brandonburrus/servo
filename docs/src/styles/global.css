@@ -560,7 +560,8 @@ body:has(.docs-shell) .topography {
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: 12px;
+  /* With the squircle corner shape, this gives the outline of a macOS app icon. */
+  border-radius: 14px;
   color: var(--on-accent);
   background-color: color-mix(in srgb, var(--accent) 93%, var(--prose));
   background-image: linear-gradient(
