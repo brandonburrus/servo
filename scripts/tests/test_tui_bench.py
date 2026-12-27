@@ -46,16 +46,16 @@ class TuiBenchTest(unittest.TestCase):
         )
         self.assertEqual(result["ready_ms"]["median"], 220.0)
         self.assertEqual(result["ready_ms"]["p95"], 230.0)
-        self.assertEqual(result["plugin_key_ms"]["worst"], 900.0)
-        self.assertNotIn("plugin_key_no_frame", result)
+        self.assertEqual(result["reload_key_ms"]["worst"], 900.0)
+        self.assertNotIn("reload_key_no_frame", result)
 
     def test_a_key_that_no_frame_drew_is_counted_and_not_timed(self) -> None:
         some = bench.summarize([100.0] * 3, [], [], 3, busy=[900.0], no_frame=2)
-        self.assertEqual(some["plugin_key_no_frame"], 2)
-        self.assertEqual(some["plugin_key_ms"]["samples"], [900.0])
+        self.assertEqual(some["reload_key_no_frame"], 2)
+        self.assertEqual(some["reload_key_ms"]["samples"], [900.0])
         none = bench.summarize([100.0], [], [], 1, no_frame=1)
-        self.assertEqual(none["plugin_key_no_frame"], 1)
-        self.assertNotIn("plugin_key_ms", none)
+        self.assertEqual(none["reload_key_no_frame"], 1)
+        self.assertNotIn("reload_key_ms", none)
 
     def test_a_trace_that_says_nothing_about_ready_records_nothing_about_it(self) -> None:
         self.assertNotIn("ready_ms", bench.summarize([100.0], [10.0], [], 1))
@@ -459,8 +459,8 @@ class ProjectTest(unittest.TestCase):
         self.assertGreaterEqual(
             result["ready_ms"]["median"], result["cold_start_ms"]["median"] + 100
         )
-        self.assertGreater(result["plugin_key_ms"]["median"], 100, "the command was in the way")
-        for line in ("in a large project", "ready for a prompt", "key while /plugin runs"):
+        self.assertGreater(result["reload_key_ms"]["median"], 100, "the command was in the way")
+        for line in ("in a large project", "ready for a prompt", "key while /reload runs"):
             self.assertIn(line, said)
 
     def test_nothing_of_the_person_reaches_the_child_and_nothing_is_left_behind(self) -> None:
@@ -523,15 +523,15 @@ class ProjectTest(unittest.TestCase):
         code, said, result = self.main("--project", "empty", "--runs", "1", wait=1, drops=True)
         self.assertEqual(code, 0, said)
         self.assertIn("no frame in 1 of 1 runs", said)
-        self.assertEqual(result["plugin_key_no_frame"], 1)
-        self.assertNotIn("plugin_key_ms", result)
+        self.assertEqual(result["reload_key_no_frame"], 1)
+        self.assertNotIn("reload_key_ms", result)
 
     def test_a_binary_from_before_the_ready_field_is_still_measured(self) -> None:
         code, said, result = self.main("--project", "empty", "--runs", "1", says_ready=False)
         self.assertEqual(code, 0, said)
         self.assertNotIn("ready_ms", result)
         self.assertNotIn("ready for a prompt", said)
-        self.assertIn("plugin_key_ms", result)
+        self.assertIn("reload_key_ms", result)
 
     def test_a_surface_that_never_opens_ends_the_run(self) -> None:
         code, _, result = self.main("--project", "empty", "--runs", "1", wait=1, opens=False)

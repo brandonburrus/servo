@@ -38,6 +38,10 @@ connection, the parse, the redaction, and the way from the session's process are
 too. The key is typed in the middle of the reply. It has a home and a project of its
 own, as `--agents` does.
 
+Every run of `--stream` and `--agents` is the first start of Servo in a new home, which copies
+the program there for its sessions to run from. The start is slower for it than the targets
+are for, so only the other runs are held to them, whose home has the copy after the first.
+
 `--project` measures in a project it generates, once for all the runs, with a home of
 its own that trusts it. `empty` is an empty directory. `large` is a git repository with
 some 5,000 directories and 70,000 files, most of them build output and packages that git
@@ -45,7 +49,7 @@ ignores, which is what the trust check walks before a session opens. `worktree` 
 linked worktree of such a repository with a tree of its own, trusted through its main
 checkout. `--resume` starts every run from a session stored there, of one turn, or of as
 many turns as `--messages` takes at two messages a turn. These runs also time
-a key typed right after `/plugin` is submitted, up to the frame that shows it. A surface
+a key typed right after `/reload` is submitted, up to the frame that shows it. A surface
 that drops the key is reported as "no frame", and the run goes on.
 
 Every measure has a median, a p95 (nearest rank, so the worst of fewer than twenty runs)
@@ -546,7 +550,7 @@ def run(binary, trace):
 
 
 def run_in_project(binary, trace, place):
-    """The same in a generated project, and then a key typed while `/plugin` runs."""
+    """The same in a generated project, and then a key typed while `/reload` runs."""
     box, started = spawn(binary, trace, place.env, place.cwd, place.arguments)
     try:
         cold, seen = cold_start(binary, box, started, WAIT_SECONDS)
@@ -557,7 +561,7 @@ def run_in_project(binary, trace, place):
         resident = box.resident()
         # The key above is still on the line the command is typed on.
         box.type(b"\x7f")
-        busy = key_during(box, "/plugin")
+        busy = key_during(box, "/reload")
         os.kill(box.pid, signal.SIGTERM)
         box.leave()
     finally:
@@ -806,12 +810,12 @@ def summarize(
     if stream:
         result["stream"] = stream
     if no_frame:
-        result["plugin_key_no_frame"] = no_frame
+        result["reload_key_no_frame"] = no_frame
     for name, values in (
         ("cold_start_ms", cold),
         ("ready_ms", ready),
         ("keypress_ms", keys),
-        ("plugin_key_ms", busy),
+        ("reload_key_ms", busy),
         ("delta_ms", deltas),
         ("piece_ms", pieces),
         ("rss_mb" if agents or stream else "idle_rss_mb", rss),
@@ -976,21 +980,25 @@ def main():
         print(f"while a reply of {args.stream} pieces arrives:")
     if args.project:
         print(f"{where(result)}:")
+    first_start = args.stream or args.agents
     print(
-        f"cold start to first frame: {spread(result['cold_start_ms'], 0)}, "
-        f"{args.runs} runs (target 40ms p95)"
+        f"cold start to first frame: {spread(result['cold_start_ms'], 0)}, {args.runs} runs "
+        + ("(in a new home)" if first_start else "(target 40ms p95)")
     )
     if ready:
-        print(f"ready for a prompt:        {spread(result['ready_ms'], 0)} (target 250ms p95)")
+        print(
+            f"ready for a prompt:        {spread(result['ready_ms'], 0)} "
+            + ("(in a new home)" if first_start else "(target 250ms p95)")
+        )
     print(f"keypress to render:        {spread(result['keypress_ms'], 1)} (target 16ms)")
     if deltas:
         print(f"delta to render:           {spread(result['delta_ms'], 1)} (target 50ms p95)")
     if pieces:
         print(f"piece sent to render:      {spread(result['piece_ms'], 1)}")
     if busy:
-        print(f"key while /plugin runs:    {spread(result['plugin_key_ms'], 1)}")
+        print(f"key while /reload runs:    {spread(result['reload_key_ms'], 1)}")
     if no_frame:
-        print(f"key while /plugin runs:    no frame in {no_frame} of {args.runs} runs")
+        print(f"key while /reload runs:    no frame in {no_frame} of {args.runs} runs")
     if rss and (args.agents or args.stream):
         # The target is for a surface with nothing going on.
         print(

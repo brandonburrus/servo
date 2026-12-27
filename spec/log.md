@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-27
+
+- The last performance targets are measured, which completes `F64`: a bash call, a hosted command, and a streamed reply are
+  [inside them](tech/quality.md#commands-and-streamed-replies) on macOS. The base prompt is held to its budget for the published binary, and
+  counts from four tokenizers show that the estimate needs no correction for it. An idle terminal with its session is 1MB over its target.
+
 ## 2026-12-26
 
 - The [system prompt](tech/agent-loop.md#system-prompt) closes with what a reply may be written in, GFM markdown with
