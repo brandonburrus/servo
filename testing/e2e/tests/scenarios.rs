@@ -45,6 +45,11 @@ fn a_failing_endpoint_is_retried_and_the_run_still_finishes() {
 }
 
 #[test]
+fn a_dropped_connection_is_retried_and_the_run_still_finishes() {
+    servo_agent_e2e::common::run("retry-disconnect");
+}
+
+#[test]
 fn ctrl_c_interrupts_the_turn_and_exits_three() {
     servo_agent_e2e::common::run("interrupt");
 }
