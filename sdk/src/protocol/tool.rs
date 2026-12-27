@@ -11,6 +11,7 @@ pub const DEFAULT_TIMEOUT_S: u64 = 120;
 
 /// What happens to a call without a `timeout`, after how many seconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DefaultTimeout {
     /// It is killed.
     Kills(u64),
