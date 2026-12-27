@@ -6,6 +6,8 @@ use servo_agent_sdk::{EVENTS_FILE, Extra, Manifest, OUTPUTS_DIR, STORAGE_FILE, S
 use super::*;
 use crate::store::NewSession;
 
+mod deleting;
+
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const CHECKPOINTS: &str = "plugins/checkpoints/repo/objects/pack";
 

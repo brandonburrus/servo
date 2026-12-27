@@ -373,6 +373,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::SessionExport,
         HelpTopic::SessionArchive,
         HelpTopic::SessionUnarchive,
+        HelpTopic::SessionRm,
         HelpTopic::SessionInspect,
         HelpTopic::SessionInspectRequest,
         HelpTopic::SessionInspectResponse,
@@ -453,6 +454,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::SessionExport => "session export",
             HelpTopic::SessionArchive => "session archive",
             HelpTopic::SessionUnarchive => "session unarchive",
+            HelpTopic::SessionRm => "session rm",
             HelpTopic::SessionInspect => "session inspect",
             HelpTopic::SessionInspectRequest => "session inspect request",
             HelpTopic::SessionInspectResponse => "session inspect response",
@@ -664,7 +666,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["session", "bogus"][..],
             "session bogus is not a sub-command (the sub-commands are ls, search, resume, \
-             stop, send, wait, fork, take, move, export, archive, unarchive, keep, rename, and inspect)",
+             stop, send, wait, fork, take, move, export, archive, unarchive, keep, rm, rename, and inspect)",
         ),
         (
             &["secret", "bogus"][..],
@@ -864,6 +866,7 @@ const LINES: &[&str] = &[
     "session export 01ABC --json --thinking --out session.jsonl",
     "session archive 01ABC 01ABD",
     "session unarchive 01ABC",
+    "session rm 01ABC 01ABD --yes",
     "storage trim --dry-run",
     "plugin ls",
     "plugin enable a",

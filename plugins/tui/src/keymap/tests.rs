@@ -13,10 +13,18 @@ fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
 #[test]
 fn every_default_key_parses_and_is_written_in_its_own_spelling() {
     for def in DEFS {
+        // These are in `Ctrl+K`, and have a key once a person gives them one.
+        let none = [
+            KeyAction::SessionsKeep,
+            KeyAction::SessionsExport,
+            KeyAction::SessionsArchive,
+            KeyAction::SessionsDelete,
+        ]
+        .contains(&def.action);
         // `Esc` closes an answer, and a second key for it is the person's to give.
         assert!(
-            !def.keys.is_empty() || def.action == KeyAction::AsideClose,
-            "{} has no key to start on",
+            def.action == KeyAction::AsideClose || def.keys.is_empty() == none,
+            "the keys {} starts on",
             def.id
         );
         for text in def.keys {

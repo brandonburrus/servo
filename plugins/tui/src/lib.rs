@@ -71,4 +71,5 @@ mod upkeep;
 mod view;
 mod words;
 
+pub use history::forget;
 pub use plugin::plugin;

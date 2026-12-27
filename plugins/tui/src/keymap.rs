@@ -295,6 +295,10 @@ actions! {
     SessionsNew, Sessions, "new", "New session", ["ctrl+n"], false;
     SessionsScope, Sessions, "scope", "This project or all, or folder", ["tab"], false;
     SessionsStop, Sessions, "stop", "Stop session", ["ctrl+x"], false;
+    SessionsKeep, Sessions, "keep", "Keep its files, or stop that", [], false;
+    SessionsExport, Sessions, "export", "Export as Markdown", [], false;
+    SessionsArchive, Sessions, "archive", "Archive, or unarchive", [], false;
+    SessionsDelete, Sessions, "delete", "Delete session", [], false;
     SessionsMore, Sessions, "more", "More actions", ["ctrl+k"], false;
     SessionsClose, Sessions, "close", "Close", ["esc", "ctrl+c"], true;
 }

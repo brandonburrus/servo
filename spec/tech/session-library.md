@@ -9,12 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Session library
 
-**Status**: Approved by the owner on 2026-12-22. [Deleting](#deleting) is planned. The rest is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22 · Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-Sessions pile up, and today they can be searched, exported, and archived, but not deleted. This spec
-adds finding one by what was said in it, writing one to a file, hiding it, and deleting it. Limits
-on space are in [storage](storage.md).
+Sessions pile up. A person can find one by what was said in it, write one to a file, hide it, and
+delete it. Limits on space are in [storage](storage.md).
 
 The owner approved the commands, flags, and keys below. A change to one goes back to the owner before
 it is built.
@@ -206,6 +205,11 @@ Delete "Rate limiter for the API"?
 - **`--yes` skips the question** for scripts. It refuses a session that is kept, and one whose deletion
   would lose the only copy of some work.
 - Several IDs are shown and confirmed together.
+
+- **In `/sessions`**, `Delete` is in the list of `Ctrl+K`, and `/sessions rm [title]` asks over the same
+  list. Keeping, exporting, archiving, and deleting have no key until the owner binds one.
+- **It is refused when anything changed since the question**, so nobody agrees to what they did not see.
+- **A worktree stays while a `worktree_remove` hook is configured**, since only a session runs one.
 
 **A crash cannot leave half a session in the lists.** With every lock of the unit held, Servo first
 writes down all that will go: the IDs, refs, worktree, and prompts. From then on no list shows any of

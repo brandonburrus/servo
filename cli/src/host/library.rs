@@ -11,14 +11,16 @@ use async_trait::async_trait;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{SessionStore, StoreError, rfc3339_millis, storage};
 use servo_agent_sdk::{
-    AttentionKind, Ended, Error, ExportRequest, HistoryPage, Input, ListFilter, Preview, Result,
-    RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId, SessionLibrary,
-    SessionOps as _, SessionQuery, SessionRef as _, Sessions as _, StoredList, WorktreeChoice,
+    AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, HistoryPage, Input, ListFilter,
+    Preview, Result, RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId,
+    SessionLibrary, SessionOps as _, SessionQuery, SessionRef as _, Sessions as _, StoredList,
+    WorktreeChoice,
 };
 
 use super::hosted::Hosted;
 use super::run::Run;
 use super::start::{Asked, Start};
+use crate::deleting;
 use crate::manager::failed;
 use crate::sessions::{self, exporting, running, searching, stopping};
 
@@ -107,6 +109,23 @@ impl SessionLibrary for Hosted {
         let id = id.clone();
         self.at_home("the session", move |home, store| {
             exporting::to_home(&home, &store, &id, &request).map_err(failed)
+        })
+        .await
+    }
+
+    async fn deletion(&self, id: &SessionId) -> Result<Deletion> {
+        let (id, given) = (id.clone(), self.manager.given().clone());
+        self.at_home("the session", move |_, store| {
+            deleting::look(&store, &id, &given).map_err(failed)
+        })
+        .await
+    }
+
+    async fn delete(&self, deletion: &Deletion) -> Result<Deleted> {
+        let (deletion, given) = (deletion.clone(), self.manager.given().clone());
+        self.at_home("the session", move |_, store| {
+            let left = deleting::delete(&store, &deletion, &given);
+            left.map(Deleted::new).map_err(failed)
         })
         .await
     }

@@ -8,12 +8,13 @@ use std::sync::Arc;
 
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
-    Completion, Error, ExportFormat, ExportRequest, FrontendServices, NoticeKind, Result,
+    Completion, Deletion, Error, ExportFormat, ExportRequest, FrontendServices, NoticeKind, Result,
     SessionHandle, SessionId, SessionLibrary, SessionMeta,
 };
 
 use super::{Stored, pick_label};
-use crate::frontend::here;
+use crate::app::plain;
+use crate::frontend::{here, put_up};
 use crate::sessions::exported;
 use crate::surface::Shared;
 
@@ -24,6 +25,8 @@ pub(crate) enum Act {
     Archive { words: String, archived: bool },
     /// Write the session that is open down, as the words say.
     Export { words: String },
+    /// Ask whether to delete the session that the words name.
+    Delete { words: String },
 }
 
 impl Act {
@@ -37,6 +40,7 @@ impl Act {
                 words,
                 archived: word == "archive",
             }),
+            "rm" | "remove" | "delete" => Some(Self::Delete { words }),
             "export" => Some(Self::Export { words }),
             _ => None,
         }
@@ -49,6 +53,20 @@ impl Act {
         match self {
             Self::Archive { words, archived } => {
                 archive(shared, &*library, &session.id(), &words, archived).await
+            }
+            Self::Delete { words } => {
+                let found = to_delete(shared, &*library, &session.id(), &words).await?;
+                let Some((title, deletion)) = found else {
+                    return Ok(());
+                };
+                // It is asked over the list that the session is in.
+                if shared.app().sessions.is_none() {
+                    put_up(shared, &*session);
+                }
+                if let Some(screen) = &mut shared.app().sessions {
+                    screen.asks_to_delete(title, deletion);
+                }
+                Ok(())
             }
             Self::Export { words } => export(shared, &*library, &session.id(), &words).await,
         }
@@ -68,8 +86,20 @@ pub(crate) async fn offers(
         // The word itself is still being typed.
         Some(Act::Archive { .. }) if !args.trim_start().contains(char::is_whitespace) => None,
         Some(Act::Archive { words, archived }) => Some((words, archived)),
-        Some(Act::Export { .. }) | None => None,
+        Some(Act::Delete { .. } | Act::Export { .. }) | None => None,
     };
+    if let Some(Act::Delete { words }) = Act::of(args)
+        && let Some((word, _)) = args.trim_start().split_once(char::is_whitespace)
+    {
+        let Ok(here) = here() else {
+            return Vec::new();
+        };
+        let Ok(mut stored) = Stored::of(services, &here, current.as_str()).await else {
+            return Vec::new();
+        };
+        stored.entries.retain(|meta| meta.parent_id.is_none());
+        return named_by(&stored, word, &words);
+    }
     if named.is_none() && !args.trim().is_empty() {
         return offered;
     }
@@ -90,7 +120,12 @@ pub(crate) async fn offers(
         .entries
         .retain(|meta| changes(meta, &already, archived));
     let word = if archived { "archive" } else { "unarchive" };
-    let named = resume::offered(&stored.entries, &words).into_iter();
+    named_by(&stored, word, &words)
+}
+
+/// The sessions that `words` can name after `word`.
+fn named_by(stored: &Stored, word: &str, words: &str) -> Vec<Completion> {
+    let named = resume::offered(&stored.entries, words).into_iter();
     named
         .map(|meta| {
             Completion::new(format!("{word} {}", meta.id), stored.detail(meta))
@@ -155,6 +190,42 @@ async fn archive(
     };
     services.notice(NoticeKind::Feedback, said);
     Ok(())
+}
+
+/// The session that `words` name, by its title, and what would go with it.
+async fn to_delete(
+    services: &dyn FrontendServices,
+    library: &dyn SessionLibrary,
+    current: &SessionId,
+    words: &str,
+) -> Result<Option<(String, Deletion)>> {
+    let mut stored = Stored::of(services, &here()?, current.as_str()).await?;
+    // An agent goes with its session.
+    stored.entries.retain(|meta| meta.parent_id.is_none());
+    let question = "Delete which session?";
+    let none = "There is no other session here to delete";
+    let chosen = match resume::named(&stored.entries, words) {
+        _ if words.is_empty() => {
+            stored
+                .choose(services, stored.all(), question, none)
+                .await?
+        }
+        Named::Id(id) => Some(id.to_owned()),
+        Named::Several(matched) => stored.choose(services, matched, question, none).await?,
+        _ => {
+            return Err(Error::Invalid(format!(
+                "no other session here has a title that matches {words:?}"
+            )));
+        }
+    };
+    let Some(id) = chosen else {
+        return Ok(None);
+    };
+    let id = SessionId::new(id);
+    let deletion = library.deletion(&id).await?;
+    let title = deletion.title.clone();
+    let title = title.map_or_else(|| id.to_string(), |title| plain(&title));
+    Ok(Some((title, deletion)))
 }
 
 /// Write the session `id` down in the way and the file that `words` say.

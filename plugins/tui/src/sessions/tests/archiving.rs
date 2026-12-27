@@ -6,7 +6,7 @@ use super::super::fake::found;
 use super::*;
 
 /// Put the cursor on the session `id`.
-fn goes_to(surface: &mut Surface, id: &str) {
+pub(super) fn goes_to(surface: &mut Surface, id: &str) {
     for _ in 0..16 {
         if surface.picked() == id {
             return;

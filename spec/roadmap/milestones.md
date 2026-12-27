@@ -99,7 +99,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
 - [ ] **M12 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`, `F135`.
   The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), [storage and memory limits](../tech/storage.md), the [session library](../tech/session-library.md), [voice input](../tech/voice.md), [terminal attachments](../tech/terminal-attachments.md), [editing from `/inspect`](../tech/inspect-editing.md), and [vim-style editing](../tech/vim-editing.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it. Configurable [title and status rows](../tech/title-and-status-rows.md) (`F155`), [start and resume options](../tech/starting-sessions.md) (`F169`, `F172`), small administration commands (`F170`), shell completions (`F171`), and [agent mentions](../tech/agent-mentions.md) (`F178`) are assigned here and do not gate it either.
   **Exit gate:**
-  - [ ] Search past prompts and sessions, and export, archive, and delete a session.
+  - [x] Search past prompts and sessions, and export, archive, and delete a session. ([E2E](../../testing/e2e/tests/session_rm.rs))
   - [ ] Edit what the model sees from `/inspect`.
   - [ ] Paste an image into the prompt field.
   - [ ] Dictate a prompt and edit it before sending.
