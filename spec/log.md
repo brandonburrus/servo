@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- The [browser canvas](tech/browser.md) is a part of the Mac app only, by owner decision
+  ([ADR-0112](adr/0112-the-browser-is-a-part-of-the-mac-app.md)): no plugin or crate, nothing in the terminal, and no Linux
+  version (`F167` and `S756` are dropped). Only sessions that were started or resumed in the app have the `browser` command.
 - Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
   and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and

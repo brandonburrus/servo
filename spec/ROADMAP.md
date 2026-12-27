@@ -54,7 +54,7 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
   `S345` (folded into `S331`); `F63`, `F94`, `F96`, `F98`, `F99`, `S174`,
-  `S301`, `S302`, `S315` to `S317`, `S321`, `S322`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
+  `S301`, `S302`, `S315` to `S317`, `S321`, `S322`, `S334` to `S336`, `S555`, `F167`, and `S756` (dropped); `F97` and `S318` (folded into
   `F54` and `S464`); `F69` (folded into `F66`); and `F30`, `F70`, `S83`, `S190`, `S191`, and `S249` to `S251` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
@@ -95,7 +95,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M15 | Automations | open | `F100` |
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165`, `F166` |
-| M18 | Linux app | open | `F160`, `F167` |
+| M18 | Linux app | open | `F160` |
 | M19 | Plugin packages and editors | open | `F73`, `F80`, `F184`, `F183` |
 | M20 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
 | M21 | Platforms | open | `F39`, `F40`, `F130` |
@@ -138,7 +138,6 @@ Every open feature, by priority, with deferred ones last:
 | [F164](roadmap/open/e07-desktop.md) | Browser canvas | P3 | M17 | `F68`, `F166` |
 | [F165](roadmap/open/e07-desktop.md) | Panels | P3 | M17 | `F68` |
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
-| [F167](roadmap/open/e07-desktop.md) | Browser canvas on Linux | P3 | M18 | `F160`, `F164` |
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
@@ -179,7 +178,7 @@ Each count links to the file that holds those features:
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [16](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [3](roadmap/open/e06-evals.md) | [2](roadmap/delivered/e06-evals.md) |
-| E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
+| E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
 | E10 | Release Tooling | [5](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
