@@ -66,9 +66,9 @@ impl SessionLibrary for Library {
             let mut listed = listed.map_err(|error| failed(sessions::fail(error)))?;
             // An agent belongs to its session, which is where it is found.
             listed.entries.retain(|meta| meta.parent_id.is_none());
-            let skipped = listed.skipped.iter().map(sessions::skipped_warning);
+            let skipped = sessions::skipped_warnings(&listed.skipped);
             let listing = Listing::default()
-                .with_warnings(skipped.collect())
+                .with_warnings(skipped)
                 .with_entries(listed.entries)
                 .with_unsaved(listed.unsaved);
             let mut ended: Vec<(SessionId, Ended)> = Vec::new();
