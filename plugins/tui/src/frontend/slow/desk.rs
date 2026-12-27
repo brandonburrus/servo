@@ -135,7 +135,8 @@ impl Desk {
         gates.hold(Call::Open);
         let host = Arc::new(SlowHost::new(Arc::clone(&gates), commands(&gates)));
         let (typed, mut keys) = mpsc::unbounded_channel();
-        let start = FrontendStart::default();
+        let mut start = FrontendStart::default();
+        start.presentation = super::host::shows_the_mode();
         let shared = Arc::new(Shared::detached_with(
             blank(&start, Keymap::default(), History::at(None)),
             FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)

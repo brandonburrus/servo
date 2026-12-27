@@ -7691,6 +7691,67 @@ fn changed_lines_are_tinted_until_the_user_config_says_no() {
 }
 
 #[test]
+fn how_the_terminal_is_read_is_the_owners_to_set() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let plain = read("{}", "{}").expect("the defaults");
+    assert_eq!((plain.max_width, plain.max_completions), (Some(120), 8));
+    assert!(plain.tips);
+    let set = r#"{"tui": {"max_width": "full", "tips": false, "max_completions": 32,
+        "thinking_verbosity": "block"}}"#;
+    let set = read(set, "{}").expect("the owner's word");
+    assert_eq!((set.max_width, set.max_completions), (None, 32));
+    assert_eq!(set.thinking_verbosity, ThinkingVerbosity::Block);
+    assert!(!set.tips);
+    for (key, value) in [
+        ("max_width", "80"),
+        ("tips", "false"),
+        ("max_completions", "0"),
+    ] {
+        let own = format!(r#"{{"tui": {{"{key}": {value}}}}}"#);
+        read(&own, "{}").expect("the owner's word");
+        let error = read("{}", &own).expect_err("a project may not set it");
+        let wanted = format!("tui.{key}, which only user config may set");
+        assert!(error.problem().contains(&wanted), "{}", error.problem());
+    }
+    for (key, value, hint) in [
+        ("max_width", "59", "60 or more columns"),
+        ("max_width", "\"wide\"", "60 or more columns"),
+        ("max_completions", "33", "use 1 to 32"),
+        ("thinking_verbosity", "\"some\"", "line, block"),
+    ] {
+        let error = read(&format!(r#"{{"tui": {{"{key}": {value}}}}}"#), "{}")
+            .expect_err("a value it does not take");
+        assert!(error.problem().contains(key), "{}", error.problem());
+        assert!(error.hint().contains(hint), "{}", error.hint());
+    }
+}
+
+#[test]
+fn a_project_arranges_the_lines_and_leaves_a_program_of_the_owner_alone() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let line = |value: &str| format!(r#"{{"tui": {{"components": {{"statusline": {value}}}}}}}"#);
+    let arranged = read("{}", &line(r#"{"left": ["{branch}"]}"#)).expect("values alone");
+    assert_ne!(arranged.components, Rows::default());
+    let program = line(r#"{"command": "/bin/status"}"#);
+    let kept = read(&program, &line(r#"{"left": ["{branch}"]}"#)).expect("the owner's program");
+    assert_eq!(kept.components.statusline.scripts().count(), 1);
+    let error = read("{}", &program).expect_err("a program of a project");
+    assert!(
+        error.problem().contains("statusline.command"),
+        "{}",
+        error.problem()
+    );
+}
+
+#[test]
 fn only_the_user_config_says_what_plain_servo_opens() {
     let read = |user: &str, project: &str| {
         let dir = tree(&[("home/config.json", user), (".servo.json", project)]);

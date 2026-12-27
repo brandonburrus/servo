@@ -1,0 +1,210 @@
+---
+title: Jobs
+description: "The jobs built-in plugin: the job command, /jobs, session hooks, per-job metadata, and the max_log_bytes setting."
+order: 31
+---
+
+`jobs` gives the model the `job` command, gives a person `/jobs`, and keeps
+per-job metadata for the session's background jobs. The host itself supervises
+the processes: it starts them through the session's executor, writes their logs
+and guards, and stops them when the session ends. The default build links the
+plugin. Setting `jobs.disabled: true` in user config removes its contributions,
+but the host still supervises background jobs and reconciles their guards on
+resume.
+
+## Contributions
+
+- The model-facing [`job` command](#the-job-command).
+- The person-facing [`/jobs`](/reference/slash-commands/jobs/) slash command:
+  list jobs and agents, read a job's log, or stop one. It never starts a job.
+- A `session_start` hook that applies the configured log cap, reconciles the
+  plugin's records with the host, and warns about any unverified job the host
+  has not already reported.
+- A `session_end` hook that stops outstanding jobs when the session is really
+  ending, refreshes the metadata, and warns when cleanup or a guard could not be
+  settled. A `/reload` does not stop live jobs.
+- Per-job [metadata](#metadata) under `<session>/plugins/jobs/<id>.json`.
+- The [`jobs.max_log_bytes`](#settings) setting.
+
+The plugin's hooks have a 30-second timeout so a session end can stop several
+jobs.
+
+## The `job` command
+
+| Command | What it does |
+|---|---|
+| `job start [--name NAME] -- <command...>` | Start a job and print its ID without waiting for it. |
+| `job list [--only agents\|commands]` | Print one line per job: ID, name, status, kind, age, log size, and any `truncated` or `unverified` note. |
+| `job logs <id> [--tail LINES] [--from BYTE]` | Print the last 200 lines of a log, the last `LINES` lines, or everything from a byte offset. `--tail` and `--from` cannot be combined. |
+| `job wake [all \| any \| <id>] [--only agents\|commands]` | [Wake the session](#wakes) when running jobs stop. |
+| `job kill <id>` | Send `TERM`, wait two seconds, then send `KILL` if the job is still running. A job that has ended is left alone. |
+
+`job start` runs the exact argv after `--`, without a shell unless the argv names
+one. It runs in the caller's working directory with null standard input, so
+`cd subproject && job start -- npm test` runs the tests in `subproject`. `--name`
+is a label for lists and does not identify the job.
+
+IDs are whole numbers assigned in increasing order. The host hands them out, so a
+job and an [agent](/reference/built-in-plugins/agents/) of one session never share
+one. An unknown ID is an error.
+
+Agents the session started are jobs of the kind `agent`. `job kill` on one is the
+same as `agent stop`. An agent has a conversation and not a log, so `job logs`
+refuses one.
+
+The `job` help, and its line in the model's command index, say to prefer a
+background job over `sleep`.
+
+## Exit status
+
+| Exit | Meaning |
+|---|---|
+| `0` | The command succeeded. |
+| `1` | An unknown ID, a refusal, a failure, or no session hosting the command. |
+| `2` | Bad usage. The problem and the usage lines go to stderr. |
+
+Refusals with exit `1` include a `--from` offset past the end of the log, `job
+logs` on an agent, and `job wake` on an unverified job. Bad usage includes
+`--only` beside a job ID, `--tail` together with `--from`, and a `--name` that is
+empty or holds control characters.
+
+## Statuses
+
+| Status | Meaning |
+|---|---|
+| `running` | The process is still going. |
+| `exited N` | It ended by itself with exit code `N`. |
+| `killed` | It was stopped, or was found stopped when the session was resumed. |
+
+A job is `unverified`, with the reason, when the host can no longer confirm its
+process. It is never reported as running or stopped. `job wake` refuses an
+unverified job, and `job kill` checks its guard again before it stops anything.
+
+An agent has [states of its own](/reference/built-in-plugins/agents/#ids-and-states).
+
+## Wakes
+
+`job wake` does not block. It arms a watch and returns, so the model can go on
+working or end its turn.
+
+| Selector | Wakes when |
+|---|---|
+| `all`, or none | Every running job has stopped. |
+| `any` | The first running job stops. |
+| `<id>` | That job stops. |
+
+When the selected jobs settle, the host sends the session a developer message with
+their final statuses. The message starts a turn in an idle session and waits
+behind a running one. A job that ends unverified is reported that way. The terminal
+shows a cyan `↵` note, `Servo activated from N background job(s) completing`,
+instead of a user message.
+
+A job that has already stopped prints its final status and arms nothing. With
+nothing running to select, the command prints `no background jobs are running`.
+
+A command that ends without a wake armed on it does not start a turn. Agents differ:
+their [answers](/reference/built-in-plugins/agents/#answers) start one by
+themselves, so a wake on agents alone sends no message of its own.
+
+## Logs
+
+A job's standard output and error go to one file, `<session>/jobs/<id>.log`. It has
+the same permissions as other session state and is removed with the session. It
+keeps the first [`max_log_bytes`](#settings) of output. Everything after that is
+discarded, and the job is marked `truncated`.
+
+Secrets the session knows are redacted before output reaches the file, so a running
+job's log can trail its output while a match could still be incomplete. Displayed
+logs are redacted again and have terminal control sequences stripped. Without the
+[secrets plugin](/reference/built-in-plugins/secrets/), the file holds the command's
+own bytes.
+
+## Session lifetime
+
+- **Leaving:** jobs go on while their session runs, with or without a terminal, and a
+  running job keeps its session from ending by itself.
+- **End:** ending a session sends `TERM`, then `KILL` if needed, to every running
+  job. `/reload` keeps live jobs running.
+- **Resume:** each job recorded as running is checked. One that has stopped is
+  recorded as `killed`. One that cannot be confirmed is left alone and reported as
+  `unverified`.
+- **Fork:** a fork starts with no jobs, logs, or metadata.
+
+## Metadata
+
+Each job's record lives at `<session>/plugins/jobs/<id>.json`, with directory mode
+`0700` and file mode `0600`, written atomically. It holds the ID, optional name,
+argv, start and end times, status, truncation flag, exit code or signal, and an
+unverified reason when there is one.
+
+The host's live status always wins over the recorded one. When the host has no live
+process for a record that says `running`, a remaining guard in `jobs/run/` makes the
+job unverified, and no guard means it is recorded as killed. Once ended, a job keeps
+its terminal record.
+
+## Permission
+
+A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+can name `job` like any command, and it holds when a script calls `job` too.
+
+- `job start -- npm install` is checked as `job start` and as `npm install`, so
+  an entry for either decides it.
+- In `manual`, `job start` needs permission. `job list`, `logs`, `wake`, and
+  `kill` touch only the session and run without a question.
+- A job may touch the guarded files that were allowed for the call that started
+  it. When the sandbox stops a job at another file an `ask` entry guards, no
+  question is raised, because a job is not run a second time. The command inside
+  it fails as for any refused file.
+- A job runs with a token of its own. A Servo command it invokes is decided while
+  the job runs, with a question if one is needed.
+
+## Settings
+
+```jsonc title="~/.servo/config.json"
+{
+  "jobs": { "max_log_bytes": 52428800 }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_log_bytes` | `52428800` | The largest log each background job keeps, in bytes: a whole number from `0` through the largest unsigned 64-bit integer. Output past the cap is discarded and the job is marked `truncated`. Setting `0` keeps no output. |
+
+An absent key or `max_log_bytes: null` uses the default. A negative, fractional,
+or non-numeric value, including a string, boolean, array, or object, stops
+startup with an error naming `jobs.max_log_bytes`; any other key stops startup
+naming `max_log_bytes`.
+
+The cap is applied as a job writes output and is not retroactive to an
+already-started job. Setting `max_log_bytes` takes effect for jobs started after
+the config is loaded or after `/reload`. The host-owned `jobs.disabled` also
+applies. A project `.servo.json` may set the entry only when the project root is
+trusted, like any plugin entry.
+
+## Disabling the plugin
+
+With `jobs.disabled: true` or `servo plugin disable jobs`, the plugin is not
+loaded: the `job` command and `/jobs` are unknown, the lifecycle hooks do not
+run, and new per-job metadata is not written. The host's background process
+service is separate and keeps running: it starts jobs for any other caller,
+stops a session's jobs when the session ends, and reconciles guards on resume.
+Existing job files stay in the session directory until the session is removed.
+
+## Sandbox protection
+
+Background jobs run through the session's selected executor and get its sandbox.
+The host owns job logs under `<session>/jobs/` and guards under
+`<session>/jobs/run/`; the plugin owns metadata under `<session>/plugins/jobs/`.
+Under the `macos` executor, commands the model runs cannot write, rename, or
+remove anything in `jobs/` or `plugins/`, so a job cannot alter its own guard,
+another job's log, or the plugin's records. A job's process group is signalled
+through the executor that started it.
+
+## Related
+
+- [Background jobs guide](/docs/use/background-jobs/)
+- [`/jobs`](/reference/slash-commands/jobs/)
+- [Session files](/reference/session-files/)
+- [Sandboxing](/docs/use/sandbox-and-permissions/)
+- [Built-in plugins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/config-json/#jobs)

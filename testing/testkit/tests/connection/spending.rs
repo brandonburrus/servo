@@ -1,7 +1,7 @@
 //! Reading what a session spent, over a connection.
 
 use servo_agent_core::SpendingSources;
-use servo_agent_sdk::protocol::connection::ReadSpending;
+use servo_agent_sdk::protocol::connection::{ReadSpending, ReadSpendingTotals};
 use servo_agent_sdk::{
     MsgId, Registry, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind,
     SpendingMessage, SpendingReport, SpendingSession, SpendingSource, Usage,
@@ -56,6 +56,12 @@ async fn a_surface_reads_what_was_spent_while_a_turn_runs() {
     let spent = surface.client.call(ReadSpending::default()).await;
     let report = spent.expect("the report").report.expect("one that counts");
     assert_eq!(report, counted(report.sessions[0].id.clone()));
+
+    // The sums alone. One model has no known price, so the whole is not known.
+    let sums = surface.client.call(ReadSpendingTotals::default()).await;
+    let sums = sums.expect("the sums").totals.expect("one that counts");
+    assert_eq!((sums.cost, sums.cost_limit), (None, Some(9)));
+    assert_eq!(sums.messages, [(MsgId::from("msg_1"), 10)].into());
 }
 
 #[tokio::test]
@@ -63,4 +69,6 @@ async fn with_nothing_that_keeps_count_a_surface_is_told_so() {
     let surface = Host::with(Contributed::default()).join().await;
     let spent = surface.client.call(ReadSpending::default()).await;
     assert_eq!(spent.expect("an answer").report, None);
+    let sums = surface.client.call(ReadSpendingTotals::default()).await;
+    assert_eq!(sums.expect("an answer").totals, None);
 }

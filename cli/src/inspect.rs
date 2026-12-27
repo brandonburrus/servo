@@ -5,6 +5,7 @@
 //! because the schema is not in the prompt's budget: it travels beside the
 //! prompt on every request, and it is the largest single thing a session sends.
 
+use servo_agent_sdk::json::sorted;
 use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 
@@ -293,7 +294,7 @@ pub(crate) fn response(session: &str, seq: u64, json: bool) -> Result<u8, Fail> 
     let reply = read_response(&store, &id, seq).map_err(response_fail)?;
     let mut out = Out::stdout();
     if json {
-        let report = response_report(id.as_str(), &reply);
+        let report = sorted(response_report(id.as_str(), &reply));
         match serde_json::to_string_pretty(&report) {
             Ok(text) => out.line(printable_json(text))?,
             Err(error) => {

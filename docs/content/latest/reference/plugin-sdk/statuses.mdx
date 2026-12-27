@@ -76,7 +76,7 @@ and never asks. A status that panics here is not asked again until `/reload`.
 The host passes the ordered statuses to a frontend in three places:
 
 - `Frontend::install_statuses` once before `Frontend::run`, with the statuses the
-  user's own config gives. A frontend with no status row can ignore it.
+  user's own config gives. A frontend with no place for them can ignore it.
 - `StartupAnswer::statuses`, when they changed. The answer comes from
   `SessionControl::startup` in `StartupStep::Ready`, or from
   `SessionControl::answer_startup` after a question. See

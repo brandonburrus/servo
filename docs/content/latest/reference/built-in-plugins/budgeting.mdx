@@ -177,7 +177,9 @@ is a floor, and the next check stops a request whose reply overshot.
 
 ## How cost is counted
 
-A reply's cost is worked out from its usage and the model's price. The price's
+A provider that says what it charged, as
+[GitHub Copilot](/reference/built-in-plugins/copilot/#cost) does, has the last word: that
+amount is the cost of the reply. For every other one, a reply's cost is worked out from its usage and the model's price. The price's
 rates are those of the tier the request's `input_tokens` falls in: the highest
 tier whose size the input is more than, else the base rates. Tiers come from the
 catalog only, and a tier charges every token of the request at its rates, not

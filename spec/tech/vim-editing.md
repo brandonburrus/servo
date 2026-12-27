@@ -150,8 +150,8 @@ INSERT: it never closes, cancels, or interrupts. `Ctrl+[` is `Esc` when nothing 
 - **It is given back** with `CSI 0 SP q` wherever the terminal is given back: on exit,
   before a panic message prints, and while the editor has the terminal. With `"default"` no shape
   sequence is ever written.
-- **The status row says it too.** The `mode` component draws `NORMAL` or `INSERT` after the effort,
-  and will be in the default layout of the [configurable rows](title-and-status-rows.md) (`F155`).
+- **The status line says it too.** `{vim}` leads it by default, `NORMAL` in the accent tone and `INSERT` in
+  green ([title line and status line](title-and-status-rows.md)).
   A terminal that ignores the sequence still shows the mode there.
 - **With a [detached session](detached-sessions.md#the-connection)** the mode, the register, the
   undo history, and the cursor shape are the client's, and so is the setting: a client reads it from

@@ -2,7 +2,7 @@
 
 use servo_agent_sdk::{
     COMPACTION_PURPOSE, COST_UNITS_PER_USD, EventPayload, InspectedStep, PriceTable,
-    REVIEW_PURPOSE, StepKind, StoredRecord, Usage,
+    REVIEW_PURPOSE, StepKind, StoredRecord, Usage, cost_of_reply,
 };
 
 /// Time and money.
@@ -146,8 +146,8 @@ impl Spent {
         self.input += usage.input_tokens;
         self.cached += usage.cached_tokens.unwrap_or(0);
         self.output += usage.output_tokens;
-        match prices.get(provider, model) {
-            Some(price) => self.cost += price.cost_of(usage),
+        match cost_of_reply(usage, prices.get(provider, model).as_ref()) {
+            Some(cost) => self.cost += cost,
             None => self.unpriced += 1,
         }
     }

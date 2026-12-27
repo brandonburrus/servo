@@ -2,27 +2,27 @@
 source: plugins/tui/src/sessions/tests/preview.rs
 expression: frame
 ---
-~/src/servo ⤷ main
-╭ Rate limiter ────────────────────────────────────────────────────────────────╮
-│                                                                              │
-│ ◆ Limit the login route                                                      │
-│                                                                              │
-│ ● The limiter counts each address on its own.                                │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-├──────────────────────────────────────────────────────────────────────────────┤
-│                                                                            → │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ ~/src/servo ⤷ main
+ ╭ Rate limiter ──────────────────────────────────────────────────────────────╮
+ │                                                                            │
+ │ ◆ Limit the login route                                                    │
+ │                                                                            │
+ │ ● The limiter counts each address on its own.                              │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ What's next?                                                             → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-/work/api                                                   Enter Open  Esc Back
+ /work/api                                                 Enter Open  Esc Back

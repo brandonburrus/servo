@@ -91,7 +91,7 @@ async fn the_environment_block_lists_one_field_per_line() {
     let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.text().contains(
-            "Environment:\n- os: macos (aarch64)\n- cwd: /Users/u/src/repo\n\nWhen the task"
+            "Environment:\n- os: macos (aarch64)\n- cwd: /Users/u/src/repo\n\nYou can reply in GFM"
         ),
         "{}",
         prompt.text()

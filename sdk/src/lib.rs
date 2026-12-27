@@ -71,6 +71,7 @@ mod hooks;
 pub mod host;
 #[cfg(feature = "plugin")]
 mod inspection;
+pub mod json;
 #[cfg(feature = "plugin")]
 mod library;
 #[cfg(feature = "plugin")]
@@ -79,6 +80,8 @@ mod manager;
 mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
+#[cfg(feature = "protocol")]
+mod names;
 #[cfg(feature = "plugin")]
 mod offers;
 #[cfg(feature = "plugin")]
@@ -107,6 +110,8 @@ mod reference;
 pub mod resume;
 #[cfg(feature = "plugin")]
 mod review;
+#[cfg(feature = "plugin")]
+mod rows;
 #[cfg(feature = "plugin")]
 mod sandbox;
 #[cfg(feature = "schema")]
@@ -211,7 +216,8 @@ pub use frontend::{
     FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession, Page,
     PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, TranscriptVerbosity,
+    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
+    TranscriptVerbosity,
 };
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -251,6 +257,8 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, reference_block, split_mentions};
+#[cfg(feature = "protocol")]
+pub use names::ModelNames;
 #[cfg(feature = "plugin")]
 pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
@@ -291,7 +299,9 @@ pub use plugin::{
     Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
-pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
+pub use pricing::{
+    CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier, cost_of_reply,
+};
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]
@@ -316,6 +326,11 @@ pub use review::{
     Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,
     FlagEntry, OwnerRefusal, Probabilities, Question, REVIEW_PURPOSE, Review, ReviewPlace,
     ReviewRequest, ReviewedScript, Reviewer, Said, Speaker, UndoCheck,
+};
+#[cfg(feature = "plugin")]
+pub use rows::{
+    ROW_ENV_PREFIX, Row, RowEntry, RowPart, RowScript, RowTemplate, RowTemplateError, RowValue,
+    Rows,
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{
@@ -349,7 +364,7 @@ pub use spend::{
 #[cfg(feature = "plugin")]
 pub use spending::{
     SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage, SpendingReport,
-    SpendingSession, SpendingSource,
+    SpendingSession, SpendingSource, SpendingTotals,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;

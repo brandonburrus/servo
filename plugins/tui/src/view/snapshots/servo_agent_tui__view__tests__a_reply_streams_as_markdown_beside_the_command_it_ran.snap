@@ -1,24 +1,24 @@
 ---
-source: plugins/tui/src/view.rs
+source: plugins/tui/src/view/tests.rs
 expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 ---
-~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
+ ~/src/servo ⤷ agents/tui-visual-design
 
  ◆ run the tests
 
  ● Running them now.
 
-   ╭────────────────────────────────────────────────────── sh ─╮
-   │ cargo test --quiet                                        │
-   ╰───────────────────────────────────────────────────────────╯
+   ╭───────────────────────────────────────────────────── sh ─╮
+   │ cargo test --quiet                                       │
+   ╰──────────────────────────────────────────────────────────╯
 
- $ run the tests                                          ✓ 1.4s
+ $ run the tests                                         ✓ 1.4s
  ↳ cargo test
 
 
 
-╭──────────────────────────────────────────────────────────────╮
-│ run the tests                                              → │
-╰──────────────────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────╮
+ │ run the tests                                            → │
+ ╰────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5               Shift+Enter Newline  Ctrl+O Expand
+ Sonnet 5                    Shift+Enter Newline  Ctrl+O Expand

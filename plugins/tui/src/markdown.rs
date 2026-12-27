@@ -1835,10 +1835,6 @@ fn fit_table_widths(
         };
         widths[index] -= 1;
     }
-    let used = widths.iter().sum::<usize>().saturating_add(overhead);
-    if let Some(last) = widths.last_mut() {
-        *last += available.saturating_sub(used);
-    }
     widths
 }
 

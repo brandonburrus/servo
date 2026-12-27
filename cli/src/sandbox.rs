@@ -1,5 +1,6 @@
 //! `servo sandbox status`: what would confine a session, without starting one.
 
+use servo_agent_sdk::json::sorted;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ pub(crate) fn status(
     let report = report_for(verb, &sources)?;
     let mut out = Out::stdout();
     if json_output {
-        let value = report.json();
+        let value = sorted(report.json());
         out.line(serde_json::to_string_pretty(&value).map_err(|error| {
             Fail::new(
                 format!("the sandbox report could not be serialized: {error}"),

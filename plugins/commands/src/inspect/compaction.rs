@@ -3,7 +3,7 @@
 
 use servo_agent_sdk::{
     BrowserCell, BrowserRow, COMPACTION_PURPOSE, ContextOp, EventPayload, InspectedStep, Message,
-    MsgId, PagePart, Role, StepKind,
+    ModelNames, MsgId, PagePart, Role, StepKind,
 };
 
 use super::book::{Book, Log};
@@ -361,11 +361,14 @@ impl Book {
 const UNCHANGED: &str = "Nothing changed. The model still gets every message.";
 
 /// The model and how long it took, once for however many summaries were asked for.
-pub(super) fn asked(step: &InspectedStep, took: u64) -> Option<PagePart> {
+pub(super) fn asked(step: &InspectedStep, took: u64, names: &ModelNames) -> Option<PagePart> {
     let mut models = step.events.iter().filter_map(|event| match &event.payload {
-        EventPayload::ModelSideRequest { purpose, model, .. } if purpose == COMPACTION_PURPOSE => {
-            Some(model)
-        }
+        EventPayload::ModelSideRequest {
+            purpose,
+            provider,
+            model,
+            ..
+        } if purpose == COMPACTION_PURPOSE => Some(names.text(&format!("{provider}/{model}"))),
         _ => None,
     });
     let model = models.next()?;

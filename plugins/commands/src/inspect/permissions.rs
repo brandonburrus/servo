@@ -213,7 +213,7 @@ impl Book {
                 } if asked == req_id => Some(format!("{provider}/{model}")),
                 _ => None,
             });
-            parts.extend(model.map(|model| PagePart::field("Model", model)));
+            parts.extend(model.map(|model| PagePart::field("Model", self.names.text(&model))));
             let sent = match log.sent.review(req_id) {
                 Ok(sent) => sent,
                 Err(why) => {

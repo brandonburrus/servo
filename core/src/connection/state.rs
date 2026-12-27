@@ -151,7 +151,7 @@ impl Surfaces {
             let mut live = self.live();
             (
                 cwd.as_deref().and_then(|cwd| live.branch(cwd)),
-                live.display,
+                live.display.clone(),
                 live.agents.clone(),
                 (live.replaced != told.0).then(|| {
                     told.0 = live.replaced;

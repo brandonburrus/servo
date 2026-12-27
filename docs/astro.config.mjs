@@ -89,6 +89,7 @@ export default defineConfig({
   devToolbar: { enabled: false },
   redirects: {
     '/reference/slash-commands/resume/': '/reference/slash-commands/sessions/',
+    '/reference/slash-commands/system-prompt/': '/reference/slash-commands/inspect/',
     '/docs/interactive-sessions/': '/docs/use/steering-and-questions/',
     '/docs/concepts/background-jobs/': '/docs/use/background-jobs/',
     '/docs/concepts/budgets/': '/docs/use/budgets/',

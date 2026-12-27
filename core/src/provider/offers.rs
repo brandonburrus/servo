@@ -89,7 +89,7 @@ impl ConfiguredProviders {
         if let Some(key) = self.missing_key(&endpoint) {
             return (OffersState::KeyMissing { key }, kept);
         }
-        let local = endpoint.key == KeySource::Unneeded;
+        let local = self.is_local(provider);
         let fresh = kept
             .as_ref()
             .is_some_and(|listing| !listing.is_stale(SystemTime::now()));
@@ -120,6 +120,14 @@ impl ConfiguredProviders {
             Ok(listing) => (state_of(Some(&listing)), Some(Arc::new(listing))),
             Err(error) => (failed(&endpoint, &error), kept),
         }
+    }
+
+    /// Whether `provider` is a server on this machine.
+    fn is_local(&self, provider: &str) -> bool {
+        self.config
+            .provider(provider)
+            .preset
+            .is_some_and(crate::config::Preset::is_local)
     }
 
     /// Whether reading `key` can open no prompt that was not answered already.
@@ -221,6 +229,7 @@ impl ConfiguredProviders {
         }
         let models = models.into_iter().map(|(_, model)| model).collect();
         ProviderOffers::new(provider, state, models)
+            .with_display_name(self.config.provider_title(provider, &entry))
             .with_listed_at(listing.map(ModelListing::listed_at))
     }
 
@@ -232,7 +241,7 @@ impl ConfiguredProviders {
         prices: &PriceTable,
     ) -> OfferedModel {
         let profile = self.config.reasoning_profile(&model);
-        let local = self.config.provider(&model.provider).key_source("") == KeySource::Unneeded;
+        let local = self.is_local(&model.provider);
         let price = prices.get(&model.provider, &model.id).map(|price| {
             // Nothing of the conversation is in this model's cache yet, and what caches
             // by itself or by a mark is charged for writing it there.
@@ -286,7 +295,10 @@ impl ConfiguredProviders {
                 })
             }
         };
+        let entry = self.config.provider(&model.provider);
+        let title = self.config.model_title(&model.provider, &entry, &model.id);
         OfferedModel::new(model.id)
+            .with_display_name(title)
             .with_context_window(profile.context_window)
             .with_price(price.or_else(|| local.then(OfferedPrice::default)))
             .with_efforts(

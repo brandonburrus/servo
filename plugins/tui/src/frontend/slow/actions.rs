@@ -233,7 +233,7 @@ async fn a_permission_mode_does_not_hold_the_surface() {
     desk.stays_up_during(Call::PermissionMode).await;
 
     desk.gates.let_go(Call::PermissionMode);
-    desk.lands_once("Auto permissions").await;
+    desk.lands_once("Auto  Shift").await;
     assert_eq!(desk.host.did(), ["mode auto"]);
 }
 

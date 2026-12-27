@@ -8,4 +8,4 @@ Environment:
 - os: macos (aarch64)
 - cwd: /Users/u/src/repo
 
-When the task is complete, reply with an overview summary of what you did.
+You can reply in GFM markdown (with mermaid).
