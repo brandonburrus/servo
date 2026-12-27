@@ -4210,6 +4210,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-memory"
+version = "0.18.1"
+
+[[package]]
+name = "servo-agent-plugin-reflection"
+version = "0.18.1"
+
+[[package]]
 name = "servo-agent-plugin-reviewer"
 version = "0.18.1"
 dependencies = [

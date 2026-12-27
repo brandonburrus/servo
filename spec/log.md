@@ -3,7 +3,7 @@
 ## 2026-12-27
 
 - Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
-  and [web](tech/web.md) plugins.
+  and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - A provider's replies and error bodies have [size limits](tech/providers.md), a provider on this machine takes no proxy, and
   `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the owner's own default model, as the owner approved.
 - `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to

@@ -20,6 +20,8 @@ members = [
   "plugins/hooks",
   "plugins/jobs",
   "plugins/mcp",
+  "plugins/memory",
+  "plugins/reflection",
   "plugins/reviewer",
   "plugins/sandbox",
   "plugins/secrets",
