@@ -34,11 +34,10 @@ jobs.
 
 | Command | What it does |
 |---|---|
-| `job start [--name NAME] -- <command...>` | Start a job and print its ID without waiting for it. |
-| `job list [--only agents\|commands]` | Print one line per job: ID, name, status, kind, age, log size, and any `truncated` or `unverified` note. |
+| `job start [--name NAME] [--wake \| --exclude] -- <command...>` | Start a job and print its ID without waiting for it. `--wake` also arms a [wake](#wakes) for it, and `--exclude` leaves it out of `wake all` and `wake any`. The two cannot be combined. |
+| `job list [--only agents\|commands]` | Print one line per job: ID, name, status, kind, age, log size, and any `truncated`, `unverified`, `excluded`, or `wake armed` note. |
 | `job logs <id> [--tail LINES] [--from BYTE]` | Print the last 200 lines of a log, the last `LINES` lines, or everything from a byte offset. `--tail` and `--from` cannot be combined. |
-| `job wake [all \| any \| <id>] [--only agents\|commands]` | [Wake the session](#wakes) when running jobs stop. |
-| `job kill <id>` | Send `TERM`, wait two seconds, then send `KILL` if the job is still running. A job that has ended is left alone. |
+| `job kill <id>` | Send `TERM`, wait two seconds, then send `KILL` if the job is still running. It prints the ID and status. A job that has ended is left alone. |
 
 `job start` runs the exact argv after `--`, without a shell unless the argv names
 one. It runs in the caller's working directory with null standard input, so
@@ -53,8 +52,8 @@ Agents the session started are jobs of the kind `agent`. `job kill` on one is th
 same as `agent stop`. An agent has a conversation and not a log, so `job logs`
 refuses one.
 
-The `job` help, and its line in the model's command index, say to prefer a
-background job over `sleep`.
+Waiting for a job is a command of its own, [`wake`](#wakes). The `job` help, and
+its line in the model's command index, say to use it and not `sleep`.
 
 ## Exit status
 
@@ -65,8 +64,8 @@ background job over `sleep`.
 | `2` | Bad usage. The problem and the usage lines go to stderr. |
 
 Refusals with exit `1` include a `--from` offset past the end of the log, `job
-logs` on an agent, and `job wake` on an unverified job. Bad usage includes
-`--only` beside a job ID, `--tail` together with `--from`, and a `--name` that is
+logs` on an agent, and `wake` on an unverified job. Bad usage includes
+`--wake` with `--exclude`, `--tail` together with `--from`, and a `--name` that is
 empty or holds control characters.
 
 ## Statuses
@@ -78,34 +77,79 @@ empty or holds control characters.
 | `killed` | It was stopped, or was found stopped when the session was resumed. |
 
 A job is `unverified`, with the reason, when the host can no longer confirm its
-process. It is never reported as running or stopped. `job wake` refuses an
+process. It is never reported as running or stopped. `wake` refuses an
 unverified job, and `job kill` checks its guard again before it stops anything.
 
 An agent has [states of its own](/reference/built-in-plugins/agents/#ids-and-states).
 
 ## Wakes
 
-`job wake` does not block. It arms a watch and returns, so the model can go on
-working or end its turn.
+`wake` has the session start a new turn when background jobs or agents end. It
+does not block: it arms a watch and returns, so the model can end its turn.
 
-| Selector | Wakes when |
+```text
+wake [all | any | <id>...] [--only agents|commands] [--within TIME]
+wake <id> --on-output TEXT [--within TIME]
+```
+
+The command is part of [core](/reference/built-in-plugins/core/). A session has it
+when it has `job` or `agent`, whatever a definition's `commands` list says, and a
+read-only session has it too. It runs without a question in `manual`.
+
+| What to wait for | Wakes when |
 |---|---|
-| `all`, or none | Every running job has stopped. |
-| `any` | The first running job stops. |
-| `<id>` | That job stops. |
+| `all`, or nothing | Every job and agent running now has ended. |
+| `any` | The first of them ends. |
+| `<id>...` | All the named jobs have ended. |
 
-When the selected jobs settle, the host sends the session a developer message with
-their final statuses. The message starts a turn in an idle session and waits
-behind a running one. A job that ends unverified is reported that way. The terminal
-shows a cyan `↵` note, `Servo activated from N background job(s) completing`,
-instead of a user message.
+| Option | What it does |
+|---|---|
+| `--only agents\|commands` | Narrows `all` or `any` to one kind. Not allowed with an ID. |
+| `--within TIME` | Also wakes after `TIME`, a whole number with `s`, `m`, or `h`, if nothing has fired. The message names what still runs, and nothing is stopped. |
+| `--on-output TEXT` | Wakes at the first line of the job's log that contains `TEXT`, or when the job ends first. Takes the ID of one command. |
 
-A job that has already stopped prints its final status and arms nothing. With
-nothing running to select, the command prints `no background jobs are running`.
+### What is covered
 
-A command that ends without a wake armed on it does not start a turn. Agents differ:
-their [answers](/reference/built-in-plugins/agents/#answers) start one by
-themselves, so a wake on agents alone sends no message of its own.
+- A wake covers what is running when it is armed. Jobs started later are not part
+  of it.
+- `all` and `any` skip jobs started with `job start --exclude`, such as a
+  development server. An ID still selects one.
+- If an excluded job ends by itself, it is named in the next wake message. It
+  starts no turn of its own.
+- When one named ID is unknown or unverified, nothing is armed.
+- A job that has ended has its status printed, and no wake is armed for it.
+
+`TEXT` is matched exactly, with case, against the log as `job logs` shows it:
+without terminal escapes and redacted. A line that is already in the log is
+printed, cut to 500 characters, and no wake is armed. Output past the log's size
+cap is never matched.
+
+### When it fires
+
+The session gets a developer message with the ID, name, status, and run time of
+each job, and no line of its output. It starts a turn in an idle session and waits
+behind a running one.
+
+The terminal shows a cyan `↵` note instead of a user message:
+
+| Fired because | Note |
+|---|---|
+| Jobs ended | `Servo activated from N background job(s) completing` |
+| `--within` was up | `Servo activated with N background job(s) still running` |
+| `--on-output` matched | `Servo activated from the output of background job N` |
+
+- **Each end is reported once**, however many wakes cover the job.
+- **A job the model stops with `job kill` wakes nobody.** One that you stop, with
+  `/jobs` or `!`, still does, and so does one that another job stops.
+- **A wake is not saved.** It is lost when the session's process ends. Under
+  `servo run` and inside an agent, a turn that fails or is interrupted ends the
+  run, and its wakes with it.
+
+A command that ends without a wake armed on it does not start a turn. Agents
+differ: their [answers](/reference/built-in-plugins/agents/#answers) start one by
+themselves, so a wake on agents decides only when.
+
+`job wake` and `agent wake` exit `2` and name the `wake` line to run.
 
 ## Logs
 

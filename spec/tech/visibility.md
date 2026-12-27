@@ -279,7 +279,7 @@ while no terminal shows its session, so the owner is told of a thing once. `meth
 |---|---|
 | `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)). Also a keychain that has been locked for two seconds while something reads it |
 | `error` | A turn fails, or a limit or a hook fault stops it |
-| `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work took at least `min_work_s` |
+| `finished` | The session is idle, no agent is live, no wake is armed, and every result has been read, and either an agent ran or the work took at least `min_work_s` |
 
 - **Core decides them all, and says so with `session.attention`**
   ([protocols](protocols.md#event-schema)). A surface turns it into a notification. It is sent

@@ -20,12 +20,12 @@ What the build promises, how it is measured, and what happens when a component f
 |---|---|---|
 | TUI cold start to first frame, in every kind of project below | ≤40ms p95 | `scripts/tui-bench.py --project KIND`, the first frame's `at_unix_us` |
 | TUI cold start until a prompt can be sent, the same | ≤250ms p95 | the same run, the first frame that says `ready=true` |
-| Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager (planned, `S177`) |
+| Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | `scripts/command-bench.py`, `bash` |
 | Named-shell call overhead | ≤5ms p95 | criterion bench `shell/named` less `shell/clean` in `core/benches/shell.rs` ([measured](named-shells.md#performance-targets)) |
-| Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell (planned, `S177`) |
+| Hosted command round-trip (`job list` via its shim, no jobs) | ≤15ms p95 | the same, `hosted` |
 | Keypress to render | ≤16ms | the harness's write to the frame line's `at_unix_us` |
 | Keypress to render, eight agents at work | ≤16ms | the same, with `scripts/tui-bench.py --agents 8` |
-| Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
+| Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us`, with `scripts/tui-bench.py --stream 400` |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench `resume/1k_events` in `core/benches/resume.rs` (`S178`) |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
 | A piece of a reply, from the session to a client of its [connection](protocols.md#session-connection) | ≤2ms p95 | criterion bench `connection/piece` in `core/benches/connection.rs` |
@@ -52,15 +52,43 @@ A linked worktree trusted through its main checkout has two trees to walk
 ([ADR-0097](../adr/0097-draw-before-trust.md)) and is ready later than the target. That is a known
 limit, which the owner accepted.
 
-With `--runs 5` and no `--project`, keypress to render was 0.4ms and the idle resident set 7MB. The
-harness answers the primary device attributes query itself. The surface asks it after the first
+Keypress to render was 0.6ms at p95. An idle terminal and the process of its session take 51MB together, 1MB over
+the target, with what the two share [counted twice](detached-sessions.md#performance-targets). The first start of a
+version of Servo in a home takes about a second until ready, where later ones take under 0.1. It makes the
+[copy of the program](detached-sessions.md#versions-and-updates) that sessions run from, and macOS likely checks
+that new file as it first runs, which was not measured apart. The harness answers the primary device attributes query itself. The surface asks it after the first
 frame and reads no key until the terminal answers, or for two seconds when nothing replies: a pty
 that stays silent is a terminal nobody has, and its silence would otherwise be counted in the
 keystroke. Cold start and keystroke are both read from a frame's own `at_unix_us` stamp, against the
 harness's spawn time and the harness's write, so the wait between the write and the loop reading the
 key is in the keystroke, and nothing the harness did after the frame landed is in either. The trace holds only lines written under the `servo_agent_tui` target, so another crate logging
-at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
-harness does not cover it.
+at debug is not a frame.
+
+### Commands and streamed replies
+
+Measured on 2026-12-27 on an Apple M1 Pro with macOS 26.6, against a `dist` build, while other work ran
+on the machine. Milliseconds, the higher p95 of two runs where there were two:
+
+| Measure | Median | p95 | Target |
+|---|---|---|---|
+| Bash call of `true`, `macos` executor | 18 | 20 | 20 |
+| Bash call of `true`, `none` executor | 4 | 6 | 20 |
+| Hosted command `job list`, `macos` executor | 7 | 8 | 15 |
+| Delta arrival to render | 23 | 34 | 50 |
+| Piece sent to render | 24 | 35 | |
+
+Starting `sandbox-exec` with its profile is most of a bash call under the `macos` executor, which has no
+room left below its target.
+
+`scripts/command-bench.py` runs one session of the real binary against an endpoint of its own. A bash
+call is timed from its `tool.started` event to its `tool.finished`, so the executor is in it.
+`core/benches/shell.rs` times the shell manager alone, without an executor's sandbox. A hosted command
+is timed inside the session's shell, from starting its shim to the shim's exit.
+
+`--stream` sends a reply at fifty pieces a second. The surface stamps an event when it reaches the
+terminal's own process, and the session runs in another, so `since_delta_us` leaves out the way
+between the two. The harness therefore also times each piece from its own write to the frame
+(`piece_ms`), which has no target of its own.
 
 The storage and stream criterion benches are in `task bench`. On a local macOS release build
 (`cargo bench -p servo-agent-core --bench resume --locked`, `--bench stream`, and
@@ -77,7 +105,27 @@ records.
 The CLI reports the model-facing prompt budget (base prompt ≤100 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds
 `budgets.system_prompt_warn_limit` (default `10000`) without trimming context.
-Wiring the base budget into `task verify` is separate work.
+`task verify` holds the base prompt to its budget twice: in core, and in
+`testing/e2e/tests/inspect.rs` for the published binary with every plugin it ships.
+
+The budget is checked with the estimate of a quarter of the bytes, and no provider needs a correction
+to it. Counted on 2026-12-27 with the published tokenizers of OpenAI (`o200k_base`, `cl100k_base`),
+Gemini, and Claude 2, the only one Anthropic has published:
+
+| Text | Estimate | Counted |
+|---|---|---|
+| Base prompt, short folder | 36 | 45 to 53 |
+| Base prompt, 120-byte folder of plain words | 62 | 64 to 77 |
+| Base prompt, 120-byte folder of hashes | 62 | 139 to 151 |
+| Command index | 295 | 259 to 269 |
+| `bash` tool definition | 507 | 450 to 463 |
+| 60 kB of Rust | 15,002 | 13,445 to 15,700 |
+| 60 kB of a lock file | 15,000 | 22,605 to 30,906 |
+
+So the base prompt is within 100 tokens for real except in a folder named by long hashes. The estimate is
+low for text full of hashes. The budgeting plugin scales it by what the provider reported for the session's
+last request, and compaction reads the reported usage. Newer Claude models count more tokens than Claude 2
+for the same text, and their tokenizer is not published, so they were not measured.
 
 ## Failure Modes
 
@@ -160,8 +208,8 @@ Wiring the base budget into `task verify` is separate work.
 - **Benches:** the Performance Targets above, run with `task bench`. The terminal rows are
   measured by `scripts/tui-bench.py` (`S175`), and storage rows by the criterion benches in
   `core/benches/resume.rs` and `core/benches/sessions.rs` (`S178`), with the scripted-stream
-  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate, because a shared runner is too noisy for a limit in milliseconds. `--limit-first-frame MS` fails a run by hand whose first frame is over it at p95. The fresh-shell and hosted-command rows remain planned
-  (`F64`, `S177`). Criterion output is compared against the target budget and,
+  scenarios in `core/benches/stream.rs`; each is run by hand and is in no gate, because a shared runner is too noisy for a limit in milliseconds. `--limit-first-frame MS` fails a run by hand whose first frame is over it at p95. The bash call and hosted command rows are measured by `scripts/command-bench.py`
+  (`task bench:commands`, `S177`). Criterion output is compared against the target budget and,
   once a prior measurement is kept, against that prior estimate: a change that regresses
   a measured row by more than 20% is reverted or justified in the commit message, the same
   rule the Performance Targets preamble applies to a budget. The benches set no new

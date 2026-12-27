@@ -33,6 +33,7 @@ the topic that owns the contract you are changing.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
 * [Subagents](subagents.md) - The agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
+* [Wakes](wakes.md) - The `wake` command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once.
 * [Agent mentions](agent-mentions.md) - The planned `@agent` mention in the prompt field: when a line goes straight to an agent, when it goes to the main session, and what each is told.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.
 * [Vim-style editing](vim-editing.md) - The modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.

@@ -46,16 +46,16 @@ class TuiBenchTest(unittest.TestCase):
         )
         self.assertEqual(result["ready_ms"]["median"], 220.0)
         self.assertEqual(result["ready_ms"]["p95"], 230.0)
-        self.assertEqual(result["plugin_key_ms"]["worst"], 900.0)
-        self.assertNotIn("plugin_key_no_frame", result)
+        self.assertEqual(result["reload_key_ms"]["worst"], 900.0)
+        self.assertNotIn("reload_key_no_frame", result)
 
     def test_a_key_that_no_frame_drew_is_counted_and_not_timed(self) -> None:
         some = bench.summarize([100.0] * 3, [], [], 3, busy=[900.0], no_frame=2)
-        self.assertEqual(some["plugin_key_no_frame"], 2)
-        self.assertEqual(some["plugin_key_ms"]["samples"], [900.0])
+        self.assertEqual(some["reload_key_no_frame"], 2)
+        self.assertEqual(some["reload_key_ms"]["samples"], [900.0])
         none = bench.summarize([100.0], [], [], 1, no_frame=1)
-        self.assertEqual(none["plugin_key_no_frame"], 1)
-        self.assertNotIn("plugin_key_ms", none)
+        self.assertEqual(none["reload_key_no_frame"], 1)
+        self.assertNotIn("reload_key_ms", none)
 
     def test_a_trace_that_says_nothing_about_ready_records_nothing_about_it(self) -> None:
         self.assertNotIn("ready_ms", bench.summarize([100.0], [10.0], [], 1))
@@ -160,6 +160,47 @@ class ModelTest(unittest.TestCase):
             self.assertNotIn(b"[DONE]", response.read(), "it was cut off, not finished")
 
 
+class StreamTest(unittest.TestCase):
+    """The reply of `--stream`, and what the frames that drew it say."""
+
+    def frame(self, at: float, waited: float) -> str:
+        """The line of a frame that landed at `at` seconds, after a wait in seconds."""
+        return f"DEBUG at_unix_us={round(at * 1e6)} since_delta_us={round(waited * 1e6)}"
+
+    def test_a_frame_is_timed_from_its_oldest_piece(self) -> None:
+        # The second frame drew two pieces, and the older of them waited longer.
+        lines = [self.frame(10.005, 0.004), self.frame(10.050, 0.029)]
+        waited, taken = bench.waits(lines, [10.0, 10.020, 10.040, 10.060])
+        self.assertEqual(waited, (4_000, 29_000))
+        self.assertEqual(taken, (5_000, 30_000))
+
+    def test_frames_that_draw_no_piece_are_not_counted(self) -> None:
+        lines = [
+            self.frame(9.9, 0.001),
+            "DEBUG at_unix_us=10010000 since_input_us=5",
+            self.frame(10.5, 0.001),
+        ]
+        self.assertEqual(bench.waits(lines, [10.0, 10.020]), ((), ()))
+
+    def test_a_reply_has_as_many_pieces_as_asked_for(self) -> None:
+        with bench.Writer(3) as model:
+            connection = http.client.HTTPConnection(*model.server_address, timeout=5)
+            self.addCleanup(connection.close)
+            connection.request("POST", "/v1/chat/completions", json.dumps(asked("write")))
+            said = connection.getresponse().read().decode()
+            self.assertEqual(said.count('"content"'), 3)
+            self.assertIn("[DONE]", said)
+            self.assertEqual(len(model.sent), 3)
+            self.assertTrue(model.answered.is_set())
+
+    def test_what_a_reply_took_is_in_the_result(self) -> None:
+        result = bench.summarize([1.0], [], [70.0], 1, stream=9, deltas=[2.0], pieces=[3.0])
+        self.assertEqual(result["stream"], 9)
+        self.assertEqual(result["delta_ms"]["p95"], 2.0)
+        self.assertEqual(result["piece_ms"]["p95"], 3.0)
+        self.assertNotIn("idle_rss_mb", result)
+
+
 class OptionsTest(unittest.TestCase):
     def fails(self, *args: str) -> str:
         """What `main` says when it refuses `args`."""
@@ -200,6 +241,13 @@ class OptionsTest(unittest.TestCase):
         self.assertIn("invalid choice: 'huge'", self.fails("--project", "huge"))
         self.assertIn(
             "--messages needs a --resume", self.fails("--project", "empty", "--messages", "10")
+        )
+
+    def test_a_reply_that_cannot_be_timed_is_refused(self) -> None:
+        for number in ("1", "-4"):
+            self.assertIn("--stream takes at least two pieces", self.fails("--stream", number))
+        self.assertIn(
+            "--stream makes a project of its own", self.fails("--stream", "9", "--agents", "2")
         )
 
     def test_a_session_without_a_message_is_refused(self) -> None:
@@ -411,8 +459,8 @@ class ProjectTest(unittest.TestCase):
         self.assertGreaterEqual(
             result["ready_ms"]["median"], result["cold_start_ms"]["median"] + 100
         )
-        self.assertGreater(result["plugin_key_ms"]["median"], 100, "the command was in the way")
-        for line in ("in a large project", "ready for a prompt", "key while /plugin runs"):
+        self.assertGreater(result["reload_key_ms"]["median"], 100, "the command was in the way")
+        for line in ("in a large project", "ready for a prompt", "key while /reload runs"):
             self.assertIn(line, said)
 
     def test_nothing_of_the_person_reaches_the_child_and_nothing_is_left_behind(self) -> None:
@@ -475,15 +523,15 @@ class ProjectTest(unittest.TestCase):
         code, said, result = self.main("--project", "empty", "--runs", "1", wait=1, drops=True)
         self.assertEqual(code, 0, said)
         self.assertIn("no frame in 1 of 1 runs", said)
-        self.assertEqual(result["plugin_key_no_frame"], 1)
-        self.assertNotIn("plugin_key_ms", result)
+        self.assertEqual(result["reload_key_no_frame"], 1)
+        self.assertNotIn("reload_key_ms", result)
 
     def test_a_binary_from_before_the_ready_field_is_still_measured(self) -> None:
         code, said, result = self.main("--project", "empty", "--runs", "1", says_ready=False)
         self.assertEqual(code, 0, said)
         self.assertNotIn("ready_ms", result)
         self.assertNotIn("ready for a prompt", said)
-        self.assertIn("plugin_key_ms", result)
+        self.assertIn("reload_key_ms", result)
 
     def test_a_surface_that_never_opens_ends_the_run(self) -> None:
         code, _, result = self.main("--project", "empty", "--runs", "1", wait=1, opens=False)

@@ -284,6 +284,12 @@ tasks:
       - cargo build --workspace --profile dist --locked
       - python3 scripts/tui-bench.py --binary target/dist/servo {{.CLI_ARGS}}
 
+  bench:commands:
+    desc: 'Measure a bash call and a hosted command in a session (task bench:commands -- --json FILE)'
+    cmds:
+      - cargo build -p servo-agent --bin servo --profile dist --locked
+      - python3 scripts/command-bench.py --binary target/dist/servo {{.CLI_ARGS}}
+
   deny:
     desc: Check advisories, licenses, and dependency sources
     cmds:
