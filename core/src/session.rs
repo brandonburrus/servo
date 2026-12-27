@@ -1002,6 +1002,8 @@ pub struct Session {
     rejected_for_length: bool,
     /// Whether the model is offered no tool. See [`Session::disable_tools`].
     tools_disabled: bool,
+    /// The tools another session offers, where this one asks the way that one does.
+    tools_copied: Option<Vec<ToolDefinition>>,
     /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
     tools_refused: bool,
     /// Whether every request asks for no `response_format`. See
@@ -1169,6 +1171,7 @@ impl Session {
             measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
+            tools_copied: None,
             tools_refused: false,
             response_format_omitted: false,
             served_models_noted: BTreeSet::new(),
@@ -2023,6 +2026,7 @@ impl Session {
             context_policy: Arc::clone(&self.context_policy),
             redaction: self.redaction.clone(),
             tools_disabled: self.tools_disabled,
+            tools: self.request_tools(),
         });
     }
 
@@ -2034,6 +2038,14 @@ impl Session {
     /// the two sessions' requests differ from the first byte after the prompt.
     pub(crate) fn refuse_tools(&mut self) {
         self.tools_refused = true;
+        self.publish_prompt();
+    }
+
+    /// Offer the model `tools`, word for word, in place of what this session's own
+    /// settings would have the tool say.
+    pub(crate) fn copy_tools(&mut self, tools: Vec<ToolDefinition>) {
+        self.tools_copied = Some(tools);
+        self.publish_aside();
         self.publish_prompt();
     }
 
@@ -2161,6 +2173,8 @@ impl Session {
     fn request_tools(&self) -> Vec<ToolDefinition> {
         if self.tools_disabled {
             Vec::new()
+        } else if let Some(tools) = &self.tools_copied {
+            tools.clone()
         } else {
             let settings = self.shell.settings();
             ToolDefinition::bash_with_timeout(applied_timeout(
