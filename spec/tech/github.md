@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: GitHub references
-description: "The planned github plugin: composer #<number> references resolved through gh, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it."
+description: "The github plugin: composer #<number> references resolved through gh, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it."
 tags: [spec, tech, plugins, security, github]
 status: draft
 generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 # GitHub references
 
-**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Everything but signing in and pull requests by branch (`S882`) is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F95`) · **Decisions**: [ADR-0099](../adr/0099-github-references-resolve-through-gh.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 A GitHub reference names a repository issue or pull request by its number: `#123` typed in
@@ -77,7 +77,7 @@ finding a repository is not an error and warns nothing.
    starting or ending with `.` or `-`, at most 253 characters. The owner and name follow the
    same grammar as `github.repo` (below).
 4. **A host is a GitHub host when it is `github.com`, or `gh auth status --hostname <host>
-   --json hosts --no-refresh` reports a signed-in account for it.** That check runs beside
+   --json hosts` reports a signed-in account for it.** That check runs beside
    the loop once for a session, on the first completion or send, and is never part of a
    prompt render. A host that fails it leaves the plugin inactive for the session: the list
    closes and a sent `#123` stays plain words with no warning.
@@ -99,6 +99,9 @@ finding a repository is not an error and warns nothing.
   entry. The value is `owner/name`: each part one or more ASCII letters, digits, `.`, `_`,
   or `-`, and neither part is `.` or `..`. A URL or any other shape is an error naming the
   key.
+- **`github.include_body` is in testing**, so it works only [under
+  `experimental`](config.md#experimental-settings) in the user's config until its release. `github.repo` cannot be there: that
+  block is the user's, and this key is a project's.
 - **`github.include_body` is user-only**, a boolean, default `true` (`UserOnly` in the
   plugin's manifest). How much external text reaches the model and the log is the owner's
   choice, and a project may not widen or override it. With `false` a reference still carries
@@ -107,6 +110,8 @@ finding a repository is not an error and warns nothing.
   host's.
 
 ## Signing in
+
+**Not built** (`S882`). Until it is, every request is `gh`'s.
 
 Not everybody has `gh`, so the owner can sign in to GitHub from the [Mac
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
@@ -171,12 +176,13 @@ reference in the middle of a line or a second one opens the list for its own wor
   requests, `repos/<owner>/<name>/issues` with `state=open` and `state=closed`,
   `sort=updated`, `direction=desc`, and `per_page=100`, keeping only each one's number,
   title, state, and whether it is a pull request. The answer is cached 5 minutes in memory
-  for the session, however many surfaces ask, and never on disk.
+  for the session, however many surfaces ask, and never on disk. A read has 10 seconds. One that failed is tried again by
+  the first question after 15 seconds, so that a sign-in is soon noticed.
 - **A row** reads `#123: Crash on startup` with the kind at the right edge: `issue` or `PR`,
   with `closed` in front of a closed one (`closed issue`). The list's five rows show open
   rows before closed ones whatever their recency. The digits typed filter by number prefix;
-  a prefix with no match leaves the list's one row saying no issue or PR matches.
-- **Taking a row** replaces the token with `#123` and closes the list.
+  a number that is typed whole comes first, and a prefix with no match leaves the list's one row saying no issue or PR matches.
+- **Taking a row** replaces the token with `#123` and a space, unless whitespace follows it already, and closes the list, as taking a file does.
 - **While the first read runs** the list's one row reads `reading issues and PRs`, and the
   field keeps taking keys. A failed read puts its reason on that row — one of the fixed
   lines under [Resolving when the turn starts](#resolving-when-the-turn-starts) — and `Enter` still sends the line as
@@ -185,6 +191,8 @@ reference in the middle of a line or a second one opens the list for its own wor
   reference is looked up by its number, not by what the list holds.
 
 ### Pull requests by branch
+
+**Not built** (`S882`).
 
 For the [Mac app](mac-app.md#pull-requests). The plugin reads `repos/<owner>/<name>/pulls` with `state=all`,
 `sort=updated`, `direction=desc`, and `per_page=100`, under the rules of the completion list: from the host, for a trusted
@@ -254,7 +262,7 @@ The app exits at startup when ...
   issue or PR's `html_url`, and `title` is its title. A `&`, `<`, `>`, or `"` in an attribute
   is written `&amp;`, `&lt;`, `&gt;`, or `&quot;`.
 - **The body is raw**, except that its reserved block tags are written with a backslash
-  after the `<` as every block body will write them ([names in a message](sessions.md#names-in-a-message)), so a body
+  after the `<` as every block body writes them ([names in a message](sessions.md#names-in-a-message)), so a body
   cannot close its block or forge another.
 - **With `include_body: false`** the block is `<github-reference … />` with no body; a
   reference whose issue or PR has an empty body is self-closed the same way.
@@ -283,14 +291,13 @@ project, or change the instructions.
 - **`NameSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
   plugin's answer to the composer's `#` list and to a message that names a reference. The
   session holds the sources and a reload replaces them, so no frontend installs any.
-  [Agent mentions](agent-mentions.md) and the resources of `mcp` use it for `@`. `#` is a sign it does
-  not have yet.
+  [Agent mentions](agent-mentions.md) and the resources of `mcp` use it for `@`, and `NameSign::Hash` is for `#`.
 - **`#<number>` as a name in `Input::expand`**, beside `@<path>` and `/<skill>`. A session with
   no active source takes it and leaves it as typed.
 - **`kind: "reference"` in the connection's `complete`** ([protocols](protocols.md#session-connection)),
   so a surface in another process has the list too.
 - **`NarrowCheck::ProjectOnly`** in `Manifest::narrow` ([configuration](config.md#configuration)),
-  so that `github.repo` can be refused in a user layer, and the existing `UserOnly` for
+  so that `github.repo` is refused in a user layer, and the existing `UserOnly` for
   `github.include_body`.
 
 ## Tests

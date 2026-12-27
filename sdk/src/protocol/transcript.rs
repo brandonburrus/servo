@@ -1038,27 +1038,38 @@ pub fn shell_message_text(
     format!("<shell command=\"{command}\">\n{result}\n</shell>")
 }
 
-/// `text` with the tags of a `shell` block turned into text that is not one.
+/// The tags of the blocks that Servo puts in a message. No body may hold one.
+pub(crate) const BLOCK_TAGS: [&str; 4] = ["file", "skill", "shell", "github-reference"];
+
+/// `body` with anything that could read as a tag of one of the blocks that Servo puts in a
+/// message (`file`, `skill`, `shell`, `github-reference`) turned into text that is not one, so
+/// that no body closes its own block or forges another.
 #[must_use]
-pub fn neutralised(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+pub fn neutralised(body: &str) -> String {
+    without_tags(body, &BLOCK_TAGS)
+}
+
+/// `body` with anything that could read as one of the two tags a block of one of `tags` is
+/// made of turned into text that is not one, whatever case it is written in and whatever
+/// follows its name: the model does not read tags the way a parser does, so
+/// `<FILE path=` and `</file >` and `<file path = "x">` are as much a forgery of a
+/// block as the exact spelling. Any `<file` or `</file` is changed, which also
+/// changes the start of a name like `<filename>`: a mark in front of it is a small
+/// price against a file that can close its own block.
+pub(crate) fn without_tags(body: &str, tags: &[&str]) -> String {
+    let named = |rest: &str| {
+        tags.iter().any(|tag| {
+            rest.get(..tag.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(tag))
+        })
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
     while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let tag = &rest[at..];
-        let starts = |name: &str| {
-            tag.get(..name.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(name))
-        };
-        if starts("</shell") {
-            out.push_str("<\\/");
-            rest = &tag[2..];
-        } else if starts("<shell") {
-            out.push_str("<\\");
-            rest = &tag[1..];
-        } else {
-            out.push('<');
-            rest = &tag[1..];
+        out.push_str(&rest[..=at]);
+        rest = &rest[at + 1..];
+        if named(rest.strip_prefix('/').unwrap_or(rest)) {
+            out.push('\\');
         }
     }
     out.push_str(rest);

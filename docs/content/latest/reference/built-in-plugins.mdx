@@ -4,10 +4,10 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links twenty:
+Servo ships its core behavior as plugins. The default build links twenty-one:
 `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
 `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can
+`github`, `mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can
 link its own frontend in its place.
 
 ## Load order
@@ -33,9 +33,10 @@ explicit priority arrive predictably:
     macOS)
 16. `context_files` (linked in every build)
 17. `skills`
-18. `mcp` (linked in every build)
-19. `budgeting`
-20. `hooks`
+18. `github` (linked in every build)
+19. `mcp` (linked in every build)
+20. `budgeting`
+21. `hooks`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -115,6 +116,9 @@ output; nothing else depends on it.
 command, the skills prompt block, and the slash command each skill adds, and
 `servo skill` reports the plugin off.
 
+`github` is optional. Setting `github.disabled` to `true` makes `#` an ordinary
+character in the prompt, and Servo no longer runs `gh`.
+
 `mcp` is optional. Setting `mcp.disabled` to `true` removes the `mcp-<server>`
 commands, the lifecycle hooks, and `/mcp`, and no MCP server starts. `servo mcp`
 keeps working, because it edits configuration rather than a session.
@@ -144,7 +148,8 @@ names, and definition directories.
 
 `context_files` takes its own
 [settings](/reference/built-in-plugins/context-files/#settings), `skills` takes
-`global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`,
+`global_dirs` and `project_dirs`, `github` takes
+[`repo` and `include_body`](/reference/built-in-plugins/github/#settings), `mcp` accepts one plugin-owned key, `servers`,
 `budgeting` takes `limits` and `predictive_stopping`, and `hooks` takes
 `handlers`. See [Configuration](/reference/configuration/) for host-owned keys.
 
@@ -162,6 +167,7 @@ names, and definition directories.
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, the slash commands that act on it, display settings |
 | [Commands](/reference/built-in-plugins/commands/) | The slash commands that act on the session, such as `/model`, `/fork`, `/config`, and `/reload` |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
+| [GitHub](/reference/built-in-plugins/github/) | Issues and pull requests named with `#` in a prompt, read through `gh` |
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
 | [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |

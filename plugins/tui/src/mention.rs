@@ -1,5 +1,5 @@
-//! The names a person types in a line: agents and files with `@`, and skills with a `/` after its
-//! first word.
+//! The names a person types in a line: agents and files with `@`, issues with `#`, and skills with
+//! a `/` after its first word.
 //!
 //! The session reads them, wherever it runs, and is told where they are: only here is it
 //! known what was typed and what was pasted. Nothing a model writes is ever read for
@@ -8,6 +8,8 @@
 use std::ops::Range;
 
 use crate::input::Draft;
+use servo_agent_sdk::NameSign;
+
 use crate::menu::{Candidate, inline_skills};
 
 /// Where the files that `draft` mentions are named, in order.
@@ -50,7 +52,33 @@ pub(crate) fn ranges(draft: &Draft) -> Vec<Range<usize>> {
     found
 }
 
-/// Where `draft` names what the session is to read for the model, in order: files, and
+/// Where `draft` names an issue or a pull request, in order: a `#` that begins a word and was
+/// typed, and the whole number after it.
+pub(crate) fn numbers(draft: &Draft) -> Vec<Range<usize>> {
+    if draft.text.starts_with(['/', '!']) {
+        return Vec::new();
+    }
+    let text = draft.text.as_str();
+    let files = ranges(draft);
+    let found = text.match_indices('#').filter_map(|(at, _)| {
+        let begins = !text[..at].ends_with(|ch: char| !ch.is_whitespace());
+        // One in a quoted path is part of the path.
+        let named = begins && draft.typed_at(at) && !files.iter().any(|file| file.contains(&at));
+        let end = named.then(|| number_end(text, at))??;
+        NameSign::number(&text[at..end]).map(|_| at..end)
+    });
+    found.collect()
+}
+
+/// Where the digits after the `#` at `at` end, unless a letter goes on from there.
+pub(crate) fn number_end(text: &str, at: usize) -> Option<usize> {
+    let digits = text[at + 1..].bytes().take_while(u8::is_ascii_digit);
+    let end = at + 1 + digits.count();
+    let goes_on = |ch: char| ch.is_alphanumeric() || ch == '_';
+    (!text[end..].starts_with(goes_on)).then_some(end)
+}
+
+/// Where `draft` names what the session is to read for the model, in order: files, issues, and
 /// the skills among `candidates`. They are places in the words of the draft, which are what
 /// the session is sent.
 ///
@@ -61,6 +89,7 @@ pub(crate) fn names(draft: &Draft, candidates: &[Candidate]) -> Vec<Range<usize>
         true => Vec::new(),
         false => ranges(draft),
     };
+    names.append(&mut numbers(draft));
     let mut skills = inline_skills(draft, candidates);
     skills.retain(|skill| !names.iter().any(|file| file.contains(&skill.start)));
     names.append(&mut skills);

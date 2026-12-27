@@ -62,8 +62,8 @@ use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::protocol::TurnReason;
+use servo_agent_sdk::{MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
-use servo_agent_sdk::{Rows, ThinkingVerbosity};
 
 use cache::{Changed, Settings, range};
 pub(crate) use cache::{Moved, Rendered, Snapshot};
@@ -293,12 +293,14 @@ pub(crate) struct View<'a> {
 }
 
 /// What in the field is drawn apart from plain typed text: a paste, a typed
-/// leading slash command, a mid-prompt skill or mention, and a typed shell `!`.
+/// leading slash command, a mid-prompt skill or mention, an issue where the project has
+/// some, and a typed shell `!`.
 /// A paste takes precedence over the other marks.
 fn prompt_marks(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
     agents: &[String],
+    has_issues: bool,
 ) -> Vec<(Range<usize>, Role)> {
     let mut marks: Vec<(Range<usize>, Role)> = draft
         .pasted
@@ -323,6 +325,10 @@ fn prompt_marks(
                 .into_iter()
                 .map(|range| (range, Role::Steer)),
         );
+        if has_issues {
+            let numbers = crate::mention::numbers(draft).into_iter();
+            marks.extend(numbers.map(|range| (range, Role::Steer)));
+        }
         marks.extend(skill_marks(draft, candidates));
     }
     marks
@@ -397,7 +403,12 @@ impl<'a> From<&'a App> for View<'a> {
                 .unsettled()
                 .map(|range| (range, Role::Dim))
                 .into_iter()
-                .chain(prompt_marks(&draft, &app.candidates, app.files.agents()))
+                .chain(prompt_marks(
+                    &draft,
+                    &app.candidates,
+                    app.files.agents(),
+                    app.numbers.are_named(),
+                ))
                 .collect(),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
@@ -5538,6 +5549,15 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
     hint_lines(out, hint, width, ink);
 }
 
+/// The one row an issue or a pull request that a line named is drawn as: `Issue · #123 Crash
+/// on startup`. The title gives way.
+fn referenced(file: &servo_agent_sdk::MentionedFile, what: &str, room: usize) -> String {
+    let title = servo_agent_sdk::display_safe(file.title.as_deref().unwrap_or_default());
+    crate::list::fit(&format!("{what} · {} {title}", file.path), room)
+        .trim_end()
+        .to_owned()
+}
+
 /// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
 /// lines`. A resource says what it is called too, and that it was only named when it holds
 /// no text: `Resource · docs:guide://money, Money and rounding, 9 lines`.
@@ -5547,14 +5567,24 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
 fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
-    let resource = file.path.contains("://") || file.title.is_some();
+    let room = width.saturating_sub(MARK);
+    let row = |said: String| {
+        Line::from(vec![
+            Span::raw(" ".repeat(MARK)),
+            Span::styled(clip(&said, room), ink.dim),
+        ])
+    };
+    let resource = match file.kind {
+        MentionKind::Issue => return row(referenced(file, "Issue", room)),
+        MentionKind::PullRequest => return row(referenced(file, "PR", room)),
+        kind => kind == MentionKind::Resource,
+    };
     let size = match file.lines {
         0 if resource => "not read".to_owned(),
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),
     };
     let what = if resource { "Resource" } else { "File" };
-    let room = width.saturating_sub(MARK);
     // A long title gives way before the size does, and the address before the title.
     let title = file.title.as_deref().map_or_else(String::new, |title| {
         format!(", {}", crate::list::fit(title, room / 3))
@@ -5564,10 +5594,7 @@ fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> L
         &file.path,
         room.saturating_sub(what.len() + " · ".chars().count() + crate::list::cells(&size)),
     );
-    Line::from(vec![
-        Span::raw(" ".repeat(MARK)),
-        Span::styled(clip(&format!("{what} · {path}{size}"), room), ink.dim),
-    ])
+    row(format!("{what} · {path}{size}"))
 }
 
 /// The one row a skill leaves in the transcript: `Loaded 1 skill: fix`.

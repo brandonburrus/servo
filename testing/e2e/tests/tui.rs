@@ -44,6 +44,8 @@ mod pages;
 mod permissions;
 #[path = "tui/providers.rs"]
 mod providers;
+#[path = "tui/references.rs"]
+mod references;
 #[path = "tui/usage.rs"]
 mod usage;
 #[cfg(target_os = "linux")]

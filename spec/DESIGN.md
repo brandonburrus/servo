@@ -198,7 +198,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it, and the field's border while a queued message is open in it |
-| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention of a file in the prompt, a file `@path` on a completion row and an `@` in inline code |
+| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention of a file and a typed `#123` in the prompt, a file `@path` and a `#123: title` on a completion row and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `▲` and `Error:` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past, the `◆` and `Not sent` of a message nobody has sent, and the field's border while one is open in it |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
@@ -576,7 +576,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   long for the row is cut in the middle so the line count survives, and one line
   reads `1 line`. A mention that could not be read is a warning under the turn,
   with `▲ Warning:` in `WARN` saying it was sent as typed and why, and a
-  `✦ Hint:` in `DIM` saying how to fix the mention.
+  `✦ Hint:` in `DIM` saying how to fix the mention. An issue or a pull request is a row of the same kind, `Issue · #123 Crash on startup`
+  or `PR · #45 Add retry`, after the files, and its title is cut to fit.
 
 ### Field and send control
 
@@ -671,11 +672,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   one dim row saying so, and Up/Down go on walking the history while it is
   there. The row says what happened (`no command matches`, `no skill matches`,
   `no file matches`, or `reading the workspace` while the first read of the files
-  runs) with `enter sends it as text` against the right edge.
+  runs) with `enter sends it as text` against the right edge. For an issue it is `no issue or PR matches`,
+  `reading issues and PRs`, or why GitHub did not answer, with `enter sends it as typed`.
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
   over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
   after a later `/` that begins a word, and `╭─ Files ─╮` or `╭─ Agents and files ─╮` over names after a typed
-  `@`, in `DIM`; the seam below carries no name. A box too narrow for its name
+  `@`, and `╭─ Issues and PRs ─╮` over what a typed `#` can name, in `DIM`; the seam below carries no name. A box too narrow for its name
   draws the plain edge, because a name that does not fit is worth less than an
   edge that is the box's own width.
 - **A file row is `@path`.** The whole path is `STEER`, with the typed part
@@ -689,6 +691,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   field.
 - **An agent row is `@name`.** Agents stand above the files. At the right is the description, or `running · agent 3` while one of that name
   works.
+- **An issue row is `#123: Crash on startup`** in `STEER`, with the typed digits `BOLD` and `issue`, `PR`, `closed issue`, or
+  `closed PR` at the right. A long title is cut before the kind is. Open ones come first, and taking one leaves `#123` and a space. In a
+  project without a GitHub repository, or one that is not trusted, no list opens and a `#` is drawn as any character.
 - **An argument row is what the command offers.** From the space after a
   command's name, the list is headed `╭─ Arguments ─╮` and each row shows the
   command's label or value in `ACCENT`, the typed words `BOLD` where they occur,

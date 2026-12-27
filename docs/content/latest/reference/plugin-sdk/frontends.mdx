@@ -273,12 +273,13 @@ pub trait SlashCommandSource: Send + Sync + 'static {
   same `Arc` for a command that did not change.
 
 `Registry::name_source` installs a `NameSource`, for what a message can
-name after `@` besides a file:
+name after `@` besides a file, or after `#`:
 
 ```rust
 #[async_trait]
 pub trait NameSource: Send + Sync + 'static {
     fn id(&self) -> &str;
+    fn sign(&self) -> NameSign;
     fn holds(&self, name: &str, quoted: bool) -> bool;
     async fn complete(&self, typed: &str) -> Completions;
     async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
@@ -286,11 +287,15 @@ pub trait NameSource: Send + Sync + 'static {
 }
 ```
 
+- `sign` (default `NameSign::At`) is what its names begin with. A source of `NameSign::Hash` is asked
+  about whole numbers, such as the `123` of `#123`, and has a list of its own.
 - `holds` says from its spelling whether a name is the source's, and `quoted` whether the person typed
   quotes around it. The first source that holds a name has it, and a name no source holds is a file's.
 - `complete` gives rows for the list that opens after `@`. It runs with every key, so
   answer from memory, and set `reading` on the `Completions` when asking again can find more.
   A row with the kind `CompletionKind::Agent` is an agent, and comes before the files.
+  After a `#`, set `absent` when there is nothing to name in this project, so that no list opens, or `problem` to
+  say in the list why you have no rows.
 - `resolve` reads the name when the turn that carries the message starts. `None` is for a name with
   nothing to read. An error leaves the name as typed and shows a warning.
 - `note` (default `None`) tells the model something about the names, right after the message, as Servo's
@@ -683,6 +688,7 @@ pub trait SessionOps: SessionRef {
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
     async fn complete(&self, typed: &str) -> Result<Completions>;
+    async fn complete_reference(&self, typed: &str) -> Result<Completions>;
 }
 
 #[async_trait]
@@ -760,12 +766,15 @@ as an [`outside.message`](/reference/servo-events/#events), which never counts a
 the owner asked for. Nothing in it is read as a name, so `expand` has to be empty.
 
 `complete(typed)` finishes the name of a file, where `typed` is what follows the `@`.
-It returns `Completions { rows, reading }`: up to 100 `Completion` rows, the closest
+It returns `Completions` with `rows` and `reading`: up to 100 `Completion` rows, the closest
 first, each with the path from the session's folder as its `value`, and folders ending
 in `/`. The first call starts reading the folder, and no call waits for that. While
 `reading` is `true`, ask again to get what has been found since. Hidden files, files
 `.gitignore` names, and files the sandbox protects are left out. To finish a slash
 command's arguments, call its `completions`.
+
+`complete_reference(typed)` does the same for the issues of the project, where `typed` is the digits after a `#`,
+or nothing. With `absent` set a `#` names nothing in this session, and `problem` says why there are no rows.
 
 `models(refresh)` answers a `ModelOffers`: the model in use, the default one, about how
 many tokens the conversation holds, and one `ProviderOffers` for each configured

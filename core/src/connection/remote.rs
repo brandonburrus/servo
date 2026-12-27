@@ -767,6 +767,11 @@ impl SessionOps for RemoteSession {
         self.typed_in().take();
         self.call(Complete::file(typed)).await
     }
+
+    async fn complete_reference(&self, typed: &str) -> Result<Completions> {
+        self.typed_in().take();
+        self.call(Complete::reference(typed)).await
+    }
 }
 
 #[async_trait]

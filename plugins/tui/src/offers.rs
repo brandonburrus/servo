@@ -76,7 +76,7 @@ impl Offers {
 
 /// One answer as the list draws it: control characters never reach the screen or
 /// the line.
-fn row(completion: Completion) -> Candidate {
+pub(crate) fn row(completion: Completion) -> Candidate {
     let safe = |text: &str| servo_agent_sdk::display_safe(text).replace('\n', " ");
     Candidate {
         needs_more: false,

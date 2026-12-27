@@ -1159,7 +1159,7 @@ impl PageRow {
 #[non_exhaustive]
 pub struct Completion {
     /// What replaces what was typed: everything after the command's name, or everything
-    /// after the `@` of a file.
+    /// after the `@` of a file or the `#` of a number.
     pub value: String,
     /// What the row shows, when the value is not what a person reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1214,6 +1214,12 @@ pub struct Completions {
     /// Whether the files or a server are still being read, so that asking again can find more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading: bool,
+    /// Whether there is nothing here that could be named like that, so that no list opens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub absent: bool,
+    /// Why nobody can say what there is, for the list to show in place of rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 impl Completions {
@@ -1221,11 +1227,15 @@ impl Completions {
     pub fn new(rows: Vec<Completion>) -> Self {
         Self {
             rows,
-            reading: false,
+            ..Self::default()
         }
     }
 
-    with_fields!(with_reading => reading: bool);
+    with_fields!(
+        with_reading => reading: bool,
+        with_absent => absent: bool,
+        with_problem => problem: Option<String>,
+    );
 }
 
 /// A command a frontend runs when the owner types `/<name>`.

@@ -1847,6 +1847,24 @@
           "type": "object"
         },
         {
+          "description": "What the project numbers: see\n[`SessionOps::complete_reference`](crate::SessionOps::complete_reference).",
+          "properties": {
+            "kind": {
+              "const": "reference",
+              "type": "string"
+            },
+            "typed": {
+              "description": "The digits typed after the `#`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "typed"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The arguments of a slash command, as the command offers them.",
           "properties": {
             "command": {
@@ -1897,7 +1915,7 @@
           ]
         },
         "value": {
-          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file.",
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
           "type": "string"
         }
       },
@@ -1919,6 +1937,17 @@
     "Completions": {
       "description": "The ways to finish what a person types, best first.",
       "properties": {
+        "absent": {
+          "description": "Whether there is nothing here that could be named like that, so that no list opens.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why nobody can say what there is, for the list to show in place of rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reading": {
           "description": "Whether the files or a server are still being read, so that asking again can find more.",
           "type": "boolean"

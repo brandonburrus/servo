@@ -1,0 +1,57 @@
+use super::*;
+use servo_agent_sdk::Completion;
+
+fn offered(rows: &[&str]) -> Completions {
+    let rows = rows.iter().map(|row| Completion::new(*row, "issue"));
+    Completions::new(rows.collect())
+}
+
+fn names(numbers: &Numbers, typed: &str) -> Vec<String> {
+    let rows = numbers.matching(typed).into_iter();
+    rows.map(|row| row.name).collect()
+}
+
+/// Until the session has answered, a number may stand for something but no list opens. After
+/// it, both are as it said.
+#[test]
+fn a_hash_is_what_the_session_says_it_is() {
+    let mut numbers = Numbers::default();
+    let said = |numbers: &Numbers| (numbers.may_be_named(), numbers.are_named());
+    assert!(numbers.unasked());
+    assert_eq!(said(&numbers), (true, false));
+    assert!(numbers.offer(Completions::default().with_absent(true)));
+    assert_eq!(said(&numbers), (false, false));
+    assert!(!numbers.unasked());
+    numbers.forget();
+    assert!(numbers.unasked());
+    assert!(numbers.offer(Completions::default().with_reading(true)));
+    assert!(numbers.reading());
+    assert_eq!(said(&numbers), (true, true));
+    assert!(numbers.offer(offered(&["123", "45", "12"])));
+    assert!(!numbers.reading());
+    assert!(
+        !numbers.offer(offered(&["123", "45", "12"])),
+        "the same again"
+    );
+    assert_eq!(
+        names(&numbers, "1"),
+        ["123", "12"],
+        "in the order they came in"
+    );
+    assert_eq!(names(&numbers, "9"), Vec::<String>::new());
+}
+
+/// The reason is shown as it is given, but for what would change how it is drawn.
+#[test]
+fn a_problem_is_kept_as_text() {
+    let mut numbers = Numbers::default();
+    let problem = Some("timed \u{1b}[31mout".to_owned());
+    numbers.offer(Completions::default().with_problem(problem));
+    let problem = numbers.problem().expect("one");
+    assert!(
+        problem.starts_with("timed") && !problem.contains('\u{1b}'),
+        "{problem:?}"
+    );
+    numbers.offer(offered(&[]));
+    assert_eq!(numbers.problem(), None);
+}

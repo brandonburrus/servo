@@ -153,14 +153,17 @@ that feature is delivered.
   - `testing/e2e/tests/tui.rs::a_line_sends_the_model_the_skill_and_the_file_it_names`
   - `core/src/names/index/tests.rs::a_scan_offers_the_workspace_and_leaves_out_what_is_not_worth_offering`
   - `core/src/names/index/tests.rs::an_old_reading_is_offered_while_a_new_one_is_made`
-  - Waiting on `F95`: the repository's issues and PRs after a typed `#`.
+  - `testing/e2e/tests/tui/references.rs::an_issue_is_picked_from_the_list_and_sent_with_its_text`
 - "A typed `@path` sends"
   - `testing/e2e/tests/tui.rs::a_mention_sends_the_file_after_the_line_and_a_missing_one_is_said`
   - `core/src/names/tests.rs::what_cannot_be_read_says_why`
   - `testing/testkit/tests/queue/names.rs::a_file_the_sandbox_protects_is_not_read`
   - `plugins/tui/src/view/tests.rs::the_files_a_line_named_are_a_row_each_under_it`
 - "A typed `#<number>` naming"
-  - Waiting on `F95`.
+  - `testing/e2e/tests/tui/references.rs::an_issue_is_picked_from_the_list_and_sent_with_its_text`
+  - `testing/e2e/tests/tui/references.rs::a_number_is_a_word_where_there_are_no_issues`
+  - `core/src/names/tests.rs::a_number_that_cannot_be_looked_up_is_sent_as_typed`
+  - `core/src/names/tests.rs::what_the_numbers_of_a_line_bring_in_has_a_limit`
 - "A typed `!command` runs"
   - `testing/e2e/tests/tui.rs::a_bang_line_runs_a_command_without_a_turn_and_the_model_reads_it_next`
   - `plugins/tui/src/app/tests.rs::a_command_waits_for_the_turn_to_end`

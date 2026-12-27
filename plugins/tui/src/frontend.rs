@@ -293,6 +293,8 @@ async fn attend(
         offers: Offers::default(),
         reading: Reading::default(),
         files: Asking::default(),
+        numbers: Asking::default(),
+        resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
         leaving: None,
@@ -362,6 +364,10 @@ struct Attended<'a> {
     reading: Reading,
     /// What the session is being asked about the file that is being named.
     files: Asking,
+    /// What it is being asked about the issue that is being named.
+    numbers: Asking,
+    /// What the session looks up for the next turn, and since when.
+    resolving: Option<(String, Instant)>,
     /// What the sessions that no terminal shows are being asked for.
     elsewhere: Elsewhere,
     contributed: Contributed,
@@ -417,6 +423,7 @@ impl Attended<'_> {
             }
             self.answer_leaving();
             self.follow_files();
+            self.follow_numbers();
             self.follow_reads();
             if self.dirty {
                 self.shared.app().choose_tip();
@@ -524,6 +531,9 @@ impl Attended<'_> {
                 }
                 offered = self.files.landed(), if self.files.is_waiting() => {
                     self.dirty |= self.shared.app().files.offer(self.files.typed(), offered);
+                }
+                offered = self.numbers.landed(), if self.numbers.is_waiting() => {
+                    self.dirty |= self.shared.app().numbers.offer(offered);
                 }
                 told = self.elsewhere.landed(), if self.elsewhere.is_waiting() => {
                     let mut app = self.shared.app();
@@ -711,6 +721,16 @@ impl Attended<'_> {
         };
     }
 
+    /// Ask the session what finishes the number of the issue that is being typed.
+    fn follow_numbers(&mut self) {
+        let typed = self.shared.app().wants_numbers();
+        let session = &self.session;
+        let ask = |typed| crate::numbers::ask(session, typed);
+        if let Some(offered) = self.numbers.follow(typed.as_deref(), ask) {
+            self.dirty |= self.shared.app().numbers.offer(offered);
+        }
+    }
+
     /// Ask for the page before what is loaded, once what was drawn is close to it.
     fn load_older(&mut self) {
         let wanted = {
@@ -799,6 +819,7 @@ impl Attended<'_> {
     /// Move the clocks, and draw when something on screen changed.
     fn tick(&mut self) {
         self.files.again();
+        self.numbers.again();
         self.elsewhere.follow(self.caps.control.as_ref());
         self.follow_notices();
         let background =
@@ -829,7 +850,10 @@ impl Attended<'_> {
         });
         // What brings other commands, such as a reload, may bring other agents.
         if changed {
-            self.shared.app().files.forget_agents();
+            let mut app = self.shared.app();
+            app.files.forget_agents();
+            app.numbers.forget();
+            self.numbers = Asking::default();
         }
         changed
     }

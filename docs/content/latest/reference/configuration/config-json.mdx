@@ -110,7 +110,7 @@ A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`mcp`, `budgeting`, and `hooks`.
+`github`, `mcp`, `budgeting`, and `hooks`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -2133,8 +2133,8 @@ left out below except where shown for the host-owned keys they still accept.
     }
   },
 
-  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, `voice`, and
-  // `worktree` are the default-build plugins with settings of their own; see their own sections above.
+  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `github`, `hooks`, `jobs`, `mcp`, `voice`,
+  // and `worktree` are the default-build plugins with settings of their own; see their own sections above.
   // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
   // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed
   // value; see the skills plugin reference.

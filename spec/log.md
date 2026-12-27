@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
+  into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
+  `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
 - The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
   (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
   The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of

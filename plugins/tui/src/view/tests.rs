@@ -1522,11 +1522,43 @@ fn a_mention_lists_the_files_under_its_own_name() {
     let mut open = view(&[], &Status::Idle);
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
-    let menu = Menu::of(&[], &files, open.prompt, open.cursor).expect("a mention is open");
+    let menu = Menu::of(
+        &[],
+        &files,
+        &crate::numbers::Numbers::default(),
+        open.prompt,
+        open.cursor,
+    )
+    .expect("a mention is open");
     open.menu = Some(menu.of_at_most(8));
     let drawn = drawn_at(&open, 80, 16);
     assert!(drawn.contains("╭─ Files ─"), "{drawn}");
     assert!(drawn.contains("@src/main.rs"), "{drawn}");
+    insta::assert_snapshot!(drawn);
+}
+
+/// The issues of the project are listed as the files are, with what each is at the right.
+#[test]
+fn a_number_lists_the_issues_under_their_own_name() {
+    let rows = [
+        ("123", "Crash on startup", "issue"),
+        ("45", "Add retry", "PR"),
+        ("7", "Rename the flag", "closed PR"),
+    ];
+    let rows = rows.map(|(number, title, kind)| {
+        let label = format!("#{number}: {title}");
+        servo_agent_sdk::Completion::new(number, kind).with_label(label)
+    });
+    let mut numbers = crate::numbers::Numbers::default();
+    numbers.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    let mut open = view(&[], &Status::Idle);
+    open.prompt = "fix #";
+    open.cursor = open.prompt.len();
+    let files = crate::files::Files::default();
+    let menu = Menu::of(&[], &files, &numbers, open.prompt, open.cursor).expect("it is open");
+    open.menu = Some(menu.of_at_most(8));
+    let drawn = drawn_at(&open, 80, 16);
+    assert!(drawn.contains("╭─ Issues and PRs ─"), "{drawn}");
     insta::assert_snapshot!(drawn);
 }
 
@@ -1551,9 +1583,15 @@ fn the_completion_list_shares_the_fields_top_edge() {
     let mut open = view(&[], &Status::Idle);
     open.prompt = "/";
     open.cursor = 1;
-    let menu = Menu::of(&candidates, &crate::files::Files::default(), open.prompt, 1)
-        .expect("a command is being named")
-        .of_at_most(8);
+    let menu = Menu::of(
+        &candidates,
+        &crate::files::Files::default(),
+        &crate::numbers::Numbers::default(),
+        open.prompt,
+        1,
+    )
+    .expect("a command is being named")
+    .of_at_most(8);
     let height = menu.height();
     open.menu = Some(menu);
     let drawn = drawn_at(&open, 80, 16);
@@ -5656,6 +5694,12 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         files: vec![
             servo_agent_sdk::MentionedFile::new("src/main.rs", 120),
             servo_agent_sdk::MentionedFile::new("notes.txt", 1),
+            servo_agent_sdk::MentionedFile::new("#123", 4)
+                .with_kind(MentionKind::Issue)
+                .with_title(Some("Crash on \u{202e}startup".to_owned())),
+            servo_agent_sdk::MentionedFile::new("#45", 0)
+                .with_kind(MentionKind::PullRequest)
+                .with_title(Some("Add a retry to every request that fails".to_owned())),
             servo_agent_sdk::MentionedFile::new(
                 "a/very/deep/directory/tree/that/goes/on/and/on/file.rs",
                 7,
@@ -5665,15 +5709,35 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         marks: Vec::new(),
         agents: Vec::new(),
     }];
-    let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 16);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
     assert!(drawn.contains("File · src/main.rs, 120 lines"), "{drawn}");
     assert!(drawn.contains("File · notes.txt, 1 line\n"), "{drawn}");
+    assert!(drawn.contains("Issue · #123 Crash on"), "{drawn}");
+    assert!(!drawn.contains('\u{202e}'), "{drawn}");
+    assert!(drawn.contains("PR · #45 Add a retry"), "{drawn}");
     assert!(
         drawn.contains("File · a/very/deep/di…nd/on/file.rs, 7 lines"),
         "{drawn}"
     );
     insta::assert_snapshot!(drawn);
+}
+
+/// An issue is marked as a file is, in a project that has some, and is plain text elsewhere.
+#[test]
+fn an_issue_is_marked_where_there_are_issues() {
+    let draft = crate::input::Draft {
+        text: "fix #123 with @a.rs, #0".to_owned(),
+        ..crate::input::Draft::default()
+    };
+    let file = (within(14, 20), Role::Steer);
+    let marks = |has_issues| {
+        let mut marks = prompt_marks(&draft, &[], &[], has_issues);
+        marks.sort_by_key(|(range, _)| range.start);
+        marks
+    };
+    assert_eq!(marks(true), [(within(4, 8), Role::Steer), file.clone()]);
+    assert_eq!(marks(false), [file]);
 }
 
 /// A byte range, spelled so that a list of one is not mistaken for a range of
@@ -5729,15 +5793,15 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
         ..crate::input::Draft::default()
     };
     assert_eq!(
-        prompt_marks(&draft("/help jobs", Vec::new()), &[], &[]),
+        prompt_marks(&draft("/help jobs", Vec::new()), &[], &[], false),
         vec![(within(0, 5), Role::Accent)]
     );
     assert_eq!(
-        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[], &[]),
+        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[], &[], false),
         vec![(within(5, 17), Role::Steer)]
     );
     assert_eq!(
-        prompt_marks(&draft("!rg @src", Vec::new()), &[], &[]),
+        prompt_marks(&draft("!rg @src", Vec::new()), &[], &[], false),
         vec![(within(0, 1), Role::Shell)],
         "only the typed `!` is syntax; the `@` after it is a shell argument"
     );
@@ -5745,12 +5809,13 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
         prompt_marks(
             &draft("@src /help", vec![within(0, 4), within(5, 10)]),
             &[],
-            &[]
+            &[],
+            false
         ),
         vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
     );
     assert_eq!(
-        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[], &[]),
+        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[], &[], false),
         vec![(within(3, 9), Role::Paste)]
     );
 }
@@ -5783,25 +5848,41 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
         },
     ];
     assert_eq!(
-        prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates, &[]),
+        prompt_marks(
+            &draft("Load the /okf asd", Vec::new()),
+            &candidates,
+            &[],
+            false
+        ),
         vec![(within(9, 13), Role::Accent)]
     );
     assert_eq!(
         prompt_marks(
             &draft("use /rev and /okf now", Vec::new()),
             &candidates,
-            &[]
+            &[],
+            false
         ),
         vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
         "a skill answers by alias too"
     );
     assert_eq!(
-        prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates, &[]),
+        prompt_marks(
+            &draft("open /tmp/okf or /ok", Vec::new()),
+            &candidates,
+            &[],
+            false
+        ),
         Vec::new(),
         "a path and an unfinished skill are plain text"
     );
     assert_eq!(
-        prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates, &[]),
+        prompt_marks(
+            &draft("Load /okf", vec![within(5, 10)]),
+            &candidates,
+            &[],
+            false
+        ),
         vec![(within(5, 10), Role::Paste)],
         "a pasted skill is text"
     );
