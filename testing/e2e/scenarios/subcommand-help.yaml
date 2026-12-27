@@ -1,0 +1,37 @@
+# What the model reads when it asks a subcommand for help: that subcommand's own
+# page with exit code 0, and nothing started. The flag inside the command that
+# `job start` runs is that command's.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "agent start --help && job logs -h && context drop --help && wake any --help && agent list && job list"
+          description: "Read the help of four subcommands"
+  - assert:
+      last_tool_result: '(?s)^exit=0 .*usage: agent start \[options\] "<task>"\n.*--worktree .*usage: job logs <id> .*--tail LINES.*usage: context drop <id>\.\.\.\n.*usage: wake \[all.*no agents\nno background jobs'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "job start --wake -- sh -c 'echo \"given $1\"' sh --help"
+          description: "Start a job whose command has the flag"
+  - assert:
+      last_tool_result: '(?s)^exit=0 .*1\n'
+    text: "every subcommand answered"
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "job logs 1"
+          description: "Read what the job was given"
+  - assert:
+      last_tool_result: 'given --help'
+    text: "the flag reached the job's command"
+actions:
+  - run: ["run", "--json", "read the help"]
+    wait_ms: 15000
+expect:
+  requests: 5
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "every subcommand answered"
+        - "the flag reached the job's command"

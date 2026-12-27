@@ -35,6 +35,36 @@ impl AsyncWrite for Capture {
     }
 }
 
+#[test]
+fn a_subcommand_is_asked_about_by_a_flag_right_after_its_name_and_nothing_else() {
+    let spec = CommandSpec::new("job", "Run jobs.", "job <verb>")
+        .with_subcommand("start", "job start -- <command>")
+        .with_subcommand("list", "job list");
+    let asked = |argv: &[&str]| {
+        let argv: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+        spec.subcommand_help(&argv).map(str::to_owned)
+    };
+    for flag in ["--help", "-h"] {
+        assert_eq!(
+            asked(&["start", flag]).as_deref(),
+            Some("job start -- <command>")
+        );
+        assert_eq!(asked(&["list", flag]).as_deref(), Some("job list"));
+    }
+    for argv in [
+        &[][..],
+        &["--help"],
+        &["start"],
+        &["kill", "--help"],
+        &["--help", "start"],
+        &["start", "--helpful"],
+        &["start", "--", "npm", "--help"],
+        &["start", "--help", "list"],
+    ] {
+        assert_eq!(asked(argv), None, "{argv:?}");
+    }
+}
+
 struct Echo;
 
 #[async_trait]
@@ -194,6 +224,14 @@ fn a_command_spec_round_trips() {
             "help": "Usage: job",
             "env_allowlist": ["HOME"],
         })
+    );
+    assert_eq!(serde_json::from_value::<CommandSpec>(wire).unwrap(), spec);
+
+    let spec = spec.with_subcommand("start", "Usage: job start");
+    let wire = serde_json::to_value(&spec).unwrap();
+    assert_eq!(
+        wire["subcommands"],
+        serde_json::json!([{"name": "start", "help": "Usage: job start"}])
     );
     assert_eq!(serde_json::from_value::<CommandSpec>(wire).unwrap(), spec);
 }

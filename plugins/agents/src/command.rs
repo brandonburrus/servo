@@ -10,6 +10,7 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
+use crate::pages::{self, OPTIONS};
 use crate::render;
 use crate::start::{Agents, Options};
 use crate::transcript::{self, View};
@@ -29,9 +30,14 @@ const USAGE: &str = "usage: agent start [options] \"<task>\"
        agent stop  <id>...
        agent transcript <id> [--tail N] [--full]";
 
-/// What `--help` prints after the usage.
-const HELP: &str =
-    "An agent is another session. It has its own conversation and one task, and its last
+/// What `--help` prints.
+fn help() -> String {
+    format!(
+        "{USAGE}
+
+Run `agent <subcommand> --help` for one of them.
+
+An agent is another session. It has its own conversation and one task, and its last
 message is its answer.
 
 `agent start` prints the agent's id and returns at once. The answer reaches this
@@ -48,18 +54,7 @@ several answers arrive together, run `wake` first, with their ids or with
 `--only agents`. Never wait with `sleep`.
 
 Options of start and run:
-  --agent <name>            use an agent definition
-  --name <label>            what lists call it; the definition's name by default
-  --model <provider/model>  the model it asks
-  --effort <level>          its reasoning effort
-  --worktree                work in a git worktree of its own, on its own branch
-  --read-only               no write access to the project
-  --fork                    start with a copy of this conversation; not with --agent,
-                            --model, or --effort
-  --max-requests <n>        how many model requests it may make
-  --max-tokens <n>          how many input and output tokens it may use
-  --max-cost <usd>          how much it may cost, in US dollars
-Each limit covers the agent and every agent below it.
+{OPTIONS}
 
 An agent without --worktree works in the directory of this session and can change the
 same files as everyone else there. Jobs and agents that an agent leaves running stop
@@ -79,7 +74,9 @@ started: --tail N prints only the last N of those, and --full shortens nothing.
 
 Exit codes: 0 on success, 2 when a command cannot be read or is refused, 1 for any
 other failure. `agent run` also exits 1 when its agent failed or was stopped, and 4
-when a limit ended it.";
+when a limit ended it."
+    )
+}
 
 /// The exit code of `agent run` when a limit ended its agent.
 const LIMITED: i32 = 4;
@@ -98,7 +95,10 @@ impl AgentCommand {
 #[async_trait]
 impl Command for AgentCommand {
     fn spec(&self) -> CommandSpec {
-        CommandSpec::new("agent", SUMMARY, format!("{USAGE}\n\n{HELP}"))
+        pages::pages().into_iter().fold(
+            CommandSpec::new("agent", SUMMARY, help()),
+            |spec, (name, help)| spec.with_subcommand(name, help),
+        )
     }
 
     /// What a read-only session starts is read-only, and nothing else here writes.
@@ -110,6 +110,9 @@ impl Command for AgentCommand {
     /// The rest reads the session's own agents, holds back their answers, or stops
     /// them. A line that is refused prints how the command is used.
     async fn effect(&self, argv: &[String]) -> CommandEffect {
+        if self.spec().subcommand_help(argv).is_some() {
+            return CommandEffect::Session;
+        }
         match parse(argv) {
             Ok(Request::Start { .. } | Request::Run { .. } | Request::Send { .. }) => {
                 CommandEffect::Acts

@@ -77,7 +77,10 @@ pub(crate) struct Wake;
 #[async_trait]
 impl Command for Wake {
     fn spec(&self) -> CommandSpec {
+        // One page covers them, because they differ in what they wait for and no more.
         CommandSpec::new(NAME, SUMMARY, HELP)
+            .with_subcommand("all", HELP)
+            .with_subcommand("any", HELP)
     }
 
     /// A wake is the session's own and runs nothing.

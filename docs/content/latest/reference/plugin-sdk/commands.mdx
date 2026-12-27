@@ -39,6 +39,20 @@ and one line. A lone `--help` or `-h` is answered by the host from the spec
 unless the command overrides `help` (see
 [Help computed when asked](#help-computed-when-asked)).
 
+Give each subcommand a help text with `with_subcommand(name, help)`:
+
+```rust
+CommandSpec::new("notes", "Keep notes for this session.", "usage: notes add|list")
+    .with_subcommand("add", "usage: notes add <text>\n\nAdd a note.")
+    .with_subcommand("list", "usage: notes list\n\nPrint every note.")
+```
+
+The host answers `notes add --help` and `notes add -h` from it with exit code 0,
+and the command does not run. The flag has to come right after the subcommand
+and end the line. Anywhere else, or after a word the spec does not list, it
+reaches `invoke`. `effect` is asked about these lines too, so answer `Session`
+when `CommandSpec::subcommand_help(argv)` finds a text.
+
 `CommandSpec` also carries `env_allowlist`; build it with
 `CommandSpec::new(...).with_env_allowlist(["MY_VAR"])`. The host forwards
 `SERVO_*` variables plus only the names in that allowlist. Allowlist entries
@@ -172,7 +186,8 @@ server reports once connected. The host asks every command, with the
 `help` runs on the same task as `invoke` would, so the session that hosts the
 command is in scope for it. Only a lone flag reaches `help`: `--help` or `-h`
 beside any other argument, such as `<tool> --help`, is an ordinary call to
-`invoke`. The call is recorded as `command.invoked` and `command.finished` with
+`invoke`, unless it follows a subcommand that the spec has a help text for. The
+call is recorded as `command.invoked` and `command.finished` with
 the exit code it ended with, whichever side chose it. External executable
 commands cannot override `help`; the host answers theirs from the spec.
 

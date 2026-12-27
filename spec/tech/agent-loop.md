@@ -217,10 +217,11 @@ holds what each named shell left, and its `shell=` and `cwd=` result fields.
 
 ## Commands and progressive disclosure
 
-A command is the unit of model-facing capability. Plugins register `CommandSpec { name, summary, help, env_allowlist }`:
+A command is the unit of model-facing capability. Plugins register `CommandSpec { name, summary, help, env_allowlist, subcommands }`:
 
 - **summary**: one line in the prompt index, ≤60 words (soft cap, warned). It says *when* to use the command, in the style of a skill description.
 - **help**: full usage text. The core answers `<name> --help` and `<name> -h` from it with no plugin code involved.
+- **subcommands**: the help text of each subcommand. The core answers `<name> <subcommand> --help` and `-h` from it.
 - **env_allowlist**: the caller's environment variables the command may see beyond the `SERVO_*` set. Empty by default.
 
 How a spec is registered decides what runs:

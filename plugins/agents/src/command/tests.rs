@@ -97,6 +97,34 @@ async fn effect(argv: &[&str]) -> CommandEffect {
     command.effect(&argv).await
 }
 
+/// Every subcommand the usage names has a page of its own, which starts with its usage.
+#[test]
+fn every_subcommand_has_a_help_page() {
+    let spec = AgentCommand::new(Arc::new(agents(json!({}), Vec::new()))).spec();
+    let mut verbs = Vec::new();
+    for line in USAGE.lines() {
+        let verb = line
+            .trim_start_matches("usage:")
+            .split_whitespace()
+            .nth(1)
+            .expect("a subcommand");
+        let page = spec
+            .subcommand_help(&[verb.to_owned(), "--help".to_owned()])
+            .unwrap_or_else(|| panic!("agent {verb} has no help"));
+        assert!(page.starts_with(&format!("usage: agent {verb} ")), "{page}");
+        assert!(page.lines().all(|line| line.len() <= 90), "{page}");
+        assert!(page.contains("Exit codes: 0"), "{page}");
+        verbs.push(verb);
+    }
+    assert_eq!(spec.subcommands.len(), verbs.len());
+    for verb in ["start", "run"] {
+        let page = spec
+            .subcommand_help(&[verb.to_owned(), "-h".to_owned()])
+            .expect("a page");
+        assert!(page.contains("--max-cost <usd>"), "{page}");
+    }
+}
+
 #[tokio::test]
 async fn following_and_stopping_agents_only_touches_the_session() {
     for argv in [
@@ -110,6 +138,9 @@ async fn following_and_stopping_agents_only_touches_the_session() {
         vec!["stop", "1", "2"],
         vec!["--help"],
         vec!["-h"],
+        vec!["start", "--help"],
+        vec!["run", "-h"],
+        vec!["send", "--help"],
         // Whether there is such an agent changes nothing about it.
         vec!["stop", "start"],
     ] {

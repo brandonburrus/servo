@@ -132,7 +132,8 @@ If the socket is missing, the shim prints
 `servo: session not reachable (SERVO_SOCKET=…)` and exits `69`. Output already
 streamed stays streamed; a refusal is not a rollback. A lone `--help` or `-h`
 is answered by the server from the command's `CommandSpec::help` with exit `0`,
-unless the command overrides `Command::help`.
+unless the command overrides `Command::help`. Either flag right after a subcommand
+that the spec lists is answered from that subcommand's help.
 
 ### Requests about the session (client → server)
 

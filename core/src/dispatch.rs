@@ -1856,7 +1856,10 @@ impl Server {
             reply(frames, refuse(id, Refusal::Failed, refusal));
             return Ok(());
         }
-        let exit_code = {
+        let exit_code = if let Some(help) = spec.subcommand_help(&params.argv) {
+            emit(frames, Stream::Stdout, help_text(help));
+            0
+        } else {
             // A process a person's own command started does not carry the marker;
             // everything else is marked whatever its caller sent, including a
             // process the model left running while the person's command runs.
@@ -2551,7 +2554,8 @@ fn help_text(help: &str) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// Whether the invocation asked for the command's help.
+/// Whether the invocation asked for the command's own help, and not that of one of
+/// its subcommands.
 ///
 /// The host prints the spec's help unless the command answers with its own
 /// ([`Command::help`]), so `--help` costs a plugin nothing by default and cannot
