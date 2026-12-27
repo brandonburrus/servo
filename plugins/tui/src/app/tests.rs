@@ -1247,6 +1247,7 @@ fn a_new_theme_redraws_the_frozen_rows_without_moving_the_reader() {
             files: Vec::new(),
             attachments: Vec::new(),
             marks: Vec::new(),
+            agents: Vec::new(),
         });
     }
     let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("terminal");
@@ -2605,6 +2606,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
             content: "Background jobs you asked to wake on settled: - build".to_owned(),
             trigger: Some(WakeTrigger::BackgroundJobs { count }),
             steered: false,
+            quiet: false
         })));
         assert_eq!(notes(&app), [caption]);
         assert!(matches!(
@@ -2631,6 +2633,7 @@ fn an_unknown_wake_trigger_is_shown_generically() {
             fields: std::collections::BTreeMap::new(),
         }),
         steered: false,
+        quiet: false
     })));
     assert_eq!(notes(&app), ["Servo activated"]);
     assert!(matches!(
@@ -3709,19 +3712,22 @@ fn the_completion_list_takes_the_keys_that_move_in_it() {
     let menu = app.list().expect("a slash opens the list");
     assert_eq!(menu.rows.len(), 3, "every command answers a bare slash");
 
-    // Down and up move the pick rather than walking the history, and `enter`
-    // finishes the name the pick is on.
-    app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    assert_eq!(app.list().map(|menu| menu.picked), Some(1));
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    // Down and up move the pick rather than walking the history, and so does `Tab`, round
+    // both ends. `Enter` runs the command the pick is on.
+    for (code, held, picked) in [
+        (KeyCode::Down, KeyModifiers::NONE, 1),
+        (KeyCode::Tab, KeyModifiers::NONE, 2),
+        (KeyCode::Tab, KeyModifiers::NONE, 0),
+        (KeyCode::BackTab, KeyModifiers::SHIFT, 2),
+        (KeyCode::Up, KeyModifiers::NONE, 1),
+    ] {
+        app.key(KeyEvent::new(code, held));
+        assert_eq!(app.list().map(|menu| menu.picked), Some(picked), "{code:?}");
+        assert_eq!(app.input.text(), "/", "moving writes nothing");
+    }
     assert_eq!(
-        app.input.text(),
-        "/model ",
-        "the row, and its arguments' space"
-    );
-    assert!(
-        app.list().is_none(),
-        "a finished name has nothing left to offer"
+        pressed(&mut app, KeyCode::Enter),
+        Action::Slash("/model".to_owned())
     );
 
     // Escape closes it without throwing the line away, and typing opens it
@@ -3755,6 +3761,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             ..Candidate::default()
         },
         Candidate {
+            needs_more: false,
             name: "review".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
@@ -3762,6 +3769,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             label: None,
         },
         Candidate {
+            needs_more: false,
             name: "revise".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
@@ -4222,6 +4230,7 @@ fn skills() -> App {
             ..Candidate::default()
         },
         Candidate {
+            needs_more: false,
             name: "okf".to_owned(),
             summary: String::new(),
             aliases: vec!["reference".to_owned()],
@@ -4229,6 +4238,7 @@ fn skills() -> App {
             label: None,
         },
         Candidate {
+            needs_more: false,
             name: "review".to_owned(),
             summary: String::new(),
             aliases: Vec::new(),
@@ -4286,12 +4296,8 @@ fn a_pasted_slash_is_text_for_the_model_and_a_typed_one_is_a_command() {
     assert!(named(&app).is_some(), "a typed one still does");
     assert_eq!(
         pressed(&mut app, KeyCode::Enter),
-        Action::None,
-        "and Enter finishes the name first"
-    );
-    assert_eq!(
-        pressed(&mut app, KeyCode::Enter),
-        Action::Slash("/help ".to_owned())
+        Action::Slash("/help".to_owned()),
+        "and Enter runs the one that is marked"
     );
 
     // Pasting after typing a slash does not make the pasted words a command's
@@ -4368,14 +4374,14 @@ fn mentions() -> App {
     let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
         .map(|path| servo_agent_sdk::Completion::new(path, ""));
     app.files
-        .offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+        .offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
     app
 }
 
 /// An `@` anywhere in the line opens the files, a directory is walked into
 /// with the same key that finishes a file, and a finished file closes the list.
 #[test]
-fn a_mention_opens_the_files_and_tab_walks_into_a_directory() {
+fn a_mention_opens_the_files_and_enter_walks_into_a_directory() {
     let mut app = mentions();
     chars(&mut app, "read @sr");
     assert_eq!(
@@ -4393,7 +4399,7 @@ fn a_mention_opens_the_files_and_tab_walks_into_a_directory() {
         ),
         "the directory first: it is the shallowest path that begins with what was typed"
     );
-    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Enter);
     assert_eq!(app.input.text(), "read @src/");
     assert_eq!(
         named(&app).as_deref(),
@@ -4511,6 +4517,7 @@ fn over() -> TurnOutcome {
 
 fn skill(name: &str) -> Candidate {
     Candidate {
+        needs_more: false,
         name: name.to_owned(),
         summary: String::new(),
         aliases: Vec::new(),
@@ -5208,7 +5215,7 @@ fn completing_a_mention_never_cuts_a_paste() {
     app.paste(&pasted);
     key(&mut app, KeyCode::Left);
     assert!(app.list().is_some(), "the mention is still being typed");
-    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Enter);
     assert_eq!(app.input.text(), "@src/[Pasted 12 lines]");
     assert_eq!(app.input.draft().text, format!("@src/{pasted}"));
 }
@@ -5840,6 +5847,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             files: Vec::new(),
             attachments: Vec::new(),
             marks: Vec::new(),
+            agents: Vec::new(),
         })
         .chain(std::iter::once(Block::Reply {
             text: "done".to_owned(),
@@ -5892,6 +5900,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     });
     draw(&mut app);
     let unseen = app.unseen;
@@ -8183,6 +8192,7 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             content: "An agent you started has ended".to_owned(),
             trigger: Some(trigger),
             steered,
+            quiet: false,
         }));
         let last = app.blocks.end().checked_sub(1)?;
         Some(match app.blocks.remove(last) {
@@ -8368,6 +8378,7 @@ fn a_completed_agent_folds_into_the_summary_and_any_other_does_not() {
             content: "An agent you started has ended".to_owned(),
             trigger: Some(WakeTrigger::Agents { count: 1 }),
             steered: true,
+            quiet: false,
         }));
         app.apply(answered("1", "pong"));
         let current = drawn(&mut app, 80, 24);
@@ -9186,20 +9197,109 @@ fn enter_runs_typed_arguments_and_takes_a_row_only_once_it_was_moved_to() {
         (vec![KeyCode::Down], "/resume 01AAA"),
         (vec![KeyCode::Down, KeyCode::Down], "/resume 01BBB"),
         (vec![KeyCode::Up], "/resume 01BBB"),
+        (vec![KeyCode::Tab], "/resume 01AAA"),
     ] {
         let mut app = listing();
         for key in keys {
             pressed(&mut app, key);
         }
         assert!(app.list().expect("a list").marked);
-        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
-        assert_eq!(app.input.text(), taken);
-        assert!(app.list().is_none(), "nothing is left to choose");
+        assert_eq!(
+            pressed(&mut app, KeyCode::Enter),
+            Action::Slash(taken.to_owned())
+        );
     }
 
     let mut app = listing();
+    app.offered.rows.truncate(1);
     pressed(&mut app, KeyCode::Tab);
-    assert_eq!(app.input.text(), "/resume 01AAA");
+    assert_eq!(app.input.text(), "/resume 01AAA", "the only one there is");
+    assert!(app.list().is_none(), "nothing is left to choose");
+}
+
+/// `Enter` runs a command that is picked, unless there is more to say: what a command cannot
+/// go without, or what a skill is for.
+#[test]
+fn enter_runs_a_picked_command_and_locks_in_a_skill_or_one_that_needs_more() {
+    let row = |name: &str, kind, needs_more| Candidate {
+        name: name.to_owned(),
+        aliases: vec![format!("{name}-too")],
+        kind,
+        needs_more,
+        ..Candidate::default()
+    };
+    let mut app = app();
+    app.candidates = vec![
+        row("effort", crate::menu::Kind::Command, false),
+        row("rename", crate::menu::Kind::Command, true),
+        row("review-pr", crate::menu::Kind::Skill, false),
+        row("review", crate::menu::Kind::Skill, false),
+    ];
+    for (typed, runs) in [
+        ("/eff", "/effort"),
+        ("/effort", "/effort"),
+        ("/effort-too", "/effort-too"),
+    ] {
+        chars(&mut app, typed);
+        let ran = pressed(&mut app, KeyCode::Enter);
+        assert_eq!(ran, Action::Slash(runs.to_owned()), "{typed}");
+    }
+    for (typed, locked) in [("/ren", "/rename "), ("/review", "/review ")] {
+        chars(&mut app, typed);
+        assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None, "{typed}");
+        assert_eq!(app.input.text(), locked);
+        assert!(app.list().is_none());
+        let ran = pressed(&mut app, KeyCode::Enter);
+        assert_eq!(ran, Action::Slash(locked.to_owned()));
+    }
+}
+
+/// A name that is whole and starts a longer one keeps the list, on itself. `Enter` settles
+/// which of them is meant, wherever in the line it stands, and the next one sends.
+#[test]
+fn a_whole_name_that_starts_a_longer_one_is_locked_in_first() {
+    let mut app = app();
+    let row = |name: &str| {
+        servo_agent_sdk::Completion::new(name, "")
+            .with_kind(Some(servo_agent_sdk::CompletionKind::Agent))
+    };
+    let offer = |app: &mut App, names: &[&str]| {
+        let rows: Vec<_> = names.iter().map(|name| row(name)).collect();
+        app.files
+            .offer("echo", servo_agent_sdk::Completions::new(rows));
+    };
+    offer(&mut app, &["echo2", "echo"]);
+    chars(&mut app, "@echo");
+    let both = Some(vec!["echo".to_owned(), "echo2".to_owned()]);
+    assert_eq!(named(&app), both);
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(app.input.text(), "@echo ");
+    assert_eq!(named(&app), None);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Send("@echo ".to_owned()));
+
+    chars(&mut app, "@echo");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.input.text(), "@echo2 ", "the longer one");
+    app.input.clear();
+
+    // In front of words that are there already, the space is too.
+    chars(&mut app, " hi");
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+    chars(&mut app, "@echo");
+    assert_eq!(named(&app), both);
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!((app.input.text(), app.input.cursor()), ("@echo hi", 6));
+    assert_eq!(named(&app), None);
+    app.input.clear();
+
+    // With nothing longer there is nothing to settle.
+    offer(&mut app, &["echo"]);
+    chars(&mut app, "@echo");
+    assert_eq!(named(&app), None);
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Send("@echo".to_owned()));
 }
 
 /// What came back must still be there after the keys that walk the history, which were
@@ -10121,6 +10221,136 @@ fn a_command_that_sends_a_turn_shows_its_line() {
     assert_eq!(shown(&app), 1);
     app.sent_by_command("/demo fix the bug", &"and its notes".into());
     assert_eq!(shown(&app), 1, "it is one line however much it sends");
+}
+
+fn with_agents() -> App {
+    let mut app = app();
+    let agent = |name: &str, about: &str| {
+        let row = servo_agent_sdk::Completion::new(name, about);
+        row.with_kind(Some(servo_agent_sdk::CompletionKind::Agent))
+    };
+    let rows = vec![
+        agent("explorer", "Reads the code"),
+        agent("reviewer", "Finds bugs"),
+        servo_agent_sdk::Completion::new("reviews/", ""),
+    ];
+    app.files.offer("", servo_agent_sdk::Completions::new(rows));
+    app
+}
+
+fn starts_from(id: &str, definition: &str) -> StreamItem {
+    let spec =
+        serde_json::json!({"task": "review", "definition": {"name": definition, "sha256": "0"}});
+    event(CommittedPayload::AgentQueued {
+        id: id.to_owned(),
+        label: definition.to_owned(),
+        spec: serde_json::from_value(spec).expect("a spec"),
+    })
+}
+
+/// The agents come first, with what each is for, or that it works already.
+#[test]
+fn an_at_lists_the_agents_before_the_files() {
+    let mut app = with_agents();
+    chars(&mut app, "@");
+    let screen = drawn(&mut app, 80, 14);
+    assert!(screen.contains("╭─ Agents and files ─"), "{screen}");
+    assert!(screen.contains("Finds bugs"), "{screen}");
+
+    chars(&mut app, "rev");
+    assert_eq!(
+        named(&app),
+        Some(vec!["reviewer".to_owned(), "reviews/".to_owned()])
+    );
+    app.apply(starts_from("3", "reviewer"));
+    assert!(drawn(&mut app, 80, 14).contains("running · agent 3"));
+    app.apply(starts_from("4", "reviewer"));
+    assert!(drawn(&mut app, 80, 14).contains("running · agents 3 and 4"));
+
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.input.text(), "@reviewer ");
+    assert!(app.list().is_none());
+}
+
+/// An agent's name is found by how it starts, in its own case. A file is found by any part.
+#[test]
+fn an_agent_is_offered_by_how_its_name_starts() {
+    let mut app = with_agents();
+    chars(&mut app, "@view");
+    assert_eq!(named(&app), Some(vec!["reviews/".to_owned()]));
+    app.input.clear();
+    chars(&mut app, "@Rev");
+    assert_eq!(named(&app), Some(vec!["reviews/".to_owned()]));
+}
+
+/// The name of an agent has its own color once it is whole.
+#[test]
+fn a_whole_agent_name_is_marked_as_one() {
+    let mut app = with_agents();
+    let mut marks = |line: &str| {
+        app.input.clear();
+        chars(&mut app, line);
+        crate::view::View::from(&app).marks
+    };
+    let at = |start, end, role| vec![(std::ops::Range { start, end }, role)];
+    assert_eq!(marks("@review")[..], at(0, 7, Role::Steer)[..]);
+    assert_eq!(marks("@reviewer look")[0], at(0, 9, Role::Agent)[0]);
+    let mut twice = at(0, 9, Role::Agent);
+    twice.extend(at(15, 24, Role::Agent));
+    assert_eq!(marks("@reviewer look @reviewer run")[..2], twice[..]);
+}
+
+/// A line kept from the history names agents that nobody has asked about yet.
+#[test]
+fn the_agents_are_asked_for_when_a_line_has_a_name_that_is_not_known() {
+    let mut app = app();
+    assert_eq!(app.wants_names(), None);
+    chars(&mut app, "@reviewer look");
+    assert_eq!(app.wants_names().as_deref(), Some(""));
+    app.files
+        .offer("", servo_agent_sdk::Completions::new(Vec::new()));
+    assert_eq!(app.wants_names(), None, "once");
+}
+
+/// The model's note about the names is not for the person, who sees them marked.
+#[test]
+fn the_agents_that_a_message_names_are_marked_in_it() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::UserMessage {
+        typed: None,
+        msg_id: MsgId::from("m_1".to_owned()),
+        content: vec![ContentPart::Text {
+            text: "@reviewer look @reviewer run and @explorer, not @src".to_owned(),
+        }],
+        steered: false,
+        queue_id: None,
+    }));
+    app.apply(event(CommittedPayload::DeveloperMessage {
+        msg_id: MsgId::from("m_2".to_owned()),
+        content: "These are agents:\n- @reviewer: start it\n- @explorer: start it".to_owned(),
+        trigger: None,
+        steered: false,
+        quiet: true,
+    }));
+    assert_eq!(notes(&app), Vec::<&str>::new());
+    let Some(Block::User { text, agents, .. }) = app.blocks.last() else {
+        panic!("the message is last");
+    };
+    let named: Vec<&str> = agents.iter().map(|at| &text[at.clone()]).collect();
+    assert_eq!(named, ["@reviewer", "@reviewer", "@explorer,"]);
+}
+
+/// The command that told an agent something says so itself.
+#[test]
+fn what_agents_are_told_is_not_drawn_twice() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::AgentDirected {
+        id: "1".to_owned(),
+        label: "reviewer".to_owned(),
+        started: false,
+        text: "look again".to_owned(),
+    }));
+    assert!(app.blocks.is_empty());
 }
 
 #[test]

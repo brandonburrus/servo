@@ -179,7 +179,7 @@ impl Agents {
 
     /// The model `definition` names. One with no provider in it is a short name, which
     /// only `agents.models` can place: guessing would ask, and pay for, another model.
-    fn model_of(&self, definition: &Definition) -> Result<Option<String>> {
+    pub(crate) fn model_of(&self, definition: &Definition) -> Result<Option<String>> {
         let Some(model) = &definition.model else {
             return Ok(None);
         };

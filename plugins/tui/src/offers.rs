@@ -79,6 +79,7 @@ impl Offers {
 fn row(completion: Completion) -> Candidate {
     let safe = |text: &str| servo_agent_sdk::display_safe(text).replace('\n', " ");
     Candidate {
+        needs_more: false,
         name: safe(&completion.value),
         summary: safe(&completion.detail),
         aliases: Vec::new(),

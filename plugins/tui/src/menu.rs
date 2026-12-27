@@ -7,6 +7,7 @@
 //! field's top edge becomes the seam the two of them meet on. A reader sees one box
 //! that grew, not a box with another box on top of it.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use ratatui::Frame;
@@ -28,6 +29,8 @@ pub(crate) enum Kind {
     Command,
     Skill,
     File,
+    /// An agent, by the name of its definition.
+    Agent,
     /// A directory: taking it goes on into it rather than finishing the mention.
     Dir,
     /// What a command offers for the text after its name.
@@ -80,6 +83,9 @@ pub(crate) struct Candidate {
     /// with "no command matches".
     pub(crate) aliases: Vec<String>,
     pub(crate) kind: Kind,
+    /// Whether it is a command that does nothing without an argument, so that taking it
+    /// leaves the line to be finished rather than running it.
+    pub(crate) needs_more: bool,
     /// What the row shows in place of its name, for an argument whose value is
     /// not what a person reads.
     pub(crate) label: Option<String>,
@@ -279,9 +285,45 @@ pub(crate) fn mention_at(text: &str, cursor: usize) -> Option<Mention> {
     })
 }
 
+/// `rows` for a name typed as far as `typed`, or `None` when it is whole and nothing longer
+/// starts with it: then nothing is left to choose, the arrow keys walk the history, and
+/// `Enter` does with the line what it says. A whole one comes first, because it is what
+/// the line names as it stands.
+fn unfinished(mut rows: Vec<Candidate>, typed: &str) -> Option<Vec<Candidate>> {
+    let Some(at) = rows.iter().position(|row| row.is(typed)) else {
+        return Some(rows);
+    };
+    let whole = rows.remove(at);
+    let longer = |name: &String| {
+        name.get(..typed.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(typed))
+    };
+    if !rows.iter().any(|row| row.names().any(longer)) {
+        return None;
+    }
+    rows.insert(0, whole);
+    Some(rows)
+}
+
+impl Candidate {
+    fn names(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.name).chain(&self.aliases)
+    }
+
+    /// Whether `typed` is the whole of one of its names. A path and a value are read as
+    /// they are written, and a command in any case.
+    fn is(&self, typed: &str) -> bool {
+        self.names().any(|name| match self.kind {
+            Kind::Command | Kind::Skill => name.eq_ignore_ascii_case(typed),
+            _ => name == typed,
+        })
+    }
+}
+
 impl Menu {
     /// The list a line opens, or `None` when nothing in it is being named: not a
-    /// command or a mention at all, or one that is already whole.
+    /// command or a mention at all, or one that is already whole. A whole name that a longer
+    /// one starts with keeps the list, first in it, because it may not be what is meant.
     ///
     /// A line that starts with `/` is a command and names nothing else, and one that
     /// starts with `!` is a shell line the person wrote out in full: neither offers
@@ -306,18 +348,15 @@ impl Menu {
     }
 
     /// The list of what a command offered for its arguments, or `None` when it
-    /// offered nothing for this line or the line already holds one row whole, so
-    /// that `Enter` runs it.
+    /// offered nothing for this line or the line already holds one row whole and no
+    /// longer one starts with it.
     pub(crate) fn arguments(offered: &Offered, text: &str) -> Option<Self> {
         let (name, typed) = arguments_of(text)?;
-        if name != offered.name
-            || offered.rows.is_empty()
-            || offered.rows.iter().any(|row| row.name == typed)
-        {
+        if name != offered.name || offered.rows.is_empty() {
             return None;
         }
         Some(Self {
-            rows: offered.rows.clone(),
+            rows: unfinished(offered.rows.clone(), typed)?,
             typed: typed.to_ascii_lowercase(),
             picked: 0,
             marked: false,
@@ -337,20 +376,6 @@ impl Menu {
             return None;
         }
         let needle = typed.to_ascii_lowercase();
-        // A line that already names a command has nothing left to choose: the
-        // list is for finishing a name, and every row it would offer is that same
-        // command. Left open, it would keep the arrow keys off the history and
-        // let `Enter` settle on a row instead of running what was typed — and with
-        // two commands sharing a prefix, on a different command than the one the
-        // line spells.
-        let whole = candidates.iter().any(|candidate| {
-            std::iter::once(&candidate.name)
-                .chain(candidate.aliases.iter())
-                .any(|name| name.to_ascii_lowercase() == needle)
-        });
-        if whole {
-            return None;
-        }
         let rows: Vec<Candidate> = candidates
             .iter()
             .filter(|candidate| {
@@ -368,7 +393,7 @@ impl Menu {
             .cloned()
             .collect();
         Some(Self {
-            rows,
+            rows: unfinished(rows, typed)?,
             typed: needle,
             picked: 0,
             marked: true,
@@ -386,14 +411,6 @@ impl Menu {
         let skills = candidates
             .iter()
             .filter(|candidate| candidate.kind == Kind::Skill);
-        let whole = skills.clone().any(|candidate| {
-            std::iter::once(&candidate.name)
-                .chain(candidate.aliases.iter())
-                .any(|name| name.to_ascii_lowercase() == needle)
-        });
-        if whole {
-            return None;
-        }
         let rows: Vec<Candidate> = skills
             .filter(|candidate| {
                 candidate.name.to_ascii_lowercase().starts_with(&needle)
@@ -405,7 +422,7 @@ impl Menu {
             .cloned()
             .collect();
         Some(Self {
-            rows,
+            rows: unfinished(rows, &slash.query)?,
             typed: needle,
             picked: 0,
             marked: true,
@@ -419,12 +436,7 @@ impl Menu {
 
     fn files(files: &Files, text: &str, cursor: usize) -> Option<Self> {
         let mention = mention_at(text, cursor)?;
-        let rows = files.matching(&mention.query);
-        // A file spelled in full is the same thing a command spelled in full is:
-        // nothing is left to choose, and `Enter` sends the line.
-        if rows.iter().any(|row| row.name == mention.query) {
-            return None;
-        }
+        let rows = unfinished(files.matching(&mention.query), &mention.query)?;
         Some(Self {
             rows,
             typed: mention.query.to_ascii_lowercase(),
@@ -445,17 +457,58 @@ impl Menu {
 
     /// What the box calls the rows it holds.
     fn label(&self) -> &'static str {
-        // Only a resource has something said about it.
-        let resources = self.rows.iter().any(|row| !row.summary.is_empty());
-        match self.source {
-            Source::Files if resources => "Files and resources",
-            source => source.label(),
+        if self.source != Source::Files {
+            return self.source.label();
+        }
+        let any = |is: fn(&Candidate) -> bool| self.rows.iter().any(is);
+        let agents = any(|row| row.kind == Kind::Agent);
+        // Only a resource has something said about it, among what is no agent.
+        let resources = any(|row| row.kind != Kind::Agent && !row.summary.is_empty());
+        let files = any(|row| row.kind != Kind::Agent);
+        match (agents, files, resources) {
+            (true, _, true) => "Agents, files and resources",
+            (true, true, false) => "Agents and files",
+            (true, false, false) => "Agents",
+            (false, _, true) => "Files and resources",
+            (false, _, false) => Source::Files.label(),
+        }
+    }
+
+    /// Say on the row of each agent which of `working` were started from it.
+    pub(crate) fn say_who_works(&mut self, working: &BTreeMap<String, String>) {
+        for row in &mut self.rows {
+            if row.kind != Kind::Agent {
+                continue;
+            }
+            let started = working.iter().filter(|(_, name)| **name == row.name);
+            let ids: Vec<&str> = started.map(|(id, _)| id.as_str()).collect();
+            row.summary = match ids.as_slice() {
+                [] => continue,
+                [id] => format!("running · agent {id}"),
+                [ids @ .., last] => format!("running · agents {} and {last}", ids.join(", ")),
+            };
         }
     }
 
     /// The row `Enter` would take, when there is one.
     pub(crate) fn picked(&self) -> Option<&Candidate> {
         self.rows.get(self.picked)
+    }
+
+    /// Whether the first row is what the line names in full already.
+    pub(crate) fn is_whole(&self) -> bool {
+        self.rows.first().is_some_and(|row| row.is(&self.typed))
+    }
+
+    /// Whether the line is finished once the picked row is in it, so that the key that takes
+    /// the row sends the line too. A command runs, and so does one with the argument it
+    /// offered; a name is a word of a message that goes on.
+    pub(crate) fn finishes(&self) -> bool {
+        self.picked().is_some_and(|row| match self.source {
+            Source::Commands => row.kind == Kind::Command && !row.needs_more,
+            Source::Arguments => true,
+            Source::Skills | Source::Files => false,
+        })
     }
 
     /// What taking the picked row does to `text`.
@@ -631,13 +684,13 @@ fn line(
     // missing stops reading as one object.
     let room = match row.kind {
         Kind::Command | Kind::Skill => inner.saturating_sub(4).max(2),
-        Kind::File | Kind::Dir => inner.saturating_sub(2).max(2),
+        Kind::File | Kind::Agent | Kind::Dir => inner.saturating_sub(2).max(2),
         // A title can fill the row, and what it says about itself still shows.
         Kind::Argument => (inner * 2 / 3).max(2),
     };
     let name = match row.kind {
         Kind::Command | Kind::Skill => list::fit(&format!("/{}", row.name), room),
-        Kind::File | Kind::Dir => list::mid(&format!("@{}", row.name), room),
+        Kind::File | Kind::Agent | Kind::Dir => list::mid(&format!("@{}", row.name), room),
         Kind::Argument => list::fit(row.label.as_deref().unwrap_or(&row.name), room),
     };
     // The marker came with the row, not from the list: only what was typed after
@@ -651,7 +704,7 @@ fn line(
             .to_ascii_lowercase()
             .find(typed)
             .map_or((1, 1), |at| (at, at + typed.len())),
-        Kind::Command | Kind::Skill => {
+        Kind::Command | Kind::Skill | Kind::Agent => {
             let to = name
                 .char_indices()
                 .nth(typed.chars().count() + 1)
@@ -675,6 +728,7 @@ fn line(
     let tone = match row.kind {
         Kind::Command | Kind::Skill | Kind::Argument => Role::Accent,
         Kind::File | Kind::Dir => Role::Steer,
+        Kind::Agent => Role::Agent,
     };
     let role = palette.style(tone);
     let head = &name[..from];

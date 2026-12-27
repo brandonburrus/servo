@@ -103,6 +103,9 @@ pub(crate) struct Conversation {
     /// The notes that say a compaction is running, until each says how it went.
     pub(crate) compacting: Compacting,
     pub(super) own: Own,
+    /// The agents of this session at work, by number, with the definition each was started
+    /// from.
+    pub(crate) working: BTreeMap<String, String>,
     /// The failed request this turn has said, so the session's record of the turn
     /// failing for that reason is not drawn as a second problem.
     pub(crate) model_failure: Option<String>,
@@ -258,6 +261,7 @@ impl Conversation {
             person: None,
             compacting: Compacting::default(),
             own: Own::default(),
+            working: BTreeMap::new(),
             model_failure: None,
             compaction_failure: None,
         }
@@ -741,6 +745,10 @@ impl Conversation {
             }
             EventPayload::Notice { message, .. } => Self::safe(message),
             EventPayload::AgentQueued { label, .. } => Self::safe(label),
+            EventPayload::AgentDirected { label, text, .. } => {
+                Self::safe(label);
+                Self::safe(text);
+            }
             EventPayload::AgentReport { content, .. } => Self::safe(content),
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
@@ -882,11 +890,19 @@ impl Conversation {
             }
             EventPayload::DeveloperMessage {
                 content,
+                quiet: true,
+                ..
+            } => self.names_agents(&content),
+            EventPayload::DeveloperMessage {
+                content,
                 trigger,
                 steered,
                 ..
             } => self.developer_message(content, trigger, steered),
-            EventPayload::AgentQueued { id, label, .. } => {
+            EventPayload::AgentQueued { id, label, spec } => {
+                if let Some(definition) = spec.definition {
+                    self.working.insert(id.clone(), definition.name);
+                }
                 self.agent(id, Step::Queued { label, at });
                 false
             }
@@ -897,6 +913,7 @@ impl Conversation {
                 reported: false,
                 ..
             } => {
+                self.working.remove(&id);
                 self.agent(id, Step::Ended { state, at });
                 false
             }
@@ -1295,6 +1312,25 @@ impl Conversation {
         true
     }
 
+    /// Mark the agents in the message before `note`, which names them to the model: each has
+    /// a line there that starts with `- @` and its name.
+    fn names_agents(&mut self, note: &str) -> bool {
+        let lines = note.lines().filter_map(|line| line.strip_prefix("- @"));
+        let names: Vec<&str> = lines
+            .filter_map(|line| Some(line.split_once(": ")?.0))
+            .collect();
+        let is_message = |block: &Block| matches!(block, Block::User { .. });
+        let at = self.blocks.rposition(is_message);
+        let Some(at) = at.filter(|_| !names.is_empty()) else {
+            return false;
+        };
+        if let Some(Block::User { text, agents, .. }) = self.blocks.get_mut(at) {
+            *agents = crate::mention::words_that_name(text, &names);
+        }
+        self.touch(at);
+        true
+    }
+
     /// What agents answered, one block for each.
     fn agent_report(&mut self, content: &str, agents: &[ReportedAgent]) -> bool {
         // Words this build cannot split are still an agent's words, and are shown
@@ -1399,6 +1435,7 @@ impl Conversation {
                 files,
                 attachments,
                 marks: Vec::new(),
+                agents: Vec::new(),
             });
         }
         self.reply = None;

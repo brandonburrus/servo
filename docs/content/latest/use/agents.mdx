@@ -70,6 +70,31 @@ The answer arrives in your conversation like any other. Options go before the ta
 as `--worktree` and `--read-only` for the two setups below. The
 [`/agents` reference](/reference/slash-commands/agents/#starting-one) has the rest.
 
+## Name an agent in a message
+
+Type `@` and pick one of your [custom agents](/docs/customize/agents/) to ask your session for
+that one:
+
+<Prompt>
+  Fix the parser, then have @reviewer check it and @tester run the tests
+</Prompt>
+
+Your session does the delegating. It writes each agent's task from your message and from the
+conversation, and starts the agent when its part is due. If a `reviewer` is already working, your
+session can message that one or start another.
+
+Because it knows the conversation, the name alone can be enough:
+
+<Prompt>
+  @reviewer
+</Prompt>
+
+To get two agents of one kind, name it twice:
+
+<Prompt>
+  @reviewer Check the parser @reviewer Check the lexer
+</Prompt>
+
 ## Keep edits apart with worktrees
 
 Agents normally work in the same folder as your session, so two of them editing one
@@ -186,6 +211,7 @@ Two settings control how many agents there can be:
 - An agent does one task in its own conversation and sends you the answer.
 - It cannot see your conversation, so your prompt has to say what matters.
 - Use `/agents` to watch, message, or stop one, and `/agents start` to start one yourself.
+- Start a line with `@` and the name of a custom agent to give that agent a task or a message.
 - An agent in a worktree puts its edits on a branch, and you choose when to apply them.
 - A read-only agent can look at the project and cannot change it.
 

@@ -291,6 +291,9 @@ impl<'a> Page<'a> {
                 self.text(&text_of(sent));
                 self.came_with(sent, "");
             }
+            // What it is about is on the page already.
+            EventPayload::DeveloperMessage { quiet: true, .. }
+            | EventPayload::AgentDirections { .. } => {}
             EventPayload::DeveloperMessage { content, .. } => {
                 self.by(Speaker::Servo);
                 self.text(content);
@@ -300,6 +303,21 @@ impl<'a> Page<'a> {
             } => {
                 self.by(Speaker::Agents);
                 self.report(content, agents);
+            }
+            EventPayload::AgentDirected {
+                id,
+                label,
+                started,
+                text,
+            } => {
+                self.by(Speaker::Asker);
+                self.text(text);
+                let did = match started {
+                    true => "Started",
+                    false => "Told",
+                };
+                let label = inline(&self.clean(label));
+                self.note(&format!("{did} agent {id} ({label})"));
             }
             EventPayload::ModelResponse {
                 blocks,

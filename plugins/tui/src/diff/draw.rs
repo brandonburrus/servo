@@ -418,7 +418,7 @@ fn file_row(
 fn copy_row(copy: &Copy, on: bool, width: usize, palette: &Palette) -> Drawn {
     let LineCounts { added, removed, .. } = sum(&copy.set.files);
     row_of(
-        Span::styled("◇", palette.style(Role::Paste)),
+        Span::styled("◇", palette.style(Role::Agent)),
         &plain(&copy.agent.label),
         counts(added, removed, palette),
         on,

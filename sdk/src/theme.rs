@@ -41,6 +41,9 @@ pub enum Role {
     Key,
     /// Text held as a paste rather than typed in.
     Paste,
+    /// What somebody else does or decides: the name of an agent and the mark of its work,
+    /// the reviewer, and on a page what another level sets.
+    Agent,
     /// The field in shell mode, and the control that runs a `!` command.
     Shell,
     /// The band behind a turn. A fill, with no ink of its own.
@@ -54,7 +57,7 @@ pub enum Role {
 
 impl Role {
     /// Every role.
-    pub const ALL: [Role; 16] = [
+    pub const ALL: [Role; 17] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -67,6 +70,7 @@ impl Role {
         Role::Heading,
         Role::Key,
         Role::Paste,
+        Role::Agent,
         Role::Shell,
         Role::Band,
         Role::Selected,
@@ -75,7 +79,7 @@ impl Role {
 
     /// The roles every theme gives a tone, which is every role but
     /// [`Role::Page`].
-    pub const TONED: [Role; 15] = [
+    pub const TONED: [Role; 16] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -88,6 +92,7 @@ impl Role {
         Role::Heading,
         Role::Key,
         Role::Paste,
+        Role::Agent,
         Role::Shell,
         Role::Band,
         Role::Selected,
@@ -109,6 +114,7 @@ impl Role {
             Role::Heading => "heading",
             Role::Key => "key",
             Role::Paste => "paste",
+            Role::Agent => "agent",
             Role::Shell => "shell",
             Role::Band => "band",
             Role::Selected => "selected",
@@ -286,7 +292,7 @@ pub struct Theme {
     pub(crate) ground: Ground,
     pub(crate) slots_only: bool,
     page: Option<Rgb>,
-    roles: [Rgb; 15],
+    roles: [Rgb; 16],
     code: [Rgb; 14],
 }
 

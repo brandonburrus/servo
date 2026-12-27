@@ -193,16 +193,19 @@ fn a_key_with_extra_modifiers_is_the_nearest_key_it_holds() {
 }
 
 #[test]
-fn tab_takes_a_row_of_the_list_however_it_is_held() {
+fn tab_moves_through_the_list_however_it_is_held() {
     let keys = Keymap::default();
-    for held in [
-        KeyModifiers::NONE,
-        KeyModifiers::SHIFT,
-        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    for (held, does) in [
+        (KeyModifiers::NONE, KeyAction::CompletionNext),
+        (KeyModifiers::SHIFT, KeyAction::CompletionPrevious),
+        (
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+            KeyAction::CompletionNext,
+        ),
     ] {
         assert_eq!(
             keys.completion(&press(KeyCode::Tab, held)),
-            Some(KeyAction::Complete),
+            Some(does),
             "{held:?}"
         );
     }

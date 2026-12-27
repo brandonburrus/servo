@@ -238,7 +238,7 @@ A session that opens in a terminal starts like this:
 | `queue.take` | `queue_id` | `text`, `attachments?` [{`attachment_id`, `name`}], `expand?`. The message is then the client's. |
 | `queue.drop` | `queue_id` | `{}`. Also for a message that was not sent before the session was opened again. |
 | `queue.send` | `queue_id` | `turn_id`. Only for a message that was not sent before the session was opened again. |
-| `complete` | `kind` (`file` or `arguments`), `typed`, and `command` for arguments | `rows` [{`value`, `label?`, `detail?`}], at most 100, and `reading` |
+| `complete` | `kind` (`file` or `arguments`), `typed`, and `command` for arguments | `rows` [{`value`, `label?`, `detail?`, `kind?`}], at most 100, and `reading`. The `kind` is `agent` for an agent among the files. |
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name` |
 | `interrupt` | `jobs?`, to stop every background job too | `{}` |
 | `shell` | `command` | `shell_id` |

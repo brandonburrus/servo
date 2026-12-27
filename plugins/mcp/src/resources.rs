@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::ResourceContents;
-use servo_agent_sdk::{Completion, Completions, Error, Reference, ReferenceSource, Result};
+use servo_agent_sdk::{Completion, Completions, Error, NameSource, Reference, Result};
 
 use crate::connection::{Connections, Server};
 use crate::escape::{escape, escape_line};
@@ -75,12 +75,12 @@ impl Resources {
 }
 
 #[async_trait]
-impl ReferenceSource for Resources {
+impl NameSource for Resources {
     fn id(&self) -> &str {
         "mcp"
     }
 
-    fn claims(&self, name: &str) -> bool {
+    fn holds(&self, name: &str, _quoted: bool) -> bool {
         self.split(name).is_some()
     }
 
@@ -106,7 +106,7 @@ impl ReferenceSource for Resources {
         Completions::new(rows)
     }
 
-    async fn resolve(&self, name: &str) -> Result<Reference> {
+    async fn resolve(&self, name: &str) -> Result<Option<Reference>> {
         let (server, address) = self
             .split(name)
             .ok_or_else(|| Error::Invalid(format!("{name} names no MCP server")))?;
@@ -122,7 +122,8 @@ impl ReferenceSource for Resources {
         let answer = server.read(&cwd, address).await?;
         let offers = server.offers();
         let title = offers.resource(address).map(ResourceInfo::label);
-        Ok(reference(server.name(), address, title, &answer.contents))
+        let contents = &answer.contents;
+        Ok(Some(reference(server.name(), address, title, contents)))
     }
 }
 

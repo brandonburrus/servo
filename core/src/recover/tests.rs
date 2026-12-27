@@ -1566,6 +1566,7 @@ fn a_developer_message_id_raises_the_next_minted_id() {
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
             steered: false,
+            quiet: false,
         },
     ));
     let recovery = recovery(&events);
