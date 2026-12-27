@@ -38,7 +38,9 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
 - **Names are prefixed `servo-agent`**, because `servo` is Mozilla's on crates.io.
   The CLI crate is `servo-agent` and its `[[bin]]` is still `servo`.
 - **Releases go through `/release`**, never by hand: no `cargo publish`, release
-  tag, or GitHub Release outside it. crates.io versions are immutable.
+  tag, or GitHub Release outside it. crates.io versions are immutable. The release
+  workflow publishes the crates, and crates.io trusts `release.yml` and the
+  environment `release` by name, so rename neither.
 - **Manifests define the published set** (`publish = []` opts out). Never hardcode a
   crate list or count
   ([ADR-0042](spec/adr/0042-published-set-from-manifests.md)).
@@ -62,6 +64,9 @@ Load the skill before the work, not after it goes wrong.
   app: what a person sees and how they use it. A large one needs a mock that they
   approved before you build it. Contracts (commands, flags, config keys, wire types,
   events, trait signatures) need no review.
+- **Ask the owner before you add a crate.** Each one needs their explicit approval,
+  a placeholder included. The owner also has to publish its first version by hand and
+  set up trusted publishing for it.
 - **Breaking changes are fine until 1.0**, to anything. Mark them (`!`,
   `BREAKING CHANGE:`) and add no compatibility code only to avoid one. From 1.0, follow
   semver, avoid breaking changes, and stay backward compatible where possible.

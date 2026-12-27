@@ -3,29 +3,37 @@
 # scripts/publish-plan.py derives the list and order from `cargo metadata`; the
 # manifests are the source of truth (see ADR-0042).
 #
-# The release skill runs this from a clean, synced main checkout using local
-# cargo credentials (the cargo credential store or CARGO_REGISTRY_TOKEN). Reruns
-# are safe: a version already in the sparse index is skipped, and each new
-# version is waited on before the next dependent crate is published. Every
-# published crate is packaged and verified before the first upload.
+# The release workflow runs this with `--ci` and a short-lived token, after the
+# release skill ran it with `--preflight` on the same commit. Reruns are safe: a
+# version already in the sparse index is skipped, and each new version is waited
+# on before the next dependent crate is published. Every published crate is
+# packaged before the first upload, and also compiled from its package unless
+# `--ci` is given: that takes longer than a CI job may, and the preflight did it.
+#
+# A crate that crates.io has never seen stops `--ci` and `--preflight`, because
+# trusted publishing can only add a version to a crate that exists.
 
 set -euo pipefail
 
 ALLOW_DIRTY=0
 LIST_ONLY=0
 PREFLIGHT_ONLY=0
+CI_RUN=0
 for argument in "$@"; do
   case "$argument" in
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --list) LIST_ONLY=1 ;;
     --preflight) PREFLIGHT_ONLY=1 ;;
-    *) echo "usage: publish-crates.sh [--allow-dirty] [--list] [--preflight]" >&2; exit 2 ;;
+    --ci) CI_RUN=1 ;;
+    *) echo "usage: publish-crates.sh [--allow-dirty] [--list | --preflight | --ci]" >&2; exit 2 ;;
   esac
 done
 
 INDEX_URL="${CRATES_IO_INDEX_URL:-https://index.crates.io}"
 INDEX_TIMEOUT="${CRATES_IO_INDEX_TIMEOUT:-180}"
 INDEX_POLL="${CRATES_IO_INDEX_POLL:-5}"
+# crates.io takes 30 new versions at once, and then one more each minute.
+RATE_LIMIT_WAIT="${CRATES_IO_RATE_LIMIT_WAIT:-65}"
 
 METADATA="$(cargo metadata --locked --no-deps --format-version 1)"
 
@@ -55,20 +63,20 @@ if [ "$LIST_ONLY" -eq 1 ]; then
 fi
 
 preflight=(cargo package --workspace --locked)
+publish_flags=(--locked)
+if [ "$CI_RUN" -eq 1 ]; then
+  preflight+=(--no-verify)
+  publish_flags+=(--no-verify)
+fi
 if [ "$ALLOW_DIRTY" -eq 1 ]; then
   preflight+=(--allow-dirty)
+  publish_flags+=(--allow-dirty)
 fi
 while IFS= read -r unpublished_crate; do
   if [ -n "$unpublished_crate" ]; then
     preflight+=(--exclude "$unpublished_crate")
   fi
 done <<<"$UNPUBLISHED_PLAN"
-
-echo "packaging and verifying the published crates before upload"
-"${preflight[@]}"
-if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
-  exit 0
-fi
 
 package_version() {
   python3 -c '
@@ -92,7 +100,8 @@ index_path() {
 }
 
 INDEX_FILE="$(mktemp)"
-trap 'rm -f "$INDEX_FILE"' EXIT
+PUBLISH_LOG="$(mktemp)"
+trap 'rm -f "$INDEX_FILE" "$PUBLISH_LOG"' EXIT
 
 # Sleep for at most the requested seconds, without passing the shared deadline.
 sleep_bounded() {
@@ -107,12 +116,12 @@ sleep_bounded() {
   sleep "$seconds"
 }
 
-# Exit 0 when the exact version is listed, 1 when it is absent, and anything
-# else when the index could not be read. Every transfer and retry delay is
+# Exit 0 when the exact version is listed, or any version when the one given is
+# empty, 1 when it is absent, and anything else when the index could not be read. Every transfer and retry delay is
 # bounded by the deadline, which is a SECONDS timestamp shared with the caller.
 index_has() {
   local crate="$1" version="$2" deadline="$3" url status last_status remaining
-  local attempt=0 max_retries=3 retry_delay=2
+  local attempt=0 max_retries=3 retry_delay=2 wanted="\"vers\":\"${version:+$version\"}"
   url="${INDEX_URL%/}/$(index_path "$crate")"
   while :; do
     remaining=$((deadline - SECONDS))
@@ -127,7 +136,7 @@ index_has() {
       last_status="$status"
       case "$status" in
         200)
-          if grep -Fq "\"vers\":\"${version}\"" "$INDEX_FILE"; then
+          if grep -Fq "$wanted" "$INDEX_FILE"; then
             return 0
           fi
           return 1
@@ -174,6 +183,47 @@ wait_for_index() {
   done
 }
 
+# Publish one crate, and wait when crates.io says that versions come too fast.
+publish() {
+  local crate="$1" attempt
+  for attempt in 1 2 3 4 5; do
+    if cargo publish "${publish_flags[@]}" -p "$crate" 2>&1 | tee "$PUBLISH_LOG"; then
+      return 0
+    fi
+    if [ "$attempt" -eq 5 ] || ! grep -Eq '429|Too Many Requests' "$PUBLISH_LOG"; then
+      return 1
+    fi
+    echo "crates.io limits how fast versions are published; waiting ${RATE_LIMIT_WAIT}s"
+    sleep "$RATE_LIMIT_WAIT"
+  done
+}
+
+if [ "$CI_RUN" -eq 1 ] || [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+  new_crates=()
+  for crate in "${CRATES[@]}"; do
+    if index_has "$crate" "" "$((SECONDS + INDEX_TIMEOUT))"; then
+      continue
+    else
+      status=$?
+    fi
+    if [ "$status" -ne 1 ]; then
+      exit "$status"
+    fi
+    new_crates+=("$crate")
+  done
+  if [ "${#new_crates[@]}" -gt 0 ]; then
+    echo "error: crates.io has no crate named: ${new_crates[*]}" >&2
+    echo "The owner has to publish a first version by hand and set up trusted publishing for it." >&2
+    exit 1
+  fi
+fi
+
+echo "packaging the published crates before upload"
+"${preflight[@]}"
+if [ "$PREFLIGHT_ONLY" -eq 1 ]; then
+  exit 0
+fi
+
 for crate in "${CRATES[@]}"; do
   version="$(package_version "$crate")"
   deadline=$((SECONDS + INDEX_TIMEOUT))
@@ -187,10 +237,6 @@ for crate in "${CRATES[@]}"; do
     exit "$status"
   fi
   echo "publishing $crate $version"
-  publish_flags=(--locked)
-  if [ "$ALLOW_DIRTY" -eq 1 ]; then
-    publish_flags+=(--allow-dirty)
-  fi
-  cargo publish "${publish_flags[@]}" -p "$crate"
+  publish "$crate"
   wait_for_index "$crate" "$version"
 done

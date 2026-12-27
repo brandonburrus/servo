@@ -7,45 +7,31 @@
 
 ## Install
 
-Get the latest release by installing from crates.io:
+On macOS or Linux:
+
+```sh
+curl -fsSL https://getservo.dev/install.sh | sh
+```
+
+Or build from source using Cargo:
+
 ```sh
 cargo install servo-agent
 ```
 
-This installs the `servo` binary with the default-on terminal UI and OTLP trace export. You can verify installation by calling `servo --version` and get started with `servo help`.
+See [Installing Servo](https://getservo.dev/docs/install/) for more.
 
-To install without the built-in TUI and OTLP export:
-```bash
-cargo install servo-agent --no-default-features
-```
+## First-time Setup
 
-## First-time Config Setup
-
-Servo reads its user config from `~/.servo/config.json`. For a first-time setup using OpenAI, create the file with:
-
-```json
-{
-  "model": {
-    "default": "openai/gpt-6.2-sol"
-  },
-  "providers": {
-    "openai": {
-      "base_url": "https://api.openai.com/v1",
-      "api_key_env": "OPENAI_API_KEY"
-    }
-  }
-}
-```
-
-Then export the API key named by `api_key_env`:
+Start Servo in a project folder:
 
 ```sh
-export OPENAI_API_KEY="your-api-key"
+servo
 ```
 
-To use another OpenAI-compatible endpoint, add a provider under `providers`
-with its `base_url` and `api_key_env`, and point `model.default` at it as
-`<provider>/<model-id>`.
+The first time, it helps you pick a provider, add its API key, and choose a model. Servo uses your OS Keychain to securely store credentials and has built-in redaction so your keys never reach the model directly.
+
+See [Set Up a Model Provider](https://getservo.dev/docs/setup-provider/) for more.
 
 Servo supports OpenAI-compatible Chat Completions APIs, the Anthropic Messages API, the OpenAI Responses API, and Google's Interactions and Generate Content APIs.
 
@@ -56,6 +42,9 @@ Servo is designed with three key tenets in mind:
 1. **Simplicity**: Modern LLMs are smart, and less is more. Servo provides a single `bash` tool and a base system prompt under 100 tokens.
 2. **Transparency**: You should be able to see exactly what the model is seeing and doing, down to the low-level API call. Session transcripts and system prompts are completely inspectable at any time.
 3. **Extensibility**: Everything beyond the core loop is a plugin. Even built-in components like the interactive session TUI are registered as plugins and can be disabled.
+
+> [!NOTE]
+> Servo is currently a highly experimental hobbyist project and is subject to breaking changes every release until 1.0, at which point the project will strive to maintain backwards compatibility.
 
 ## License
 
