@@ -82,8 +82,9 @@ Its second phase, after the release pull request merges:
   `attestations: write` for the attestation. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
-- **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, so that each
-  job stays under the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:
+- **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
+  a hosted Mac takes about 10 minutes for it. A build job may take 15, the owner's exception to the 10 minute
+  cap of [quality](quality.md). Each group was built from nothing on one machine:
 
   | Machine | Setting | Build | Binary | Archive |
   |---|---|---|---|---|
@@ -282,8 +283,9 @@ local server in place of GitHub, through a build of the test binary and never th
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
 | `update.check` is user-only | A project must not decide whether the owner's machine makes a request |
 | An archive of up to 30 MiB, not 20 | The owner's choice, when Servo had grown past 20. Packing with `xz` would ask Linux users to have it installed |
+| 15 minutes for a release build job | The owner's choice, over splitting each Mac build into two jobs that pass a gigabyte between them |
 | `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
-| Release binaries are built for size, without LTO | Version 0.18.1 did not finish on a Mac under the job cap otherwise. Thin LTO took half as long again for an archive of the same size. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |
+| Release binaries are built for size, without LTO | Version 0.18.1 did not finish on a hosted Mac in 10 minutes otherwise. Thin LTO took half as long again for an archive of the same size. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |
 | No Apple signature yet | It needs a paid developer account. [ADR-0081](../adr/0081-release-binaries-built-in-ci.md) says when to look again |
 
 ## Out of scope

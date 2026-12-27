@@ -3,7 +3,7 @@
 ## 2026-12-27
 
 - The owner raised the limit of a [release archive](tech/distribution.md) from 20 to 30 MiB, and release binaries are built for size,
-  since 0.18.1 was over the old limit and did not build on a Mac in 10 minutes.
+  since 0.18.1 was over the old limit and did not build on a Mac in 10 minutes. The owner allowed those build jobs 15 minutes.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
   `task spec:lint` fails when one has none (`F61`). Seven behaviors had no test and got one. The `#` references wait for `F95`.
 - A command that is stopped takes what it started with it. Its background programs ignored the interrupt and kept running when
