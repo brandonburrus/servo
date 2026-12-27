@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- [Memory](tech/memory.md) (`F131`, [ADR-0118](adr/0118-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
+  (`F191`, [ADR-0119](adr/0119-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
+  itself, with approval of each change as a setting. Reflection edits memory without asking, and proposes every other change, also to context files. The screens wait for the owner's approval.
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`

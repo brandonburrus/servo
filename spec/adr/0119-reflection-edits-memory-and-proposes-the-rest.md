@@ -1,0 +1,60 @@
+---
+type: Architecture Decision Record
+title: "ADR-0119: Reflection edits memory by itself, and proposes every other change"
+description: A reflection plugin learns from finished sessions; it changes the owner's memory without asking, and a change to the project only after the owner has read and accepted it, which keeps the project trusted.
+tags: [spec, adr, plugins, memory, security]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
+---
+
+# ADR-0119: Reflection edits memory by itself, and proposes every other change
+
+**Status**: Proposed
+**Date**: 2026-12-27
+**Deciders**: @brandonburrus
+**Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md), [ADR-0109](0109-an-edit-in-an-app-keeps-trust.md)
+
+## Context
+
+A mistake that the owner corrects comes back in the next session, unless somebody writes a rule. Few do, and the files that hold rules go stale. A model can read what
+happened and suggest the change. It reads what an attacker may have written, though, and what it changes steers every later session.
+
+## Decision
+
+1. **Memory is changed without asking.** It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. `memory.approve` holds for
+   reflection too.
+2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, hooks, and permissions.
+3. **An ordered list decides which kind of change a lesson becomes**, and what is there is changed before something is added. No change makes a permission, a hook, the sandbox, or trust looser.
+4. **Reflection looks after the context files too**, and not only after what sessions teach: stale, doubled, and contradicted lines.
+5. **Evidence is what the owner typed by hand, how commands ended, or a line that is wrong**, and code checks that it is there. What commands returned is not read, and what the model said does not count.
+6. **The lesson is written by a call that sees only that evidence.** No reflecting call has tools.
+7. **An accepted change keeps the project trusted**, if it is all that changed since. [ADR-0109](0109-an-edit-in-an-app-keeps-trust.md) allows this for an edit
+   that the owner types in an app. Here a model wrote it, so the page has to show all of it before it can be accepted. It matters for skills and `.servo.json`, since trust does not cover context files.
+8. **It runs by itself only when the owner turns that on.** It sends past sessions to a model and costs money.
+
+[Reflection](../tech/reflection.md) is the full contract.
+
+## Alternatives Considered
+
+- **Ask about memory too.** One rule for everything. The owner chose against it: memory is theirs, and questions about small facts would hide the ones that matter.
+- **Change the project without asking**, on a branch or uncommitted. Less to do for the owner. A line in `AGENTS.md` reaches everybody who works there, and one that came
+  from an attacker would too.
+- **Let the model that worked reflect at the end of its session.** No second reading. It spends the most expensive model on the longest context, and a session that is closed
+  or crashes teaches nothing.
+- **Run each suggestion against the failed task first**, as Harness² does. The best evidence there is. Each suggestion would cost several whole sessions, so it waits until
+  suggestions have proved worth reading.
+- **Read command output too.** Little is lost without it, and most of a session's text is output.
+
+## Consequences
+
+- The owner decides about their project, and one key does it.
+- A lesson that shows only in a command's output is missed.
+- A false memory can come from true words. It is cheap to undo, and it can go unseen for a while.
+- A plugin can read the owner's other sessions, in a shortened form, and has to say so.
+- Three requests are made where one would do, so that text from a page cannot word a lesson.
+- The log records which parts of a message came from keystrokes, and older sessions teach nothing by the owner's words.
+- Hooks are suggested only once a handler can run in the sandbox.
+
+## Related
+
+[Reflection](../tech/reflection.md) · [Memory](../tech/memory.md) · [ADR-0118](0118-memory-is-the-owners-and-the-model-keeps-it.md)

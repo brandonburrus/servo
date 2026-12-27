@@ -124,8 +124,8 @@ flowchart LR
 | `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Empty placeholder that holds the name for the planned [automations](tech/automations.md) plugin ([F100](ROADMAP.md)) | — |
 | `plugins/canvas` | `servo-agent-plugin-canvas` | FSL | yes | Empty placeholder that holds the name for the planned [canvas](tech/canvases.md) plugin ([F68, F165](ROADMAP.md)) | — |
 | `plugins/github` | `servo-agent-plugin-github` | FSL | yes | Empty placeholder that holds the name for the planned [GitHub](tech/github.md) plugin ([F95](ROADMAP.md)) | — |
-| `plugins/memory` | `servo-agent-plugin-memory` | FSL | yes | Empty placeholder that holds the name for the proposed memory plugin ([F131](ROADMAP.md)) | — |
-| `plugins/reflection` | `servo-agent-plugin-reflection` | FSL | yes | Empty placeholder that holds the name for a reflection plugin that has no spec yet | — |
+| `plugins/memory` | `servo-agent-plugin-memory` | FSL | yes | Empty placeholder that holds the name for the planned [memory](tech/memory.md) plugin ([F131](ROADMAP.md)) | — |
+| `plugins/reflection` | `servo-agent-plugin-reflection` | FSL | yes | Empty placeholder that holds the name for the planned [reflection](tech/reflection.md) plugin ([F191](ROADMAP.md)) | — |
 | `plugins/web` | `servo-agent-plugin-web` | FSL | yes | Empty placeholder that holds the name for the planned [web](tech/web.md) plugin ([F71](ROADMAP.md)) | — |
 | `plugins/workflows` | `servo-agent-plugin-workflows` | FSL | yes | Empty placeholder that holds the name for the planned [workflows](tech/workflows.md) plugin ([F58](ROADMAP.md)) | — |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
