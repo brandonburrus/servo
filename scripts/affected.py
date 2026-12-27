@@ -237,8 +237,7 @@ def main() -> int:
             text=True,
             capture_output=True,
         ).stdout
-        del diff
-        selection = select(root, ["plugins/budgeting/src/lib.rs"], crates)
+        selection = select(root, [path for path in diff.split("\0") if path], crates)
     else:
         selection = full(crates, "this run is not for a pull request, or it is for a release")
 
