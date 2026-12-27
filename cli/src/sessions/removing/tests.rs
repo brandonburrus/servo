@@ -148,3 +148,27 @@ fn how_long_ago_it_was_is_said_in_one_unit() {
         assert_eq!(ago(at, now), said);
     }
 }
+
+#[test]
+fn a_worktree_that_a_hook_keeps_is_named_once_the_session_is_gone() {
+    in_world(
+        "a_worktree_that_a_hook_keeps_is_named_once_the_session_is_gone",
+        |world| {
+            let worktree = world.worktree("limiter");
+            world.hook("echo a demo runs there >&2; exit 2");
+            let id = world.session("01A", &worktree, None, &[]);
+
+            let (said, code) = rm(world, &["01A"], true, None);
+
+            assert_eq!(code, 0, "{said}");
+            assert!(!world.there(&id) && worktree.exists());
+            assert!(
+                said.contains(
+                    "Stays: the worktree ~/.servo/worktrees/project/agents/limiter, \
+                     because a hook blocked its removal: a demo runs there"
+                ),
+                "{said}"
+            );
+        },
+    );
+}

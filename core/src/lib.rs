@@ -127,7 +127,9 @@ pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;
 pub use hash::sha256_hex;
-pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, HookFaults, Verdict};
+pub use hooks::{
+    DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,
+};
 pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,

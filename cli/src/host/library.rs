@@ -124,8 +124,8 @@ impl SessionLibrary for Hosted {
     async fn delete(&self, deletion: &Deletion) -> Result<Deleted> {
         let (deletion, given) = (deletion.clone(), self.manager.given().clone());
         self.at_home("the session", move |_, store| {
-            let left = deleting::delete(&store, &deletion, &given);
-            left.map(Deleted::new).map_err(failed)
+            let gone = deleting::delete(&store, &deletion, &given).map_err(failed)?;
+            Ok(Deleted::new(gone.left).with_kept(gone.kept))
         })
         .await
     }

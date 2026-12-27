@@ -98,14 +98,24 @@ fn remove(
     let mut code = 0;
     for deletion in &goes {
         match deleting::delete(store, deletion, &given) {
-            Ok(left) => {
+            Ok(gone) => {
                 out.line(style::stdout(format!("Deleted {}.", name(deletion))))?;
                 if yes {
                     for stays in stays(deletion) {
                         out.line(style::stdout(stays))?;
                     }
                 }
-                for why in left {
+                for kept in &gone.kept {
+                    out.line(style::stdout(format!(
+                        "Stays: the worktree {}, because a hook blocked its removal: {}",
+                        printable(&kept.place),
+                        printable(&kept.reason)
+                    )))?;
+                }
+                for fault in gone.faults {
+                    style::say(style::literal(format_args!("warning: {fault}")));
+                }
+                for why in gone.left {
                     style::say(style::literal(format_args!(
                         "warning: not everything is gone yet: {why}; the next servo tries again"
                     )));

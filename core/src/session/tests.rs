@@ -4803,7 +4803,7 @@ impl servo_agent_sdk::ConfiguredHook for Configured {
     async fn call(
         &self,
         payload: servo_agent_sdk::HookPayload,
-        _ctx: &servo_agent_sdk::SessionCtx,
+        _ctx: &servo_agent_sdk::HandlerCtx,
     ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
         self.seen.lock().expect("seen").push(payload.clone());
         Ok((self.answer)(&payload))

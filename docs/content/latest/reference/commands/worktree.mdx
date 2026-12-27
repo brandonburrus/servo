@@ -65,9 +65,12 @@ Some worktrees are never removed. Each of these exits `1`:
   [`servo session stop`](/reference/commands/session/#servo-session-stop-id);
 - one whose files changed after you answered.
 
-While a `worktree_remove` [hook](/reference/built-in-plugins/hooks/) is
-configured, `rm` exits `1`, because only a session runs hooks. Use
-`/worktree rm` in a session instead. Run `rm` from outside the worktree you are
+Your `worktree_remove` [hooks](/reference/built-in-plugins/hooks/#outside-a-session)
+run after you answer. If one blocks the removal, `rm` prints its reason, keeps the
+worktree and its branch, and exits `1`. Ctrl+C while a hook runs ends the hook and
+removes nothing.
+
+Run `rm` from outside the worktree you are
 removing; from inside it, it exits `2`.
 
 ## Agent access

@@ -563,7 +563,7 @@ impl servo_agent_sdk::ConfiguredHook for Observed {
     async fn call(
         &self,
         _payload: servo_agent_sdk::HookPayload,
-        _ctx: &servo_agent_sdk::SessionCtx,
+        _ctx: &servo_agent_sdk::HandlerCtx,
     ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
         self.0.store(true, Ordering::SeqCst);
         Ok(servo_agent_sdk::HookOutcome::Continue)

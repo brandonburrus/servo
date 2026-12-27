@@ -306,12 +306,41 @@ impl Deletion {
 pub struct Deleted {
     /// What could not be removed, and is tried again at the next start.
     pub left: Vec<String>,
+    /// What stays for good, though it was to go: a hook blocked its removal.
+    pub kept: Vec<Kept>,
 }
 
 impl Deleted {
     #[must_use]
     pub fn new(left: Vec<String>) -> Self {
-        Self { left }
+        Self {
+            left,
+            kept: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_kept => kept: Vec<Kept>,
+    );
+}
+
+/// A worktree of a deleted session that a `worktree_remove` hook kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Kept {
+    /// Where the worktree is.
+    pub place: String,
+    /// Why the hook blocked its removal.
+    pub reason: String,
+}
+
+impl Kept {
+    #[must_use]
+    pub fn new(place: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            place: place.into(),
+            reason: reason.into(),
+        }
     }
 }
 

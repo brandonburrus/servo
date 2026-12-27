@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- `worktree_remove` hooks run outside a session too, for `servo worktree rm` and when a session is deleted (`F174`). A handler there gets
+  no `session_id` ([ADR-0113](adr/0113-a-configured-hook-can-run-without-a-session.md)). The owner approved the line that `/sessions` shows when a hook keeps a worktree.
 - Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
   and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and

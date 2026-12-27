@@ -11,8 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
-- [ ] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/surfaces.md#cli-surface))
-  - [ ] **S795** — Run `worktree_remove` hooks for `servo worktree rm`, which refuses while one is configured, by giving hooks a way to run without a session (contract open).
 - [ ] **F135 — Storage and memory limits** (M12) (P2) ([ADR-0061](../../adr/0061-storage-is-trimmed-before-sessions.md), [spec](../../tech/storage.md))
   - [ ] **S443** — Keep stored sessions under `session.storage.limit`, `16GiB` by default, by trimming the extras the owner allows from the least recently used sessions, deleting whole sessions only when set to, and never touching one that is open or kept.
   - [x] **S566** — Trim the extras of a session unused for 30 days, a number the owner can change, and say what was removed.

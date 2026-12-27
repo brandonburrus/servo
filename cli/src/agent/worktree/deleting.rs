@@ -3,6 +3,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -10,11 +11,13 @@ use servo_agent_core::SessionStore;
 use servo_agent_core::storage::{Contents, Going, GoingBranch, GoingRef, GoingWorktree};
 use servo_agent_plugin_worktree::git::agent::{self, Branch};
 use servo_agent_plugin_worktree::git::{self, Checkout};
-use servo_agent_sdk::{HookPoint, SessionId, Stays};
+use servo_agent_sdk::{Kept, SessionId, Stays};
 
 use super::{Confined, Ground, ran};
-use crate::app::Given;
+use crate::app::{self, Given};
 use crate::args::Fail;
+use crate::bare_hooks::{Removal, Said};
+use crate::deleting::Gone;
 use crate::manager;
 
 /// What is found outside the store of a session that may be deleted.
@@ -131,9 +134,11 @@ pub(crate) fn look(
 }
 
 /// Remove what `going` says is outside the store, and take out of it what is done. What
-/// has something in it by now stays. Says what could not be removed.
-pub(crate) fn remove(store: &SessionStore, going: &mut Going, overrides: &Given) -> Vec<String> {
-    let mut left = Vec::new();
+/// has something in it by now stays, and so does a worktree that a hook keeps. Says in
+/// `gone` what could not be removed, and what a hook had to say.
+pub(crate) fn remove(store: &SessionStore, going: &mut Going, overrides: &Given, said: &mut Gone) {
+    let Gone { left, kept, faults } = said;
+    let home = app::user_home(&std::env::vars().collect());
     let refs = Refs {
         overrides,
         grounds: RefCell::default(),
@@ -142,10 +147,10 @@ pub(crate) fn remove(store: &SessionStore, going: &mut Going, overrides: &Given)
         let done = refs.of(&gone.repository, |sandbox| {
             agent::let_go_of(&gone.repository, &gone.name, &gone.commit, sandbox)
         });
-        let kept = done.err();
+        let failed = done.err();
         let named = |why| format!("{} in {}: {why}", gone.name, gone.repository.display());
-        left.extend(kept.as_deref().map(named));
-        kept.is_some()
+        left.extend(failed.as_deref().map(named));
+        failed.is_some()
     });
     let mut others = None;
     going.worktrees.retain(|gone| {
@@ -166,27 +171,52 @@ pub(crate) fn remove(store: &SessionStore, going: &mut Going, overrides: &Given)
         if keeps(&checkout, others, overrides).is_some() {
             return false;
         }
-        let removed = Ground::of(&gone.repository, overrides, None).and_then(|ground| {
-            let holder = |path: &Path| manager::holder_of(store, &[], path);
-            ground.worktrees.remove(&gone.path, false, holder)
-        });
-        let kept = removed.err();
-        let named = |why: &Fail| format!("the worktree {}: {why}", gone.path.display());
-        left.extend(kept.as_ref().map(named));
-        kept.is_some()
+        let named = |why: &dyn fmt::Display| format!("the worktree {}: {why}", gone.path.display());
+        let ground = match Ground::of(&gone.repository, overrides, None) {
+            Ok(ground) => ground,
+            Err(why) => {
+                left.push(named(&why));
+                return true;
+            }
+        };
+        let removal = Removal {
+            path: &gone.path,
+            branch: checkout.branch(),
+            root: ground.worktrees.resolved_root(),
+            cwd: &gone.repository,
+        };
+        match ground.hooks.may_remove(removal, faults) {
+            Said::Go => {}
+            Said::Blocked(reason) => {
+                kept.push(Kept::new(shown(&gone.path, home.as_deref()), reason));
+                return false;
+            }
+            Said::Interrupted => {
+                left.push(named(&"its hooks were stopped before they had answered"));
+                return true;
+            }
+        }
+        // A hook can take long, and write there.
+        if keeps(&checkout, others, overrides).is_some() {
+            return false;
+        }
+        let holder = |path: &Path| manager::holder_of(store, &[], path);
+        let failed = ground.worktrees.remove(&gone.path, false, holder).err();
+        left.extend(failed.as_ref().map(|why| named(why)));
+        failed.is_some()
     });
     going.branches.retain(|gone| {
         let done = refs.of(&gone.repository, |sandbox| {
             agent::drop_merged(&gone.repository, &gone.name, sandbox)
         });
-        let kept = done.err();
+        let failed = done.err();
         left.extend(
-            kept.as_deref()
+            failed
+                .as_deref()
                 .map(|why| format!("the branch {}: {why}", gone.name)),
         );
-        kept.is_some()
+        failed.is_some()
     });
-    left
 }
 
 /// The folders that the sessions other than `going` work in.
@@ -228,12 +258,7 @@ fn keeps(checkout: &Checkout, others: &[PathBuf], overrides: &Given) -> Option<S
         Ok(_) => return Some("with work that isn't merged".to_owned()),
         Err(_) => return Some("which git can't read".to_owned()),
     }
-    let hooked = ground
-        .plugins
-        .hooks()
-        .iter()
-        .any(|hook| hook.point() == HookPoint::WorktreeRemove);
-    hooked.then(|| "because a worktree_remove hook runs only in a session".to_owned())
+    None
 }
 
 /// The main checkout of the repository `checkout` is of. A bare one has none.

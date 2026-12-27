@@ -209,7 +209,8 @@ Delete "Rate limiter for the API"?
 - **In `/sessions`**, `Delete` is in the list of `Ctrl+K`, and `/sessions rm [title]` asks over the same
   list. Keeping, exporting, archiving, and deleting have no key until the owner binds one.
 - **It is refused when anything changed since the question**, so nobody agrees to what they did not see.
-- **A worktree stays while a `worktree_remove` hook is configured**, since only a session runs one.
+- **The `worktree_remove` hooks are asked before a worktree goes** ([outside a session](plugin-system.md)). One that blocks keeps
+  the worktree for good: the session is still deleted, and `servo session rm` and `/sessions` name the worktree and the reason.
 
 **A crash cannot leave half a session in the lists.** With every lock of the unit held, Servo first
 writes down all that will go: the IDs, refs, worktree, and prompts. From then on no list shows any of

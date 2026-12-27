@@ -1,13 +1,10 @@
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, ESCALATION_KIND, HookOutcome,
-    HookPayload, HookPoint, HostContext, PluginConfig, RedactFn, Registry, SessionCtx, SessionId,
-    SettingsLayer,
+    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, ESCALATION_KIND, HandlerCtx, HookOutcome,
+    HookPayload, HookPoint, HostContext, PluginConfig, Registry, SessionId, SettingsLayer,
 };
 
 use crate::{PLUGIN_ID, plugin};
@@ -282,15 +279,39 @@ fn http_hook_with(event: &str, url: &str, headers: Value) -> Arc<dyn ConfiguredH
         .expect("a handler")
 }
 
-fn ctx() -> SessionCtx {
-    SessionState::new().ctx(&SessionId::from("sess_1"), Path::new("/work"), "hooks")
+fn ctx() -> HandlerCtx {
+    HandlerCtx::new("/work").with_session(SessionId::from("sess_1"))
 }
 
-fn redacting_ctx() -> SessionCtx {
-    let state = SessionState::new();
-    let redact: RedactFn = Arc::new(|text: &str| text.replace("sk-secret", "[redacted]"));
-    state.set_redactor(Some(redact));
-    state.ctx(&SessionId::from("sess_1"), Path::new("/work"), "hooks")
+fn redacting_ctx() -> HandlerCtx {
+    ctx().with_redactor(Arc::new(|text: &str| {
+        text.replace("sk-secret", "[redacted]")
+    }))
+}
+
+#[tokio::test]
+async fn a_handler_outside_a_session_gets_no_session_id_and_can_still_block() {
+    let hook = hook_for(
+        "worktree_remove",
+        r#"input=$(cat)
+case "$input" in *session_id*) echo "a session" >&2; exit 2;; esac
+case "$input" in *'"cwd":"/work"'*) echo "keep it" >&2; exit 2;; esac"#,
+    );
+
+    let outcome = hook
+        .call(
+            payload(HookPoint::WorktreeRemove),
+            &HandlerCtx::new("/work"),
+        )
+        .await
+        .expect("answers");
+
+    assert_eq!(
+        outcome,
+        HookOutcome::Block {
+            reason: "keep it".to_owned()
+        }
+    );
 }
 
 fn payload(point: HookPoint) -> HookPayload {
@@ -410,14 +431,11 @@ case "$input" in
 esac
 echo '{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecisionReason":"ok"}}'"#,
     );
-    let state = SessionState::new();
-    let redact: RedactFn = Arc::new(|text: &str| text.replace("sk-secret", "[redacted]"));
-    state.set_redactor(Some(redact));
-    let ctx = state.ctx(
-        &SessionId::from("sess_1"),
-        Path::new("/repo/sk-secret"),
-        "hooks",
-    );
+    let ctx = HandlerCtx::new("/repo/sk-secret")
+        .with_session(SessionId::from("sess_1"))
+        .with_redactor(Arc::new(|text: &str| {
+            text.replace("sk-secret", "[redacted]")
+        }));
     let mut payload = permission();
     payload.offer = Some(serde_json::json!({
         "write": ["/out/sk-secret"],

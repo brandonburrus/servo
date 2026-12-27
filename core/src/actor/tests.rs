@@ -2279,7 +2279,7 @@ mod through_a_driver {
             async fn call(
                 &self,
                 _payload: servo_agent_sdk::HookPayload,
-                _ctx: &servo_agent_sdk::SessionCtx,
+                _ctx: &servo_agent_sdk::HandlerCtx,
             ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
                 self.entered.notify_one();
                 self.release.notified().await;

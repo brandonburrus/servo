@@ -1074,13 +1074,23 @@ impl Screen {
             Told::Deletion(_, Err(error)) => {
                 self.refuse(&format!("It can't be deleted: {}", why(&error)));
             }
-            Told::Deleted(title, Ok(deleted)) => self.say(match &deleted.left[..] {
-                [] => format!("Deleted {title}"),
-                left => format!(
-                    "Deleted {title}. The next start tries again to remove the rest: {}",
-                    plain(&left.join("; "))
-                ),
-            }),
+            Told::Deleted(title, Ok(deleted)) => {
+                let mut said = vec![format!("Deleted {title}")];
+                said.extend(deleted.kept.iter().map(|kept| {
+                    format!(
+                        "Its worktree {} stays, because a hook blocked its removal: {}",
+                        plain(&kept.place),
+                        plain(&kept.reason)
+                    )
+                }));
+                if !deleted.left.is_empty() {
+                    said.push(format!(
+                        "The next start tries again to remove the rest: {}",
+                        plain(&deleted.left.join("; "))
+                    ));
+                }
+                self.say(said.join(". "));
+            }
             Told::Deleted(_, Err(error)) => {
                 self.refuse(&format!("It was not deleted: {}", why(&error)));
             }

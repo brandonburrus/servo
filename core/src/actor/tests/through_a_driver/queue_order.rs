@@ -102,7 +102,7 @@ impl ConfiguredHook for Paced {
     async fn call(
         &self,
         _: HookPayload,
-        _: &servo_agent_sdk::SessionCtx,
+        _: &servo_agent_sdk::HandlerCtx,
     ) -> servo_agent_sdk::Result<HookOutcome> {
         self.done.notified().await;
         Ok(HookOutcome::Continue)

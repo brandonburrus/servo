@@ -8,13 +8,24 @@ use std::path::Path;
 
 use servo_agent_core::storage::{self, Contents, Deleting, Going, TrimRefusal};
 use servo_agent_core::{LockedDir, SessionStore, StoreError};
-use servo_agent_sdk::{Deletion, SessionId};
+use servo_agent_sdk::{Deletion, Kept, SessionId};
 
 use crate::agent::deleting as outside;
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::sessions::{self, archiving};
 use crate::unsaved;
+
+/// How a deletion went.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Gone {
+    /// What could not be removed yet.
+    pub(crate) left: Vec<String>,
+    /// The worktrees that a hook kept, for good.
+    pub(crate) kept: Vec<Kept>,
+    /// The hooks that failed.
+    pub(crate) faults: Vec<String>,
+}
 
 /// What deleting the session `id` would remove and what stays. It changes nothing.
 pub(crate) fn look(
@@ -34,13 +45,13 @@ pub(crate) fn look(
     planned(store, contents, overrides).map(|(deletion, _)| deletion)
 }
 
-/// Delete what `agreed` is about, and say what could not be removed yet. It is refused
+/// Delete what `agreed` is about, and say how it went. It is refused
 /// when that is not what would go now.
 pub(crate) fn delete(
     store: &SessionStore,
     agreed: &Deletion,
     overrides: &Given,
-) -> Result<Vec<String>, Fail> {
+) -> Result<Gone, Fail> {
     let deleting = Deleting::begin(store).map_err(sessions::fail)?;
     let before = contents(store, &agreed.id)?;
     let held: Vec<LockedDir> = before
@@ -60,15 +71,15 @@ pub(crate) fn delete(
             "look again at what goes with it",
         ));
     }
-    let mut left = Vec::new();
+    let mut gone = Gone::default();
     for session in &held {
-        unsaved::stop(session, &mut left);
+        unsaved::stop(session, &mut gone.left);
     }
     deleting.write_down(&going).map_err(sessions::fail)?;
     // Nothing opens it any more, and each folder is locked again as it goes.
     drop(held);
-    left.extend(carry_out(store, &deleting, going, overrides));
-    Ok(left)
+    let gone = carry_out(store, &deleting, going, overrides, gone);
+    Ok(gone)
 }
 
 /// Finish the deletions that a crash or an error cut short, and say what still is not.
@@ -85,11 +96,21 @@ pub(crate) fn finish(store: &SessionStore) -> Vec<String> {
     };
     unfinished
         .into_iter()
-        .flat_map(|going| carry_out(store, &deleting, going, &Given::default()))
-        .map(|why| {
-            format!(
-                "something of a deleted session is still there: {why}; the next servo tries again"
-            )
+        .flat_map(|going| {
+            let given = Given::default();
+            let gone = carry_out(store, &deleting, going, &given, Gone::default());
+            let left = gone.left.into_iter().map(|why| {
+                format!(
+                    "something of a deleted session is still there: {why}; the next servo tries again"
+                )
+            });
+            let kept = gone.kept.into_iter().map(|kept| {
+                format!(
+                    "the worktree {} of a deleted session stays, because a hook blocked its removal: {}",
+                    kept.place, kept.reason
+                )
+            });
+            gone.faults.into_iter().chain(left).chain(kept).collect::<Vec<_>>()
         })
         .collect()
 }
@@ -100,24 +121,26 @@ fn carry_out(
     deleting: &Deleting<'_>,
     mut going: Going,
     overrides: &Given,
-) -> Vec<String> {
-    let mut left = Vec::new();
+    mut gone: Gone,
+) -> Gone {
     for id in &going.sessions {
         if let Err(error) = deleting.take_out(id) {
-            left.push(format!("session {id}: {error}"));
+            gone.left.push(format!("session {id}: {error}"));
         }
     }
-    left.extend(outside::remove(store, &mut going, overrides));
+    outside::remove(store, &mut going, overrides, &mut gone);
     match forget(store, &going.prompts) {
         Ok(()) => going.prompts.clear(),
-        Err(error) => left.push(format!("its prompts in the history: {error}")),
+        Err(error) => gone
+            .left
+            .push(format!("its prompts in the history: {error}")),
     }
-    let told = match left.is_empty() {
+    let told = match gone.left.is_empty() {
         true => deleting.done(&going),
         false => deleting.write_down(&going),
     };
-    left.extend(told.err().map(|error| error.to_string()));
-    left
+    gone.left.extend(told.err().map(|error| error.to_string()));
+    gone
 }
 
 #[cfg(feature = "tui")]
