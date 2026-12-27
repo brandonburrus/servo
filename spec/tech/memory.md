@@ -18,7 +18,7 @@ memories itself. They belong to the owner and live in the Servo home, never in t
 [Reflection](reflection.md) is a second plugin that learns from finished sessions. Memory works without it.
 
 The owner decided on 2026-12-27 that these are two plugins, that the model manages memory by itself unless
-`memory.approve` is on, and that a save shows in the [Transcript Rollup](../DESIGN.md#transcript-verbosity). The
+[`memory.approve`](#configuration) says otherwise, and that a save shows in the [Transcript Rollup](../DESIGN.md#transcript-verbosity). The
 [screens](#what-the-owner-sees) are proposals until the owner approves them.
 
 ## What belongs in memory
@@ -67,7 +67,7 @@ Exit codes: 0 when done, 2 for bad usage, 1 for an unknown name or any other fai
 |---|---|
 | Saved | `saved staging-port` |
 | Replaced | `replaced staging-port; it said: Staging is on port 8080` |
-| Approval is on | `staging-port waits for the owner's approval; go on without it` |
+| The model's changes wait for approval | `staging-port waits for the owner's approval; go on without it` |
 | It has a known secret | Exit `1`: `not saved: it holds a secret that Servo knows` |
 | This session has not seen what it says now | Exit `1`, and what it says now, which counts as seen |
 | The owner wrote it | Exit `1`: `the owner wrote staging-port; tell them what should change` |
@@ -174,7 +174,7 @@ In every project:
 
 ```jsonc
 "memory": {
-  "approve": false   // true: every change waits for the owner
+  "approve": "none"   // or "model", "reflection", "both"
 }
 ```
 
@@ -182,9 +182,17 @@ Until the feature is released, it stands under [`experimental`](config.md#experi
 
 Both this and `memory.disabled` are user-only. A project can set nothing here.
 
-**With `approve` on, every change waits**: a save, a replacement, a removal, and those that [reflection](reflection.md) makes. Until then
-the old note holds, and a new one is in no index. The model does not wait and goes on. The owner's own edits never wait. Turning `approve`
-off leaves what waits where it is, until the owner decides.
+`approve` says whose changes wait for the owner:
+
+| Value | The model's | [Reflection](reflection.md)'s |
+|---|---|---|
+| `none`, the default | At once | At once |
+| `model` | Wait | At once |
+| `reflection` | At once | Wait |
+| `both` | Wait | Wait |
+
+**A change is a save, a replacement, or a removal.** Until the owner decides, the old note holds, and a new one is in no index. The model does not wait and goes on. The owner's own edits never wait. Another
+value of `approve` leaves what waits where it is.
 
 ## What the owner sees
 
@@ -198,7 +206,7 @@ A save is a component of the Transcript Rollup, after `loaded <N> skills`:
 ◌ Thought for 4.2s, ran 3 commands, and saved 1 memory
 ```
 
-- **The words** are `saved <N> memories`, `changed <N> memories`, and `removed <N> memories`, singular at one. With `approve` on it is
+- **The words** are `saved <N> memories`, `changed <N> memories`, and `removed <N> memories`, singular at one. When they wait it is
   `asked to save <N> memories`. A call that did only this is not counted as a command too.
 - **On its own it says what was saved**: `◌ Saved 1 memory: Staging is on port 8443`. This takes the place of the description that a group
   with one command has, because the owner wants to know what Servo will remember.
@@ -256,7 +264,7 @@ from a `bash` call, where `memory` is.
 
 | Risk | What stands in the way |
 |---|---|
-| A page or a file gets the model to save something false | The help forbids it, and the transcript shows each save. **It can still happen.** A note has no authority, names its session, and can be undone. `approve` is for an owner who wants more |
+| A page or a file gets the model to save something false | The help forbids it, and the transcript shows each save. **It can still happen.** A note has no authority, names its session, and can be undone. `approve: model` is for an owner who wants more |
 | One bad repository reaches all the others with `--everywhere` | An untrusted project has no memory. The transcript and the index say that a note is for every project, and from where. **A trusted one can still do it** |
 | A misled session wipes the notes | It cannot change the owner's own, changes at most 20, and what it replaced is kept for 90 days |
 | A stranger who can start an automation reads or writes notes | It gets no notes then, and never writes |
@@ -295,7 +303,7 @@ from a `bash` call, where `memory` is.
 | Who | An agent, a run of an automation and one that anybody can start, a turn from outside in the owner's session, `servo run` with and without `--no-session`, a read-only session, an untrusted project |
 | Names | A path, a link, a line break in `<about>`, a `by: owner` line in the text |
 | Projects | Two worktrees of one repository; a `.git` file that names a repository which does not list it; two clones; outside git; a folder that was moved |
-| Approval | Each kind of change while `approve` is on; nobody there; turned off while some wait; changed while it is on screen |
+| Approval | Each kind of change by the model and by reflection, at each of the four values; nobody there; another value while some wait; changed while it is on screen |
 | Sandbox | Under `macos`, a command that reads or writes the folder is refused, also through a link |
 | Transcript | One save alone, one among commands, a failed one, and one that waits, at both levels of verbosity |
 | Hand edits | A file without front matter, a broken one, and one that the owner added |

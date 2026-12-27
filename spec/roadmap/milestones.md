@@ -152,12 +152,13 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Update it to the next version while a session works.
   - [ ] Show that a page that tries to send something away cannot, in the Linux app.
 - [ ] **M19 — Agent Plugins and editors.** Install Agent Plugins, and run inside an editor. **Requires:** `F51`, `F73`, `F80`, `F184`, `F183`.
-  Memory (`F131`), reflection (`F191`), and programmatic tool calling (`F132`), which is a proposal, are assigned here, after the rest, and do not gate the milestone.
+  Memory (`F131`) and programmatic tool calling (`F132`), which is a proposal, are assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
   - [ ] Install one package in the Agent Plugins format and one in Claude Code's, and use a skill, an MCP server, and a hook of each.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and web search.** Run reviewable workflows, and search the web. **Requires:** `F56`, `F58`.
+  Reflection (`F191`), which also suggests workflows, is assigned here, after them, and does not gate the milestone.
   Web search needs a design before it is built.
   Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**

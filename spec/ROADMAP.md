@@ -138,9 +138,9 @@ Every open feature, by priority, with deferred ones last:
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F131](roadmap/open/e05-plugins.md) | Memory | P4 | M19 | `F184` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
-| [F191](roadmap/open/e05-plugins.md) | Reflection | P4 | M19 | `F131` |
 | [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
 | [F176](roadmap/open/e05-plugins.md) | Loops (proposed) | P4 | M20 |  |
+| [F191](roadmap/open/e05-plugins.md) | Reflection | P4 | M20 | `F58`, `F131` |
 | [F39](roadmap/open/e04-execution.md) | Linux containment | P5 | M21 | `F31`, `S129` |
 | [F40](roadmap/open/e04-execution.md) | Container execution | P5 | M21 | `F31`, `S129` |
 | [F41](roadmap/open/e04-execution.md) | Native Windows runtime | P5 | M21 |  |

@@ -77,12 +77,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S905** — Start a new session with one line for each note, at most 8 KiB, as a message that is not the owner's, once in a conversation (after `S851`, `S904`).
   - [ ] **S906** — Count saved, changed, and removed memories in the Transcript Rollup, and say what a lone one holds (after `S904`).
   - [ ] **S907** — Look through, edit, undo, move, and remove notes in `/memory`, and with `servo memory` in a shell. When a project's folder is gone, offer its notes to the one that is open.
-  - [ ] **S908** — Hold every change for the owner with `memory.approve`, and say on the attention line how many wait (after `S907`).
-- [ ] **F191 — Reflection** (M19) (P4) (after `F131`) ([ADR-0119](../../adr/0119-reflection-edits-memory-and-proposes-the-rest.md), [spec](../../tech/reflection.md))
+  - [ ] **S908** — Hold the model's changes for the owner, reflection's, or both, with `memory.approve`, and say on the attention line how many wait (after `S907`).
+- [ ] **F191 — Reflection** (M20) (P4) (after `F58`, `F131`) ([ADR-0119](../../adr/0119-reflection-edits-memory-and-proposes-the-rest.md), [spec](../../tech/reflection.md))
   - [ ] **S909** — Let a plugin whose manifest says so read the project's finished sessions without command output, and ask a model that it names one question, with a structured answer and a cost limit. Mark in the log which parts of a message came from keystrokes.
   - [ ] **S910** — Reflect on one session with `/reflect`, where code checks each quote and command that the model names, and edit memory with what it finds, undoable in `/memory`. The next session says how many it changed.
-  - [ ] **S911** — Suggest changes to context files, skills, hooks, and permissions in `/reflect`, by the ordered list of kinds, and make one when the owner accepts it, uncommitted and with the project still trusted. A declined one does not come back. Hooks wait until a handler can be found on `PATH` and run in the session's sandbox.
+  - [ ] **S916** — Find by code, before a model is asked, which kinds of context files a project uses, which of them lead to the same text, and which are not to be changed.
+  - [ ] **S911** — Suggest changes to context files, skills, hooks, and permissions in `/reflect`, by the ordered list of kinds, and make one when the owner accepts it, uncommitted and with the project still trusted. A declined one does not come back. Hooks wait until a handler can be found on `PATH` and run in the session's sandbox (after `S916`).
   - [ ] **S912** — Find stale, doubled, and contradicted lines in the project's context files, with `/reflect files`.
+  - [ ] **S917** — Suggest a workflow when the owner directs several agents, or rounds of judging and fixing, by hand, without scripts, with limits, and checked before it is shown (after `F58`, `S911`).
   - [ ] **S913** — Reflect in the background with `reflection.auto`, off by default, on sessions and context files, within `reflection.day_cost`, after naming the provider that gets the sessions (after `S911`).
   - [ ] **S914** — Watch an accepted change for 30 days, and suggest a stronger kind when the owner has to repeat themself (after `S911`).
   - [ ] **S915** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.

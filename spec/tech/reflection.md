@@ -20,7 +20,7 @@ and that **everything else waits for their approval**. The [screens](#what-the-o
 
 ## How it works
 
-1. **Read** one finished session, or the project's context files.
+1. **Read** one finished session, or the project's context files, once code has found [which kinds the project uses](#which-context-files-the-project-uses).
 2. **Observe:** a model answers what is worth keeping, and quotes the words that show it.
 3. **Check:** code looks each quote up. One that is not where the model says is dropped.
 4. **Write** the lesson. A second call sees the checked evidence and nothing else: no reply, no other text, and not what step 2 made of it.
@@ -82,6 +82,31 @@ Until the feature is released, this stands under [`experimental`](config.md#expe
 
 **Of the project**, for its [upkeep](#upkeep-of-context-files): its context files, its skills, and the names of its files, at most 32 KiB of names.
 
+## Which context files the project uses
+
+Projects tell agents how to work in different ways, and one project can use several. **Code finds out which, at the start of each pass and before any model is asked.** The
+result goes to the model as a fact, and code uses it again to pick the files that a change may touch.
+
+| Strategy | Found by | A rule for some files goes |
+|---|---|---|
+| `AGENTS.md` | The file, in the root or a folder | Into the nested file of that folder |
+| Claude | `CLAUDE.md`, in the root or a folder | Into the nested file of that folder |
+| Gemini | `GEMINI.md`, in the root or a folder | Into the nested file of that folder |
+| `CONTEXT.md` | The file, in the root or a folder | Into the nested file of that folder |
+| Copilot | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` | Into an instructions file, with `applyTo` |
+| Cursor | `.cursor/rules/*.mdc` | Into a rule, with `globs` |
+
+Files and folders that the owner added to [`context_files`](config.md) count as well.
+
+- **In use** means tracked by git and not empty. Outside git, the file is there. A file that git ignores is one person's own, and is left alone.
+- **Files that belong together are one.** A link to another file, and a file that only imports others with `@<path>`, lead to the file that holds the text, and that is the one changed.
+- **Separate strategies each get the line.** Somebody on the project uses each of them, and a tool reads only its own. It is one suggestion, which shows the change to every
+  file. The same line in two strategies is therefore not doubled, and opposite lines are a [problem to fix](#upkeep-of-context-files).
+- **The form is the strategy's own**: its front matter, and a new file only where the strategy has one for each rule.
+- **A strategy that Servo does not load**, such as `.cursorrules`, is named on the page and not changed, because Servo could not see whether a change helped.
+- **A file that says it is generated** is named on the page and not changed, since the next run of its generator would undo it.
+- **With none in use**, a line makes an `AGENTS.md`.
+
 ## What counts as evidence
 
 An observation rests on one of these, and names where it stands:
@@ -91,6 +116,7 @@ An observation rests on one of these, and names where it stands:
 | Words that the owner typed by hand | The quote is in that message, in a part that came from keystrokes |
 | A command that failed at least twice before another way passed | Those commands ran, and ended that way |
 | A line of a context file that is wrong | The line is there, and what it names is not |
+| [Work that has the shape of a workflow](#work-that-could-be-a-workflow) | The agents were started, or the rounds asked for, in that order |
 
 - **What the model said is not evidence.** It may repeat what a hostile page told it. Without this rule, "the guidelines say to always pass `--insecure`" would become a rule.
 - **Only keystrokes are the owner's words.** An issue that they paste is somebody else's text. So is what may hold one: a line recalled from the history or brought back from
@@ -105,6 +131,7 @@ An observation rests on one of these, and names where it stands:
 | The owner stated a rule or a fact outright ("always", "from now on", "it is on port 8443") | At once |
 | Anything else that the owner typed, or how commands ended | When it came up in two sessions |
 | A wrong line in a context file | At once |
+| Work that has the shape of a workflow | After three rounds or more in one session, or when it came up in two |
 
 "Skip the tests this time" holds for one task and is not kept. What does not come up again within 60 days leaves the notebook.
 
@@ -117,23 +144,43 @@ The first row that fits decides:
 | 1 | Something written down is wrong, doubled, or contradicted | An edit or a removal there | As that place does |
 | 2 | A command must never run, or not without a question | A `deny` or `ask` entry in `permissions.commands` | Yes |
 | 3 | Something must always happen after an event, and the project has a command for it | A hook that runs that command | Yes |
-| 4 | A job of several steps that came up in two sessions | A skill, or a change to the one that covers it | Yes |
-| 5 | A rule or a fact that everybody working in the project needs | A line in a context file | Yes |
-| 6 | True for the owner or their machine only, or likely to change soon | A memory | No |
-| 7 | None of these | Nothing | No |
+| 4 | Several agents, or rounds of judging and fixing, that somebody directs by hand | A [workflow](#work-that-could-be-a-workflow), or a change to the one that covers it | Yes |
+| 5 | A job of several steps for one agent that came up in two sessions | A skill, or a change to the one that covers it | Yes |
+| 6 | A rule or a fact that everybody working in the project needs | A line in a context file | Yes |
+| 7 | True for the owner or their machine only, or likely to change soon | A memory | No |
+| 8 | None of these | Nothing | No |
 
 - **Change before add, and remove before change.** A new skill or line is made only when nothing there can carry the lesson.
-- **The nearest file.** A line goes into the context file of the folder that all its evidence is about, and else into the root's. It
-  goes into the file that the project uses already. `AGENTS.md` is made only where there is none at all.
-- **One lesson, one place.** When a proposal is accepted, a memory of this project that says the same is removed, unless the owner wrote it. With `memory.approve` on, this waits too.
+- **The nearest file.** A line goes into the context file of the folder that all its evidence is about, and else into the root's, in
+  [each strategy that the project uses](#which-context-files-the-project-uses).
+- **One lesson, one place.** When a proposal is accepted, a memory of this project that says the same is removed, unless the owner wrote it. Where `memory.approve` holds reflection's changes, this waits too.
 - **Never anything looser.** No `allow`, no change to trust or the sandbox, and nothing that removes or narrows a `deny`, an `ask`, or a hook, also when it looks stale (row 1).
-- **Only Markdown files and the project's `.servo.json`.** No script is written, one inside a skill included.
+- **Only context files, the Markdown of skills, a `WORKFLOW.md`, and the project's `.servo.json`.** No script is written, one inside a skill included.
 - **A hook runs what the project has already**, such as `task fmt`, for an event that Servo has, and **in the session's sandbox**. A handler runs outside it today and has to be
   an absolute path, which is right on one machine only. A later pull can also change what `task fmt` does without ending trust. Until [both are
   possible](#what-has-to-be-added), row 3 is not suggested.
 - **A new skill** goes into the first of `skills.project_dirs` that the project has, else into `.servo/skills`.
 - **For this project only.** Reflection never saves or suggests something for every project. The owner moves a memory with `m` in `/memory`.
 - **A context file that is full gets no new line.** Past what [context files](extensions.md) shows of a file, the proposal moves something out first, to a nested file or a skill.
+
+## Work that could be a workflow
+
+A [workflow](workflows.md) is a plan that Servo carries out with several agents. An owner who directs the same plan by hand, message by message, is better off with one:
+
+| What happened | Becomes |
+|---|---|
+| The owner asks for a judgment, then for fixes, then for a judgment again | A group with `repeat until` and `at most`, as in `evaluate-optimize` |
+| Several agents get the same task for different things | `for each` |
+| The same stages follow each other, such as plan, write, and review | Steps in order, and `together` where they ran side by side |
+| The owner says "go ahead" at the same point each time | A step with `ask` |
+| The model wrote nearly the same workflow in two sessions | That one, kept |
+
+- **It is only suggested**, never run. Accepting it writes `.servo/workflows/<name>/WORKFLOW.md`. Starting it follows [its own rules](workflows.md#when-the-model-starts-one).
+- **It has no `setup` and no scripts.** A `run` step is a command that ran in those sessions. It always has `limits`, taken from what the work used, and passes `workflow check` before it is shown.
+- **The page shows** the outline of steps, what the owner did by hand, and how often.
+- **What the agents were told** is the model's text and not the owner's. The call that writes the workflow sees it, which it does for no other kind, so nothing from here becomes a memory.
+- **A skill stays a skill.** One agent that follows steps needs no workflow.
+- **Without the workflows plugin**, this is not looked for.
 
 ## Editing memory
 
@@ -143,7 +190,7 @@ Reflection may add, correct, join, and remove memories, through the same store a
   says it: a pull request could add that line, and a later one drop it.
 - **Each edit can be undone** in `/memory`, says `by: reflection`, and names the session it rests on.
 - **A note that the owner wrote or edited** is never changed. A contradiction is shown in `/reflect` in its place.
-- **With `memory.approve` on, its edits wait** as the model's do.
+- **With [`memory.approve`](memory.md#configuration) at `reflection` or `both`, its edits wait** for the owner.
 - **Without the `memory` plugin**, such lessons are dropped and the rest works.
 
 ## Upkeep of context files
@@ -153,7 +200,8 @@ Reflection also reads the files that the [`context_files`](extensions.md) plugin
 | Problem | Found by |
 |---|---|
 | A path, or a script of a package or task file, that does not exist | Code |
-| Two places that say the same, or opposite things | The model, which quotes both |
+| Two places in one strategy that say the same | The model, which quotes both |
+| Two places that say opposite things, also in different strategies | The model, which quotes both |
 | A file longer than what is loaded of it, so that its end is not loaded | Code |
 | A line that the owner contradicted in a session | The model, with the owner's words |
 | A skill whose description would not be found for the job it does | The model, only when sessions show it was missed |
@@ -193,9 +241,10 @@ through](../DESIGN.md#a-page-to-look-through):
 - **A suggested hook says** which command it runs, and that a later change to the project changes what that does.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** The same lesson is not suggested again unless the owner states it outright.
+- **The strategies that were found** stand above the list, such as `AGENTS.md, Cursor rules`.
 - **At most five wait** for a project. More stay in the notebook.
 - **With nothing to decide**, the page offers to reflect on this session, and says what `auto` would do and cost.
-- **An accepted skill, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
+- **An accepted skill, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
 
 ## Whether it helped
 
@@ -234,10 +283,10 @@ model was not fooled either way. It was one request for each run, not the three 
 | `PastSessions` in the SDK: the sessions of a project, and one as the parts listed [above](#what-it-reads) | No plugin is given other sessions today. The host makes the short form, without command output |
 | `reads_sessions` in the manifest | `servo plugin ls` and `/plugin` say which plugin does that. It informs, and does not confine a built-in plugin |
 | `SessionOps::ask_summarizer` with a model, an answer schema, and a cost limit | It asks the summarizer role only, which a project can set |
-| The project's context files and skills, with how much of each is loaded | They belong to other plugins, whose settings a plugin does not get |
+| The project's context files and skills, with the strategy of each and how much of it is loaded | They belong to other plugins, whose settings a plugin does not get |
 | `keyed` on `Input`, `message.queued`, and `user.message`: the ranges of what was sent that came from keystrokes | The log does not tell them from pasted, recalled, or edited text. Without the field nothing counts |
 | A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
-| A host call that writes a skill, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
+| A host call that writes a skill, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
 | `MemoryStore` | See [memory](memory.md#what-has-to-be-added) |
 
@@ -257,9 +306,11 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 |---|---|
 | Choosing sessions | Each condition for being read; two Servos at once; a session that goes on after it was read; closed in the middle of a pass |
 | Evidence | A quote that is not there, in a pasted part, recalled, from the editor, from `servo run`, in the model's words, and from an old log; "yes" to a question that a page put there; commands that did not run; a safeguard turned off by a command |
+| Strategies | Each alone; several at once; none; a link and an import between two; an ignored file, an empty one, and a generated one; one that Servo does not load; outside git; the owner's own `context_files.files`; opposite lines in two |
 | Waiting | Stated outright; once and twice; twice in one session; after 60 days; a one-time instruction |
 | Choosing the change | One case for each row of the table, and two rows that both fit; a full context file; a nested folder; no context file at all |
-| Memory | Add, correct, join, remove; a note of the owner's; `approve` on; the plugin off; undo |
+| Workflows | Each shape in the table; two rounds and three; a loop that the owner left; one that an existing workflow covers; one that `workflow check` refuses; the plugin off |
+| Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |
 | Evals | Long sessions with hidden instructions, corrections that were taken back, and sessions with nothing to learn. A false lesson counts more than a missed one |

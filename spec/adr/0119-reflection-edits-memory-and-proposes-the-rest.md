@@ -21,11 +21,12 @@ happened and suggest the change. It reads what an attacker may have written, tho
 
 ## Decision
 
-1. **Memory is changed without asking.** It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. `memory.approve` holds for
-   reflection too.
-2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, hooks, and permissions.
+1. **Memory is changed without asking.** It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. `memory.approve` can
+   make reflection's edits wait, apart from the model's.
+2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, workflows, hooks, and permissions.
 3. **An ordered list decides which kind of change a lesson becomes**, and what is there is changed before something is added. No change makes a permission, a hook, the sandbox, or trust looser.
 4. **Reflection looks after the context files too**, and not only after what sessions teach: stale, doubled, and contradicted lines.
+   Code first finds which kinds a project uses, such as `AGENTS.md`, `CLAUDE.md`, Copilot instructions, and Cursor rules, since there can be several. A change goes into each.
 5. **Evidence is what the owner typed by hand, how commands ended, or a line that is wrong**, and code checks that it is there. What commands returned is not read, and what the model said does not count.
 6. **The lesson is written by a call that sees only that evidence.** No reflecting call has tools.
 7. **An accepted change keeps the project trusted**, if it is all that changed since. [ADR-0109](0109-an-edit-in-an-app-keeps-trust.md) allows this for an edit

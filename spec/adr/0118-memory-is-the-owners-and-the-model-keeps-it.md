@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0118: Memory belongs to the owner, and the model keeps it"
-description: A memory plugin lets the model write short notes for later sessions without asking, outside the repository, in a message that has no authority; approving each one is a setting.
+description: A memory plugin lets the model write short notes for later sessions without asking, outside the repository, in a message that has no authority; whose changes wait for approval is a setting.
 tags: [spec, adr, plugins, memory]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
@@ -23,7 +23,7 @@ works, and keeps them until somebody removes them.
 
 ## Decision
 
-1. **The model writes its own notes, while it works**, through one command. Nobody is asked by default. `memory.approve` makes every change wait for the owner.
+1. **The model writes its own notes, while it works**, through one command. Nobody is asked by default. `memory.approve` makes the model's changes wait for the owner, or reflection's, or both.
 2. **Notes live in the Servo home, by repository**, and never in it. They are Markdown files that the owner can edit.
 3. **A new session gets one line for each note, as a message** in the `report` role. A note has no more authority than an agent's answer.
    An untrusted project gets none, and runs that strangers can start get none and write none.
