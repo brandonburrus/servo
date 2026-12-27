@@ -809,7 +809,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 10;
+pub const EVENT_SCHEMA_VERSION: u32 = 11;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1511,6 +1511,21 @@ event_payload! {
         msg_id: MsgId,
         content: String,
         agents: Vec<crate::protocol::ReportedAgent>,
+    },
+    /// What a configured hook gave the model to read: text that it added, or at
+    /// `pre_turn_end` why it kept the turn going. It is not the owner speaking: it runs no
+    /// `UserMessage` hooks and names no session title.
+    HookContext("hook.context") {
+        msg_id: MsgId,
+        /// The point the hook ran at.
+        event: HookPoint,
+        /// `<type>#<index>`, as `hook.completed` names it.
+        handler: String,
+        /// What a person knows the hook by, such as the name of its script.
+        name: String,
+        /// The text between two lines with a token, which
+        /// [`hook_words`](crate::protocol::hook_words) reads.
+        content: String,
     },
     /// The owner started an agent of this session or told it something, past this session's
     /// model. It adds nothing to the conversation: the `agent.directions` that names its

@@ -468,6 +468,9 @@ impl Transcript {
             }
             EventPayload::AgentReport {
                 msg_id, content, ..
+            }
+            | EventPayload::HookContext {
+                msg_id, content, ..
             } => {
                 change.first_changed = Some(self.entries.len());
                 self.push_entry(
@@ -840,6 +843,12 @@ impl Transcript {
     #[must_use]
     pub fn last_message_id(&self) -> Option<&MsgId> {
         self.last_message_id.as_ref()
+    }
+
+    /// The edits of the context, in log order.
+    #[must_use]
+    pub fn edits(&self) -> &[ContextEdit] {
+        &self.edits
     }
 
     /// Whether the message holds what the owner told agents, and not this session.

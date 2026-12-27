@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, ContextOp, Event, EventPayload, LogReadError, Logged,
     Message, ReportedAgent, SessionId, SessionMeta, StoppedBy, Transcript, TurnReason,
-    display_safe, outside_words, split_mentions, tool_result_text, visit_committed,
+    display_safe, hook_words, outside_words, split_mentions, tool_result_text, visit_committed,
 };
 
 use crate::redact::Redactions;
@@ -173,6 +173,8 @@ enum Speaker {
     Servo,
     /// Agents that ended.
     Agents,
+    /// A configured hook, by its name.
+    Hook(String),
     /// Somewhere that the owner passed a text on from.
     Outside(String),
 }
@@ -303,6 +305,10 @@ impl<'a> Page<'a> {
             } => {
                 self.by(Speaker::Agents);
                 self.report(content, agents);
+            }
+            EventPayload::HookContext { name, content, .. } => {
+                self.by(Speaker::Hook(name.clone()));
+                self.text(hook_words(content).map_or(content, |(_, words)| words));
             }
             EventPayload::AgentDirected {
                 id,
@@ -556,6 +562,7 @@ impl<'a> Page<'a> {
             Speaker::Assistant => "Assistant".to_owned(),
             Speaker::Servo => "Servo".to_owned(),
             Speaker::Agents => "Agents".to_owned(),
+            Speaker::Hook(name) => format!("Hook {}", inline(&self.clean(&name))),
             Speaker::Outside(from) => format!("From {}", inline(&self.clean(from))),
         };
         self.blocks.push(format!("## {name}"));

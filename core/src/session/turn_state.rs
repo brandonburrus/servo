@@ -36,6 +36,18 @@ impl LastReply {
     }
 }
 
+/// What the last reply means for the end of its turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Ending {
+    /// The model works on, or the turn has no reply yet.
+    #[default]
+    Working,
+    /// It had no calls, and was refused, filtered, or cut off.
+    Broken,
+    /// It is an answer, which the turn can end with.
+    Answered,
+}
+
 /// Turn-scoped bookkeeping that is reset when a new turn begins.
 pub(super) struct TurnState {
     /// The turn that started and has not finished, when one is open.
@@ -57,6 +69,13 @@ pub(super) struct TurnState {
     pub(super) last_reply_refused: bool,
     /// That reply itself.
     pub(super) last_reply: Option<LastReply>,
+    /// How that reply ended, as [`Ending`] counts it.
+    pub(super) ending: Ending,
+    /// What `tool_after` handlers gave the model since its last reply, which it reads after
+    /// the results of all the reply's calls.
+    pub(super) hook_texts: Vec<HookText>,
+    /// How often a `pre_turn_end` handler kept the turn going.
+    pub(super) continued: u32,
     /// Where the task that drives this session leaves input for the running turn.
     pub(super) steering: Steering,
 }
@@ -70,6 +89,9 @@ impl TurnState {
             last_reply_truncated: false,
             last_reply_refused: false,
             last_reply: None,
+            ending: Ending::default(),
+            hook_texts: Vec::new(),
+            continued: 0,
             steering: Steering::default(),
         }
     }
@@ -79,6 +101,9 @@ impl TurnState {
         self.last_reply_truncated = false;
         self.last_reply_refused = false;
         self.last_reply = None;
+        self.ending = Ending::default();
+        self.hook_texts.clear();
+        self.continued = 0;
         self.degrade_noted.store(false, Ordering::Relaxed);
     }
 }

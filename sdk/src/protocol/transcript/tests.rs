@@ -315,3 +315,20 @@ fn what_a_fork_is_told_has_no_control_characters() {
     transcript.apply(&said("another way"));
     assert!(!notes(&transcript)[0].contains('\u{1b}'));
 }
+
+#[test]
+fn what_a_hook_told_the_model_is_part_of_the_conversation() {
+    let record = serde_json::json!({"type": "hook.context", "msg_id": "m1",
+        "event": "tool_after", "handler": "command#0", "name": "a.sh", "content": "words"});
+    let payload: EventPayload = serde_json::from_value(record.clone()).expect("an event");
+    assert_eq!(
+        serde_json::to_value(&payload).expect("it serializes"),
+        record
+    );
+
+    let mut transcript = Transcript::default();
+    transcript.apply(&payload);
+    let content = "words".to_owned();
+    assert_eq!(transcript.entries()[0].message, Message::Report { content });
+    assert_eq!(transcript.entries()[0].id, Some(MsgId::from("m1")));
+}
