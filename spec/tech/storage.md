@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Storage and memory limits
-description: "The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the planned bounds on a running process."
+description: "The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the bounds on a running process."
 tags: [spec, tech, sessions, config, performance]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -278,36 +278,45 @@ rest is built. All of it holds whatever the settings:
 
 ## Memory
 
-This part is planned (`S569`), and waits for sessions that go on
-without a terminal (`F136`), which move much of what is held. A long session is held several times over today: the history kept for late listeners, the folded
-conversation, and the terminal's own. These bounds are fixed, with no setting:
+A session can go on for weeks, and many agents can work at once, so what is held in memory does not grow with
+the log. These bounds are fixed, with no setting:
 
-- **The conversation is held once**, and shared.
-- **History comes from the disk.** Older events are read from the log at a recorded position when a
-  listener or the screen needs them.
-- **The terminal holds what is near the screen**: the last 2,000 rows and what is scrolled to.
-  Today rows are laid out only when they are read, but then kept.
+- **The conversation is held once** by the process of the session. The history kept for late listeners, the
+  session itself, and what commands read of it share each message (`Transcript::share`).
+- **History comes from the disk** (`core/src/events/history.rs`). The process holds the events in the last 1 MiB of the
+  log, and at least 64. Of an older one it holds where its line ends, the slot it was sent in, and whether a page
+  can start there: 24 bytes. It is read back when a listener or the screen asks for it. A log that can no longer be read keeps
+  the events that are held, and says that there were others before them.
+- **A surface in another process holds the newest 2,048 to 4,096 events**, and asks the session for older ones.
+- **The terminal holds what is near the screen**: while it follows the newest row, the rows that are drawn and
+  about 2,000 above them. Others are laid out again when somebody scrolls there. The words of what is loaded stay.
 - **An agent that has ended is unloaded.** Its page is read from its log.
-- **Attachments are read for a request and dropped after it.**
-- **Command output is streamed to disk**, as today, with only the head and tail in memory.
+- **Attachments are read for a turn and dropped after it**, unless there is no store to read them from again.
+- **Command output is streamed to disk**, with only the head and tail in memory.
 - **[Named shells](named-shells.md#limits)** hold at most 2 MiB together.
-- **Listing and searching sessions** never loads a whole log. A log over 256 MiB can be opened, which
-  it cannot today.
+- **Listing and searching sessions** never loads a whole log. A log can be of any length, but not one of its lines, which
+  is refused over 256 MiB.
 
-`servo doctor` and `/storage` show what the running process uses.
+Opening a session still reads its whole log once, to find what was left unfinished, and lets go of it. What an allocator
+keeps after that is why a resumed session takes more than one that went on to the same length.
+
+`/storage` shows what the terminal and all running sessions use, and `servo doctor` what the sessions use.
 
 ## Performance targets
 
 | Metric | Target | Measured by |
 |---|---|---|
-| Memory, idle | At most 50 MB, as today | `scripts/tui-bench.py` |
-| Memory, after resuming a session with a 20 MB log | At most 150 MB | The same |
-| Memory, eight agents running | At most 250 MB | The same |
+| Memory, idle | At most 50 MB | `scripts/tui-bench.py` |
+| Memory, after resuming a session with a 20 MB log | At most 150 MB | The same, with `--project empty --resume --messages` |
+| Memory, eight agents running | At most 250 MB | The same, with `--agents 8` |
 | Disk used by a 200-request session in this repository, 50 changing commands | At most 10 MB | By hand: 2.4 MB. An end-to-end test holds 40 requests to 2 MB |
 | Working out what to trim among 5,000 sessions | At most 2 s, in the background | In-process test |
 
-Of the memory targets only the first is measured today. **The two other memory targets are goals**: the first step of the work
-is to measure both, and the owner is told if one cannot be met.
+Measured on Linux on 2026-12-27, the terminal and the session's process together, in a release build without link-time
+optimization: 131 MB after resuming a 20 MB log, 107 MB with eight agents at work, and 39 MB at most for `servo run` with a
+command that prints 1 GB. Idle was 76 MB there, but Linux counts the pages of the program once for each of the two
+processes, so that number does not compare with the target. On the owner's Mac idle was 51 MB before the terminal stopped
+building its syntax set at the start, which saves 6 MB on Linux. **It has not been measured on a Mac since.**
 
 ## Failure modes
 
@@ -335,16 +344,16 @@ End-to-end tests must cover every row. They are the acceptance test for `F135`.
 | Commands | Each flag; `--dry-run` changes nothing; refused from a `bash` call; `--json` |
 | Config | Each size unit; a bad size; an unknown kind; set in a project |
 | Growth | A secret learned late, over many requests; 200 reviews; a SHA-256 repository; a file that grows past the limit; a temporary folder; refused connections |
-| Memory | Each target, and a command that prints 1 GB |
+| Memory | Each target, and a command that prints a lot. 1 GB by hand, less in an end-to-end test |
 
 ## Order of work
 
 **Built**: the daily pass by age and size, the `limit`, `over_limit`, `trim`, and `trim_after_days`
 settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, the line in `servo
 doctor`, the emptying of temporary folders, the size of the logs, `session_limit`, `max_file_size`, the stop
-on a nearly full disk, storing only the changes of a request, packing, and `delete`.
+on a nearly full disk, storing only the changes of a request, packing, `delete`, and the bounds on memory.
 
-Next is memory. `runs` can be trimmed once there are [workflows](workflows.md).
+`runs` can be trimmed once there are [workflows](workflows.md).
 
 ## Decisions
 

@@ -13,12 +13,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/surfaces.md#cli-surface))
   - [ ] **S795** — Run `worktree_remove` hooks for `servo worktree rm`, which refuses while one is configured, by giving hooks a way to run without a session (contract open).
-- [ ] **F135 — Storage and memory limits** (M12) (P2) ([ADR-0061](../../adr/0061-storage-is-trimmed-before-sessions.md), [spec](../../tech/storage.md))
-  - [x] **S443** — Keep stored sessions under `session.storage.limit`, `16GiB` by default, by trimming the extras the owner allows from the least recently used sessions, deleting whole sessions only when set to, and never touching one that is open or kept.
-  - [x] **S566** — Trim the extras of a session unused for 30 days, a number the owner can change, and say what was removed.
-  - [x] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/sessions keep`.
-  - [x] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
-  - [ ] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
 - [ ] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../../adr/0104-an-automation-can-use-auto.md), [spec](../../tech/automations.md))
   - [ ] **S337** — Define an automation as one file in the owner's Servo home, with what starts it, where it goes, its limits, and the task.
   - [ ] **S338** — Start runs at repeated times or once, from a small service that is there only while an automation is on, and make up for missed times once.

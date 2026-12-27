@@ -932,12 +932,12 @@ pub struct Session {
     shells: NamedShells,
     emitter: Emitter,
     transcript: Transcript,
-    /// The bytes of every attachment this session has sent or read back, by blob,
+    /// The bytes of every attachment the open turn has sent or read back, by blob,
     /// so a round that cites one does not read the store again.
     ///
-    /// Held for the session's life: one that attaches many large files holds them
-    /// all, up to `MAX_BYTES` each. A resumed session fills it a round at a time
-    /// and only for what the request cites.
+    /// Let go of when the turn ends, and read back in the next turn that cites them,
+    /// so a session that waits holds none. One with no store to read them from holds
+    /// them for its life.
     media: Mutex<Media>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
@@ -2237,7 +2237,7 @@ impl Session {
             self.transcript
                 .entries()
                 .iter()
-                .map(|TranscriptEntry { id, message, .. }| (id.as_ref(), message)),
+                .map(|entry| (entry.id.as_ref(), &entry.message)),
             &self.settings.api,
             self.settings.reasoning.dialect.reasoning_echo,
         );
@@ -2696,7 +2696,7 @@ impl Session {
     /// The transcript's entries, borrowed: what a caller that wants a length or a
     /// tail reads, since [`messages`](Self::messages) copies every one of them.
     #[must_use]
-    pub fn entries(&self) -> &[TranscriptEntry] {
+    pub fn entries(&self) -> &[Arc<TranscriptEntry>] {
         self.transcript.entries()
     }
 
@@ -3698,6 +3698,7 @@ impl Session {
         stopped_by: Option<StoppedBy>,
     ) {
         self.turn.open = None;
+        self.let_go_of_media();
         // First, so what the log has as steered after this record was not for this turn.
         self.turn.steering.shut();
         self.emitter.commit(CommittedPayload::TurnFinished {
@@ -3955,6 +3956,17 @@ impl Session {
             .collect())
     }
 
+    /// Hold no attachment longer than the turn whose requests cite it, where it can be read
+    /// again for the next one.
+    fn let_go_of_media(&self) {
+        if self.settings.blobs.is_some() {
+            *self
+                .media
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Media::default();
+        }
+    }
+
     /// Put into `request` the note that stands in for each attachment the model
     /// is declared not to take, and say which kinds that was.
     ///
@@ -3984,7 +3996,7 @@ impl Session {
 
     /// The bytes behind every attachment `messages` cite.
     ///
-    /// Read from the store the first time a resumed session cites one, and checked
+    /// Read from the store the first time a turn cites one, and checked
     /// against its own name then: a blob that no longer hashes to its reference
     /// must not be sent as though it did.
     async fn load_media(&self, messages: &[Message]) -> Result<Media> {

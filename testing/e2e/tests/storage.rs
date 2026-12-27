@@ -7,7 +7,7 @@ use std::process::Output;
 use std::time::Duration;
 
 use serde_json::Value;
-use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, says, wait_until};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, runs_within, says, wait_until};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -468,4 +468,35 @@ fn a_start_deletes_whole_sessions_only_when_told_to() {
     );
     assert!(!there(&free));
     assert!(there(&goes_on) && there(&kept) && there(&busy));
+}
+
+/// Whatever a command prints goes to the disk, so it costs the process next to nothing.
+/// A build for tests takes minutes over a gigabyte, so this prints less and holds the
+/// process to a part of that.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_command_prints_is_not_held_in_memory() {
+    const PRINTED_KB: u64 = 12 * 1024;
+    let work = Workspace::repo();
+    let print = |kb: u64| format!("yes 'one of very many lines' | head -c {}", kb * 1024);
+    let mock = Mock::start(vec![
+        runs_within(60, &print(256)),
+        runs_within(60, &print(PRINTED_KB)),
+        slowly("printed"),
+    ]);
+    let running = work.spawn(&mock, &["run", "print a lot"]);
+    let peak = || {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", running.pid()));
+        let status = status.expect("it still runs");
+        let most = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+        let most = most.and_then(|most| most.trim().strip_suffix(" kB"));
+        let most: u64 = most.and_then(|most| most.parse().ok()).expect("its peak");
+        most
+    };
+    wait_until("a little is printed", || mock.received() == 2);
+    let before = peak();
+    wait_until("a lot is printed", || mock.received() == 3);
+    let grew = peak() - before;
+    assert!(grew < PRINTED_KB / 2, "{grew} kB more than {before} kB");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
