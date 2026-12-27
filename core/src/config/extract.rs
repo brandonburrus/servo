@@ -12,7 +12,7 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, NetworkMode,
     NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
-    SystemRole, TranscriptVerbosity, parse_size,
+    SystemRole, ThinkingVerbosity, TranscriptVerbosity, parse_size,
 };
 
 use crate::provider::reserved_headers;
@@ -22,9 +22,11 @@ use super::ToolChoice;
 use super::error::ConfigError;
 use super::facts::KnownFacts;
 use super::files::{KeyPath, LayerSource, Origins};
+use super::rows::extract_rows;
 use super::schema::{CORE_ROOTS, NOTIFIED_OF};
 use super::source::FactSource;
 use super::theme;
+use super::types::{MIN_MAX_WIDTH, MOST_COMPLETIONS};
 use super::{
     AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, CacheMode, Cutoff, DEFAULT_API, Endpoint,
     INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API, ModelCapabilities,
@@ -86,6 +88,7 @@ fn extract_providers(
         let field =
             |key: &str| -> KeyPath { vec!["providers".to_owned(), name.clone(), key.to_owned()] };
         let mut provider = routing_from(name, value, origins)?;
+        provider.display_name = display_name_from(value, origins, &field("display_name"))?;
         provider.api_key_env = string_field(value, "api_key_env", origins, &field("api_key_env"))?;
         provider.api_key_secret =
             string_field(value, "api_key_secret", origins, &field("api_key_secret"))?;
@@ -664,6 +667,8 @@ fn extract_model(
             )
         })?),
     };
+    let name_path = append(model_path, &["display_name"]);
+    let display_name = display_name_from(profile, origins, &name_path)?;
     let caching_path = append(model_path, &["caching"]);
     let apis = BTreeSet::from([api]);
     let caching = extract_caching(
@@ -684,6 +689,7 @@ fn extract_model(
     let cache_rates = extract_cache_rates(profile.get("caching"), origins, &caching_path, &owner)?;
     let backup = profile.get("backup").map(strings);
     Ok(ModelProfile {
+        display_name,
         backup,
         default_reasoning_effort,
         capabilities,
@@ -695,6 +701,27 @@ fn extract_model(
         request,
         flag_above,
     })
+}
+
+/// The name a person gave a provider or a model.
+fn display_name_from(
+    block: &Value,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<String>, ConfigError> {
+    let name = string_field(block, "display_name", origins, path)?;
+    let Some(name) = name.map(|name| name.trim().to_owned()) else {
+        return Ok(None);
+    };
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err(located(
+            origins,
+            path,
+            format!("{} is empty or longer than 60 characters", path.join(".")),
+            "write a short name, or remove the key to use the one Servo knows",
+        ));
+    }
+    Ok(Some(name))
 }
 
 /// A model's own capabilities replace its provider's one by one: each of
@@ -1599,7 +1626,74 @@ fn extract_tui(
             }
         };
     }
+    if let Some(block) = merged.get("tui")
+        && let Some(level) = string_field(
+            block,
+            "thinking_verbosity",
+            origins,
+            &key("tui.thinking_verbosity"),
+        )?
+    {
+        tui.thinking_verbosity = ThinkingVerbosity::parse(&level).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.thinking_verbosity"),
+                format!("tui.thinking_verbosity is {level}, which is not a thinking verbosity"),
+                "use one of: line, block",
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(tips) = bool_field(block, "tips", origins, &key("tui.tips"))?
+    {
+        tui.tips = tips;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(shown) = integer_field(
+            block,
+            "max_completions",
+            origins,
+            &key("tui.max_completions"),
+        )?
+    {
+        tui.max_completions = u8::try_from(shown)
+            .ok()
+            .filter(|shown| *shown <= MOST_COMPLETIONS)
+            .ok_or_else(|| {
+                located(
+                    origins,
+                    &key("tui.max_completions"),
+                    format!("sets tui.max_completions to {shown}"),
+                    format!("use 1 to {MOST_COMPLETIONS}, or 0 for no completion list"),
+                )
+            })?;
+    }
+    if let Some(width) = merged.pointer("/tui/max_width") {
+        tui.max_width = extract_max_width(width, origins)?;
+    }
+    if let Some(components) = merged.pointer("/tui/components") {
+        tui.components = extract_rows(components, origins)?;
+    }
     Ok(tui)
+}
+
+/// `tui.max_width`: a number of columns, or `full` for all there are.
+fn extract_max_width(width: &Value, origins: &Origins) -> Result<Option<u16>, ConfigError> {
+    if width.as_str() == Some("full") {
+        return Ok(None);
+    }
+    width
+        .as_u64()
+        .filter(|columns| *columns >= MIN_MAX_WIDTH)
+        .map(|columns| Some(u16::try_from(columns).unwrap_or(u16::MAX)))
+        .ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.max_width"),
+                format!("sets tui.max_width to {width}"),
+                format!("use {MIN_MAX_WIDTH} or more columns, or \"full\" for the whole terminal"),
+            )
+        })
 }
 
 /// The theme to draw with: a `-c theme`, else `SERVO_THEME`, else the `theme` key.

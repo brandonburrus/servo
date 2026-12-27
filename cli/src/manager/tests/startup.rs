@@ -71,7 +71,7 @@ fn in_a_place(test: &str, body: impl AsyncFnOnce(&Place)) {
 
 fn ready(step: StartupStep) -> StartupAnswer {
     match step {
-        StartupStep::Ready(answer) => answer,
+        StartupStep::Ready(answer) => *answer,
         step => panic!("it has something to ask: {step:?}"),
     }
 }
@@ -86,7 +86,10 @@ fn asked(step: StartupStep) -> StartupQuestion {
 /// Whether what an answer hands the surface is a trusted project's own.
 fn is_the_projects(answer: &StartupAnswer) -> bool {
     let commands = answer.commands.as_ref().expect("the commands to use");
-    let shown = answer.presentation.expect("how to present the session");
+    let shown = answer
+        .presentation
+        .as_ref()
+        .expect("how to present the session");
     assert!(answer.prompt_adornments.is_some() && answer.statuses.is_some());
     let own = names_project_skill(commands);
     assert_eq!(shown.commands == CommandLevel::Output, own);
@@ -267,7 +270,10 @@ fn a_directory_that_is_no_project_has_nothing_to_ask() {
             let answer = ready(manager.startup().await.expect("settled"));
 
             assert!(answer.proceed);
-            let shown = answer.presentation.expect("how to present the session");
+            let shown = answer
+                .presentation
+                .as_ref()
+                .expect("how to present the session");
             assert_eq!(shown.commands, CommandLevel::Description);
         },
     );

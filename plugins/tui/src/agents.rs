@@ -29,8 +29,8 @@ use ratatui::widgets::Clear;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
     AgentInfo, AgentSent, AgentState, BrowserSource as _, CommandLevel, Error, Event, EventPayload,
-    HelpEntry, PageAct, PageAnswer, PageChoice, PageField, PagePart, PageQuestion, Result,
-    StreamItem, TranscriptVerbosity, read_only_mark,
+    HelpEntry, ModelNames, PageAct, PageAnswer, PageChoice, PageField, PagePart, PageQuestion,
+    Result, StreamItem, TranscriptVerbosity, read_only_mark,
 };
 use tokio::sync::oneshot;
 
@@ -42,6 +42,7 @@ use crate::input::Input;
 use crate::input::vim::Hands;
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::list;
+use crate::look::Look;
 use crate::pager::{self, Control, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
@@ -143,6 +144,8 @@ pub(crate) struct Screen {
     hands: Option<Hands>,
     commands: CommandLevel,
     transcript: TranscriptVerbosity,
+    look: Look,
+    names: ModelNames,
 }
 
 /// Now, in milliseconds since the Unix epoch, which is the clock agents are timed on.
@@ -174,6 +177,8 @@ impl Screen {
             hands: app.hands.clone(),
             commands: app.commands,
             transcript: app.transcript,
+            look: app.look.clone(),
+            names: app.names.clone(),
         }
     }
 
@@ -473,6 +478,8 @@ impl Screen {
         app.edit_with(self.hands.clone());
         app.commands = self.commands;
         app.transcript = self.transcript;
+        app.look = self.look.clone();
+        app.names = self.names.clone();
         self.opened = Some(Opened {
             id: agent.id.clone(),
             app: Box::new(app),

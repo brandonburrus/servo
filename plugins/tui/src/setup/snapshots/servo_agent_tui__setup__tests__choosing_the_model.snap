@@ -2,26 +2,26 @@
 source: plugins/tui/src/setup/tests.rs
 expression: band(&desk)
 ---
-╭ Add a provider › Anthropic › Model ──────────────────────────── Only so much ╮
-│ / to search                                                                  │
-│ anthropic                                                                    │
-│   large                                                                      │
-│   small                                                                      │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ anthropic/large                                                              │
-│ Effort     Unknown                                                           │
-│                                                                              │
-│                                                                              │
-╰ Prices: in / out per 1M tokens ──────────────────────────────────────────────╯
+ ╭ Add a provider › Anthropic › Model ────────────────────────── Only so much ╮
+ │ / to search                                                                │
+ │ Anthropic                                                                  │
+ │   large                                                                    │
+ │   small                                                                    │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ anthropic/large                                                            │
+ │ Effort     Unknown                                                         │
+ │                                                                            │
+ │                                                                            │
+ ╰ Prices: in / out per 1M tokens ────────────────────────────────────────────╯
 
-                                                             Enter Use  Esc Back
+                                                            Enter Use  Esc Back

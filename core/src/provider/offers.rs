@@ -221,6 +221,7 @@ impl ConfiguredProviders {
         }
         let models = models.into_iter().map(|(_, model)| model).collect();
         ProviderOffers::new(provider, state, models)
+            .with_display_name(self.config.provider_title(provider, &entry))
             .with_listed_at(listing.map(ModelListing::listed_at))
     }
 
@@ -286,7 +287,10 @@ impl ConfiguredProviders {
                 })
             }
         };
+        let entry = self.config.provider(&model.provider);
+        let title = self.config.model_title(&model.provider, &entry, &model.id);
         OfferedModel::new(model.id)
+            .with_display_name(title)
             .with_context_window(profile.context_window)
             .with_price(price.or_else(|| local.then(OfferedPrice::default)))
             .with_efforts(

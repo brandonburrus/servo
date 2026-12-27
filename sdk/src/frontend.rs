@@ -315,6 +315,45 @@ impl fmt::Display for TranscriptVerbosity {
     }
 }
 
+/// How much of a thought the terminal surface shows while the model has it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ThinkingVerbosity {
+    /// The start of its newest line, on one row.
+    #[default]
+    Line,
+    /// All of it as it arrives, in a block of limited height.
+    Block,
+}
+
+impl ThinkingVerbosity {
+    /// Every level, from the most compact to the most complete.
+    pub const ALL: [Self; 2] = [Self::Line, Self::Block];
+
+    /// The level a config value names, or `None` when it names no level.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == name)
+    }
+
+    /// The name config and an error message spell this level with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::Block => "block",
+        }
+    }
+}
+
+impl fmt::Display for ThinkingVerbosity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// How much of a command a surface shows by default.
 ///
 /// A command is evidence in two parts — what the agent said it was doing and what
@@ -1248,8 +1287,9 @@ pub trait SlashCommand: Send + Sync + 'static {
         false
     }
 
-    /// Whether the line that ran the command is shown in the conversation, where a
-    /// typed line goes.
+    /// Whether the line that ran the command is shown in the conversation, over what the
+    /// command says there. A command that says nothing, such as one that only opens a view,
+    /// leaves no line.
     ///
     /// A command whose answer is kept out of the conversation returns `false`, so
     /// that nothing of it is left on screen once it is done. The line is still kept

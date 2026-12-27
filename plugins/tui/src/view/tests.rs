@@ -1,6 +1,8 @@
+use std::sync::LazyLock;
+
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::{CallId, Usage};
+use servo_agent_sdk::CallId;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
@@ -143,6 +145,19 @@ fn drawn_settled(view: &View<'_>, width: u16, height: u16) -> (String, Settled) 
     (lines.join("\n"), settled)
 }
 
+static ROWS: LazyLock<Rows> = LazyLock::new(Rows::default);
+static PRINTED: LazyLock<Printed> = LazyLock::new(Printed::default);
+
+/// What is known of the session of [`view`].
+fn facts() -> Facts {
+    Facts {
+        cwd: "~/src/servo".to_owned(),
+        branch: Some("agents/tui-visual-design".to_owned()),
+        model: "Sonnet 5".to_owned(),
+        ..Facts::default()
+    }
+}
+
 fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
     queued_view(blocks, status, &[])
 }
@@ -156,17 +171,23 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         shell: false,
         notice: None,
         model: "claude-sonnet-5",
-        on_backup: false,
+        on_backup: None,
         dictation: None,
         dictating: false,
         effort: None,
-        editing: None,
-        mode: None,
         agents_asking: 0,
         agents_held: false,
         cwd: "~/src/servo",
-        branch: Some("agents/tui-visual-design"),
-        usage: Some(Usage::new(1_240, 340, None, None)),
+        max_width: None,
+        thinking: ThinkingVerbosity::Block,
+        rows: &ROWS,
+        facts: facts(),
+        printed: &PRINTED,
+        nudge: "What's next?",
+        tip: None,
+        sessions_waiting: 0,
+        reviewing: false,
+        reviewer_silent: false,
         status,
         plugin_status: None,
         activity: None,
@@ -174,6 +195,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         scroll: 0,
         window: 0,
         follow: true,
+        past_end: false,
         above: Above::Nothing,
         frozen: None,
         frozen_high: 0,
@@ -182,7 +204,6 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         expanded_group: None,
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
-        preview: None,
         queued: queued.iter().map(|line| line.as_str().into()).collect(),
         steering: Vec::new(),
         unsent: Vec::new(),
@@ -578,7 +599,6 @@ fn a_thoughts_clock_moves_without_rebuilding_its_rows() {
         running: true,
         thought: Some(Duration::from_millis(ms)),
         thinking: true,
-        reasoning_tokens: None,
     };
     let mut rendered = Rendered::default();
     let first: Vec<String> = rendered
@@ -677,7 +697,6 @@ fn a_scripted_reply_stream_draws_each_delta_through_its_cache() {
             running: true,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         }];
         rows = rendered
             .lines(&blocks, 40, 0, ink(), level(), 10, None)
@@ -710,7 +729,6 @@ fn a_large_transcript_reuses_its_prefix_when_the_tail_changes() {
         running: false,
         thought: None,
         thinking: false,
-        reasoning_tokens: None,
     };
     let mut blocks: Vec<Block> = (0..3_000).map(make).collect();
     let mut rendered = Rendered::default();
@@ -750,7 +768,6 @@ fn a_live_height_change_keeps_the_quiet_history_above_it() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Tool(finished("tail\n")),
     ];
@@ -788,6 +805,9 @@ fn the_draw_reports_where_the_transcript_settled() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     };
@@ -830,7 +850,6 @@ fn a_settled_stream_does_not_move_rows_above_it_back_down() {
         running: true,
         thought: None,
         thinking: true,
-        reasoning_tokens: None,
     });
     screen = view(&blocks, &thinking);
     screen.transcript = TranscriptVerbosity::Condensed;
@@ -892,7 +911,6 @@ fn a_folded_thought_does_not_hide_the_answer_that_arrived_below() {
         running: true,
         thought: Some(Duration::from_millis(900)),
         thinking: true,
-        reasoning_tokens: None,
     });
     let mut live = view(&blocks, &Status::Thinking);
     let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -992,6 +1010,9 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     };
@@ -1033,7 +1054,6 @@ fn a_frozen_reader_keeps_their_rows_and_sees_what_arrived_below() {
         running: true,
         thought: None,
         thinking: false,
-        reasoning_tokens: None,
     });
     let mut live = view(&blocks, &Status::Thinking);
     let (_, at_bottom) = drawn_settled(&live, 40, 12);
@@ -1138,6 +1158,9 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         frozen: None,
         unseen: 0,
         high: 0,
+        line: 0,
+        screen: 0,
+        furthest: 0,
         force_stop_shown: false,
         answer_top: None,
     };
@@ -1172,7 +1195,6 @@ fn a_reply_streams_as_markdown_beside_the_command_it_ran() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Tool(finished("all tests passed\n")),
     ];
@@ -1191,7 +1213,6 @@ fn the_turns_still_queued_wait_above_the_field() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let queued = ["fix both, then run them again".to_owned()];
@@ -1366,10 +1387,10 @@ fn a_message_that_is_open_is_named_on_the_field() {
             ..queued_view(&blocks, &status, &[])
         };
         let frame = probe_at(&view, 80, 16);
-        let row = (0..16).find(|&y| frame.row(y).starts_with(edge));
+        let row = (0..16).find(|&y| frame.row(y).trim_start().starts_with(edge));
         let row = row.unwrap_or_else(|| panic!("never {edge}:\n{}", drawn_at(&view, 80, 16)));
-        assert_eq!(frame.hue(0, row), hue(tone));
-        assert_eq!(frame.hue(4, row), hue(tone));
+        assert_eq!(frame.hue(1, row), hue(tone));
+        assert_eq!(frame.hue(5, row), hue(tone));
         let field = frame.row(row + 1);
         let word = word.unwrap_or("  →");
         assert!(field.contains(word), "{word}: {field}");
@@ -1386,8 +1407,8 @@ fn a_message_that_is_open_is_named_on_the_field() {
         ..view(&blocks, &Status::Idle)
     };
     let frame = probe_at(&narrow, 20, 16);
-    let edge = (0..16).find(|&y| frame.row(y).starts_with('╭'));
-    let edge = frame.row(edge.expect("a field"));
+    let edge = (0..16).find(|&y| frame.row(y).starts_with(" ╭"));
+    let edge = frame.row(edge.expect("a field")).trim();
     assert!(!edge.contains("Editing") && edge.ends_with('╮'), "{edge}");
 }
 
@@ -1404,12 +1425,12 @@ fn files_that_came_back_are_named_on_the_field() {
             ..view(&blocks, &Status::Idle)
         };
         let frame = probe_at(&view, 80, 16);
-        let edge = (0..16).find(|&y| frame.row(y).starts_with('╭'));
+        let edge = (0..16).find(|&y| frame.row(y).starts_with(" ╭"));
         let edge = edge.expect("a field");
-        assert_eq!(frame.hue(0, edge), hue(Role::Dim));
+        assert_eq!(frame.hue(1, edge), hue(Role::Dim));
         let arrow = frame.row(edge + 1).chars().position(|cell| cell == '→');
         let arrow = frame.hue(arrow.expect("an arrow"), edge + 1);
-        (frame.row(edge).to_owned(), arrow)
+        (frame.row(edge).trim().to_owned(), arrow)
     };
     let (edge, arrow) = field(1, "read this");
     assert!(edge.starts_with("╭─ Message with 1 file ─"), "{edge}");
@@ -1462,7 +1483,7 @@ fn the_steering_dock_is_blue_and_the_queue_is_orange() {
     let frame = probe_at(&view, 64, 16);
     let heading = |text: &str| {
         (0..16)
-            .find(|&y| frame.row(y).starts_with(text))
+            .find(|&y| frame.row(y).trim_start().starts_with(text))
             .unwrap_or_else(|| panic!("no row starts with {text:?}"))
     };
     let steered = heading("Steering Messages");
@@ -1493,7 +1514,7 @@ fn a_mention_lists_the_files_under_its_own_name() {
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
     let menu = Menu::of(&[], &files, open.prompt, open.cursor).expect("a mention is open");
-    open.menu = Some(menu);
+    open.menu = Some(menu.of_at_most(8));
     let drawn = drawn_at(&open, 80, 16);
     assert!(drawn.contains("╭─ Files ─"), "{drawn}");
     assert!(drawn.contains("@src/main.rs"), "{drawn}");
@@ -1522,7 +1543,8 @@ fn the_completion_list_shares_the_fields_top_edge() {
     open.prompt = "/";
     open.cursor = 1;
     let menu = Menu::of(&candidates, &crate::files::Files::default(), open.prompt, 1)
-        .expect("a command is being named");
+        .expect("a command is being named")
+        .of_at_most(8);
     let height = menu.height();
     open.menu = Some(menu);
     let drawn = drawn_at(&open, 80, 16);
@@ -1530,20 +1552,20 @@ fn the_completion_list_shares_the_fields_top_edge() {
     let lines: Vec<&str> = drawn.lines().collect();
     let top = lines
         .iter()
-        .position(|line| line.starts_with("╭"))
+        .position(|line| line.starts_with(" ╭"))
         .expect("the list's top edge");
-    assert!(lines[top + 1].starts_with('│'), "the first row");
+    assert!(lines[top + 1].starts_with(" │"), "the first row");
     assert!(
-        lines[top + 1 + height].starts_with("├"),
+        lines[top + 1 + height].starts_with(" ├"),
         "the field's top edge is the seam, not a second rounded corner"
     );
     assert!(
-        lines[top + 1 + height] == format!("├{}┤", "─".repeat(78)),
+        lines[top + 1 + height] == format!(" ├{}┤", "─".repeat(76)),
         "the seam is the box's edge, drawn as the boundary it became and without the \
              name the list's own top edge carries"
     );
     assert!(
-        lines[top].starts_with("╭─ Commands and skills ─"),
+        lines[top].starts_with(" ╭─ Commands and skills ─"),
         "the top edge says where the rows come from: {}",
         lines[top]
     );
@@ -1574,10 +1596,7 @@ fn a_narrow_row_keeps_the_hints_from_their_end() {
     let drawn = drawn_at(&view, 40, 10);
     let row = drawn.lines().last().unwrap_or_default();
     assert!(row.chars().count() <= 40, "{row:?} is past the row");
-    assert!(
-        row.contains("claude-sonnet-5"),
-        "the model survives: {row:?}"
-    );
+    assert!(row.contains("Sonnet 5"), "the model survives: {row:?}");
     assert!(
         row.contains("Ctrl+O Expand"),
         "the last hint survives: {row:?}"
@@ -1592,12 +1611,12 @@ fn a_narrow_row_keeps_the_hints_from_their_end() {
 fn the_status_row_shows_the_effort_in_force_and_omits_it_when_none() {
     let status = Status::Idle;
     let mut shown = view(&[], &status);
-    shown.effort = Some("high");
+    shown.facts.effort = Some("High".to_owned());
     let drawn = drawn_at(&shown, 80, 10);
     let row = drawn.lines().last().unwrap_or_default();
-    assert!(row.contains("claude-sonnet-5"), "{row:?}");
+    assert!(row.contains("Sonnet 5"), "{row:?}");
     let after_model = row
-        .split_once("claude-sonnet-5")
+        .split_once("Sonnet 5")
         .map(|(_, rest)| rest)
         .unwrap_or_default();
     assert!(
@@ -1625,14 +1644,11 @@ fn the_status_row_shows_the_effort_in_force_and_omits_it_when_none() {
 fn a_narrow_status_row_gives_up_the_effort_before_the_model() {
     let status = Status::Idle;
     let mut shown = view(&[], &status);
-    shown.effort = Some("high");
-    let drawn = drawn_at(&shown, 20, 10);
+    shown.facts.effort = Some("High".to_owned());
+    let drawn = drawn_at(&shown, 14, 10);
     let row = drawn.lines().last().unwrap_or_default();
-    assert!(row.chars().count() <= 20, "{row:?} is past the row");
-    assert!(
-        row.contains("claude-sonnet-5"),
-        "the model survives: {row:?}"
-    );
+    assert!(row.chars().count() <= 14, "{row:?} is past the row");
+    assert!(row.contains("Sonnet 5"), "the model survives: {row:?}");
     assert!(!row.contains("High"), "the effort goes first: {row:?}");
 }
 
@@ -1645,7 +1661,7 @@ fn a_narrow_title_row_gives_up_the_branch_first() {
     let drawn = drawn_at(&view, 24, 10);
     let row = drawn.lines().next().unwrap_or_default();
     assert!(row.chars().count() <= 24, "{row:?} is past the row");
-    assert!(row.starts_with("~/src/servo"), "{row:?}");
+    assert!(row.starts_with(" ~/src/servo"), "{row:?}");
     assert!(!row.contains("tui-visual-design"), "{row:?}");
 }
 
@@ -1835,7 +1851,7 @@ fn every_row_of_the_field_ends_on_its_own_border() {
     for width in [80u16, 60] {
         let probe = probe_at(&view, width, 24);
         let field: Vec<&str> = (0..24usize)
-            .map(|y| probe.row(y))
+            .map(|y| probe.row(y).trim())
             .filter(|row| "╭│╰".contains(row.chars().next().unwrap_or(' ')))
             .collect();
         assert!(field.len() > 3, "the draft did not wrap: {field:?}");
@@ -1845,7 +1861,7 @@ fn every_row_of_the_field_ends_on_its_own_border() {
                 "╮│╯".contains(right),
                 "a row of a {width}-column field stops short: {row:?}"
             );
-            assert_eq!(cells(row), width as usize, "{row:?}");
+            assert_eq!(cells(row), width as usize - 2, "{row:?}");
         }
     }
 }
@@ -1870,7 +1886,6 @@ fn a_scrolled_view_still_turns_the_mark() {
         running: true,
         thought: None,
         thinking: false,
-        reasoning_tokens: None,
     });
     let mut view = view(&blocks, &Status::Thinking);
     for height in 8..14 {
@@ -1929,7 +1944,7 @@ fn a_running_command_is_a_cyan_mark_and_a_dim_clock() {
     let clock = row.find("1.4s").expect("the clock is drawn");
     assert_eq!(probe.hue(clock, y), hue(Role::Dim), "the clock is dim");
     assert_eq!(
-        cells(&row[..clock]) + 4,
+        cells(&row[..clock]) + 5,
         cells(row),
         "against the right edge: {row:?}"
     );
@@ -1997,7 +2012,6 @@ fn a_turn_is_a_band_of_its_own_with_page_rows_around_it() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         turn("and check the retry budget"),
     ];
@@ -2035,7 +2049,6 @@ fn exactly_one_blank_row_separates_any_two_blocks() {
         running: false,
         thought,
         thinking: false,
-        reasoning_tokens: None,
     };
     let cases: Vec<(&str, Vec<Block>, usize)> = vec![
         (
@@ -2121,7 +2134,6 @@ fn description_level_joins_successive_tool_calls_without_a_blank_row() {
         running: false,
         thought: None,
         thinking: false,
-        reasoning_tokens: None,
     };
     let call = |name: &str| {
         let mut tool = finished("");
@@ -2515,7 +2527,6 @@ fn the_title_and_status_rows_at_80_columns() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Tool(finished("all tests passed\n")),
     ];
@@ -2607,7 +2618,6 @@ fn unstyled_text_takes_the_themes_ink_where_the_page_is_painted() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let status = Status::Idle;
@@ -2783,7 +2793,6 @@ fn conversation() -> Vec<Block> {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         turn("and a semaphore"),
     ]
@@ -2950,13 +2959,13 @@ fn the_sidebar_goes_from_the_title_to_the_field() {
     let view = floating(&blocks, &status, &open);
     let frame = probe_at(&view, 80, 14);
     assert!(frame.row(0).contains("~/src/servo"), "{}", frame.row(0));
+    assert!(frame.row(13).contains("Sonnet 5"), "{}", frame.row(13));
     assert!(
-        frame.row(13).contains("claude-sonnet-5"),
-        "{}",
-        frame.row(13)
+        frame.row(9).starts_with(" ╭"),
+        "the field: {}",
+        frame.row(9)
     );
-    assert!(frame.row(9).starts_with('╭'), "the field: {}", frame.row(9));
-    let edge = |y: usize| frame.row(y).chars().nth(30);
+    let edge = |y: usize| frame.row(y).chars().nth(29);
     assert_eq!(edge(1), Some('╭'), "{}", frame.row(1));
     assert_eq!(edge(8), Some('╰'), "{}", frame.row(8));
 }
@@ -3086,9 +3095,9 @@ fn the_sidebar_is_drawn_in_the_surfaces_tones() {
     assert_eq!(frame.hue(spinner, y), hue(Role::Accent), "the spinner");
 }
 
-/// What became of a side question that was closed is on the status row.
+/// What became of a side question that was closed is on the line above the status line.
 #[test]
-fn the_status_row_says_what_became_of_a_closed_side_question() {
+fn the_attention_line_says_what_became_of_a_closed_side_question() {
     let blocks = conversation();
     let status = Status::Idle;
     let view = View {
@@ -3096,8 +3105,8 @@ fn the_status_row_says_what_became_of_a_closed_side_question() {
         ..queued_view(&blocks, &status, &[])
     };
     let frame = probe_at(&view, 80, 24);
-    let x = column(frame.row(23), "/btw has your answer").expect("it is said");
-    assert_eq!(frame.hue(x, 23), hue(Role::Steer));
+    let x = column(frame.row(22), "/btw has your answer").expect("it is said");
+    assert_eq!(frame.hue(x, 22), hue(Role::Steer));
 }
 
 /// The pending box has a spinner of its own that the tick turns, so the
@@ -3347,8 +3356,8 @@ fn a_page_leaves_the_title_and_the_status_row_and_covers_the_rest() {
     let rows = |drawn: &str| drawn.lines().map(str::to_owned).collect::<Vec<_>>();
     let (covered, plain) = (rows(&covered), rows(&plain));
     assert_eq!(covered[0], plain[0], "the title row is the surface's own");
-    assert!(covered[1].starts_with('╭'), "{}", covered[1]);
-    assert!(covered[22].starts_with('╰'), "{}", covered[22]);
+    assert!(covered[1].starts_with(" ╭"), "{}", covered[1]);
+    assert!(covered[22].starts_with(" ╰"), "{}", covered[22]);
     assert!(covered[23].contains("Esc Close"), "{}", covered[23]);
 }
 
@@ -3420,7 +3429,6 @@ fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
             running: true,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let status = Status::Working;
@@ -3442,7 +3450,6 @@ fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     // Cut from the same block as the turn's `◆` and at the same size, so the
@@ -3890,7 +3897,6 @@ fn a_reply_with_no_words_draws_no_mark() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Tool(finished("ok\n")),
     ];
@@ -3922,7 +3928,6 @@ fn a_reply_with_no_words_draws_no_mark() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Reply {
             reasoning: String::new(),
@@ -3930,7 +3935,6 @@ fn a_reply_with_no_words_draws_no_mark() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let frame = probe_at(&view(&mixed, &status), 80, 16);
@@ -3953,7 +3957,6 @@ fn a_reply_with_no_words_draws_no_mark() {
         running: false,
         thought: Some(Duration::from_millis(1_500)),
         thinking: false,
-        reasoning_tokens: None,
     }];
     let drawn = drawn_at(&view(&waited, &status), 80, 16);
     assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
@@ -3973,7 +3976,6 @@ fn a_thought_is_drawn_while_the_model_is_having_it() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: true,
-        reasoning_tokens: None,
     }];
     let thinking = Status::Thinking;
     let drawn = drawn_at(&view(&blocks, &thinking), 60, 14);
@@ -4012,7 +4014,6 @@ fn a_thought_is_drawn_with_a_mark_of_its_own() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: true,
-        reasoning_tokens: None,
     }];
     let blocks = [blocks];
     let mut rendered = Rendered::default();
@@ -4048,7 +4049,6 @@ fn a_thought_the_answer_followed_reports_its_window_and_stops_ticking() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: false,
-        reasoning_tokens: None,
     }];
     let working = Status::Working;
     let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -4069,60 +4069,18 @@ fn a_thought_the_answer_followed_reports_its_window_and_stops_ticking() {
     assert!(drawn.contains("Running it quiet now."), "{drawn}");
 }
 
-/// The status line reports the split only when the provider gave one: a zero is
-/// no count, so it reads the same as an absent split.
+/// The finished thought says how long it took.
 #[test]
-fn the_title_row_reports_reasoning_tokens_only_when_the_provider_splits_them() {
-    let blocks = [];
-    let status = Status::Idle;
-    let mut shown = view(&blocks, &status);
-    shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(Some(120)));
-    let drawn = drawn_at(&shown, 80, 6);
-    let title = drawn.lines().next().expect("the title row");
-    assert!(
-        title.contains("1.2k in · 340 out · 120 reasoning"),
-        "{title}"
-    );
-
-    shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(Some(0)));
-    let drawn = drawn_at(&shown, 80, 6);
-    let title = drawn.lines().next().expect("the title row");
-    assert!(title.contains("1.2k in · 340 out"), "{title}");
-    assert!(!title.contains("reasoning"), "a zero is no count: {title}");
-
-    shown.usage = Some(Usage::new(1_240, 340, None, None).with_reasoning_tokens(None));
-    let drawn = drawn_at(&shown, 80, 6);
-    let title = drawn.lines().next().expect("the title row");
-    assert!(title.contains("1.2k in · 340 out"), "{title}");
-    assert!(!title.contains("reasoning"), "{title}");
-}
-
-/// The finished thought names the tokens it spent beside its window, and a
-/// provider that reports no split leaves the heading as it was.
-#[test]
-fn a_finished_thought_reports_its_reasoning_tokens_beside_its_duration() {
+fn a_finished_thought_reports_its_duration() {
     let blocks = vec![Block::Reply {
         reasoning: "The suite is slow.".to_owned(),
         text: "Running it quiet now.".to_owned(),
         running: false,
         thought: Some(Duration::from_millis(1_200)),
         thinking: false,
-        reasoning_tokens: Some(120),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 70, 12);
-    assert!(drawn.contains("Thought for 1.2s, 120 tokens"), "{drawn}");
-
-    let mut blocks = blocks;
-    let Block::Reply {
-        reasoning_tokens, ..
-    } = &mut blocks[0]
-    else {
-        panic!("a reply");
-    };
-    *reasoning_tokens = None;
-    let drawn = drawn_at(&view(&blocks, &Status::Idle), 70, 12);
     assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
-    assert!(!drawn.contains("tokens"), "{drawn}");
 }
 
 /// A finished thought is one heading until the reader asks for it; opening
@@ -4136,7 +4094,6 @@ fn an_expanded_reply_brings_back_the_whole_finished_thought() {
         running: false,
         thought: Some(Duration::from_millis(1_200)),
         thinking: false,
-        reasoning_tokens: None,
     };
     let folded = |expanded| {
         let mut lines = Vec::new();
@@ -4175,7 +4132,6 @@ fn a_live_thought_never_draws_past_the_live_cap() {
         running: true,
         thought: Some(Duration::from_millis(1_200)),
         thinking: true,
-        reasoning_tokens: None,
     };
     let mut lines = Vec::new();
     block_lines(&mut lines, &block, 60, ink(), level(), THOUGHT_ROWS, false);
@@ -4212,7 +4168,6 @@ fn a_second_thought_after_the_answer_is_still_thinking() {
         running: true,
         thought: Some(Duration::from_millis(900)),
         thinking: true,
-        reasoning_tokens: None,
     }];
     let working = Status::Working;
     let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -4284,7 +4239,6 @@ fn a_thought_too_long_for_the_transcript_keeps_its_newest_rows() {
         running: true,
         thought: Some(Duration::from_millis(4_000)),
         thinking: true,
-        reasoning_tokens: None,
     }];
     let thinking = Status::Thinking;
     let drawn = drawn_at(&view(&blocks, &thinking), 60, 24);
@@ -4307,7 +4261,6 @@ fn a_thought_that_runs_to_thousands_of_rows_keeps_its_newest_rows() {
         running: true,
         thought: Some(Duration::from_millis(4_000)),
         thinking: true,
-        reasoning_tokens: None,
     }];
     let thinking = Status::Thinking;
     let drawn = drawn_at(&view(&blocks, &thinking), 60, 40);
@@ -4346,7 +4299,6 @@ fn a_long_fenced_thought_keeps_the_fence_it_was_cut_inside() {
         running: true,
         thought: Some(Duration::from_millis(4_000)),
         thinking: true,
-        reasoning_tokens: None,
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Thinking), 80, 30);
     let rows: Vec<&str> = drawn.lines().filter(|row| row.contains("value_")).collect();
@@ -4415,7 +4367,6 @@ fn a_reused_reply_starts_its_thought_window_over() {
         running: true,
         thought: Some(Duration::from_millis(1_000)),
         thinking: true,
-        reasoning_tokens: None,
     };
     let mut stream = ThoughtStream::default();
     let mut rows = Vec::new();
@@ -4429,6 +4380,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
         false,
         false,
         false,
+        ThinkingVerbosity::Block,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -4443,6 +4395,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
         false,
         false,
         false,
+        ThinkingVerbosity::Block,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -4457,6 +4410,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
         false,
         false,
         false,
+        ThinkingVerbosity::Block,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -4612,12 +4566,12 @@ fn the_readout_clocks_the_turn_at_its_right_end() {
     assert!(readout.contains("1m 05s"), "{readout}");
     let clock = readout.find("1m 05s").unwrap_or_default();
     let end = cells(&readout[..clock]) + cells("1m 05s");
-    assert_eq!(end, 80, "the clock ends the row: {readout}");
+    assert_eq!(end, 78, "the clock ends the row: {readout}");
     // The row under the prompt names the model and teaches the keys. A clock
     // there said how long the session had been open as much as how long
     // anything was taking, so it is not there.
     let status = frame.row(23);
-    assert!(status.contains("claude-sonnet-5"), "{status}");
+    assert!(status.contains("Sonnet 5"), "{status}");
     assert!(
         !status.contains("1m 05s"),
         "no clock on the status row: {status}"
@@ -4994,26 +4948,25 @@ fn prompt_adornments_shed_after_the_clock_and_keep_the_left_row() {
         roomy.contains("JOB=2") && roomy.contains("branch") && roomy.ends_with("1m 05s"),
         "{roomy}"
     );
-    let without_clock = row(33);
+    let without_clock = row(34);
     assert!(
         without_clock.contains("JOB=2") && without_clock.contains("branch"),
         "{without_clock}"
     );
     assert!(!without_clock.contains("1m 05s"), "{without_clock}");
-    let front_shed = row(25);
+    let front_shed = row(27);
     assert!(front_shed.contains("branch"), "{front_shed}");
     assert!(!front_shed.contains("JOB=2"), "{front_shed}");
-    let right_gone = row(18);
+    let right_gone = row(20);
     assert!(right_gone.contains("Thinking"), "{right_gone}");
     assert!(!right_gone.contains("branch"), "{right_gone}");
-    let clipped = row(10);
+    let clipped = row(13);
     assert!(clipped.contains("Thinkin"), "{clipped}");
     assert!(!clipped.contains("Thinking"), "{clipped}");
 }
 
-/// The force-stop pop-up is a box over the transcript that asks the question
-/// and teaches the answer keys; the status row carries those keys and the
-/// field shows no caret while the question is up.
+/// The force-stop question takes the place of the field, and the status row carries the
+/// keys that answer it.
 #[test]
 fn the_force_stop_popup_asks_and_offers_its_keys() {
     let blocks = vec![turn("run the tests")];
@@ -5025,21 +4978,13 @@ fn the_force_stop_popup_asks_and_offers_its_keys() {
     let text = frame.symbols.join("\n");
     assert!(text.contains("Stop background jobs?"), "{text}");
     assert!(text.contains("2 background jobs still running"), "{text}");
-    assert!(text.contains("Enter force-stop"), "{text}");
-    assert!(text.contains("Esc cancel"), "{text}");
-    assert!(text.contains("╭"), "the pop-up has a rounded top: {text}");
-    assert!(
-        text.contains("╰"),
-        "the pop-up has a rounded bottom: {text}"
-    );
+    assert!(text.contains("╭"), "it has a rounded top: {text}");
+    assert!(text.contains("╰"), "it has a rounded bottom: {text}");
     let status = frame.row(23);
     assert!(status.contains("Force-stop"), "{status}");
     assert!(status.contains("Cancel"), "{status}");
     let (_, settled) = drawn_settled(&view, 80, 24);
-    assert!(
-        settled.force_stop_shown,
-        "the full pop-up reports that it was shown"
-    );
+    assert!(settled.force_stop_shown, "it reports that it was shown");
 }
 
 /// Draw just the force-stop question over a band of `band`, returning what
@@ -5065,47 +5010,24 @@ fn force_stop_frame(band: ratatui::layout::Rect, view: &View<'_>) -> (String, bo
     (lines.join("\n"), shown)
 }
 
-/// A transcript band too short or narrow for the full force-stop box still
-/// shows the question or its confirm and cancel keys when they fit, and
-/// reports that it was not shown when nothing legible fits.
+/// The keys are taken only while the question can be read: a room too small for the
+/// question or for its keys says that it was not shown.
 #[test]
-fn a_small_band_shows_a_compact_force_stop_question_when_it_can() {
+fn a_force_stop_question_that_does_not_fit_is_not_shown() {
     let blocks = vec![turn("run the tests")];
     let mut view = view(&blocks, &Status::Idle);
     view.background_jobs = 2;
     view.force_stop = true;
 
     let band = |width, height| ratatui::layout::Rect::new(0, 0, width, height);
-
-    let (text, shown) = force_stop_frame(band(80, 2), &view);
-    assert!(
-        shown,
-        "a two-row band shows the title and both keys: {text}"
-    );
+    let (text, shown) = force_stop_frame(band(80, 3), &view);
+    assert!(shown, "{text}");
     assert!(text.contains("Stop background jobs?"), "{text}");
-    assert!(text.contains("Enter force-stop"), "{text}");
-    assert!(text.contains("Esc cancel"), "{text}");
-
-    let (text, shown) = force_stop_frame(band(16, 2), &view);
-    assert!(shown, "a narrow two-row band still shows both keys: {text}");
-    assert!(text.contains("Enter force-stop"), "{text}");
-    assert!(text.contains("Esc cancel"), "{text}");
-
-    let (text, shown) = force_stop_frame(band(80, 1), &view);
-    assert!(shown, "a one-row band shows both keys together: {text}");
-    assert!(text.contains("Enter force-stop"), "{text}");
-    assert!(text.contains("Esc cancel"), "{text}");
-
-    let (text, shown) = force_stop_frame(band(10, 2), &view);
-    assert!(!shown, "too narrow for the confirm key: {text:?}");
-    assert!(text.trim().is_empty(), "{text:?}");
-
-    let (text, shown) = force_stop_frame(band(20, 1), &view);
-    assert!(!shown, "one row too narrow for both keys: {text:?}");
-    assert!(text.trim().is_empty(), "{text:?}");
-
-    let (text, shown) = force_stop_frame(band(0, 0), &view);
-    assert!(!shown, "an empty band draws nothing: {text:?}");
+    assert!(text.contains("2 background jobs still running"), "{text}");
+    for (width, height) in [(80, 2), (16, 3), (0, 0)] {
+        let (text, shown) = force_stop_frame(band(width, height), &view);
+        assert!(!shown, "{width}x{height}: {text}");
+    }
 }
 
 /// Every mark on the surface sits in one column, on every block type: a fourth
@@ -5121,7 +5043,6 @@ fn every_mark_shares_one_column() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Tool(finished("ok\n")),
         Block::Warning {
@@ -5189,7 +5110,6 @@ fn a_reply_reports_the_wait_once_it_is_over() {
         running: false,
         thought: Some(Duration::from_millis(50)),
         thinking: false,
-        reasoning_tokens: None,
     }];
     let none = vec![Block::Reply {
         reasoning: String::new(),
@@ -5197,7 +5117,6 @@ fn a_reply_reports_the_wait_once_it_is_over() {
         running: false,
         thought: None,
         thinking: false,
-        reasoning_tokens: None,
     }];
     let waited = vec![Block::Reply {
         reasoning: String::new(),
@@ -5205,7 +5124,6 @@ fn a_reply_reports_the_wait_once_it_is_over() {
         running: false,
         thought: Some(Duration::from_millis(1_500)),
         thinking: false,
-        reasoning_tokens: None,
     }];
     let status = Status::Idle;
     let view_waited = view(&waited, &status);
@@ -5234,7 +5152,6 @@ fn the_wait_is_separated_from_the_reply_by_one_blank_row() {
         running: false,
         thought: Some(Duration::from_millis(1_500)),
         thinking: false,
-        reasoning_tokens: None,
     }];
     let frame = probe_at(&view(&blocks, &Status::Idle), 80, 12);
     let waited = (0..12)
@@ -5324,7 +5241,7 @@ fn a_detail_that_gives_up_rows_says_so() {
     };
     for height in [24, 12] {
         let drawn = drawn_at(&view, 80, height);
-        assert!(row_above(&drawn).ends_with("word \u{2026}"), "{drawn}");
+        assert!(row_above(&drawn).ends_with('\u{2026}'), "{drawn}");
         assert!(drawn.contains("  Decline"), "{drawn}");
     }
     // No row of the detail is left to say it, so the question does.
@@ -5459,8 +5376,7 @@ fn the_startup_question_says_how_to_answer_it_at_every_width() {
         assert!(!marked.contains("Press"), "{width}:\n{marked}");
         let row = marked.lines().last().expect("the status row");
         assert!(row.ends_with("  Esc Decline"), "{width}: {row}");
-        // The narrowest has room for one key beside the model.
-        assert_eq!(row.contains("Enter Confirm"), width > 40, "{width}: {row}");
+        assert!(row.contains("Enter Confirm"), "{width}: {row}");
     }
 }
 
@@ -5541,7 +5457,7 @@ fn a_line_typed_under_the_startup_question_is_said_to_be_kept() {
         let drawn = drawn_at(&View::from(&app), width, height);
         assert_eq!(drawn.matches(KEPT).count(), 1, "{drawn}");
         assert_eq!(
-            drawn.replace(&format!(" {KEPT}"), ""),
+            drawn.replace(&format!("  {KEPT}"), ""),
             empty,
             "nothing else moved"
         );
@@ -5675,16 +5591,16 @@ fn the_composer_draws_a_dim_rounded_field_with_a_steer_arrow() {
     let frame = probe_at(&view, 64, 12);
     // The frame recedes: its corners and edges are the same dim ink.
     let dim = hue(Role::Dim);
-    assert_eq!(frame.hue(0, 7), dim);
-    assert_eq!(frame.hue(0, 8), dim);
-    assert_eq!(frame.hue(63, 8), dim);
+    assert_eq!(frame.hue(1, 7), dim);
+    assert_eq!(frame.hue(1, 8), dim);
+    assert_eq!(frame.hue(62, 8), dim);
     // The action speaks: the control is the field's only colour.
     let arrow = frame.row(8).chars().position(|cell| cell == '→');
     assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Steer)));
     assert_ne!(hue(Role::Steer), dim);
     // The corners are rounded and the edges straight.
-    assert!(frame.row(7).starts_with('╭') && frame.row(7).ends_with('╮'));
-    assert!(frame.row(9).starts_with('╰') && frame.row(9).ends_with('╯'));
+    assert!(frame.row(7).trim().starts_with('╭') && frame.row(7).trim().ends_with('╮'));
+    assert!(frame.row(9).trim().starts_with('╰') && frame.row(9).trim().ends_with('╯'));
 }
 
 /// A command the person ran is headed by itself and shows what it printed at
@@ -5742,7 +5658,7 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
     assert!(drawn.contains("File · src/main.rs, 120 lines"), "{drawn}");
     assert!(drawn.contains("File · notes.txt, 1 line\n"), "{drawn}");
     assert!(
-        drawn.contains("File · a/very/deep/di…and/on/file.rs, 7 lines"),
+        drawn.contains("File · a/very/deep/di…nd/on/file.rs, 7 lines"),
         "{drawn}"
     );
     insta::assert_snapshot!(drawn);
@@ -5936,9 +5852,9 @@ fn shell_mode_colours_the_field_and_the_arrow() {
     view.shell = true;
     let frame = probe_at(&view, 64, 12);
     let orange = hue(Role::Shell);
-    assert_eq!(frame.hue(0, 7), orange, "the top corner");
-    assert_eq!(frame.hue(0, 8), orange, "the left edge");
-    assert_eq!(frame.hue(63, 8), orange, "the right edge");
+    assert_eq!(frame.hue(1, 7), orange, "the top corner");
+    assert_eq!(frame.hue(1, 8), orange, "the left edge");
+    assert_eq!(frame.hue(62, 8), orange, "the right edge");
     let arrow = frame.row(8).chars().position(|cell| cell == '→');
     assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(orange));
     let bang = frame.row(8).chars().position(|cell| cell == '!');
@@ -6155,7 +6071,7 @@ fn a_running_surface_says_so_above_the_field() {
     let status = Status::Executing;
     let frame = probe_at(&view(&blocks, &status), 60, 12);
     let row = frame.row(11);
-    assert!(row.contains("claude-sonnet-5"), "the model leads: {row}");
+    assert!(row.contains("Sonnet 5"), "the model leads: {row}");
     for key in ["Ctrl+O Expand", "Ctrl+Enter Queue"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
     }
@@ -6283,8 +6199,7 @@ fn the_view_of_an_app_is_the_state_the_app_is_in() {
         view.cwd, app.cwd,
         "the title names the session's own directory"
     );
-    assert_eq!(view.branch, app.branch.as_deref());
-    assert_eq!(view.usage, None, "nothing has been spent yet");
+    assert_eq!(view.facts, Facts::of(&app));
     assert_eq!(view.status.activity().as_deref(), Some("Stopping"));
     assert_eq!(view.scroll, 0);
     assert!(view.follow, "a fresh app follows the newest row");
@@ -6535,7 +6450,6 @@ fn pure_thought(ms: u64, reasoning: &str) -> Block {
         running: false,
         thought: Some(Duration::from_millis(ms)),
         thinking: false,
-        reasoning_tokens: None,
     }
 }
 
@@ -6565,7 +6479,7 @@ fn a_closed_group_folds_into_one_summary_row() {
     screen.transcript = TranscriptVerbosity::Condensed;
     let drawn = drawn_at(&screen, 80, 16);
     assert!(
-        drawn.contains("Thought for 1.2s and ran 1 command"),
+        drawn.contains("Thought for 1.2s, then: run the tests"),
         "one row reports both halves: {drawn}"
     );
     assert!(!drawn.contains("cargo test"), "{drawn}");
@@ -6630,7 +6544,7 @@ fn a_group_keeps_the_current_action_visible_until_the_turn_ends() {
     screen.transcript = TranscriptVerbosity::Condensed;
     let closed = drawn_at(&screen, 80, 16);
     assert!(
-        closed.contains("Thought for 1.2s and ran 1 command"),
+        closed.contains("Thought for 1.2s, then: run the tests"),
         "{closed}"
     );
     assert!(!closed.contains("cargo test"), "{closed}");
@@ -6651,7 +6565,7 @@ fn a_prior_turns_group_folds_when_the_next_turn_starts() {
     screen.turn_start = blocks.len();
     let drawn = drawn_at(&screen, 80, 16);
     assert!(
-        drawn.contains("Thought for 1.2s and ran 1 command"),
+        drawn.contains("Thought for 1.2s, then: run the tests"),
         "the prior turn is folded before the next action: {drawn}"
     );
     assert!(!drawn.contains("cargo test"), "{drawn}");
@@ -6666,7 +6580,7 @@ fn a_prior_turns_group_folds_when_the_next_turn_starts() {
     screen.turn_start = blocks.len();
     let drawn = drawn_at(&screen, 80, 16);
     assert!(
-        drawn.contains("Thought for 1.2s and ran 1 command"),
+        drawn.contains("Thought for 1.2s, then: run the tests"),
         "the prior turn folds into the new group's summary: {drawn}"
     );
     assert!(
@@ -6689,7 +6603,7 @@ fn an_expanded_group_shows_the_summary_and_its_members() {
     screen.expanded_group = Some(0);
     let drawn = drawn_at(&screen, 80, 16);
     assert!(
-        drawn.contains("Thought for 1.2s and ran 1 command"),
+        drawn.contains("Thought for 1.2s, then: run the tests"),
         "the summary heads the group: {drawn}"
     );
     assert!(
@@ -6911,7 +6825,6 @@ fn a_streaming_action_stays_visible_across_cached_draws() {
         running: true,
         thought: Some(Duration::ZERO),
         thinking: true,
-        reasoning_tokens: None,
     }];
     let draw = |blocks: &[Block], status: &Status, cache| {
         let mut screen = view(blocks, status);
@@ -6935,7 +6848,6 @@ fn a_streaming_action_stays_visible_across_cached_draws() {
         running: false,
         thought: Some(Duration::from_millis(1_200)),
         thinking: false,
-        reasoning_tokens: None,
     };
     blocks.push(Block::Tool(running_tool()));
     let executing = Status::Executing;
@@ -7025,7 +6937,6 @@ fn a_prose_replys_thought_folds_into_the_preceding_group() {
             running: false,
             thought: Some(Duration::from_millis(576)),
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let working = Status::Working;
@@ -7033,7 +6944,7 @@ fn a_prose_replys_thought_folds_into_the_preceding_group() {
     screen.transcript = TranscriptVerbosity::Condensed;
     let drawn = drawn_at(&screen, 80, 16);
     assert!(
-        drawn.contains("Thought for 1.8s and ran 1 command"),
+        drawn.contains("Thought for 1.8s, then: run the tests"),
         "{drawn}"
     );
     assert_eq!(drawn.matches("Thought for").count(), 1, "{drawn}");
@@ -7056,7 +6967,6 @@ fn a_carried_thought_invalidates_the_cached_group_summary() {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let draw = |blocks: &[Block], dirty: usize, cache| {
@@ -7069,7 +6979,7 @@ fn a_carried_thought_invalidates_the_cached_group_summary() {
     };
     let first = draw(&blocks, 0, &cache);
     assert!(
-        first.contains("Thought for 1.2s and ran 1 command"),
+        first.contains("Thought for 1.2s, then: run the tests"),
         "{first}"
     );
 
@@ -7078,7 +6988,7 @@ fn a_carried_thought_invalidates_the_cached_group_summary() {
     }
     let second = draw(&blocks, 2, &cache);
     assert!(
-        second.contains("Thought for 1.8s and ran 1 command"),
+        second.contains("Thought for 1.8s, then: run the tests"),
         "{second}"
     );
 }
@@ -7097,7 +7007,6 @@ fn a_streaming_thought_settles_from_live_to_the_group_summary() {
             running: true,
             thought: Some(Duration::ZERO),
             thinking: true,
-            reasoning_tokens: None,
         },
     ];
     let draw = |blocks: &[Block], status: &Status, dirty: usize, cache| {
@@ -7110,7 +7019,7 @@ fn a_streaming_thought_settles_from_live_to_the_group_summary() {
     };
     let thinking = Status::Thinking;
     let live = draw(&blocks, &thinking, 0, &cache);
-    assert!(live.contains("Ran 1 command"), "{live}");
+    assert!(live.contains("◌ run the tests"), "{live}");
     assert!(live.contains("Thinking…"), "{live}");
     assert!(live.contains("checking the output"), "{live}");
 
@@ -7122,13 +7031,12 @@ fn a_streaming_thought_settles_from_live_to_the_group_summary() {
             running: false,
             thought: Some(Duration::from_millis(576)),
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let working = Status::Working;
     let folded = draw(&settled, &working, settled.len(), &cache);
     assert!(
-        folded.contains("Thought for 576ms and ran 1 command"),
+        folded.contains("Thought for 576ms, then: run the tests"),
         "{folded}"
     );
     assert_eq!(folded.matches("Thought for").count(), 1, "{folded}");
@@ -7208,7 +7116,6 @@ fn an_expanded_group_keeps_the_carried_thought_visible() {
             running: false,
             thought: Some(Duration::from_millis(576)),
             thinking: false,
-            reasoning_tokens: None,
         },
     ];
     let working = Status::Working;
@@ -7406,7 +7313,7 @@ fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
     let drawn = drawn_at(&view, 80, 27);
     let rows: Vec<&str> = drawn.lines().collect();
     assert!(
-        rows[1].starts_with('╭') && rows[1].contains("Keybinds"),
+        rows[1].starts_with(" ╭") && rows[1].contains("Keybinds"),
         "{drawn}"
     );
     assert!(rows[3].contains("/ to search"), "{drawn}");
@@ -7427,7 +7334,7 @@ fn the_keybinds_screen_takes_the_band_and_the_status_row_teaches_its_keys() {
         "the field's keys step back: {status_row}"
     );
     assert!(
-        rows[rows.len() - 3].starts_with('╰'),
+        rows[rows.len() - 3].starts_with(" ╰"),
         "the box ends above the blank row: {drawn}"
     );
 }
@@ -7588,9 +7495,9 @@ fn the_keybinds_screen_survives_a_short_terminal() {
         // over the status line.
         if height >= 9 {
             let rows: Vec<&str> = drawn.lines().collect();
-            assert!(rows[1].starts_with('╭'), "{height}: {drawn}");
+            assert!(rows[1].starts_with(" ╭"), "{height}: {drawn}");
             assert!(
-                rows[height as usize - 3].starts_with('╰'),
+                rows[height as usize - 3].starts_with(" ╰"),
                 "{height}: {drawn}"
             );
         }
@@ -7614,14 +7521,18 @@ fn a_narrow_screen_keeps_the_name_of_each_action_and_the_edges_of_its_rows() {
         keybinds: Some(&editor),
         ..view(&blocks, &status)
     };
-    for width in 12..=80u16 {
+    for width in 14..=80u16 {
         let drawn = drawn_at(&view, width, 40);
-        let boxed: Vec<&str> = drawn.lines().filter(|row| row.starts_with('│')).collect();
+        let boxed: Vec<&str> = drawn
+            .lines()
+            .filter_map(|row| row.strip_prefix(' '))
+            .filter(|row| row.starts_with('│'))
+            .collect();
         assert!(boxed.len() > 10, "{width}: {drawn}");
         for row in boxed {
             assert_eq!(
                 crate::list::cells(row),
-                width as usize,
+                width as usize - 2,
                 "{width}: a row is the width of the box: {row:?}"
             );
             assert!(
@@ -7630,7 +7541,7 @@ fn a_narrow_screen_keeps_the_name_of_each_action_and_the_edges_of_its_rows() {
             );
         }
     }
-    let narrow = drawn_at(&view, 26, 40);
+    let narrow = drawn_at(&view, 28, 40);
     assert!(
         narrow.contains("New line") && narrow.contains("Shift+Ent"),
         "the name and the keys stay: {narrow}"
@@ -7658,9 +7569,9 @@ fn a_filter_wider_than_the_box_keeps_the_row_and_its_count() {
         .lines()
         .find(|row| row.contains(" of "))
         .expect("the search line");
-    assert!(row.starts_with('│') && row.ends_with('│'), "{row}");
+    assert!(row.starts_with(" │") && row.ends_with('│'), "{row}");
     assert!(row.contains('…') && row.contains("long"), "{row}");
-    assert_eq!(crate::list::cells(row), 40, "{row}");
+    assert_eq!(crate::list::cells(row), 39, "{row}");
 }
 fn owner_question(text: &str, title: Option<&str>, choices: &[&str], multiple: bool) -> Question {
     Question::new(
@@ -8044,7 +7955,6 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
             running: true,
             thought: Some(Duration::from_millis(1_200)),
             thinking: false,
-            reasoning_tokens: None,
         },
         Block::Tool(running),
     ];
@@ -8096,7 +8006,6 @@ fn fenced_reply(index: usize) -> Block {
         running: false,
         thought: None,
         thinking: false,
-        reasoning_tokens: None,
     }
 }
 
@@ -8293,7 +8202,6 @@ fn wrapped_replies(count: usize) -> Vec<Block> {
             running: false,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         })
         .collect()
 }
@@ -8315,11 +8223,11 @@ fn screen_rows(app: &mut crate::app::App, width: u16) -> Vec<String> {
 fn rows_above_the_window_are_marked_without_a_count() {
     let mut app = surface_of(wrapped_replies(200));
     let rows = screen_rows(&mut app, 60);
-    assert_eq!(rows[1], "  ⋯", "{rows:#?}");
+    assert_eq!(rows[1], " ⋯", "{rows:#?}");
 
     app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
     let top = screen_rows(&mut app, 60);
-    assert!(!top.iter().any(|row| row == "  ⋯"), "{top:#?}");
+    assert!(!top.iter().any(|row| row == " ⋯"), "{top:#?}");
     assert!(top.iter().any(|row| row.contains("answer 000")), "{top:#?}");
 
     let fits = screen_rows(&mut surface_of(wrapped_replies(1)), 60);
@@ -8444,7 +8352,6 @@ fn long_transcript(turns: usize) -> Vec<Block> {
         running: false,
         thought: thought.map(Duration::from_millis),
         thinking: false,
-        reasoning_tokens: None,
     };
     (0..turns)
         .flat_map(|n| {
@@ -8653,7 +8560,8 @@ fn a_page_key_still_moves_a_page_after_an_unreached_turn_is_kept() {
     let expected = screen_rows(&mut control, 60);
 
     assert!(!kept.follow, "{after:#?}");
-    assert_eq!(after[..6], expected[..6]);
+    // The question that did not run is not one that these rows answer.
+    assert_eq!(after[2..6], expected[2..6]);
 }
 
 /// A transcript that loses a unit and becomes small enough to be laid out whole
@@ -8685,7 +8593,6 @@ fn only_what_draws_rows_counts_as_between_two_commands() {
                     running,
                     thought,
                     thinking,
-                    reasoning_tokens: None,
                 });
             }
         }
@@ -8987,14 +8894,45 @@ fn a_command_in_a_named_shell_shows_its_name() {
 }
 
 #[test]
-fn the_status_row_marks_a_backup_between_the_model_and_the_effort() {
+fn a_line_above_the_status_line_says_that_a_backup_answers() {
     let status = Status::Idle;
+    let said = "Opus 5.6 is not answering, using GPT-5.2 as your backup for now";
     let mut shown = view(&[], &status);
-    shown.effort = Some("high");
-    shown.on_backup = true;
+    shown.on_backup = Some(said.to_owned());
     let drawn = drawn_at(&shown, 80, 10);
-    let row = drawn.lines().last().unwrap_or_default();
-    let place = |word: &str| row.find(word).unwrap_or_else(|| panic!("{word}: {row:?}"));
-    assert!(place("claude-sonnet-5") < place("Backup"), "{row:?}");
-    assert!(place("Backup") < place("High"), "{row:?}");
+    let row = drawn.lines().rev().nth(1).unwrap_or_default();
+    assert_eq!(row.trim(), said);
+}
+
+/// With room beside the conversation, the answer moves it over and covers none of it.
+#[test]
+fn from_130_columns_the_answer_stands_beside_the_conversation() {
+    let blocks = conversation();
+    let status = Status::Idle;
+    let open = answered("why", &long_answer());
+    let view = View {
+        max_width: Some(120),
+        ..floating(&blocks, &status, &open)
+    };
+    let edges = |width: u16| {
+        let frame = probe_at(&view, width, 24);
+        let corners = |row: String| {
+            let corner = |glyph| row.chars().position(|c| c == glyph);
+            (corner('╭'), row.chars().rev().position(|c| c == '╮'))
+        };
+        let title = frame.row(0);
+        let field = (1..24).map(|y| frame.row(y)).find(|row| row.contains('╭'));
+        let field = field
+            .expect("the field")
+            .chars()
+            .take_while(|c| *c != '╮')
+            .count();
+        (corners(title.to_owned()), field)
+    };
+    // Below that it lies over the conversation, under the title line.
+    assert_eq!(edges(129).0.0, None);
+    assert_eq!(edges(130), ((Some(78), Some(1)), 76));
+    assert_eq!(edges(160), ((Some(96), Some(1)), 94));
+    // Both have their most, and are centered together.
+    assert_eq!(edges(240), ((Some(140), Some(21)), 138));
 }

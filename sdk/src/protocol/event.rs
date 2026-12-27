@@ -1023,9 +1023,10 @@ macro_rules! event_payload {
     /// one, or that one was passed over. `None` for every other event.
     ///
     /// `main` is the session's main model as `provider/model`, when the reader knows it:
-    /// going back to it is not told as going on with a backup.
+    /// going back to it is not told as going on with a backup. A model reads as `names`
+    /// calls it, or as its ID.
     #[must_use]
-    pub fn backup_note(&self, main: Option<&str>) -> Option<String> {
+    pub fn backup_note(&self, main: Option<&str>, names: &crate::ModelNames) -> Option<String> {
         match self {
             Self::ModelChanged {
                 provider,
@@ -1034,19 +1035,23 @@ macro_rules! event_payload {
                 from: Some(from),
                 ..
             } => {
-                let left = format!("{}/{} is not answering", from.provider, from.model);
+                let left = names.text(&format!("{}/{}", from.provider, from.model));
                 let now = format!("{provider}/{model}");
+                let named = names.text(&now);
                 Some(if main == Some(now.as_str()) {
-                    format!("{left}, back on {now}")
+                    format!("{left} is not answering, back on {named}")
                 } else {
-                    format!("{left}, using {now} as your backup for now")
+                    format!("{left} is not answering, using {named} as your backup for now")
                 })
             }
             Self::ModelBackupSkipped {
                 provider,
                 model,
                 reason,
-            } => Some(format!("Skipped {provider}/{model}: {reason}")),
+            } => {
+                let skipped = names.text(&format!("{provider}/{model}"));
+                Some(format!("Skipped {skipped}: {reason}"))
+            }
             _ => None,
         }
     }

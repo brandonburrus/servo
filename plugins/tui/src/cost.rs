@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyEvent, MouseEvent};
 use futures::future::BoxFuture;
-use servo_agent_sdk::{MsgId, Result, SessionHandle, SessionId, SpendingReport};
+use servo_agent_sdk::{ModelNames, MsgId, Result, SessionHandle, SessionId, SpendingReport};
 
 use crate::app::{App, notch, plain};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
@@ -84,6 +84,7 @@ pub(crate) struct Screen {
     id: u64,
     /// `None` until the session has said. `None` inside when nothing keeps count.
     report: Option<std::result::Result<Option<SpendingReport>, String>>,
+    names: ModelNames,
     view: View,
     at: Place,
     /// Whether the details have the whole screen, which they only do where there is no room
@@ -101,10 +102,12 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
-    pub(crate) fn new() -> Self {
+    /// The screen, which calls the models by `names`.
+    pub(crate) fn new(names: ModelNames) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            names,
             report: None,
             view: View::Agents,
             at: Place::Everything,

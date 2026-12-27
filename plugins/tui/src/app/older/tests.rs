@@ -87,7 +87,7 @@ fn a_page_that_begins_in_a_turn_shows_what_it_holds_and_joins_the_rest() {
         .reply(None, "All done.", &[])
         .turn_ends("asked", TurnReason::Completed);
     let mut app = opened(log.from(cut), TranscriptVerbosity::Condensed);
-    assert!(shows(&mut app, "Thought for 4.0s and ran 1 command"));
+    assert!(shows(&mut app, "Thought for 4.0s, then: Doing c"));
     assert!(!shows(&mut app, "asked"));
     app.put_in_front(log.between(1, cut));
     assert!(shows(&mut app, "Thought for 6.0s and ran 3 commands"));
@@ -387,7 +387,6 @@ fn a_command_keeps_its_line_and_what_it_said() {
     let mut under = Under::new(TranscriptVerbosity::Full);
     under.app.slashed("/help");
     let line = under.app.blocks.end() - 1;
-    under.app.begin_command(Some(line));
     under.app.said("The help.");
     under.page_comes();
     under.app.command_failed("it broke", "try again");
@@ -548,7 +547,6 @@ fn the_newest_line_and_the_reply_that_is_written_are_found_in_a_part_of_the_log(
     log.turn("third");
     let mut app = opened(log.from(cut), TranscriptVerbosity::Full);
     app.reply_text().push_str("It is on its way.");
-    assert_eq!(app.preview().as_deref(), Some("It is on its way."));
     app.failed("the model failed", "try again");
     let unmarked: Vec<&str> = app
         .blocks

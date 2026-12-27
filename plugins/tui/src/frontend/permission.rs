@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::FutureExt;
 use servo_agent_sdk::{
     ConfigAdmin, Error, EventPayload, FrontendServices, PermissionAnswer, PermissionId,
-    PermissionMode, PermissionPattern, PermissionReport, Result, SessionHandle, StreamItem,
-    Warning,
+    PermissionMode, PermissionPattern, PermissionReport, Result, RowValue, SessionHandle,
+    StreamItem, Warning,
 };
 
 use super::{Attended, panicked};
@@ -236,8 +236,9 @@ impl Attended<'_> {
                     if let Some(chosen) = chosen {
                         chosen.is(mode);
                     }
+                    true
                 }),
-                _ => Ok(()),
+                _ => Ok(false),
             };
             Came::Mode {
                 changed,
@@ -252,7 +253,7 @@ impl Attended<'_> {
     /// sent since the key was meant for that mode, so it does not go in the old one.
     pub(super) fn mode_settled(
         &mut self,
-        changed: Result<()>,
+        changed: Result<bool>,
         skipped: Option<String>,
         report: Option<Box<PermissionReport>>,
         since: Position,
@@ -267,9 +268,15 @@ impl Attended<'_> {
                 "/permissions auto tries it again once that is fixed",
             );
         }
-        if let Err(error) = changed {
-            mode_refused(&mut app, &error);
-            app.give_back_since(since, crate::app::ERROR_ABOVE);
+        let shown = crate::readout::wants(&app.look.rows, &[RowValue::PermissionMode]);
+        match changed {
+            Err(error) => {
+                mode_refused(&mut app, &error);
+                app.give_back_since(since, crate::app::ERROR_ABOVE);
+            }
+            // The key did something, and no line on screen shows it.
+            Ok(true) if !shown => app.say_mode(),
+            Ok(_) => {}
         }
     }
 

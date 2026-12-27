@@ -68,7 +68,7 @@ impl Book {
                 if let Some(unsent) = Unsent::of(step) {
                     return self.unsent_details(row, log, step, &unsent);
                 }
-                let mut parts = vec![PagePart::text(told(step).text)];
+                let mut parts = vec![PagePart::text(told(step, &self.names).text)];
                 let reviews = step.events.iter();
                 parts.extend(reviews.flat_map(|event| reviewed(&event.payload, true)));
                 parts.extend(own_records(step));
@@ -150,7 +150,10 @@ impl Book {
                     forked_from,
                     ..
                 } => {
-                    parts.push(PagePart::field("Model", format!("{provider}/{model}")));
+                    parts.push(PagePart::field(
+                        "Model",
+                        self.names.text(&format!("{provider}/{model}")),
+                    ));
                     parts.push(PagePart::field("Folder", cwd.as_str()));
                     parts.push(PagePart::field("Sandbox", executor.as_str()));
                     parts.push(PagePart::field("Servo", servo_version.as_str()));
@@ -265,7 +268,7 @@ impl Book {
             StepKind::End => self.ending(row).0,
             StepKind::Event => match Unsent::of(step) {
                 Some(unsent) => self.unsent(row, &unsent),
-                None => told(step).text,
+                None => told(step, &self.names).text,
             },
             StepKind::Compaction => self.compacted(row, step),
             _ => first(&step.text),
@@ -647,7 +650,7 @@ impl Book {
                 _ => {}
             }
         }
-        if let Some(asked) = compaction::asked(step, own.compact_ms) {
+        if let Some(asked) = compaction::asked(step, own.compact_ms, &self.names) {
             lines.push(asked);
             token_fields(&mut lines, &own.compact);
             lines.push(PagePart::field("Cost", money_or_unknown(&own.compact)));

@@ -79,6 +79,8 @@ impl Conversation {
         before.transcript = self.transcript;
         before.replaying = true;
         before.folder = self.folder.clone();
+        before.names = self.names.clone();
+        before.costs = self.costs.clone();
         before.older = first(&page).filter(|_| page.more);
         let unplaced = std::mem::take(&mut self.unplaced);
         for event in page.events.into_iter().chain(unplaced) {
@@ -87,14 +89,30 @@ impl Conversation {
         self.older = before.older;
         self.unplaced = before.unplaced;
         self.usage = self.usage.or(before.usage);
+        // The turn that the page breaks off in may end in what was loaded.
+        if let Some(turn) = &before.turn {
+            let of_it = |block: &Block| matches!(block, Block::Turn(ended) if ended.id == *turn);
+            if let Some(at) = self.blocks.rposition(of_it)
+                && let Some(Block::Turn(ended)) = self.blocks.get_mut(at)
+            {
+                ended.began(before.turn_began);
+                ended
+                    .messages
+                    .splice(0..0, std::mem::take(&mut before.heard));
+                ended.costs(&self.costs);
+                self.touch(at);
+            }
+        }
         // The page counts its blocks from zero.
         let start = seam - before.blocks.end();
         if self.turn_start < seam && (before.turn.is_some() || before.last.is_some()) {
             // No turn began or ended in what was loaded, so it is all of the one the page
             // ends in, or of none.
             self.turn_start = start + before.turn_start;
+            self.heard.splice(0..0, before.heard);
             self.turn = before.turn;
             self.turn_since = before.turn_since;
+            self.turn_began = before.turn_began;
             self.log_end = before.log_end;
         }
         self.last = self.last.or(before.last);

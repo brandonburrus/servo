@@ -182,6 +182,12 @@ impl Sheet<'_> {
         (0..at.unit).map(|unit| self.height(unit)).sum::<usize>() + at.row
     }
 
+    /// The rows from `from` down to `to`.
+    pub(super) fn rows_between(&mut self, from: Pos, to: Pos) -> usize {
+        let above: usize = (from.unit..to.unit).map(|unit| self.measure(unit)).sum();
+        (above + to.row).saturating_sub(from.row)
+    }
+
     /// The row an anchor names, clamped to the rows its unit has now.
     pub(super) fn resolve(&mut self, anchor: Anchor) -> Option<Pos> {
         // The last unit starting at or before the block: the unit itself, or the

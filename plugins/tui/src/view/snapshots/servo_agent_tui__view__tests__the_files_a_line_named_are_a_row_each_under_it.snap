@@ -1,18 +1,18 @@
 ---
-source: plugins/tui/src/view.rs
+source: plugins/tui/src/view/tests.rs
 expression: drawn
 ---
-~/src/servo ⤷ agents/tui-visual-design
+ ~/src/servo ⤷ agents/tui-visual-design
 
  ◆ explain the entrypoint
    File · src/main.rs, 120 lines
    File · notes.txt, 1 line
-   File · a/very/deep/di…and/on/file.rs, 7 lines
+   File · a/very/deep/di…nd/on/file.rs, 7 lines
 
 
 
-╭──────────────────────────────────────────────╮
-│ run the tests                              → │
-╰──────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────╮
+ │ run the tests                            → │
+ ╰────────────────────────────────────────────╯
 
-claude-sonnet-5                    Ctrl+O Expand
+ Sonnet 5    Shift+Enter Newline  Ctrl+O Expand

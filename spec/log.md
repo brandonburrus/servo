@@ -2,6 +2,16 @@
 
 ## 2026-12-26
 
+- The [system prompt](tech/agent-loop.md#system-prompt) closes with what a reply may be written in, GFM markdown with
+  `mermaid`, in place of asking for a summary. The owner wants structure rather than paragraphs.
+- The main view of the terminal is a [column](DESIGN.md#layout) of at most 120 cells with a margin (`F186`), from a mock that the
+  owner approved over four rounds. The [title line and the status line](tech/title-and-status-rows.md) are templates or a
+  program of the owner's (`F155`, [ADR-0107](adr/0107-lines-are-templates.md)), which replaces the component names approved on
+  2026-12-24 and never built. Models are called by a [display name](tech/config.md#display-names), what needs the person has the
+  [attention line](DESIGN.md#the-attention-line), a running thought takes one row, a turn closes with how long it took, and an
+  empty conversation has a [tip](DESIGN.md#tips). The title line shows the cost, a turn closes with its own and with the
+  lines it changed (`S552`, which completes `F125`), and the `/btw` sidebar stands beside the conversation on a wide
+  terminal. The reply preview and the token counts leave the two lines.
 - `/system-prompt` is removed, which the owner asked for. The prompt is the system prompt's step in
   [`/inspect`](tech/surfaces.md), and `servo session inspect --system-prompt` still prints the sizes of its parts.
 - Reviewed [automations](tech/automations.md) (`F100`) against what has shipped since. The owner approved that one can use the permission mode

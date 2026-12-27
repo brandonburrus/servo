@@ -91,7 +91,7 @@ The published file describes the latest release.
 | `budgets` | No | object | `system_prompt_warn_limit: 10000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only; project limits may only be kept or lowered | object | see below |
-| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, and `notifications` are user-only | object | see below |
+| `tui` | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, `max_width`, `max_completions`, `tips`, `notifications`, and programs in `components` are user-only | object | see below |
 | `theme` | Yes | string | `"dark"` |
 | `context_files` | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | see below |
 | `budgeting` | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits; see below |
@@ -274,7 +274,8 @@ as `session.on_ask_detached` says.
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`, the reasoning levels this provider's models accept; `capabilities.parts`, the kinds of input they take; and the dialect keys `capabilities.system_role`, `capabilities.reasoning.echo`, and `capabilities.request_params` (see below). |
 | `caching` | Yes | object | `caching.mode` says how the endpoint's prompt cache is fed and `caching.ttl` how long it keeps an entry (see [Prompt caching](#prompt-caching)); `caching.read_per_mtok` and `caching.write_per_mtok` say what cache reads and writes cost (see [Pricing](#pricing)). |
 | `pricing` | Yes | object | What the provider charges for every model that has no `pricing` of its own: `input_per_mtok` and `output_per_mtok`, both required. A model nothing prices takes the models.dev catalog's price (see [Pricing](#pricing)). |
-| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode`, `ttl`, and the cache rates), `capabilities`, `request`, and `flag_above` (see below). |
+| `display_name` | Yes | string | What Servo calls the provider where a person reads it, 1 to 60 characters. Without it Servo uses the name it knows, then the entry's own. |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `display_name`, `default_reasoning_effort`, `context_window`, `pricing`, `caching` (`mode`, `ttl`, and the cache rates), `capabilities`, `request`, and `flag_above` (see below). |
 
 Headers config may not set: `host`, `content-length`, `connection`, and
 `transfer-encoding` for any `api`. A built-in API also refuses the ones it sets
@@ -637,9 +638,11 @@ a probability. Servo sends `model`, `state`, and `questions` to `<base_url>/syst
   model with a message naming the provider, model, supported levels, and their source. It
   applies only when the session has no override; `--effort`/`--thinking`,
   `/effort`, and a resumed session's stored override take precedence.
+- `models.<id>.display_name` is what Servo calls the model where a person reads it, 1 to 60
+  characters. Without it Servo uses the name in the public catalog, or the ID.
 - There is no top-level `reasoning` root.
 - Provider `capabilities`, provider `caching`, provider `models`, and model
-  `capabilities`/`default_reasoning_effort`/`context_window`/`caching`/`request`/`flag_above`
+  `capabilities`/`default_reasoning_effort`/`context_window`/`caching`/`request`/`flag_above`/`display_name`
   are user-only and rejected in project files.
 
 ### Prompt caching
@@ -1263,6 +1266,26 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
 | `diff_tint` | Yes | boolean | `true` | Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens. | next session |
 | `start` | Yes | `new` \| `sessions` | `"new"` | What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the list of sessions, where `Ctrl+N` starts one. It opens a new session when an option or a prompt comes with it. | next session |
+| `thinking_verbosity` | No | `line` \| `block` | `"line"` | How much of a thought shows while the model has it. `line` keeps to one row and shows the start of the thought's newest line; `block` shows the thought as it arrives, in at most half the height of the terminal. | after `/reload` |
+| `max_width` | Yes | any | `120` | The most columns the conversation takes, 60 or more. In a wider terminal it sits in the middle. `"full"` takes the whole width. A screen that a command opens, such as `/diff`, always takes the whole width. | after `/reload` |
+| `tips` | Yes | boolean | `true` | Whether a new session shows a tip above the prompt until the first message. | after `/reload` |
+| `max_completions` | Yes | integer | `8` | The most options the list over the prompt shows at once while you type a command, a skill, or a file, up to 32. The rest scroll. `0` turns the list off. | after `/reload` |
+| `components.titleline.left` | No | any | `["{cwd} {branch}"]` | Templates at the left edge, such as `"{model}"`, or programs. | after `/reload` |
+| `components.titleline.center` | No | any | `[]` | Templates in the middle, or programs. | after `/reload` |
+| `components.titleline.right` | No | any | `["{context.percent} context", "{cost}"]` | Templates at the right edge, or programs. | after `/reload` |
+| `components.titleline.command` | Yes | string | none | The absolute path of a program that prints the whole line, in place of the three lists. | after `/reload` |
+| `components.titleline.args` | Yes | array of strings | none | The arguments of that program. | after `/reload` |
+| `components.titleline.refresh_s` | Yes | integer | none | The fewest seconds between two runs, 1 to 3600. 5 when left out. | after `/reload` |
+| `components.titleline.every_s` | Yes | integer | none | Run it again after this many seconds though nothing it reads has changed, 1 to 3600. | after `/reload` |
+| `components.titleline.timeout_s` | Yes | integer | none | The seconds after which a run is stopped, 1 to 30. 2 when left out. | after `/reload` |
+| `components.statusline.left` | No | any | `["{vim}", "{model}", "{effort}"]` | Templates at the left edge, such as `"{model}"`, or programs. | after `/reload` |
+| `components.statusline.center` | No | any | `[]` | Templates in the middle, or programs. | after `/reload` |
+| `components.statusline.right` | No | any | `["{hints}"]` | Templates at the right edge, or programs. | after `/reload` |
+| `components.statusline.command` | Yes | string | none | The absolute path of a program that prints the whole line, in place of the three lists. | after `/reload` |
+| `components.statusline.args` | Yes | array of strings | none | The arguments of that program. | after `/reload` |
+| `components.statusline.refresh_s` | Yes | integer | none | The fewest seconds between two runs, 1 to 3600. 5 when left out. | after `/reload` |
+| `components.statusline.every_s` | Yes | integer | none | Run it again after this many seconds though nothing it reads has changed, 1 to 3600. | after `/reload` |
+| `components.statusline.timeout_s` | Yes | integer | none | The seconds after which a run is stopped, 1 to 30. 2 when left out. | after `/reload` |
 | `notifications.method` | Yes | `auto` \| `bell` \| `off` | `"auto"` | How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing. | next session |
 | `notifications.on` | Yes | array of strings | `["needs_you", "error", "finished"]` | What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done. | next session |
 | `notifications.min_work_s` | Yes | integer | `30` | Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does. | next session |
@@ -1272,13 +1295,117 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 
 {/* /config */}
 
-`bash_verbosity`, `transcript_verbosity`, `submit_while_running`, `editing_mode`,
-`diff_tint`, and `notifications` are `tui` config read by core, accepted even in a build
-without the TUI plugin linked.
+Core reads all of these but `disabled` and `hook_timeout_s`, and accepts them even in a
+build without the TUI plugin linked.
 `disabled` and `hook_timeout_s` are host-owned plugin keys and require the TUI
 plugin. An invalid value names the accepted ones. Unknown `tui` keys are errors
 naming the key. [Vim editing](/reference/configuration/keybinds/#vim-editing)
 lists what `"editing_mode": "vim"` adds.
+
+### Title line and status line
+
+`components` arranges the first and the last line of the terminal interface. These are
+the defaults:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "components": {
+      "titleline": {
+        "left": ["{cwd} {branch}"],
+        "center": [],
+        "right": ["{context.percent} context", "{cost}"]
+      },
+      "statusline": {
+        "left": ["{vim}", "{model}", "{effort}"],
+        "center": [],
+        "right": ["{hints}"]
+      }
+    }
+  }
+}
+```
+
+A list that you set replaces that list alone, and holds at most 8 entries. An entry is a
+template or a [program](#a-program-on-a-line). `/reload` applies a change.
+
+#### Templates
+
+A template is text with values in braces. `{{` writes a brace. A template whose values
+are all empty is left out with its text.
+
+| Value | Shows | Empty when |
+|---|---|---|
+| `{cwd}` | The session's folder, with your home folder as `~` | |
+| `{branch}` | `⤷` and the branch | The folder is on no branch |
+| `{title}` | The session's title, at most 40 cells | It has none yet |
+| `{session}` | The session's ID | No session is open |
+| `{vim}` | `INSERT` or `NORMAL` | Vim editing is off |
+| `{model}` | The model's name, after its provider's when two models you can use have the same name | No session is open |
+| `{model.id}` | The model as config writes it, such as `anthropic/claude-opus-5-6` | No session is open |
+| `{provider}` | The provider's name | No session is open |
+| `{effort}` | The reasoning effort, such as `High` | None is in force |
+| `{permission_mode}` | `All`, `Manual`, or `Auto` | |
+| `{context.percent}` | How full the context is. Amber from 80% | The window is not known, or no reply has come since the context changed |
+| `{context.used}`, `{context.window}` | Tokens in the context, and how many it can hold | Not known |
+| `{cost}` | What the session and its agents cost. Amber from 80% of a cost limit | A price is not known |
+| `{diff.added}`, `{diff.removed}`, `{diff.files}` | Lines added, lines removed, and files changed in the session | Nothing changed, or it is not known |
+| `{tokens.in}`, `{tokens.out}`, `{tokens.reasoning}` | The tokens of the last reply | None were reported |
+| `{jobs}`, `{agents}` | `2 jobs`, `1 agent` | None is running |
+| `{sandbox}` | `macOS sandbox`, `Linux sandbox`, or `No sandbox` | The session cannot say |
+| `{hints}` | The keys that work now. It has to be an entry of its own | |
+
+`{name:color}` sets the color: `bright`, `dim`, `faint`, `green`, `red`, `amber`, `blue`,
+or `cyan`, each in the tone of the [theme](/reference/configuration/themes/).
+
+On a narrow terminal, entries are left out whole: the center first, then the right from its
+first entry, then the left from its last.
+
+#### A program on a line
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "components": {
+      "titleline": { "right": [{ "command": "/usr/local/bin/git-state", "args": ["--short"] }] },
+      "statusline": { "command": "/usr/local/bin/my-status" }
+    }
+  }
+}
+```
+
+An entry that is an object runs a program and shows the first line it prints. With `command`
+in place of the three lists, one program prints the whole line. The two lines run at most 4
+programs together. Only user config can name one.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `command` | | The absolute path. It runs with no shell, in the session's folder, outside the sandbox. |
+| `args` | `[]` | Its arguments. |
+| `refresh_s` | `5` | The fewest seconds between two runs, 1 to 3600. |
+| `every_s` | | Also run it after this many seconds when nothing changed, 1 to 3600. |
+| `timeout_s` | `2` | The seconds after which a run is stopped, 1 to 30. |
+
+It reads the values from its environment. The name is `SERVO_LINE_` and the value's name in
+capitals, with `_` for `.`: `SERVO_LINE_CONTEXT_PERCENT`, `SERVO_LINE_DIFF_ADDED`. Numbers have no
+unit, and what is not known is an empty string.
+
+| Variable | Differs from the template |
+|---|---|
+| `SERVO_LINE_CWD` | The whole path |
+| `SERVO_LINE_COST` | Dollars with four decimals and no `$` |
+| `SERVO_LINE_SANDBOX` | `macOS`, `Linux`, or `none` |
+| `SERVO_LINE_ROW` | `titleline` or `statusline` |
+| `SERVO_LINE_COLUMNS` | The width of the line |
+| `SERVO_LINE_BUSY` | `1` while a turn runs, else `0` |
+
+Of Servo's own environment it gets only `PATH`, `HOME`, `USER`, `TZ`, the locale, and the
+temporary folder, so no key reaches it.
+
+It prints UTF-8, of which 200 characters are shown, or 500 for a whole line. The 16 basic ANSI
+colors and bold work, and every other escape sequence is dropped. A run that fails leaves the
+last good line. After three failures in a row the program is off until `/reload`, a warning
+says why, and a whole line shows its default.
 
 ### Notifications
 
