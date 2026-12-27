@@ -2528,12 +2528,17 @@ async fn a_name_the_log_cannot_take_is_an_error_not_a_silent_success() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// An entry as a transcript holds it.
+fn entry(id: Option<servo_agent_sdk::MsgId>, message: Message) -> Arc<TranscriptEntry> {
+    Arc::new(TranscriptEntry::new(id, message))
+}
+
 /// A conversation the session published: a task, a reply that ran one command,
 /// its result, and a later question.
-fn published_transcript() -> Vec<servo_agent_sdk::TranscriptEntry> {
+fn published_transcript() -> Vec<Arc<servo_agent_sdk::TranscriptEntry>> {
     vec![
-        TranscriptEntry::new(Some("msg_2".into()), Message::user("fix the build")),
-        TranscriptEntry::new(
+        entry(Some("msg_2".into()), Message::user("fix the build")),
+        entry(
             Some("msg_4".into()),
             Message::Assistant {
                 blocks: {
@@ -2558,7 +2563,7 @@ fn published_transcript() -> Vec<servo_agent_sdk::TranscriptEntry> {
                 name: None,
             },
         ),
-        TranscriptEntry::new(
+        entry(
             None,
             Message::Tool {
                 tool_call_id: "call_1".into(),
@@ -2569,7 +2574,7 @@ fn published_transcript() -> Vec<servo_agent_sdk::TranscriptEntry> {
                 annotations: Vec::new(),
             },
         ),
-        TranscriptEntry::new(Some("msg_6".into()), Message::user("and the tests?")),
+        entry(Some("msg_6".into()), Message::user("and the tests?")),
     ]
 }
 
@@ -2622,12 +2627,12 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
 
     let shared = super::SharedContext::default();
     let entries = vec![
-        TranscriptEntry::new(Some("msg_2".into()), Message::user("go")),
-        TranscriptEntry::new(
+        entry(Some("msg_2".into()), Message::user("go")),
+        entry(
             Some("msg_3".into()),
             Message::developer("a background job settled"),
         ),
-        TranscriptEntry::new(
+        entry(
             Some("msg_4".into()),
             Message::Assistant {
                 blocks: vec![servo_agent_sdk::AssistantBlock::ToolCall(
@@ -2642,7 +2647,7 @@ async fn reading_context_refuses_an_unknown_id_and_shortens_a_long_result() {
                 name: None,
             },
         ),
-        TranscriptEntry::new(
+        entry(
             None,
             Message::Tool {
                 tool_call_id: "call_1".into(),
@@ -2692,7 +2697,7 @@ async fn reading_context_says_where_a_message_from_elsewhere_came_from() {
             part("\n[ends]"),
         ],
     );
-    shared.sync_transcript(&[TranscriptEntry::new(Some("msg_2".into()), message)]);
+    shared.sync_transcript(&[entry(Some("msg_2".into()), message)]);
     let current = CurrentSession {
         lineage: Lineage {
             hosting: Hosting::new("sess_parent".into(), 0, &dir).with_context(shared),
@@ -2923,9 +2928,9 @@ fn a_finished_turn_with_no_reply_says_so() {
 }
 
 fn since(messages: &[Message], before: usize) -> Option<String> {
-    let entries: Vec<TranscriptEntry> = messages
+    let entries: Vec<Arc<TranscriptEntry>> = messages
         .iter()
-        .map(|message| TranscriptEntry::new(None, message.clone()))
+        .map(|message| entry(None, message.clone()))
         .collect();
     answer_since(&entries, before)
 }

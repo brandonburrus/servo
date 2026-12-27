@@ -232,30 +232,51 @@ pub(super) fn activity_ts(event: &Event) -> Option<&str> {
 /// The index entry the log implies, for a `meta.json` that is gone or wrong,
 /// and whether a person named the session.
 pub(super) fn rebuild_meta(id: &SessionId, events: &[Event]) -> (SessionMeta, bool) {
-    let mut meta = SessionMeta::new(
-        id.clone(),
-        String::new(),
-        None,
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-        String::new(),
-        None,
-        0,
-        None,
-        SessionStatus::Idle,
-        String::new(),
-    );
-    let mut named = false;
+    let mut rebuilt = Rebuilt::new(id);
     for event in events {
-        apply(&mut meta, &mut named, event);
+        rebuilt.apply(event);
     }
-    if meta.created_at.is_empty() {
-        meta.created_at = utc_now();
+    rebuilt.finish()
+}
+
+/// [`rebuild_meta`] for a log that is read an event at a time.
+pub(super) struct Rebuilt {
+    meta: SessionMeta,
+    named: bool,
+}
+
+impl Rebuilt {
+    pub(super) fn new(id: &SessionId) -> Self {
+        let meta = SessionMeta::new(
+            id.clone(),
+            String::new(),
+            None,
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            None,
+            0,
+            None,
+            SessionStatus::Idle,
+            String::new(),
+        );
+        Self { meta, named: false }
     }
-    if meta.updated_at.is_empty() {
-        meta.updated_at = meta.created_at.clone();
+
+    pub(super) fn apply(&mut self, event: &Event) {
+        apply(&mut self.meta, &mut self.named, event);
     }
-    (meta, named)
+
+    pub(super) fn finish(self) -> (SessionMeta, bool) {
+        let Self { mut meta, named } = self;
+        if meta.created_at.is_empty() {
+            meta.created_at = utc_now();
+        }
+        if meta.updated_at.is_empty() {
+            meta.updated_at = meta.created_at.clone();
+        }
+        (meta, named)
+    }
 }

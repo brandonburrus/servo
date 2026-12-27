@@ -237,6 +237,7 @@ impl Ground {
         let context = sandbox::context(&self.sandbox, &paths)
             .with_session_dir(Some(dir))
             .with_audit(Some(Arc::new(Unheard)))
+            .with_reads_denials(false)
             .with_file_rules(files);
         let executor = app::create_executor(&self.plugins, &self.sandbox.mode, &context)?;
         let mut settings = ShellSettings::new(workspace);

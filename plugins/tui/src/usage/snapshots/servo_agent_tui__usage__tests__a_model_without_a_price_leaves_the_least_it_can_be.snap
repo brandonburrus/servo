@@ -1,0 +1,34 @@
+---
+source: plugins/tui/src/usage/tests.rs
+expression: surface.wide()
+---
+ ~/src/shop
+ ╭ Usage · At least $27.90 ───────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Usage › All sessions                                                                                               │
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ This session  This project  All sessions                                                                           │
+ │ 12 sessions, agents included                                                                          Last 30 days │
+ │                                                                                                                    │
+ │ Model                                                    Requests      Input     Output    From cache         Cost │
+ │ ≡ Total                                                     1,277     51.08M       894k           77%      $27.90+ │
+ │                                                                                                                    │
+ │   local/qwen                                                    3       120k       2.1k           77%      Unknown │
+ │   Sonnet 5                                                     70      2.80M      49.0k           77%       $24.50 │
+ │   Haiku 5                                                   1,204     48.16M       843k           77%        $3.40 │
+ │                                                                                                                    │
+ │ Day (UTC)                                                                                    Requests         Cost │
+ │   Sun Dec 27        ███████████████████                                                         1,213       $6.50+ │
+ │   Mon Dec 21        ████████████████████                                                           20        $7.00 │
+ │   Sun Dec 20        ████████████████████████████████████████                                       40       $14.00 │
+ │   Sat Nov 28        █                                                                               4      $0.4000 │
+ │                                                                                                                    │
+ │ local/qwen has no known price.                                                                                     │
+ │ Set one in your config:                                                                                            │
+ │ https://getservo.dev/reference/configuration/config-json/#pricing                                                  │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ a/model                                                                               ← → Period  Tab Scope  Esc Close

@@ -157,6 +157,7 @@ impl ExecutorFactory for MacosExecutorFactory {
                 home: context.home.as_deref().map(normalized),
                 broker,
                 watcher,
+                reads_denials: context.reads_denials,
                 grants: AtomicU32::new(0),
             }))
         }
@@ -296,6 +297,8 @@ struct MacosExecutor {
     home: Option<PathBuf>,
     broker: Option<Arc<Broker>>,
     watcher: Arc<Watcher>,
+    /// Whether anything asks for the refusals, which the watcher takes a while to start for.
+    reads_denials: bool,
     /// Spawns given more than the policy allows.
     grants: AtomicU32,
 }
@@ -304,7 +307,8 @@ struct MacosExecutor {
 struct SandboxedChild {
     inner: Box<dyn ExecChild>,
     tag: String,
-    watcher: Arc<Watcher>,
+    /// `None` when nothing asks what was refused.
+    watcher: Option<Arc<Watcher>>,
     broker: Option<Arc<Broker>>,
     token: Option<String>,
 }
@@ -346,7 +350,9 @@ impl ExecChild for SandboxedChild {
             .zip(self.token.as_deref())
             .map(|(broker, token)| broker.refusals(token))
             .unwrap_or_default();
-        let watcher = Arc::clone(&self.watcher);
+        let Some(watcher) = self.watcher.clone() else {
+            return denials;
+        };
         let tag = self.tag.clone();
         // Reading the log blocks until the canary arrives.
         let logged = tokio::task::spawn_blocking(move || watcher.collect(&tag)).await;
@@ -413,9 +419,11 @@ impl Executor for MacosExecutor {
     fn prepare(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         // The handshake with the log waits on the kernel and on a child
         // process, so it runs where waiting is allowed.
-        let watcher = Arc::clone(&self.watcher);
+        let watcher = self.reads_denials.then(|| Arc::clone(&self.watcher));
         Box::pin(async move {
-            let _ = tokio::task::spawn_blocking(move || watcher.start()).await;
+            if let Some(watcher) = watcher {
+                let _ = tokio::task::spawn_blocking(move || watcher.start()).await;
+            }
         })
     }
 
@@ -450,7 +458,9 @@ impl Executor for MacosExecutor {
             Some(_) => None,
         };
         // Started before the command, so that none of its refusals are missed.
-        self.watcher.start();
+        if self.reads_denials {
+            self.watcher.start();
+        }
         let tag = self.watcher.tag();
         // Before a credential is made, which would outlive a spawn that fails here.
         let granted = capabilities.as_ref().map_or(&[][..], |grant| &grant.write);
@@ -526,7 +536,7 @@ impl Executor for MacosExecutor {
         Ok(Box::new(SandboxedChild {
             inner: child,
             tag,
-            watcher: Arc::clone(&self.watcher),
+            watcher: self.reads_denials.then(|| Arc::clone(&self.watcher)),
             broker: self.broker.clone(),
             token,
         }))

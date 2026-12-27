@@ -11,7 +11,7 @@ use servo_agent_sdk::{
     ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
     SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
     SessionStatus, Sessions, StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest,
-    Warning,
+    UsageNews, UsageQuery, UsageStream, Warning,
 };
 
 use crate::agents::fake::FakeTree;
@@ -33,6 +33,8 @@ pub(crate) struct FakeLibrary {
     pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,
     /// What each search finds in turn, and the log around it.
     pub(crate) finds: Mutex<Vec<FoundSession>>,
+    /// What is said while the use of sessions is added up. Nothing follows the last.
+    pub(crate) used: Mutex<Vec<UsageNews>>,
     pub(crate) did: Mutex<Vec<String>>,
     /// Why the next thing that is asked for is refused, when it is.
     pub(crate) refusal: Mutex<Option<String>>,
@@ -180,6 +182,21 @@ impl SessionLibrary for FakeLibrary {
         let found = self.finds.lock().expect("not poisoned").clone();
         let items = found.into_iter().map(|found| Ok(SearchItem::Found(found)));
         Ok(Box::pin(futures::stream::iter(items)))
+    }
+
+    async fn usage(&self, query: UsageQuery) -> Result<UsageStream> {
+        let what = query.project.map_or_else(
+            || "everything".to_owned(),
+            |project| project.display().to_string(),
+        );
+        self.does(format!("added up {what}"))?;
+        let news = self.used.lock().expect("not poisoned").clone();
+        // What is not there yet is waited for.
+        let news = futures::stream::iter(news.into_iter().map(Ok::<_, Error>));
+        Ok(Box::pin(futures::StreamExt::chain(
+            news,
+            futures::stream::pending(),
+        )))
     }
 
     async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage> {

@@ -225,6 +225,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         form: None,
         agents: None,
         cost: None,
+        used: None,
         diff: None,
         behind: None,
         sessions: None,
@@ -8366,6 +8367,45 @@ fn only_the_units_a_window_needs_are_laid_out() {
         "a jump to the top laid out {}",
         laid(&app)
     );
+}
+
+/// Rows a reader is far from take memory for nothing. Coming back to them shows what a
+/// surface shows that always held them.
+#[test]
+fn rows_far_above_the_newest_are_let_go_of() {
+    let mut app = surface_of(wrapped_replies(2_000));
+    let mut held = surface_of(wrapped_replies(2_000));
+    let laid = |app: &crate::app::App| app.rendered.borrow().laid_units();
+    let before = screen_rows(&mut app, 60);
+    screen_rows(&mut held, 60);
+    {
+        let view = View::from(&app);
+        let mut rendered = app.rendered.borrow_mut();
+        for unit in 0..2_000 {
+            rendered.measure(view.blocks, unit);
+        }
+    }
+    assert_eq!(laid(&app), 2_000);
+    // The row it was at has another number now, which only a draw may change.
+    app.scroll = 0;
+
+    assert_eq!(screen_rows(&mut app, 60), before);
+    let kept = laid(&app);
+    assert!((100..1_500).contains(&kept), "it keeps {kept}");
+    for key in [
+        KeyCode::PageUp,
+        KeyCode::PageUp,
+        KeyCode::Up,
+        KeyCode::PageDown,
+    ] {
+        for app in [&mut app, &mut held] {
+            app.key(KeyEvent::new(key, KeyModifiers::NONE));
+        }
+        assert_eq!(screen_rows(&mut app, 60), screen_rows(&mut held, 60));
+    }
+    app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+    let top = screen_rows(&mut app, 60);
+    assert!(top[2].contains("answer 000"), "{top:#?}");
 }
 
 /// An empty transcript has no unit to lay out and nothing above it.

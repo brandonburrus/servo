@@ -795,8 +795,12 @@ async fn prepare(
     mut left: oneshot::Receiver<()>,
 ) -> Result<Option<Box<Ready>>> {
     // The first fenced block of a reply must not pay for the syntax set on a frame's
-    // path, and building it overlaps with the rest of this.
-    let warming = tokio::task::spawn_blocking(crate::markdown::warm_syntaxes);
+    // path, and building it overlaps with the rest of this. A session with nothing in it
+    // has no use for it before its first turn, and it is megabytes.
+    let warming = start
+        .resume
+        .is_some()
+        .then(|| tokio::task::spawn_blocking(crate::markdown::warm_syntaxes));
     let settled = match caps.control.as_deref() {
         Some(control) => settle(control, &project, &news, &mut left).await?,
         None => Some((StartupAnswer::proceed(), false)),
@@ -832,7 +836,9 @@ async fn prepare(
         notes,
         ..
     } = open(&*caps.sessions, &start, &here()?).await?;
-    let _ = warming.await;
+    if let Some(warming) = warming {
+        let _ = warming.await;
+    }
     warnings.extend(answer.warnings);
     warnings.extend(key_warnings);
     let mut ready = match read(Arc::clone(&session), &start, &warnings).await {

@@ -1246,7 +1246,6 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         })?;
     }
     ready_to_review(&permissions).await?;
-    fanout.restore_history(log.events);
     // What the session was started with says it of an agent.
     if read_only && resumed.is_none() && !recorded_read_only {
         session.record_read_only();
@@ -1297,15 +1296,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         settle_descendants(descendants);
         // After those, because an agent's own log is where its answer is read from,
         // and it is closed there.
-        CurrentSession::resume_agents(
-            hosting,
-            host,
-            emitter,
-            children.clone(),
-            &fanout.committed(),
-        )
-        .await;
+        CurrentSession::resume_agents(hosting, host, emitter, children.clone(), &log.events).await;
     }
+    // Last, because what the log held is only read back in part from here on.
+    fanout.restore_history_of(log.events, session.entries());
 
     logging_cell.acknowledge_warning();
     Ok(Built {

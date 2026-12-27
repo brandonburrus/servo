@@ -139,6 +139,9 @@ provider's help.
 used, and what the money went on: which agents, which of your messages, and which
 models. It keeps up while the session works.
 
+[`/usage`](/reference/slash-commands/usage/) shows what each model and day cost, over this
+project or all your sessions.
+
 ## Stop before a request
 
 With `budgeting.predictive_stopping` on, which is the default, Servo estimates
@@ -220,7 +223,7 @@ A budget stops a model doing its job. It cannot stop one working around it.
 
 Remove the limits, set `budgeting.disabled: true`, or run
 `servo plugin disable budgeting`. With the plugin off, nothing is capped, and
-`servo usage` and `/cost` say to enable it.
+`servo usage`, `/cost`, and `/usage` say to enable it.
 
 ## Recap
 
@@ -238,3 +241,4 @@ Remove the limits, set `budgeting.disabled: true`, or run
 - [Budgeting plugin reference](/reference/built-in-plugins/budgeting/)
 - [`servo usage`](/reference/commands/usage/)
 - [`/cost`](/reference/slash-commands/cost/)
+- [`/usage`](/reference/slash-commands/usage/)
