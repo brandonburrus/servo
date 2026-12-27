@@ -5,14 +5,14 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::protocol::{MsgId, TransientPayload, TurnReason};
+use servo_agent_sdk::protocol::{MsgId, Routed, TransientPayload, TurnReason};
 use servo_agent_sdk::{
-    CommittedPayload, ContentPart, Event, Presentation, ReqId, Row, RowEntry, RowTemplate, Rows,
-    StreamItem, ThinkingVerbosity, TurnId,
+    CommittedPayload, ContentPart, Event, ModelNames, Presentation, ReqId, Row, RowEntry,
+    RowTemplate, Rows, StreamItem, ThinkingVerbosity, TurnId,
 };
 
 use super::{Settled, View, draw};
-use crate::app::{App, Block, TurnEnd};
+use crate::app::{App, Block, TurnEnd, TurnRouted};
 use crate::figures::Lines;
 use crate::history::History;
 use crate::menu::Candidate;
@@ -175,6 +175,7 @@ fn over(reason: TurnReason) -> TurnEnd {
         cost: None,
         messages: Vec::new(),
         lines: None,
+        routed: None,
     }
 }
 
@@ -213,6 +214,21 @@ fn a_turn_says_how_it_ended_what_it_cost_and_what_it_changed() {
     assert_eq!(
         said(&mut app, over(TurnReason::Error)),
         "✗ Failed after 1m 12s"
+    );
+    let mut routed = TurnRouted::default();
+    routed.add(
+        "copilot",
+        Routed::new("Fusion", vec!["small".to_owned(), "opus".to_owned()]),
+    );
+    routed.say(&ModelNames::default().with_model("copilot/opus", "Opus 5.6", true));
+    let chosen = TurnEnd {
+        cost: Some(40_000_000_000),
+        routed: Some(routed),
+        ..over(TurnReason::Completed)
+    };
+    assert_eq!(
+        said(&mut app, chosen),
+        "✓ Completed in 1m 12s   $0.04   Fusion used small and Opus 5.6"
     );
     let unknown = TurnEnd {
         took: None,

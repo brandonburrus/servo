@@ -1,0 +1,27 @@
+# A connection that drops before the reply has begun is retried like any other
+# transient failure, whichever shape the reply was asked for in, and each drop is
+# reported.
+reply:
+  - disconnect: true
+  - disconnect: true
+  - assert:
+      messages: 2
+    text: "recovered after two drops"
+  - disconnect: true
+  - assert:
+      messages: 2
+    text: "recovered without a stream"
+actions:
+  - run: ["run", "try twice"]
+    wait_ms: 30000
+  - run: ["run", "--no-stream", "try once more"]
+    wait_ms: 30000
+expect:
+  requests: 5
+  processes:
+    - exit: 0
+      stdout_contains: ["recovered after two drops"]
+      stderr_contains: ["retry 1", "retry 2"]
+    - exit: 0
+      stdout_contains: ["recovered without a stream"]
+      stderr_contains: ["retry 1"]

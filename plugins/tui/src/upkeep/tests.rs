@@ -31,6 +31,7 @@ fn turn(id: &str) -> Block {
         cost: None,
         messages: Vec::new(),
         lines: None,
+        routed: None,
     })
 }
 

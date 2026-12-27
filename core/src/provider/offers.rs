@@ -296,7 +296,9 @@ impl ConfiguredProviders {
             }
         };
         let entry = self.config.provider(&model.provider);
-        let title = self.config.model_title(&model.provider, &entry, &model.id);
+        let title = self
+            .config
+            .model_title(&model.provider, &entry, &model.id, Some(listed));
         OfferedModel::new(model.id)
             .with_display_name(title)
             .with_context_window(profile.context_window)

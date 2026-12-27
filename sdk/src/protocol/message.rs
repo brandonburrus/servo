@@ -1136,6 +1136,31 @@ pub struct ServedBy {
     pub system_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<String>,
+    /// The models that a router chose for the reply, when a router is what was asked. It is
+    /// apart from `model` because none of them is a surprise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed: Option<Routed>,
+}
+
+/// What a router did with a reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Routed {
+    /// What a person calls the router, such as `Fusion`.
+    pub router: String,
+    /// The ids of the models it used, each once, in the order they were first used.
+    pub models: Vec<String>,
+}
+
+impl Routed {
+    #[must_use]
+    pub fn new(router: impl Into<String>, models: Vec<String>) -> Self {
+        Self {
+            router: router.into(),
+            models,
+        }
+    }
 }
 
 impl ServedBy {
@@ -1149,7 +1174,15 @@ impl ServedBy {
             model,
             system_fingerprint,
             service_tier,
+            routed: None,
         }
+    }
+
+    /// The same with the models that a router chose.
+    #[must_use]
+    pub fn with_routed(mut self, routed: Option<Routed>) -> Self {
+        self.routed = routed;
+        self
     }
 }
 
@@ -1304,6 +1337,14 @@ pub enum ModelDelta {
     Reasoning(ReasoningDelta),
     /// Who the endpoint says served the reply. Sent once, before `Finish`.
     Served(ServedBy),
+    /// Something to tell the person now, such as how a router goes about the request. It
+    /// becomes a `session.notice`, and no part of the reply.
+    Notice {
+        message: String,
+        /// The ids of the models that `message` names, each a word of its own.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        models: Vec<String>,
+    },
     Text(TextDelta),
     ToolCall {
         index: u32,

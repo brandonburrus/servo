@@ -15,7 +15,8 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 Each area states what must be true for the area to be considered done. Slices that deliver them are in the [roadmap](../ROADMAP.md).
 
 These criteria describe intended behavior, not implementation status. Use the
-[deliverable index](../ROADMAP.md#deliverables) to see what is implemented.
+[deliverable index](../ROADMAP.md#deliverables) to see what is implemented, and
+[acceptance tests](acceptance-tests.md) for the tests that prove each criterion.
 
 ## Agent loop with a single bash tool
 - Serves: interactive session, headless task.
@@ -64,7 +65,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Acceptance criteria:
   - Multi-line input with history recall.
   - Model replies stream as rendered Markdown, including code blocks.
-  - Each command shows as a block of description, command, and (at the `output` level) the output under it, closed by a mark and a summary carrying the duration, a nonzero exit code, and the path when the block holds only a preview. `tui.bash_verbosity` decides how much is drawn and `command` is the default; a failure shows its output whatever the level. Blocks expand to show the full captured output.
+  - Each command shows as a block of description, command, and (at the `output` level) the output under it, closed by a mark and a summary carrying the duration and a nonzero exit code. A block that holds only a preview says how much is left out, and never names the file that the output was saved to. `tui.bash_verbosity` decides how much is drawn and `command` is the default; a failure shows its output whatever the level. Blocks expand to show the full captured output.
   - `tui.transcript_verbosity` is `full` or `condensed` (default). In condensed mode contiguous pure thoughts, working or succeeded commands, the background jobs those commands start, and the questions those commands ask fold into one Transcript Rollup naming only the Transcript Rollup components it contains: `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`, `asked <N> questions`, `loaded <N> skills`, and `called <N> MCP tools`. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call counts as a called tool instead of a command; listing, searching, and reading the help of a server's tools are not calls. The current action stays visible until the next arrives; a settled trailing pure thought folds immediately into the Transcript Rollup, and a closed thought on prose answering a group folds into that group's Transcript Rollup without a duplicate row; prose, notes, failures, and user turns stay visible and split groups. `Ctrl+O` expands one group at a time and `Esc` closes it; closed turns and idle groups fold whole.
   - The title line shows the folder, the branch, and how full the context is; the status line shows the model on the left and the keys on the right. Config rearranges both. The session ID is printed on exit.
   - `/model` switches the model for the next turn: the status row and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
@@ -98,7 +99,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - A session open in one Servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them. One of `servo run --no-session` is deleted when the run ends.
-- Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the frontend shows an error and refuses to send until the session log can be appended to again.
+- Edge cases: the final saved record is partially written → dropped on load with a notice; the session log cannot be written, as on a full disk → the session says so and ends, naming the command that resumes it.
 - Dependencies: the agent loop.
 
 ## Inspectability

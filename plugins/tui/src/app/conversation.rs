@@ -87,6 +87,8 @@ pub(crate) struct Conversation {
     pub(crate) beats: crate::figures::Beats,
     /// The messages of the turn that runs, or of the next one.
     pub(super) heard: Vec<MsgId>,
+    /// What a router chose for the turn that runs.
+    pub(super) routed: Option<TurnRouted>,
     /// What each message cost, as last told.
     pub(super) costs: BTreeMap<MsgId, u64>,
     pub(crate) thinking: Option<Instant>,
@@ -245,6 +247,7 @@ impl Conversation {
             turn_began: None,
             beats: Default::default(),
             heard: Vec::new(),
+            routed: None,
             costs: BTreeMap::new(),
             thinking: None,
             turn_ms: None,
@@ -961,8 +964,18 @@ impl Conversation {
                 ..
             }) => self.model_delta(reasoning, text, tool_call_delta),
             EventPayload::ModelResponse {
-                thought_ms, usage, ..
-            } => self.model_response(change, thought_ms, usage),
+                thought_ms,
+                usage,
+                served,
+                ..
+            } => {
+                if let Some(routed) = served.and_then(|served| served.routed) {
+                    let mut all = self.routed.take().unwrap_or_default();
+                    all.add(self.provider(), routed);
+                    self.routed = Some(all);
+                }
+                self.model_response(change, thought_ms, usage)
+            }
             EventPayload::ModelError {
                 error_kind,
                 status,
@@ -1146,6 +1159,7 @@ impl Conversation {
             EventPayload::Notice {
                 kind: NoticeKind::Compaction,
                 message,
+                ..
             } => {
                 self.compacted(Compactor::Session, message);
                 true
@@ -1153,6 +1167,17 @@ impl Conversation {
             EventPayload::Notice {
                 kind: NoticeKind::Feedback,
                 message,
+                models,
+            } if !models.is_empty() => {
+                let mut note = ModelsNote::new(message, self.provider(), &models);
+                note.say(&self.names);
+                self.push_block(Block::Models(note));
+                true
+            }
+            EventPayload::Notice {
+                kind: NoticeKind::Feedback,
+                message,
+                ..
             } => {
                 self.feedback(message);
                 true
@@ -1438,6 +1463,7 @@ impl Conversation {
         self.log_end = None;
         self.turn_since = self.began(at);
         self.turn_began = at;
+        self.routed = None;
         self.turn_ms = Some(0);
         self.thinking = None;
         true
@@ -1811,7 +1837,11 @@ impl Conversation {
                 cost: None,
                 messages: std::mem::take(&mut self.heard),
                 lines: None,
+                routed: self.routed.take(),
             };
+            if let Some(routed) = &mut ended.routed {
+                routed.say(&self.names);
+            }
             ended.began(began);
             ended.costs(&self.costs);
             self.push_block(Block::Turn(ended));
@@ -1838,6 +1868,34 @@ impl Conversation {
             self.touch(*at);
         }
         !new.is_empty()
+    }
+
+    /// The provider that is asked.
+    fn provider(&self) -> &str {
+        self.model.split_once('/').map_or("", |(name, _)| name)
+    }
+
+    /// Call the providers and models by `names`. Says whether one is new.
+    pub(crate) fn call_by(&mut self, names: ModelNames) -> bool {
+        if self.names == names {
+            return false;
+        }
+        let mut new = Vec::new();
+        for (at, block) in self.blocks.numbered_mut() {
+            let named = match block {
+                Block::Turn(ended) => ended.routed.as_mut().is_some_and(|it| it.say(&names)),
+                Block::Models(note) => note.say(&names),
+                _ => false,
+            };
+            if named {
+                new.push(at);
+            }
+        }
+        self.names = names;
+        for at in new {
+            self.touch(at);
+        }
+        true
     }
 
     /// The last turn that ended, while none runs.
