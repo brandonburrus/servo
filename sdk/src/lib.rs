@@ -71,6 +71,7 @@ mod hooks;
 pub mod host;
 #[cfg(feature = "plugin")]
 mod inspection;
+pub mod json;
 #[cfg(feature = "plugin")]
 mod library;
 #[cfg(feature = "plugin")]
@@ -294,7 +295,9 @@ pub use plugin::{
     Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
-pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
+pub use pricing::{
+    CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier, cost_of_reply,
+};
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]

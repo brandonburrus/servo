@@ -6,6 +6,7 @@
 //! file a `set` changes. `--resolved` alone reads more: every layer, `-c` and the
 //! environment among them, to say what is in force here and what set it.
 
+use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -71,7 +72,8 @@ pub(crate) fn run(
             if json {
                 for entry in &entries {
                     out.line(
-                        serde_json::json!({ "key": entry.key, "value": entry.value }).to_string(),
+                        sorted(serde_json::json!({ "key": entry.key, "value": entry.value }))
+                            .to_string(),
                     )?;
                     if out.is_closed() {
                         break;
@@ -124,7 +126,7 @@ fn list_resolved(sources: &Sources, json: bool) -> Result<u8, Fail> {
     let mut out = Out::stdout();
     if json {
         for setting in &settings {
-            out.line(printable_json(resolved_json(setting).to_string()))?;
+            out.line(printable_json(sorted(resolved_json(setting)).to_string()))?;
             if out.is_closed() {
                 break;
             }

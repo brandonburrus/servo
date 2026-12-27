@@ -509,6 +509,23 @@
       },
       "type": "object"
     },
+    "copilot": {
+      "additionalProperties": false,
+      "description": "GitHub Copilot: its models and Copilot Fusion as a provider, through the copilot program",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "core": {
       "additionalProperties": false,
       "description": "Runs the agent loop and reaches the built-in model providers.",

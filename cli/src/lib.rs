@@ -532,7 +532,9 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.
     if json {
-        match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
+        match serde_json::to_string_pretty(&servo_agent_sdk::json::sorted(inspect::report(
+            &prompt, &tools, &commands,
+        ))) {
             Ok(text) => printed(|out| out.line(table::printable_json(text))),
             Err(error) => missing(
                 &format!("the report could not be serialized: {error}"),

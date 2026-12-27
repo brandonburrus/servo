@@ -114,7 +114,7 @@ fn found_key(
     provider: &NewProvider,
     env: &BTreeMap<String, String>,
 ) -> Result<Option<String>, Fail> {
-    if provider.preset.is_some_and(Preset::is_local) {
+    if provider.preset.is_some_and(|preset| !preset.needs_key()) {
         return Ok(None);
     }
     let how = "name the variable that holds it with --key-env, or pass the key on stdin with \
