@@ -918,6 +918,51 @@ async fn a_missing_dir_runs_nothing() {
     assert!(matches!(error, ShellError::NoSuchDirectory(_)));
 }
 
+/// Each command without a named shell is a process of its own, so neither a `cd` nor
+/// the `dir` of one call is where the next one starts.
+#[tokio::test]
+async fn a_change_of_directory_ends_with_its_command() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let root = root.path().canonicalize().expect("a canonical root");
+    let sub = root.join("sub");
+    std::fs::create_dir(&sub).expect("a subdirectory");
+    let shell = shell(&root);
+    let mut printed = Vec::new();
+    for (command, dir) in [
+        ("cd sub && pwd", None),
+        ("pwd", None),
+        ("pwd", Some("sub")),
+        ("pwd", None),
+    ] {
+        let call = ShellCall {
+            dir,
+            ..call(command, 30)
+        };
+        let outcome = shell
+            .run(call, &CancellationToken::new())
+            .await
+            .expect("the command runs");
+        printed.push(std::path::PathBuf::from(outcome.output.trim_end()));
+    }
+    assert_eq!(printed, [sub.clone(), root.clone(), sub, root]);
+}
+
+/// Nobody is there to type, so a command that reads its input is told at once that
+/// there is none instead of waiting for its timeout.
+#[tokio::test]
+async fn a_command_that_waits_for_input_gets_its_end_at_once() {
+    let root = std::env::temp_dir();
+    let outcome = shell(&root)
+        .run(
+            call("cat; read -r line || echo no line", 30),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the command runs");
+    assert_eq!(outcome.stopped, None, "it did not wait for its timeout");
+    assert_eq!(outcome.output, "no line\n");
+}
+
 #[tokio::test]
 async fn a_tilde_dir_expands_to_the_home_directory() {
     let root = std::env::temp_dir();
@@ -956,6 +1001,29 @@ async fn a_command_that_outlives_its_timeout_is_killed() {
         outcome.header()
     );
     assert!(!outcome.status.success());
+}
+
+/// The shell that waits for a child exits on the interrupt, which the child ignores. The
+/// call still leaves nothing running.
+#[tokio::test]
+async fn a_timeout_kills_what_the_command_started() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let mut settings = ShellSettings::new(dir.path());
+    settings.grace = Duration::from_millis(200);
+    let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+    let stubborn =
+        "bash -c 'trap \"\" INT; while :; do echo beat >> beats; sleep 0.05; done' & wait";
+    let outcome = shell
+        .run(call(stubborn, 1), &CancellationToken::new())
+        .await
+        .expect("a timed out command still reports");
+    assert_eq!(outcome.stopped, Some(Stop::Timeout));
+
+    let beats = || std::fs::read(dir.path().join("beats")).map_or(0, |beats| beats.len());
+    let written = beats();
+    assert!(written > 0, "the child was at work");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(beats(), written, "the child went on after the call ended");
 }
 
 #[tokio::test]
@@ -1003,29 +1071,6 @@ async fn cancelling_stops_the_command() {
 /// A shell that saves whatever it leaves out into `outputs`.
 fn saving_shell(root: &Path, outputs: &Path) -> Shell {
     let mut settings = ShellSettings::new(root);
-/// The shell that waits for a child exits on the interrupt, which the child ignores. The
-/// call still leaves nothing running.
-#[tokio::test]
-async fn a_timeout_kills_what_the_command_started() {
-    let dir = tempfile::tempdir().expect("a temporary directory");
-    let mut settings = ShellSettings::new(dir.path());
-    settings.grace = Duration::from_millis(200);
-    let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
-    let stubborn =
-        "bash -c 'trap \"\" INT; while :; do echo beat >> beats; sleep 0.05; done' & wait";
-    let outcome = shell
-        .run(call(stubborn, 1), &CancellationToken::new())
-        .await
-        .expect("a timed out command still reports");
-    assert_eq!(outcome.stopped, Some(Stop::Timeout));
-
-    let beats = || std::fs::read(dir.path().join("beats")).map_or(0, |beats| beats.len());
-    let written = beats();
-    assert!(written > 0, "the child was at work");
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(beats(), written, "the child went on after the call ended");
-}
-
     settings.outputs_dir = Some(outputs.to_owned());
     settings.inline_output_lines = 20;
     Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new())

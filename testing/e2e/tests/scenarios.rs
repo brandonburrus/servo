@@ -55,6 +55,11 @@ fn ctrl_c_interrupts_the_turn_and_exits_three() {
 }
 
 #[test]
+fn ctrl_c_stops_a_command_two_sessions_down_that_ignores_it() {
+    servo_agent_e2e::common::run("grandchild-interrupt");
+}
+
+#[test]
 fn a_status_failure_names_the_url_and_the_config_key() {
     servo_agent_e2e::common::run("wrong-path");
 }
