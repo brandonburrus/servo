@@ -3,8 +3,8 @@
 ## 2026-12-27
 
 - [`servo update`](tech/distribution.md#servo-update), the [daily check](tech/distribution.md#the-daily-check) with `update.check`, and
-  [`servo uninstall`](tech/distribution.md#servo-uninstall) exist (`F76`, `F173`). Uninstall is refused while any session is open, not only
-  a working one, and leaves exported sessions, which it cannot tell from the owner's files.
+  [`servo uninstall`](tech/distribution.md#servo-uninstall) exist (`F76`, `F173`). Uninstall warns of open sessions and stops them after a
+  yes, as the owner chose over refusing. It leaves exported sessions, which it cannot tell from the owner's files.
 - The owner raised the limit of a [release archive](tech/distribution.md) from 20 to 30 MiB, and release binaries are built for size,
   since 0.18.1 was over the old limit and did not build on a Mac in 10 minutes. The owner allowed those build jobs 15 minutes.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and

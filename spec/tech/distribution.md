@@ -199,8 +199,13 @@ run. Without it each exits `2` and changes nothing.
   are named by title and cannot be told from the owner's own files.
 - **The program goes last**, after the secrets, the worktrees, and the home. A step that fails stops the rest and
   exits `1`, so the command can be run again.
-- **It is refused while any session is open**, working or not, naming `servo session stop --all`. A session that
-  is open writes to the folder that is being deleted. The exit code is `1`.
+- **Open sessions are stopped first**, working or not, with or without `--data`. A warning before the question
+  says how many there are, and a yes, or `--yes`, agrees to it. Each host is ended as
+  [`servo session stop`](detached-sessions.md#leaving-and-coming-back) does. A process that has a session and is
+  no host, such as a `servo run`, gets `SIGTERM`, and `SIGKILL` when it still has the session after 10 seconds.
+  Its number comes from the lock that it holds. What a killed one left running is stopped too. If one cannot
+  be stopped, or another is opened meanwhile, nothing is removed and the exit code is `1`. With `--data` the
+  home is read again afterwards, so work that a stopped agent left in a worktree stays.
 - **Declining exits `1`**, and having nobody to ask exits `2` and names `--yes`.
 - **A worktree that holds work is never deleted**, also with `--data`: changes that are not committed,
   commits that are on no other branch, or a lock. They are in Servo's home by default, so what stays is listed.
@@ -275,7 +280,7 @@ never through a setting.
 | The script | Each of the four targets; Rosetta; `--version` and `--dir`; a wrong checksum; no checksum tool; a folder Cargo installed to; a cut-off script; a folder not on `PATH`; another `servo` first on `PATH`; `dash` and `bash` |
 | `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an open session goes on |
 | Not replaced | The Mac app's copy, through the link in `~/.local/bin`; Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
-| `servo uninstall` | Each option; yes, no, and nobody to ask; a session open in a terminal and in a run; a home with files that are not Servo's, links, and exports; a worktree with changes, with commits of its own, locked, and with neither; Cargo and a build from source; a folder that cannot be written |
+| `servo uninstall` | Each option; yes, no, and nobody to ask; a session open in a terminal and in a run, both stopped, and one that has to be killed; a home with files that are not Servo's, links, and exports; a worktree with changes, with commits of its own, locked, and with neither; Cargo and a build from source; a folder that cannot be written |
 | The daily check | Once in 24 hours, also when it fails, with two terminals, and after the clock went back; the line once a day; off in config; refused in a project file; none in `servo run`; `servo doctor` makes no request |
 
 ## Decisions

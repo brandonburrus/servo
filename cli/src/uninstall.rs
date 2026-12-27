@@ -11,13 +11,13 @@ use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_core::{SessionStore, StoreError, storage};
-use servo_agent_sdk::{SecretStore, SessionId, StatusContribution, WORKTREES_DIR};
+use servo_agent_core::storage;
+use servo_agent_sdk::{SecretStore, StatusContribution, WORKTREES_DIR};
 
 use crate::args::{Fail, UninstallArgs};
 use crate::out::Out;
 use crate::sessions::exporting::FOLDER as EXPORTS_DIR;
-use crate::sessions::running::{self, Running};
+use crate::sessions::stopping::{self, Open};
 use crate::table::printable;
 use crate::update::installed::{By, Installed};
 use crate::update::outside_a_session;
@@ -291,42 +291,32 @@ impl Plan {
     }
 }
 
-/// How many sessions something has open under `home`: a terminal, or a run.
-fn open_sessions(home: &Path) -> Result<usize, Fail> {
-    let running = Running::read(home).map_err(|error| running::unread(&error))?;
-    let store = SessionStore::new(home);
-    let entries = match fs::read_dir(store.root()) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(running.len()),
+/// What is said of `open` sessions before anybody agrees to it.
+fn warning(open: usize) -> Option<String> {
+    let (sessions, them) = match open {
+        0 => return None,
+        1 => ("1 session is open".to_owned(), "it"),
+        many => (format!("{many} sessions are open"), "them"),
     };
-    let mut held = 0;
-    for entry in entries.flatten() {
-        let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
-        // A session in a process of its own is held by that one.
-        if running.of(&id).is_some() {
-            continue;
-        }
-        match store.holder(&id) {
-            Ok(None) | Err(StoreError::NotFound(_) | StoreError::InvalidId(_)) => {}
-            Ok(Some(_)) => held += 1,
-            Err(error) => return Err(sessions::fail(error)),
-        }
-    }
-    Ok(running.len() + held)
+    Some(format!(
+        "Warning: {sessions}. Removing Servo stops {them}, with whatever is running there."
+    ))
 }
 
-fn refuse_open(home: &Path) -> Result<(), Fail> {
-    match open_sessions(home)? {
+/// Stop every session under `home`.
+fn stop_sessions(home: &Path, out: &mut Out<impl io::Write>) -> Result<(), Fail> {
+    let removed_nothing = |fail: Fail| {
+        failed(
+            format!("nothing was removed: {}", fail.problem()),
+            fail.hint(),
+        )
+    };
+    stopping::stop_all(home, |line| out.line(line)).map_err(removed_nothing)?;
+    match Open::read(home)?.len() {
         0 => Ok(()),
-        count => Err(failed(
-            format!(
-                "{} still open",
-                match count {
-                    1 => "1 session is".to_owned(),
-                    many => format!("{many} sessions are"),
-                }
-            ),
-            "end them with servo session stop --all, and wait for a servo run to finish",
+        _ => Err(failed(
+            "nothing was removed: a session was opened meanwhile".to_owned(),
+            "run it again",
         )),
     }
 }
@@ -363,14 +353,11 @@ fn uninstall(
     ask: Option<Ask<'_>>,
     out: &mut Out<impl io::Write>,
 ) -> Result<u8, Fail> {
-    if !args.dry_run {
-        refuse_open(&home)?;
-        if installed.by == By::Release {
-            check_writable(&installed)?;
-        }
+    if !args.dry_run && installed.by == By::Release {
+        check_writable(&installed)?;
     }
     let user = std::env::var_os("HOME").filter(|user| !user.is_empty());
-    let plan = Plan {
+    let mut plan = Plan {
         data: args.data.then(|| Data::read(&home)).transpose()?,
         user: user.map(PathBuf::from),
         installed,
@@ -378,12 +365,10 @@ fn uninstall(
     };
     let nothing = !plan.removes_program() && plan.data.as_ref().is_none_or(Data::is_empty);
     out.text(plan.text())?;
+    if !nothing && let Some(warning) = warning(Open::read(&plan.home)?.len()) {
+        out.line(warning)?;
+    }
     if args.dry_run {
-        let open = open_sessions(&plan.home)?;
-        if open > 0 {
-            let open = counted(open, "open session");
-            out.line(format!("First end {open} with servo session stop --all."))?;
-        }
         return Ok(0);
     }
     if !nothing {
@@ -391,8 +376,14 @@ fn uninstall(
             out.line("Nothing was removed.")?;
             return Ok(1);
         }
-        // One may have been opened while the question waited.
-        refuse_open(&plan.home)?;
+        // One may have been opened while the question waited, so this looks again.
+        if Open::read(&plan.home)?.len() > 0 {
+            stop_sessions(&plan.home, out)?;
+            // What they wrote last goes too, and work that they left in a worktree stays.
+            if args.data {
+                plan.data = Some(Data::read(&plan.home)?);
+            }
+        }
         if let Some(data) = &plan.data {
             data.remove(&plan.home)?;
         }

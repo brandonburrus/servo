@@ -1,5 +1,7 @@
 use std::process::Command;
 
+use servo_agent_core::SessionStore;
+
 use super::*;
 
 const ID: &str = "01KDFJ4Y7V8N3T5Q6R9SABCDEF";
@@ -122,27 +124,40 @@ fn nothing_goes_without_a_yes() {
 }
 
 #[test]
-fn an_open_session_keeps_everything() {
+fn open_sessions_are_warned_of_and_go_on_without_a_yes() {
     let place = place(By::Release);
     let store = SessionStore::new(&place.home);
     let lock = store.root().join(ID).join(servo_agent_sdk::LOCK_FILE);
     let lock = fs::File::create(lock).expect("its lock");
     lock.lock().expect("held");
-    let asked = |_: &str| -> io::Result<String> { panic!("it is refused first") };
-    let mut asked = asked;
-    let (ended, said) = place.run(UninstallArgs { yes: false, ..DATA }, Some(&mut asked));
-    let fail = ended.expect_err("a session is open");
-    assert_eq!((fail.code(), said.as_str()), (1, ""));
-    assert!(fail.hint().contains("servo session stop --all"));
-    let dry = UninstallArgs {
-        dry_run: true,
-        ..DATA
+    let warning = "Warning: 1 session is open. Removing Servo stops it";
+    let args = |yes, dry_run| UninstallArgs {
+        data: true,
+        yes,
+        dry_run,
     };
-    let (ended, said) = place.run(dry, None);
+    let (ended, said) = place.run(args(false, false), Some(&mut |_| Ok("n".to_owned())));
+    assert_eq!(ended.expect("an answer"), 1);
+    assert!(said.contains(warning), "{said}");
+    let (ended, said) = place.run(args(false, true), None);
     assert_eq!(ended.expect("a list"), 0);
-    assert!(said.contains("First end 1 open session"), "{said}");
+    assert!(said.contains(warning), "{said}");
+
+    // Its lock names no process, so there is nothing that could be stopped.
+    let fail = place
+        .run(args(true, false), None)
+        .0
+        .expect_err("it is open");
+    assert_eq!(fail.code(), 1);
+    assert!(
+        fail.problem().starts_with("nothing was removed: "),
+        "{fail}"
+    );
+    assert!(place.has_program() && place.home.join("config.json").exists());
     drop(lock);
-    assert_eq!(place.run(DATA, None).0.expect("an uninstall"), 0);
+    let (ended, said) = place.run(DATA, None);
+    assert_eq!(ended.expect("an uninstall"), 0);
+    assert!(!said.contains("Warning"), "{said}");
 }
 
 #[test]

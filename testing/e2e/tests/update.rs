@@ -17,7 +17,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Terminal, Workspace, says, wait_until};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, never, says, wait_until};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 
@@ -592,7 +592,7 @@ fn an_uninstall_removes_the_program_and_its_data_when_asked() {
 }
 
 #[test]
-fn an_open_session_goes_on_after_an_update_and_keeps_servo_installed() {
+fn an_open_session_goes_on_after_an_update_and_is_stopped_by_an_uninstall() {
     let install = Install::new(GitHub::with(NEWER));
     let mut terminal = Terminal::start(&install.command_at(&install.program));
     terminal.wait_for("mock/scenario");
@@ -600,16 +600,36 @@ fn an_open_session_goes_on_after_an_update_and_keeps_servo_installed() {
     wait_until("a session", || {
         fs::read_dir(&hosts).is_ok_and(|hosts| hosts.count() > 0)
     });
-    failed(
-        &install.servo(&["uninstall", "--yes"]),
-        1,
-        "servo session stop --all",
-    );
     let output = install.servo(&["update"]);
     assert!(output.status.success(), "{output:?}");
     let on = format!("1 open session goes on with {RUNNING}.");
     assert!(out(&output).contains(&on), "{output:?}");
     terminal.enter("say hello");
     terminal.wait_for("hello");
-    terminal.kill();
+
+    // A run in the foreground is no process that a terminal could join.
+    let mock = Mock::start(vec![never()]);
+    install.put();
+    let mut run = install.command_at(&install.program);
+    let run = run.env("SERVO_BASE_URL", mock.base_url());
+    let run = run.args(["run", "take your time"]);
+    let mut run = run
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("it runs");
+    wait_until("the run works", || mock.received() == 1);
+    let dry = install.servo(&["uninstall", "--data", "--dry-run"]);
+    assert!(
+        out(&dry).contains("Warning: 2 sessions are open"),
+        "{dry:?}"
+    );
+    assert!(run.try_wait().expect("it is ours").is_none());
+    let output = install.servo(&["uninstall", "--data", "--yes"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(out(&output).matches("Stopped ").count(), 2, "{output:?}");
+    assert_eq!(run.wait().expect("it is ours").code(), Some(3));
+    terminal.wait_to_end();
+    assert!(!install.program.exists());
+    assert!(!install.home.join("sessions").exists(), "{output:?}");
 }

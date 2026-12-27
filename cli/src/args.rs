@@ -4048,9 +4048,9 @@ Options:
   --dry-run    Print the list, and remove nothing
   --yes        Do not ask
 
-No session may be open: `servo session stop --all` ends them. A servo that Cargo
-installed or that was built from source is left where it is, and the command says how
-to remove it.
+Open sessions are stopped first, whatever they are doing. It says how many there are
+before it asks, and --yes agrees to that too. A servo that Cargo installed or that was
+built from source is left where it is, and the command says how to remove it.
 ";
 
 pub(crate) const RUN_HELP: &str = "\
