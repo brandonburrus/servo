@@ -9,6 +9,7 @@ members = [
   "plugins/automations",
   "plugins/budgeting",
   "plugins/btw",
+  "plugins/canvas",
   "plugins/checkpoints",
   "plugins/commands",
   "plugins/compaction",

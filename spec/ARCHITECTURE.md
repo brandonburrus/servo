@@ -122,6 +122,7 @@ flowchart LR
 | `plugins/acp` | `servo-agent-plugin-acp` | FSL | yes | Empty placeholder that holds the name for the planned Agent Client Protocol adapter ([F73](ROADMAP.md)) | — |
 | `plugins/auto-merge` | `servo-agent-plugin-auto-merge` | FSL | yes | Empty placeholder that holds the name for the planned auto-merge plugin ([F59](ROADMAP.md)) | — |
 | `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Empty placeholder that holds the name for the planned [automations](tech/automations.md) plugin ([F100](ROADMAP.md)) | — |
+| `plugins/canvas` | `servo-agent-plugin-canvas` | FSL | yes | Empty placeholder that holds the name for the planned [canvas](tech/canvases.md) plugin ([F68, F165](ROADMAP.md)) | — |
 | `plugins/github` | `servo-agent-plugin-github` | FSL | yes | Empty placeholder that holds the name for the planned [GitHub](tech/github.md) plugin ([F95](ROADMAP.md)) | — |
 | `plugins/web` | `servo-agent-plugin-web` | FSL | yes | Empty placeholder that holds the name for the planned [web](tech/web.md) plugin ([F71](ROADMAP.md)) | — |
 | `plugins/workflows` | `servo-agent-plugin-workflows` | FSL | yes | Empty placeholder that holds the name for the planned [workflows](tech/workflows.md) plugin ([F58](ROADMAP.md)) | — |
