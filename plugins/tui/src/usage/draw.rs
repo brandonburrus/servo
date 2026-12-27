@@ -333,7 +333,7 @@ impl Page<'_> {
             format_count(sum.requests),
             tokens(sum.input),
             tokens(sum.output),
-            sum.from_cache(),
+            sum.cached_share(),
             sum.money(self.partly()).short(),
         ];
         let right = self.cells(texts, Role::Dim, Self::cost_role(sum, Role::Prose));

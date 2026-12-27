@@ -86,7 +86,7 @@ impl Sum {
 
     /// The share of the input that came from a cache, rounded down so that it is not all of
     /// it before it is.
-    pub(super) fn from_cache(&self) -> String {
+    pub(super) fn cached_share(&self) -> String {
         match self.cached.min(self.input) {
             0 => "-".to_owned(),
             cached => {
