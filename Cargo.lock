@@ -4080,6 +4080,7 @@ version = "0.16.0"
 dependencies = [
  "async-trait",
  "futures",
+ "jiff",
  "serde_json",
  "servo-agent-sdk",
  "tokio",

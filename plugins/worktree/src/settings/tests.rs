@@ -19,6 +19,17 @@ fn nothing_configured_means_the_default_root_and_auto_off() {
     );
 }
 
+/// `0` is how recording is turned off.
+#[test]
+fn how_many_turns_are_kept_is_read() {
+    assert_eq!(Settings::default().snapshots, 100);
+    for most in [0, 5] {
+        let settings = read(serde_json::json!({ "snapshots": most })).unwrap();
+        assert_eq!(settings.snapshots, most);
+    }
+    assert!(read(serde_json::json!({"snapshots": -1})).is_err());
+}
+
 #[test]
 fn an_absolute_root_and_auto_are_read() {
     let settings = read(serde_json::json!({"root": "/srv/trees", "auto": true})).unwrap();

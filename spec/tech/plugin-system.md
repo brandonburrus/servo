@@ -365,6 +365,27 @@ offer it falls through. `deny` refuses, while `ask`, `defer`, and handler errors
 fall through to the owner, or to the headless policy when there is no owner.
 Failure never allows.
 
+- **Planned (`F184`, [ADR-0102](../adr/0102-hooks-that-steer-the-model.md)): hooks that steer the model.** The owner approved
+  the contract on 2026-12-26.
+  - **`context`**, a string in the reply of a `session_start`, `user_message`, or `tool_after` handler, is text for the model:
+    `{"context": "Use the staging database for this branch."}`. It is redacted and cut to 16 KiB with a note that it was. A handler
+    answers `HookOutcome::Context { text }`, which lets the event go on. At any other event it is ignored.
+  - **The model reads it as a named hook's**, between two lines with a random token, and not as the owner's or Servo's
+    ([`hook.context`](protocols.md#event-schema)). The text of `session_start` stands before the first message, that of
+    `user_message` after the message, and that of `tool_after` after the results of all calls of the reply.
+  - **The same text from the same handler is not added again** while the conversation still holds it, so a resume or a reload
+    repeats nothing. Text for a prompt that is blocked is dropped.
+  - **`pre_turn_end`** is a block-capable event with a matcher over `answer`. It fires in the main session when a reply without
+    tool calls has ended normally and no message waits to be read, before `turn.finished`. It does not fire after an interrupt, an
+    error, a stop, or a reply that was refused, filtered, or cut off by its length.
+  - **Its payload has `answer`**, the text of the reply, **and `continued`**, how often a hook already kept this turn going.
+  - **A block, by `decision: "block"` with a `reason` or by exit 2, keeps the turn going.** The reason reaches the model as
+    `context` does. `continue: false` is ignored at this event, where it would read as the opposite.
+  - **Five times in a turn at most.** The sixth block ends the turn as `completed`, with the warning `hook_continue_limit`, which
+    names the hook and its reason.
+  - **The owner goes first.** A message that arrives while the handlers run is read in the same turn, the block is dropped, and the
+    event fires again after the next answer. An interrupt ends the turn. A handler that fails lets it end.
+  - **`tool_after` has `tool_input`**, the call as it ran, in the form that `tool_before` has it.
 - **Transport contract.** Command handlers run the configured absolute
   `command` directly with `args` and no shell, receive the payload as JSON on
   stdin, and get the allowlisted environment (`PATH`, `HOME`, `TMPDIR`, `TMP`,
@@ -482,17 +503,18 @@ Failure never allows.
 - **A hook can hold its session's handle and warn.** `SessionCtx::session()` returns `Option<Arc<dyn SessionOps>>`, the same handle a command running in the session gets, when the host installed one (the top-level session does; a child does not). A hook runs in the turn's own task, so `spawn`, `context`, `context_text`, and `edit_context` work, and the handle has no `ask` or other driving call, as a command's has none. `SessionCtx::warn(message, hint)` commits a `session.warning` event whose `code` is the plugin's id, carrying the message and a required hint for resolving it. `SessionCtx::notice(kind, message)` commits a `session.notice` for a neutral outcome needing no action, such as `NoticeKind::Compaction`, with no hint. `SessionCtx::progress(kind, message)` broadcasts a `session.progress`, which is never logged, for something still running that a later notice of the kind will settle. Any of them is how a hook tells the person what it did or why it skipped; the warning's hint is part of what the person is told.
 - **The host mints the context.** `SessionState` is the host's handle on a session's map, and `SessionState::ctx(session, cwd, plugin)` is the only way to build one. A plugin cannot ask for a context tagged as another plugin, so isolation is a property of the type rather than of a convention a plugin follows.
 - **A plugin's per-session state directory (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)).** `SessionCtx::plugin_dir()` is `<session>/plugins/<plugin id>`, named from the session's own directory and the plugin the context is tagged with, so one plugin is never handed another's. The host sets the session directory once, when it builds the hook chain (`SessionState::set_session_dir`), and it is absent when the host has none to give, as in a unit test that never set one. The directory is **not created**: a plugin makes it (mode `0700`) when it first writes. `PLUGIN_STATE_DIR` (`"plugins"`) is an SDK constant because the host, the plugins, and the `macos` executor must agree on the name; the executor write-denies `<session>/plugins/`, which is what lets a plugin trust what it finds there, because the commands the model runs cannot have edited it ([executors](executors.md#macos-containment)). `SessionHandle::dir` and `plugin_dir` ([Session API](#session-api)) name the same paths for a command or a slash command. A fork does not copy a plugin's state, which describes the session it was made in ([sessions](sessions.md#forks)).
+- **A hook can start a process in the session's sandbox (`F8`).** `SessionCtx::spawn(spec)` runs `spec` with the session's executor and command environment, so what a repository configures git to run is confined as a command of the model is. `SpawnSpec::own_state` names one existing folder inside the calling plugin's `plugin_dir()` that this spawn may write to; `spawn` refuses any other folder, and one reached through a link. The host gives the executor with `SessionState::set_confinement`, again on a reload. The caller ends the process, and its output is not recorded. `SessionCtx::is_sandboxed()` says whether that executor confines anything, for a plugin that would run what a project names.
 - **A hook can scrub text it keeps (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)).** A hook sees a call's arguments as they will run, credentials included, and the host scrubs only the copy it records. `SessionCtx::redact(text)` returns `text` with what the session's redaction boundary removes taken out (the session's secrets and whatever its redactor recognises), so a plugin that keeps any of that text itself, such as a label in its own store, passes it through first. What a plugin says is redacted for it, before it is logged, shown, or read by the model: the reason and hint of a verdict, the error of a fault, and the text of `warn`, `notice`, and `progress`. `redact` is synchronous, and with no redactor installed, which is a host that never set one, it returns the text unchanged: it is never a reason for a plugin to refuse to work. The host installs the closure (`SessionState::set_redactor`, a `RedactFn`) on the hook chain when the session gets its boundary and again when a reload replaces it, so `redact` always scrubs through the boundary the session records with.
 - **A hook can ask what it may store (`F135`).** `SessionCtx::storage()` answers a `StorageRoom` for the files the plugin lists as extras: `Free`, `Trim(bytes)` to drop the oldest and ask again, or `Stop(reason)`. It measures the disk, so it is called off the runtime. The host installs it with `SessionState::set_storage`, and without one the answer is `Free` ([storage](storage.md#while-a-session-is-open)). `parse_size` reads a size as the config does.
 - **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
 
-**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint to remove the field. Project config may set plugin entries only after the project is trusted (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)), and a trusted project may only tighten the keys the plugin's manifest declares under `narrow` ([config](config.md)); an untrusted project's gated keys are refused headlessly, asked about in the TUI's startup question box, or skipped per `trust.deny_behavior`, and the project's plugin block is shape-validated only once trust applies.
+**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; `command` and `args` are kept for external plugins (`F53`, deferred), and entries setting either field are rejected with a hint to remove the field. Project config may set plugin entries only after the project is trusted (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)), and a trusted project may only tighten the keys the plugin's manifest declares under `narrow` ([config](config.md)); an untrusted project's gated keys are refused headlessly, asked about in the TUI's startup question box, or skipped per `trust.deny_behavior`, and the project's plugin block is shape-validated only once trust applies.
 
 **Settings per file.** `PluginConfig::settings()` is the merged answer, and core merges objects key by key, so two files that define the same entry under a plugin's block produce one entry neither wrote. A plugin that applies its own precedence between files reads `PluginConfig::extension::<Vec<SettingsLayer>>()` instead: each config file's own block for the plugin, the user file first and the nearest project file last, with the host-reserved keys (`disabled`, `hook_timeout_s`, `command`, `args`) removed as they are from the merged block. The `mcp` plugin does this so the nearest definition of a server wins whole. Core carries the layers inside the merged plugin settings under the host-reserved key `$layers`, strips it before the plugin reads its settings, and attaches the layers to the `PluginConfig` as that typed extension; `servo_agent_core::plugin_config(&PluginSettings, id, host)` builds a plugin's `PluginConfig` that way, layers included, for a surface that reads a plugin's configuration without loading the plugin set. A `PluginConfig` made with `PluginConfig::new`, as a unit test does, has no layers extension, which is not the same as no settings.
 
 **Editing a plugin's settings.** `PluginAdmin::edit_plugin_setting` (see [Session API](#session-api)) writes one key below a plugin's block, with the same JSONC-preserving, locked, atomic writer as enable and disable. User scope edits the user config. Project scope edits a `.servo.json` the session's configuration reads, or the project root's when none is named, and only for a trusted project: an untrusted one is refused with the `servo trust grant` hint. The write is refused before the file is touched when the first key below the block is one the host owns (`disabled`, `hook_timeout_s`, `command`, `args`). A project file's lock sits under `<SERVO_HOME>/locks/<sha256 of the path>.lock`, so no lock file lands in the repository. Core exposes the same operation as `servo_agent_core::edit_plugin_setting(&Sources, &SettingEdit)` for the CLI.
 
-**Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and `/plugin`. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, statuses, frontends, secret stores, redactors, executors, providers, context policies, external commands, and, planned with `F95`, reference sources — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: at the next reload the host selects the remaining outermost policy, or `identity` when none remains), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend). In a session `/plugin` applies the first kind itself, with [`apply_config`](#session-api). `plugins_for_session` says of each plugin why the session cannot do without it (`PluginListing::needed`), by the same rules that refuse the toggle, so the page offers no action that would be refused. A manifest's `description` is one plain sentence for the owner, because the page shows it.
+**Administration and enable/disable (`S355`/`S356`).** Core owns the shared listing, refusal, validation, JSONC writer, and applicability logic used by `servo plugin ls|enable|disable` and `/plugin`. A listing includes every contribution kind — commands, hooks, prompts, slash commands, prompt adornments, statuses, frontends, secret stores, redactors, executors, providers, context policies, external commands, and, reference sources — and is built from the installed plugin list, so a disabled plugin is still named with nothing under it. Enabling removes `<id>.disabled`; disabling writes `<id>.disabled = true` as a surgical JSONC edit that preserves comments, formatting, trailing commas, and unrelated settings, writes atomically via temp+rename in the same directory (following a symlinked config to its target, so the link survives), creates missing dirs/files as `0700`/`0600`, and preserves an existing file mode. The read-modify-write holds an exclusive lock on `<config>.lock`, as the trust store does, so concurrent edits cannot drop each other; an edit that changes nothing takes no lock and creates nothing. Unknown and required plugins are refused before touching disk; disabling is also refused for the active frontend or a provider api or executor id the running session uses (a context policy is not held: at the next reload the host selects the remaining outermost policy, or `identity` when none remains), and for the secret store while a provider in use (the session's, the configured default, or a summarizer or decision role) reads its key from it, naming the cost. In a live session, what the session uses is what its start or its last `/reload` installed, so an edit to the config releases nothing until a reload; the store is also held while the config as it reads now needs it for the next run. Candidate plugin-set validation runs before the write, on the config as it reads under the same lock the write is made under, so two concurrent edits that are each valid alone cannot combine into a config that does not load; a post-write reload failure says the file was written. A successful toggle reports whether it applies after `/reload` (a plugin without a frontend) or in the next session (a plugin that owns a frontend). In a session `/plugin` applies the first kind itself, with [`apply_config`](#session-api). `plugins_for_session` says of each plugin why the session cannot do without it (`PluginListing::needed`), by the same rules that refuse the toggle, so the page offers no action that would be refused. A manifest's `description` is one plain sentence for the owner, because the page shows it.
 
 **Ordering:** ascending `HookPhase` (`Early`, `Normal`, `Late`, `Last`), then plugin id, then registration order. Configured handlers follow, in configuration order. The first `Stop`, `Deny`, `Allow`, `Ask`, or `Block` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
@@ -674,6 +696,59 @@ pub struct FrontendStart {
   `Registry::slash_command_source`, and `commands()` hands out what there is now, the same `Arc` for one that did not
   change. Each name is a spelling as other commands have, a colon, and up to 128 letters, digits, and any of `_-./`, so
   it never meets a registered command. One that is not, or is there twice, is left out. The `mcp` plugin uses it for prompts.
+- **Name sources** (planned, `F95` and `F178`) say what a name that a person typed in a message means: `#123`
+  is an issue to the `github` plugin ([GitHub references](github.md)), and `@reviewer` an agent to the
+  `agents` plugin ([agent mentions](agent-mentions.md)). A plugin registers one with `Registry::name_source`.
+  - **The session holds the sources**, and a reload replaces them. They are ordered by `Manifest::priority`
+    ascending and then registration order, and the first that `holds` a name has it. An `@` name that none holds
+    is a file. No frontend installs one: it asks the session, so a terminal in another process has the same
+    list and the same names.
+  - **`holds` answers from memory.** The session gives the other calls a deadline of its own. `complete` and
+    `read` only read. `direct` is the one that acts.
+  - **`Inactive` means there is nothing to offer here**: the list stays closed and a message goes as typed with
+    no warning. `Unavailable` and `failed` carry one fixed line of the plugin's own wording that the list row or
+    the warning under the line shows, never a raw command's output.
+  - **The host writes the blocks** from `references`, so a plugin cannot get the escaping wrong, and sends `note`
+    as a developer message after the message. A note holds no words of a model or a definition.
+
+  The owner approved the contract on 2026-12-26, before `mcp` used `ReferenceSource`. It takes that trait's place.
+  How MCP resources move to it, with blocks and attributes of their own, is reviewed with the owner before it is built:
+
+  ```rust
+  pub enum NameSign { At, Hash }                 // the character a name starts with
+
+  pub enum NameCompletion {
+      Inactive,                                  // no list opens for this sign
+      Rows(Completions),
+      Unavailable(String),                       // the list's one row says why
+  }
+
+  #[non_exhaustive]
+  pub struct NamedLine { pub text: String, pub names: Vec<Range<usize>> }  // the names this source holds
+
+  #[non_exhaustive]
+  pub struct NameText {                          // `Default`, with setters
+      pub references: Vec<ResolvedReference>,    // each becomes a block of the message
+      pub failed: Vec<(String, String)>,         // a name sent as typed, and why
+      pub note: Option<String>,                  // for the model, beside the message
+  }
+
+  pub enum ReferenceKind { Issue, PullRequest }
+
+  #[non_exhaustive]
+  pub struct ResolvedReference { pub number: u32, pub kind: ReferenceKind, pub url: String, pub title: String, pub body: Option<String> }
+
+  #[async_trait]
+  pub trait NameSource: Send + Sync + 'static {
+      fn id(&self) -> &str;
+      fn sign(&self) -> NameSign;
+      fn holds(&self, name: &str) -> bool;       // the name without its sign
+      async fn complete(&self, typed: &str, session: Arc<dyn SessionHandle>) -> NameCompletion;
+      async fn read(&self, line: &NamedLine, session: Arc<dyn SessionHandle>) -> NameText;
+      /// Take a line that starts with a name of this source, in place of the session.
+      async fn direct(&self, _line: &NamedLine, _session: Arc<dyn SessionHandle>) -> Result<Option<DirectLine>> { Ok(None) }
+  }
+  ```
 - **A dictation source writes spoken text into the prompt field.** At most one enabled plugin may contribute one; a second is a startup error naming both plugins. The source listens and recognizes, and the frontend owns the key, the field, and the drawing, so nothing a source says is sent by itself. `Frontend::install_dictations` supplies it before `run`, `StartupAnswer::dictations` once the project is settled, and `SessionSurfaces::dictations` after `/reload` or a session switch, applied through `FrontendServices::replace_dictations`. `FrontendServices::dictate()` starts or stops a recording from a slash command, which always toggles, since there is no key to hold. When `setup()` names a slash line, the key runs that line in place of recording. `servo plugin ls` lists the source's id under `DICTATION` and in `dictations`. What the terminal does with it is in [voice input](voice.md#using-it).
 - **Prompt contributions** are rendered once per session (tech spec A5). A block is tagged `<plugin>.<id>`, and that tag is how the budget breakdown names it. The base prompt and the command index are core contributions, so they appear as `core.base` and `core.index`.
 - **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.
@@ -728,6 +803,14 @@ pub trait Sessions: Send + Sync + 'static {
     /// Copy a stored session up to a finished turn into a new stored session.
     /// The source is read without its lock; the fork is not opened.
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
+    /// What there is to choose before a fork, what is new in one, how one of its files
+    /// differs, and bringing that into the source or putting it back (fork-worktrees.md).
+    /// `seen` is `ForkChanges::seen` of what the person was shown.
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart>;
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges>;
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff>;
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken>;
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken>;
     /// Closing a handle that is already closed does nothing.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
     /// Take the surface away from a session nobody asked to end. Default: `close` it.
@@ -1031,6 +1114,9 @@ pub trait SessionOps: SessionRef {
     /// character, and for a session whose log has no `session.created` yet. Defaults
     /// to an error.
     async fn rename(&self, title: &str) -> Result<()>;
+    /// Commit `fork.taken` or `fork.untaken` to the log of this session, a fork, for
+    /// whoever moved the files. Defaults to an error.
+    async fn record_take(&self, take: ForkTake) -> Result<()>;
     /// The messages an edit can name (each says whether it made tool calls), the last
     /// request's input tokens and how many edits that count includes
     /// (`measured_edits`), the model's context window, the edits so far, and
@@ -1234,7 +1320,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks, `keychain` live status |
 | `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection, and per-spawn grants (`F36`) |
 | `compaction` | servo-agent-plugin-compaction | `compaction` context policy, `/compact`, a `TurnStart` hook that compacts when `compaction.auto` is on, and a live `Compacting` status |
-| `worktree` | servo-agent-plugin-worktree | `/worktree` and `/branch`; the CLI calls its library to create worktrees and read branches |
+| `worktree` | servo-agent-plugin-worktree | `/worktree` and `/branch`; `TurnEnd`/`ToolBefore`/`SessionEnd` hooks that record [the files of each turn](fork-worktrees.md#turn-snapshots); the CLI calls its library to create worktrees and read branches |
 | `checkpoints` | servo-agent-plugin-checkpoints | `ToolBefore`/`ToolAfter` snapshots, `TurnStart`/`TurnEnd`/`UserMessage`/`SessionEnd` hooks, `/undo`, and the turn and session views of `/diff` |
 | `context_files` | servo-agent-plugin-context-files | Prompt contributions `context_files.files` and `context_files.rules`; `ModelRequest`/`ToolBefore`/`ToolAfter` hooks attaching nested context files and glob rules |
 | `skills` | servo-agent-plugin-skills | `skill` command (installed only when a skill exists), the `skills.index` prompt block, and one yielding slash command per skill |
@@ -1253,8 +1339,8 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
 | `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
 | `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
-| `github` (planned, `F95`) | servo-agent-plugin-github | A composer reference source and the `github.references` prompt block ([GitHub references](github.md)) |
-| `external` (planned, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
+| `github` (planned, `F95`) | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` and the `github.references` prompt block ([GitHub references](github.md)) |
+| `external` (deferred, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command
 
@@ -1441,11 +1527,11 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
   - Text content prints as-is and other content as compact JSON with binary payloads elided. An error result or a failed connection exits 1; a usage error exits 2.
   - Transports are stdio, Streamable HTTP, and legacy SSE, with OAuth for remote servers. Servers run on the host, outside the executor and its sandbox; configuration scope and project trust are the boundary ([ADR-0025](../adr/0025-mcp-client.md)).
-- **External (subprocess) plugins (planned, `F53`):**
+- **External (subprocess) plugins (deferred, `F53`):**
   - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
   - Each will be spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins will contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
   - Protocol: [protocols.md](protocols.md#external-plugin-protocol).
-- **`@tool` functions (planned, `F82`):** the Python SDK's decorator will turn a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.
+- **`@tool` functions (deferred, `F82`):** the Python SDK's decorator will turn a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.
 
 ## Crate features
 
