@@ -83,7 +83,7 @@ async fn start(session: &StubSession, cwd: &Path) {
         &["serve".to_owned()],
         Some("web"),
         cwd,
-        None,
+        crate::manager::Asked::default(),
         1 << 20,
     )
     .await

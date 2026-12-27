@@ -179,3 +179,20 @@ fn asking_for_each_answer_again_lets_out_the_ones_held() {
     assert_eq!(counts(&bell), (1, 1));
     assert!(mail.waiting());
 }
+
+/// A wake whose time is up lets go of its own hold, and of no newer one.
+#[test]
+fn letting_go_of_an_older_hold_leaves_the_newer_one() {
+    let ids = ["1".to_owned(), "2".to_owned()];
+    let (mail, bell) = with_bell(Bell::default());
+    let older = mail.wait_for(ids.clone());
+    let newer = mail.wait_for(ids.clone());
+    drop(mail.post(report("1", "first")));
+
+    mail.let_go(older, &ids);
+    assert!(!mail.waiting(), "the newer wake still holds it");
+
+    mail.let_go(newer, &ids);
+    assert!(mail.waiting());
+    assert_eq!(counts(&bell), (0, 0), "letting go rings nobody");
+}

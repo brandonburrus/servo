@@ -10,7 +10,8 @@ use std::thread::JoinHandle;
 
 use async_trait::async_trait;
 use servo_agent_core::storage::{
-    self, Daily as Pass, Kinds, Survey, Temporary, Trim, TrimRefusal, Trimmed, Unit,
+    self, Daily as Pass, Gone, Holding, Kinds, Survey, Temporary, Trim, TrimRefusal, Trimmed, Unit,
+    Whole,
 };
 use servo_agent_core::{
     ConfigOverride, LoadedConfig, OverLimit, ProjectConfigPolicy, SessionStore, Sources,
@@ -22,18 +23,26 @@ use servo_agent_sdk::{
     StoredSize, TrimReport, TrimRequest, TrimmedSession,
 };
 
-use crate::args::{Fail, StorageArgs, StorageTrimArgs};
+use crate::app::Given;
+use crate::args::{Fail, Resume, StorageArgs, StorageTrimArgs};
+use crate::deleting::ForSpace;
 use crate::out::Out;
 use crate::table::{self, printable, printable_json};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
-use crate::{app, plugins, sessions, style};
+use crate::{app, manager, memory, plugins, sessions, style};
 
 /// What the shell offers after `servo storage trim`: the kinds of the default build.
 pub(crate) const KINDS: &[&str] = &["checkpoints", "snapshots", "outputs", "jobs"];
 
 /// How many of the largest sessions `--json` lists.
 const LARGEST: usize = 10;
+
+/// How many sessions a sentence names.
+const NAMED: usize = 3;
+
+/// What goes from a session that is deleted.
+const WHOLE: &str = "the whole session";
 
 /// Every kind this build knows, those of a plugin that is turned off included: what it
 /// left behind still takes space.
@@ -53,10 +62,12 @@ struct Context {
     config: StorageConfig,
     /// Where Servo makes worktrees, when the settings say so in a way that reads.
     worktrees: Option<PathBuf>,
+    /// What this command was given, for a session that is deleted.
+    given: Given,
 }
 
 impl Context {
-    fn read(sources: &Sources) -> Result<Self, Fail> {
+    fn read(sources: &Sources, given: Given) -> Result<Self, Fail> {
         let loaded = LoadedConfig::read(sources).map_err(app::fail_from)?;
         let store = sessions::store_in(sources)?.0;
         let home = store
@@ -72,7 +83,20 @@ impl Context {
             kinds: kinds()?,
             config: loaded.storage(),
             worktrees: worktrees.ok(),
+            given,
         })
+    }
+
+    /// How a pass deletes whole sessions.
+    fn deletes(&self) -> ForSpace<'_> {
+        ForSpace {
+            store: &self.store,
+            overrides: &self.given,
+        }
+    }
+
+    fn trim(&self, wanted: &Trim) -> Result<Trimmed, TrimRefusal> {
+        storage::trim(&self.store, &self.kinds, wanted, &self.deletes())
     }
 
     /// Refuse `asked` when it has a name that nothing stored goes by.
@@ -106,7 +130,10 @@ pub(crate) fn run(
     verb: &Verb,
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
-    let context = Context::read(&settings(verb.needs.policy()?, overrides)?)?;
+    let context = Context::read(
+        &settings(verb.needs.policy()?, overrides)?,
+        overrides.to_vec().into(),
+    )?;
     match args {
         StorageArgs::Show { json } => {
             let shown = Shown::read(&context)?;
@@ -157,7 +184,15 @@ pub(crate) fn keep(id: &str, kept: bool) -> Result<u8, Fail> {
     Ok(0)
 }
 
-fn counted(count: usize, what: &str) -> String {
+/// That `count` sessions are deleted with their conversations.
+fn deleting_whole(count: usize) -> String {
+    format!(
+        "{} deleted with the conversation",
+        counted(count, "whole session")
+    )
+}
+
+pub(crate) fn counted(count: usize, what: &str) -> String {
     match count {
         1 => format!("1 {what}"),
         many => format!("{many} {what}s"),
@@ -334,9 +369,25 @@ impl Shown {
             0 => None,
             bytes => Some(format!("about {} of temporary files", size(bytes))),
         };
+        // Whether one of them holds work takes a look at git, which this does not wait for.
+        let deleted = match due.deleted {
+            0 => String::new(),
+            count => format!(
+                "\nThen, if they hold no work: {}, about {}",
+                deleting_whole(count),
+                size(due.deleted_bytes)
+            ),
+        };
         if due.sessions == 0 {
+            if temporary.is_none() && due.deleted > 0 {
+                return format!(
+                    "Next trim, if they hold no work: {}, about {}",
+                    deleting_whole(due.deleted),
+                    size(due.deleted_bytes)
+                );
+            }
             return match (over, temporary) {
-                (_, Some(temporary)) => format!("Next trim: {temporary}"),
+                (_, Some(temporary)) => format!("Next trim: {temporary}{deleted}"),
                 (true, None) => "Over the limit, and nothing that may be removed is left. \
                          servo session keep --off lets go of a kept session."
                     .to_owned(),
@@ -350,7 +401,7 @@ impl Shown {
         });
         let temporary = temporary.map_or_else(String::new, |files| format!(", and {files}"));
         format!(
-            "Next trim: {}{age}, about {}{temporary}",
+            "Next trim: {}{age}, about {}{temporary}{deleted}",
             counted(due.sessions, "session"),
             size(due.bytes)
         )
@@ -377,10 +428,7 @@ impl Shown {
                 })
             })
             .collect();
-        let due = match context.config.over_limit {
-            OverLimit::Trim => self.survey.due(&Trim::by(&context.config)),
-            OverLimit::Warn => self.survey.due(&Trim::temporary()),
-        };
+        let due = self.survey.due(&Trim::by_itself(&context.config));
         serde_json::json!({
             "schema_version": 1,
             "total_bytes": self.survey.total(),
@@ -403,6 +451,8 @@ impl Shown {
                 "sessions": due.sessions,
                 "bytes": due.bytes,
                 "temporary_bytes": due.temporary,
+                "deleted_sessions": due.deleted,
+                "deleted_bytes": due.deleted_bytes,
             },
         })
     }
@@ -448,15 +498,18 @@ pub(crate) struct Health {
     pub(crate) least: u64,
     /// A name in `session.storage.trim` that nothing goes by, and which names there are.
     pub(crate) unknown: Option<(String, String)>,
+    /// The memory that running sessions use.
+    pub(crate) memory: memory::Sessions,
 }
 
 /// Look at the storage without changing it.
 pub(crate) fn health(sources: &Sources) -> Result<Health, Fail> {
-    let context = Context::read(sources)?;
+    let context = Context::read(sources, Given::default())?;
     let survey = storage::survey(&context.store, &context.kinds).map_err(sessions::fail)?;
     let everything = Trim {
         after_days: Some(0),
-        limit: None,
+        // Whole sessions go only over a limit.
+        limit: Some(0).filter(|_| context.config.over_limit == OverLimit::Delete),
         ..Trim::by(&context.config)
     };
     let total = survey.total();
@@ -471,8 +524,9 @@ pub(crate) fn health(sources: &Sources) -> Result<Health, Fail> {
         total,
         limit: context.config.limit,
         free,
-        least: total.saturating_sub(due.bytes + due.temporary),
+        least: total.saturating_sub(due.bytes + due.temporary + due.deleted_bytes),
         unknown: unknown.map(|(name, hint)| (name.to_owned(), hint)),
+        memory: memory::of_sessions(&context.home),
     })
 }
 
@@ -491,6 +545,10 @@ fn asked(
         only,
         ..Trim::by(&context.config)
     };
+    // Whoever names what to trim has asked for no more than that.
+    if !kinds.is_empty() || older_than.is_some() || wanted.only.is_some() {
+        wanted.whole = Whole::None;
+    }
     if !kinds.is_empty() {
         wanted.kinds = kinds;
         wanted.temporary = Temporary::Leave;
@@ -512,23 +570,21 @@ fn trim(context: &Context, args: StorageTrimArgs, ask: Option<Ask<'_>>) -> Resul
         .transpose()?;
     let mut wanted = asked(context, args.kinds, args.older_than, only)?;
     wanted.dry_run = true;
-    let run = |wanted: &Trim| storage::trim(&context.store, &context.kinds, wanted);
-    let would = match run(&wanted) {
+    let would = match context.trim(&wanted) {
         Ok(would) => would,
         Err(TrimRefusal::Store(error)) => return Err(sessions::fail(error)),
         Err(refusal) => return refuse(&refusal),
     };
     let mut out = Out::stdout();
-    if would.freed.is_empty() {
+    if would.is_empty() {
         out.line("Nothing to trim.")?;
         return Ok(failures(&would));
     }
     if args.dry_run || !args.yes {
         out.text(listed(&would))?;
     }
-    let from = counted(would.freed.len(), "session");
     if args.dry_run {
-        out.line(format!("Would free {} from {from}.", size(would.bytes())))?;
+        out.line(format!("Would {}.", what_goes(&would, "free")))?;
         return Ok(failures(&would));
     }
     if !args.yes {
@@ -538,10 +594,8 @@ fn trim(context: &Context, args: StorageTrimArgs, ask: Option<Ask<'_>>) -> Resul
                 "pass --yes to remove it, or --dry-run to only see it",
             ));
         };
-        let question = format!(
-            "Remove {} from {from}? It cannot be brought back. [y/N] ",
-            size(would.bytes())
-        );
+        let goes = what_goes(&would, "Remove");
+        let question = format!("{goes}? It cannot be brought back. [y/N] ");
         let answer = ask(&question).map_err(|error| {
             Fail::new(
                 format!("the answer could not be read: {error}"),
@@ -554,18 +608,78 @@ fn trim(context: &Context, args: StorageTrimArgs, ask: Option<Ask<'_>>) -> Resul
         }
     }
     wanted.dry_run = false;
-    let done = match run(&wanted) {
+    // Only what the person has seen, whatever has changed since.
+    if wanted.whole != Whole::None {
+        wanted.whole = Whole::Of(would.deleted.iter().map(|gone| gone.id.clone()).collect());
+    }
+    let done = match context.trim(&wanted) {
         Ok(done) => done,
         Err(TrimRefusal::Store(error)) => return Err(sessions::fail(error)),
         Err(refusal) => return refuse(&refusal),
     };
+    let went = match done.is_empty() {
+        true => "Freed nothing".to_owned(),
+        false => what_went(&done),
+    };
     out.line(format!(
-        "Freed {} from {}. Stored sessions take {}.",
-        size(done.bytes()),
-        counted(done.freed.len(), "session"),
+        "{went}. Stored sessions take {}.",
         size(done.total)
     ))?;
     Ok(failures(&done))
+}
+
+/// `Remove 2 GiB from 3 sessions, and delete 1 session with its conversation (4 MiB)`, with
+/// `trims` as the word for the first half.
+fn what_goes(would: &Trimmed, trims: &str) -> String {
+    let trimmed = format!(
+        "{trims} {} from {}",
+        size(would.bytes()),
+        counted(would.freed.len(), "session")
+    );
+    let deleted = format!(
+        "{} ({})",
+        whole(&would.deleted),
+        size(space_of(&would.deleted))
+    );
+    match (would.freed.is_empty(), would.deleted.is_empty()) {
+        (_, true) => trimmed,
+        (true, false) => match trims.starts_with(char::is_uppercase) {
+            true => format!("Delete {deleted}"),
+            false => format!("delete {deleted}"),
+        },
+        (false, false) => format!("{trimmed}, and delete {deleted}"),
+    }
+}
+
+/// The same once it is done.
+fn what_went(done: &Trimmed) -> String {
+    let trimmed = format!(
+        "Freed {} from {}",
+        size(done.bytes()),
+        counted(done.freed.len(), "session")
+    );
+    let deleted = format!(
+        "{} ({})",
+        whole(&done.deleted),
+        size(space_of(&done.deleted))
+    );
+    match (done.freed.is_empty(), done.deleted.is_empty()) {
+        (_, true) => trimmed,
+        (true, false) => format!("Deleted {deleted}"),
+        (false, false) => format!("{trimmed}, and deleted {deleted}"),
+    }
+}
+
+/// `1 session with its conversation`, for sessions that go whole.
+fn whole(gone: &[Gone]) -> String {
+    match gone.len() {
+        1 => "1 session with its conversation".to_owned(),
+        many => format!("{many} sessions with their conversations"),
+    }
+}
+
+fn space_of(gone: &[Gone]) -> u64 {
+    gone.iter().map(|gone| gone.bytes).sum()
 }
 
 /// Which sessions something goes from, and what.
@@ -580,7 +694,15 @@ fn listed(would: &Trimmed) -> String {
             freed.id.to_string(),
         ]
     });
-    table::render(headers, rows.collect())
+    let deleted = would.deleted.iter().map(|gone| {
+        vec![
+            size(gone.bytes),
+            WHOLE.to_owned(),
+            gone.title.clone().unwrap_or_default(),
+            gone.id.to_string(),
+        ]
+    });
+    table::render(headers, rows.chain(deleted).collect())
 }
 
 /// Name the sessions something could not be removed from, and answer the exit code.
@@ -588,7 +710,47 @@ fn failures(done: &Trimmed) -> u8 {
     for (id, why) in &done.failed {
         warn(&format!("session {id} could not be trimmed: {why}"));
     }
-    u8::from(!done.failed.is_empty())
+    if let Some(held) = held_back(&done.holding) {
+        warn(&held);
+    }
+    for why in &done.left {
+        warn(&still_there(why));
+    }
+    u8::from(!done.failed.is_empty() || !done.left.is_empty())
+}
+
+/// Which sessions were not deleted since they hold work, the first few by name.
+fn held_back(holding: &[Holding]) -> Option<String> {
+    let named: Vec<String> = holding
+        .iter()
+        .take(NAMED)
+        .map(|held| {
+            let session = named(&held.id, held.title.as_deref());
+            format!("{session}: {}", printable(&held.what))
+        })
+        .collect();
+    let more = match holding.len().saturating_sub(named.len()) {
+        0 => String::new(),
+        more => format!("; and {more} more"),
+    };
+    (!named.is_empty()).then(|| {
+        format!(
+            "{} not deleted to save disk space, because work is in {}. {}{more}",
+            match holding.len() {
+                1 => "1 session was".to_owned(),
+                many => format!("{many} sessions were"),
+            },
+            match holding.len() {
+                1 => "it",
+                _ => "them",
+            },
+            named.join("; ")
+        )
+    })
+}
+
+fn still_there(why: &str) -> String {
+    format!("something of a deleted session is still there: {why}; the next servo tries again")
 }
 
 fn warn(line: &str) {
@@ -637,7 +799,7 @@ impl Admin {
         let overrides = self.0.clone();
         tokio::task::spawn_blocking(move || {
             let context = settings(ProjectConfigPolicy::IgnoreUntrusted, &overrides)
-                .and_then(|sources| Context::read(&sources))
+                .and_then(|sources| Context::read(&sources, overrides.into()))
                 .map_err(failed)?;
             work(&context)
         })
@@ -649,8 +811,16 @@ impl Admin {
 #[async_trait]
 impl StorageAdmin for Admin {
     async fn storage(&self) -> servo_agent_sdk::Result<StorageReport> {
-        self.beside(|context| Ok(Shown::read(context).map_err(failed)?.report(context)))
-            .await
+        self.beside(|context| {
+            let report = Shown::read(context).map_err(failed)?.report(context);
+            let sessions = memory::of_sessions(&context.home);
+            let running = counted(sessions.running, "session");
+            Ok(report.with_memory(vec![
+                StoragePart::new("this terminal", memory::of_this()),
+                StoragePart::new("running sessions", sessions.bytes).with_note(running),
+            ]))
+        })
+        .await
     }
 
     async fn trim(&self, request: TrimRequest) -> servo_agent_sdk::Result<TrimReport> {
@@ -659,13 +829,25 @@ impl StorageAdmin for Admin {
             let mut wanted =
                 asked(context, request.kinds, days, request.session).map_err(failed)?;
             wanted.dry_run = request.preview;
-            let done = storage::trim(&context.store, &context.kinds, &wanted).map_err(refused)?;
+            if !request.preview && wanted.whole != Whole::None {
+                wanted.whole = Whole::Of(request.delete);
+            }
+            let done = context.trim(&wanted).map_err(refused)?;
             let freed = done.freed.into_iter().map(|freed| {
                 TrimmedSession::new(freed.id, freed.title, freed.kinds.into_iter().collect())
             });
+            let deleted = done.deleted.into_iter().map(|gone| {
+                let what = vec![(WHOLE.to_owned(), gone.bytes)];
+                TrimmedSession::new(gone.id, gone.title, what)
+            });
+            let holding = done.holding.into_iter().map(|held| (held.id, held.what));
+            // What is left of a deleted session is taken by the next start, which says so
+            // if it cannot.
             Ok(TrimReport::new(done.total)
                 .with_freed(freed.collect())
-                .with_failed(done.failed))
+                .with_failed(done.failed)
+                .with_deleted(deleted.collect())
+                .with_holding(holding.collect()))
         })
         .await
     }
@@ -713,13 +895,14 @@ enum Said {
 }
 
 impl Daily {
-    /// Begin one, if one is due, under the settings of this command.
-    pub(crate) fn start(overrides: Vec<ConfigOverride>) -> Self {
+    /// Begin one, if one is due, under the settings of this command, which goes on in the
+    /// session `opens` when there is one.
+    pub(crate) fn start(overrides: Vec<ConfigOverride>, opens: Option<Resume>) -> Self {
         Self(std::thread::spawn(move || {
             // A config that does not read is the command's to complain about.
             settings(ProjectConfigPolicy::IgnoreUntrusted, &overrides)
-                .and_then(|sources| Context::read(&sources))
-                .map_or_else(|_| Vec::new(), |context| cleaned_up(&context))
+                .and_then(|sources| Context::read(&sources, overrides.into()))
+                .map_or_else(|_| Vec::new(), |context| cleaned_up(&context, opens))
         }))
     }
 
@@ -741,8 +924,23 @@ impl Daily {
     }
 }
 
-fn cleaned_up(context: &Context) -> Vec<Said> {
-    match storage::daily(&context.store, &context.kinds, &context.config) {
+fn cleaned_up(context: &Context, opens: Option<Resume>) -> Vec<Said> {
+    // The one this command is about to open must not go before it does.
+    let opens = opens.and_then(|opens| match opens {
+        Resume::Id(id) => context.store.resolve(&id).ok(),
+        Resume::Latest => {
+            let here = manager::workspace(&std::env::current_dir().ok()?).ok()?;
+            Some(context.store.latest_in(&here).ok()?.0)
+        }
+    });
+    let deletes = context.deletes();
+    match storage::daily(
+        &context.store,
+        &context.kinds,
+        &context.config,
+        &deletes,
+        opens,
+    ) {
         Ok(None) => Vec::new(),
         Ok(Some(pass)) => {
             let unknown = unknown(&context.kinds, &context.config.trim).map(|(name, hint)| {
@@ -773,6 +971,26 @@ fn summarize(pass: &Pass, limit: Option<u64>) -> Vec<Said> {
             counted(pass.trimmed.freed.len(), "stored session")
         )));
     }
+    let deleted = &pass.trimmed.deleted;
+    if !deleted.is_empty() {
+        let names = deleted.iter().take(NAMED);
+        let names: Vec<_> = names
+            .map(|gone| named(&gone.id, gone.title.as_deref()))
+            .collect();
+        let more = match deleted.len().saturating_sub(names.len()) {
+            0 => String::new(),
+            more => format!("; and {more} more"),
+        };
+        said.push(Said::Note(format!(
+            "deleted {} to stay under session.storage.limit, {} in all: {}{more}",
+            whole(deleted),
+            size(space_of(deleted)),
+            names.join("; ")
+        )));
+    }
+    said.extend(held_back(&pass.trimmed.holding).map(Said::Warning));
+    let left = pass.trimmed.left.iter();
+    said.extend(left.map(|why| Said::Warning(still_there(why))));
     for (id, why) in &pass.trimmed.failed {
         said.push(Said::Warning(format!(
             "session {id} could not be trimmed: {why}"

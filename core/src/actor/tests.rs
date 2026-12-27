@@ -2916,12 +2916,12 @@ mod through_a_driver {
         ]);
         assert_eq!(
             wake_prompt(&event),
-            "Background jobs you asked to wake on settled:\n\
+            "Background jobs you asked to wake on ended:\n\
                  - build: exited 0\n\
                  - watch: killed by signal 9\n\
                  - wait: still running\n\
                  - odd: unverified: the guard was unreadable\n\
-                 Use job list or job logs <id> for details, then continue."
+                 Use job logs <id> for the output, then continue."
         );
     }
 
@@ -3002,9 +3002,9 @@ mod through_a_driver {
             "a wake is not a user message"
         );
         let prompt = latest_developer_text(&requests[0]);
-        assert!(prompt.contains("Background jobs you asked to wake on settled:"));
+        assert!(prompt.contains("Background jobs you asked to wake on ended:"));
         assert!(prompt.contains("- build: exited 0"));
-        assert!(prompt.contains("Use job list or job logs <id>"));
+        assert!(prompt.contains("Use job logs <id>"));
         let events = driven.keeps.events();
         assert!(events.iter().any(|event| matches!(
             &event.payload,

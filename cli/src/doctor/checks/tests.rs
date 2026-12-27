@@ -982,6 +982,7 @@ fn storage_warns_when_the_limit_cannot_be_met_or_the_disk_is_nearly_full() {
         free: Some(100 << 30),
         least: 1 << 30,
         unknown: None,
+        memory: memory::Sessions::default(),
     };
     let said = |health: Health| {
         let result = storage_check(Some(Ok(health)));
@@ -992,6 +993,18 @@ fn storage_warns_when_the_limit_cannot_be_met_or_the_disk_is_nearly_full() {
     assert_eq!(
         line,
         "stored sessions take 4.0 GiB of 16 GiB; 100 GiB free on the disk"
+    );
+    let (status, line) = said(Health {
+        memory: memory::Sessions {
+            running: 2,
+            bytes: Some(180 << 20),
+        },
+        ..fine.clone()
+    });
+    assert_eq!(status, Status::Pass);
+    assert!(
+        line.ends_with("disk; 2 sessions running, using 180 MiB of memory"),
+        "{line}"
     );
     for (health, expected) in [
         (

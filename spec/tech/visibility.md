@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent visibility
-description: "The /diff and /cost screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
+description: "The /diff, /cost, and /usage screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
 tags: [spec, tech, tui, cli, notifications]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). [`/diff`](#diff), [`/cost`](#cost), and the figures of the [title line](#the-title-line) are built (`F125`) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). [`/diff`](#diff), [`/cost`](#cost), and the figures of the [title line](#the-title-line) are built (`F125`), and so is [`/usage`](#usage) (`F26`) · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`, `F26`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
 something needs them, without watching the terminal. This spec covers that, and the flags
@@ -193,19 +193,43 @@ rate are still given, and savings are not. Every model without a price is named,
 https://getservo.dev/reference/configuration/config-json/#pricing. A price of `0` is a known price.
 A log that cannot be read makes the total unknown too, and is named.
 
-## The `/usage` page
+## `/usage`
 
-The owner approved this page on 2026-12-24.
+The owner approved this on 2026-12-24, and a mock of it with days and periods on 2026-12-27.
 
-`/cost` is about this session and what limits it. `/usage` (`S330`, in `F26`) is about what was spent over time, as
-`servo usage` tells it.
+`/cost` is about this session and what limits it. `/usage` (`S330`) is about what was used over time. The
+[design](../DESIGN.md#the-usage-screen) owns how it looks.
 
-- **`/usage`** opens a page with the totals of this session. `Tab` changes between `This session` and `All sessions`,
-  and the first line names the one in view. `--since <date>` works as in `servo usage` and opens on all sessions.
-- **The numbers are those of `servo usage`**: turns, requests, tokens, cache reads and writes, the hit rate, and cost, for
-  each model and in total. With an unknown price there is no total, as in `/cost`.
-- **All sessions are read in the background**, with a count while it goes on, and `Esc` stops it. Nothing is asked of a
-  provider.
+- **`Tab` changes the scope**: `This session`, where it opens, `This project`, and `All sessions`. A project is what
+  `servo usage --here` counts. Agents are in each scope, so this session has the total of `/cost`.
+- **A table has** the requests, the tokens in and out, the share of the input from the cache, and the cost of each
+  model and in total. The most expensive model is first, after those without a known price. As in `/cost` a review
+  is no request, and the share is cached input over all input, rounded down.
+- **This project and all sessions also have days**, those of UTC, the latest first. `Enter` on a day shows its models, and on
+  a model its days. On this session `Enter` goes on to `/cost`, by model when it is on one.
+- **`Left` and `Right` choose the period**: the last 7 days, the last 30 days (where it opens), or all time.
+  `/usage --since <date>` opens on all sessions with that date as one more period.
+- **Logs are read in the background**, with a count while it goes on. `Esc` stops it and goes back to this session.
+  Each scope is read once and kept until the screen closes. Nothing is asked of a provider.
+- **An unknown price** gives this session no total, as in `/cost`. The other scopes give the part that is known as
+  `At least $70.56`, since one local model would otherwise hide the total for good. The model is named, with where to set a price.
+- **What is not counted is said**: sessions that cannot be read, by ID, and for a project how many have no folder any
+  more to tell their project by.
+
+This session uses `SessionDriver::spending_report`, asked again as for `/cost`. The other scopes ask the library:
+
+```rust
+// on SessionLibrary; dropping the stream ends the reading
+async fn usage(&self, query: UsageQuery) -> Result<UsageStream>;   // a stream of Result<UsageNews>
+
+pub struct UsageQuery { pub project: Option<PathBuf> }             // None: every session
+pub enum UsageNews { Read { done: usize, of: usize }, Report(UsageReport) }
+pub struct UsageReport { pub sessions: usize, pub rows: Vec<UsageRow>, pub unread: Vec<Skipped>, pub unplaced: usize }
+pub struct UsageRow { pub day: String, pub model: String, pub turns: u64, pub requests: u64, pub usage: Usage, pub cost: Option<u64> }
+```
+
+The `servo` binary answers it with the report behind `servo usage`, at the prices of the project or else of the folder it
+runs in. With the `budgeting` plugin off it refuses, and names the plugin.
 
 ## The title line
 
@@ -255,7 +279,7 @@ while no terminal shows its session, so the owner is told of a thing once. `meth
 |---|---|
 | `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)). Also a keychain that has been locked for two seconds while something reads it |
 | `error` | A turn fails, or a limit or a hook fault stops it |
-| `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work took at least `min_work_s` |
+| `finished` | The session is idle, no agent is live, no wake is armed, and every result has been read, and either an agent ran or the work took at least `min_work_s` |
 
 - **Core decides them all, and says so with `session.attention`**
   ([protocols](protocols.md#event-schema)). A surface turns it into a notification. It is sent
@@ -498,7 +522,7 @@ Each is additive, and every struct and enum is open to new fields and variants.
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F125`, `F154`, and `F91`.
+End-to-end tests must cover every row. They are the acceptance test for `F125`, `F154`, `F91`, and `S330`.
 
 | Area | Cases |
 |---|---|
@@ -506,6 +530,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 | Hostile repository | A configured filter, external diff, and text conversion never run; `* -diff` hides nothing; escape sequences and direction overrides in contents and names are spelled out |
 | Diff actions | Comments on one line and several; a quoted `@path` attaches nothing and a file named `!x` runs nothing; nothing sent without Enter; a line that changed since; the editor's line forms; a file named `+q`; the editor during a turn |
 | `/cost` | Agents and models; limits; savings; an unpriced model anywhere in the tree gives `Unknown` and the link; a price of zero; `budgeting` off |
+| `/usage` | This session with an agent; a project and all sessions; into a model and back; on to `/cost`; `--since` and a bad argument |
 | Title line | Each figure alone and together; narrow rows; an unpriced model; near a limit |
 | Notifications | Each event; one `finished` after agents, and none while one runs; in front, away, and before any focus report; several at once; each terminal's sequence; tmux; nothing from a command or an answer in the text; focus reports off after a panic |
 | Headless | Each limit, on a new and a resumed session and with agents; an unpriced model |
@@ -519,7 +544,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 | `/diff` opens on the last turn | It answers what the model just did |
 | An agent's own worktree is a row, and in no view | Its work is not in the owner's folder yet, and would otherwise be missing |
 | A snapshot at each end of a turn | Restore points are taken around commands, and miss an edit before the first and after the last |
-| An unknown price gives no total | A partial total reads as the real one |
+| An unknown price gives no total | A partial total reads as the real one. Over many sessions `/usage` says `At least` instead |
 | Notifications go through the terminal | They work over SSH and return the owner to the right tab |
 | Structured answers need provider support | A guarantee, not a request |
 | The same limit flags as agents | "Turn" already means the owner's whole prompt and answer |
@@ -528,4 +553,4 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 
 - **Changing files from `/diff`.** Accept and reject come with `F115`.
 - **Built-in alerts to a phone or chat.** A hook runs the owner's script.
-- **A budget over several sessions.** [`/usage`](#the-usage-page) shows what they cost and limits nothing.
+- **A budget over several sessions.** [`/usage`](#usage) shows what they cost and limits nothing.
