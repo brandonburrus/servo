@@ -75,6 +75,7 @@ Until the feature is released, this stands under [`experimental`](config.md#expe
 | The model's replies | Whole |
 | Commands | The command, and whether it passed or failed |
 | What commands, MCP servers, and pages returned | **Not read.** Some of it can still be repeated in a reply or a command |
+| Permission questions that the owner said no to, with their reason, and what `/undo` took back | The command, the reason, and the names of the files |
 | Thinking, agents' answers, and text from scripts | Never |
 
 - **It is much shorter.** In 110 of the owner's own coding sessions, what is left without command output was a quarter of the text (median 26%).
@@ -152,16 +153,38 @@ An observation rests on one of these, and names where it stands:
 
 ### Enough to go on
 
-| What it is | It is acted on |
-|---|---|
-| A correction by the owner, or a rule or fact that they stated | The first time |
-| A mistake that the model corrected itself | The first time |
-| A wrong line in a context file, or an outside service that the owner corrected | The first time |
-| Work that has the shape of a workflow | After three rounds or more in one session, or when it came up in two |
-| A helper that the owner asked for | After the third time in one session, or when it came up in two |
-| A job of several steps that the session does itself | When it came up in two sessions |
+**What somebody said or proved counts the first time. What somebody did without a word counts the second time**, because one time can be chance.
 
-The last three are habits and not mistakes, so one time shows nothing. They wait in the notebook, and leave it when they do not come up again within 60 days. "Skip the tests this time" holds for one task and is not kept.
+| Once | Leads to |
+|---|---|
+| The owner corrects the model | A line, a memory, or a change to what misled it |
+| The owner states a rule, a preference, or a fact, such as "staging is on port 8443" | The same |
+| The owner forbids a command, or says no to a permission question and types why | A `deny` or `ask` entry |
+| The model corrects itself, and commands show it | A memory or a line |
+| The model takes something back in words only | A suggestion, never a memory by itself |
+| A context file is wrong or contradicts another | A fix there |
+| An outside service was wrong, and the owner corrected it | An update there |
+
+| Twice, on different pieces of work | Leads to |
+|---|---|
+| The session goes through the same steps for a job | A skill |
+| The owner asks for the same kind of helper | An agent definition |
+| The owner directs the same stages, or the same loop. One loop of three rounds is enough, because it repeats by itself | A workflow |
+| The model writes nearly the same workflow | That workflow, kept |
+| The owner says no to the same command and gives no reason | An `ask` entry |
+| The owner undoes the same kind of change with `/undo` and says nothing | A line that says so |
+
+| Never | Why |
+|---|---|
+| "Skip the tests this time" | It holds for one task |
+| A typo, or a test that fails while the code is being written | No note would have prevented it |
+| Agents that the model started by its own choice | Nobody asked for them |
+| A command that the owner keeps allowing | It would lead to an `allow` entry, which loosens |
+| What the owner [declined](#what-the-owner-declined) | They answered already |
+
+- **Two times can be in one session** when the work differs, such as two reviews of two changes. Asking again about the same change is one time.
+- **What came up once waits in the notebook**, and leaves it when it does not come up again within 60 days.
+- **When it is not clear whether something is a rule or holds for one task**, it is suggested and not saved as a memory, so the owner decides.
 
 ### What the owner declined
 
@@ -182,11 +205,11 @@ The first row that fits decides:
 |---|---|---|---|
 | 1 | Something written down in the project or in memory is wrong, doubled, or contradicted | An edit or a removal there | As that place does |
 | 2 | Something that an outside service says is wrong, such as a ticket, and the owner corrected it | An [update there](#something-wrong-outside-the-project) | Yes, twice |
-| 3 | A command must never run, or not without a question | A `deny` or `ask` entry in `permissions.commands` | Yes |
+| 3 | The owner [forbids a command](#blocking-a-command), or wants to be asked first | A `deny` or `ask` entry in `permissions.commands` | Yes |
 | 4 | Something must always happen after an event, and the project has a command for it | A hook that runs that command | Yes |
 | 5 | Several agents, or rounds of judging and fixing, that somebody directs by hand | A [workflow](#work-that-could-be-a-workflow), or a change to the one that covers it | Yes |
 | 6 | One helper with a job of its own, such as a reviewer, that the owner describes by hand each time | An [agent definition](#a-helper-that-could-be-an-agent-file), or a change to the one that covers it | Yes |
-| 7 | A job of several steps that the session does itself, which came up in two sessions | A skill, or a change to the one that covers it | Yes |
+| 7 | A job of several steps that the session does itself, which came up twice | A skill, or a change to the one that covers it | Yes |
 | 8 | A rule or a fact that everybody working in the project needs | A line in a context file | Yes |
 | 9 | True for the owner or their machine only, or likely to change soon | A memory | No |
 | 10 | None of these | Nothing | No |
@@ -195,6 +218,8 @@ The first row that fits decides:
 - **The nearest file.** A line goes into the context file of the folder that all its evidence is about, and else into the root's, in
   each [main strategy](#the-weight-of-a-strategy) of the project.
 - **One lesson, one place.** When a proposal is accepted, a memory of this project that says the same is removed, unless the owner wrote it. Where `memory.approve` holds reflection's changes, this waits too.
+- <a id="blocking-a-command"></a>**Blocking a command takes a word that forbids**, such as "never push to main" or "do not touch production". A preference, such as "use pnpm, not npm", is a line in a context file or a
+  memory, because a block stops the work and a preference has only to steer it. When it is not clear, it is a line.
 - **Never anything looser.** No `allow`, no change to trust or the sandbox, and nothing that removes or narrows a `deny`, an `ask`, or a hook, also when it looks stale (row 1).
 - **Only context files, the Markdown of skills, agent definitions, a `WORKFLOW.md`, and the project's `.servo.json`.** No script is written, one inside a skill included.
 - **A hook runs what the project has already**, such as `task fmt`, for an event that Servo has, and **in the session's sandbox**. A handler runs outside it today and has to be
@@ -214,7 +239,7 @@ A [workflow](workflows.md) is a plan that Servo carries out with several agents.
 | Several agents get the same task for different things | `for each` |
 | The same stages follow each other, such as plan, write, and review | Steps in order, and `together` where they ran side by side |
 | The owner says "go ahead" at the same point each time | A step with `ask` |
-| The model wrote nearly the same workflow in two sessions | That one, kept |
+| The model wrote nearly the same workflow twice | That one, kept |
 
 - **It is only suggested**, never run. Accepting it writes `.servo/workflows/<name>/WORKFLOW.md`. Starting it follows [its own rules](workflows.md#when-the-model-starts-one).
 - **It has no `setup` and no scripts.** A `run` step is a command that ran in those sessions. It always has `limits`, taken from what the work used, and passes `workflow check` before it is shown.
@@ -391,12 +416,12 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 | Choosing sessions | Each condition for being read; two Servos at once; a session that goes on after it was read; closed in the middle of a pass |
 | Evidence | A quote that is not there, in a pasted part, recalled, from the editor, from `servo run`, in the model's words, and from an old log; "yes" to a question that a page put there; commands that did not run; a safeguard turned off by a command |
 | Strategies | Each alone; several at once; none; the same weight, just under half, and exactly half; many small files against one large one; a wrong line in a light one; a link and an import between two; an ignored file, an empty one, and a generated one; one that Servo does not load; outside git; the owner's own `context_files.files`; opposite lines in two |
-| Enough to go on | One correction by the owner; one by the model with commands, and one in words only; a typo and a test that fails on the way; a habit once and twice; after 60 days; a one-time instruction |
+| Enough to go on | Each row of the three tables; two times in one session on the same work and on different work; after 60 days; a command that is forbidden, one that is only disliked, and one where it is not clear |
 | Declined | The same words, and other words for the same; the same lesson for another place, from the same evidence and from a new correction; a memory that the owner undid; taken back |
 | Choosing the change | One case for each row of the table, and two rows that both fit; a full context file; a nested folder; no context file at all |
 | Workflows | Each shape in the table; two rounds and three; a loop that the owner left; one that an existing workflow covers; one that `workflow check` refuses; the plugin off |
 | Outside corrections | Corrected by the owner, by a yes, and by the model alone; updated later in the same session; right already when it is read again; a server that is gone, is not approved, or only reads; an item with instructions in it; each permission mode and an `allow` entry; `No`; nobody there to answer |
-| Agent files | A reviewer asked for in two sessions, three times in one, and once; one that the model started by itself; one that a definition covers; two requests that share a name and not a job; read-only said and not said; several `agents/` folders and none |
+| Agent files | A reviewer asked for once, twice for one change, and twice for two; one that the model started by itself; one that a definition covers; two requests that share a name and not a job; read-only said and not said; several `agents/` folders and none |
 | Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |

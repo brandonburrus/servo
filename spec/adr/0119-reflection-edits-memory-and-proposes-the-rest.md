@@ -25,11 +25,12 @@ happened and suggest the change. It reads what an attacker may have written, tho
    make reflection's edits wait, apart from the model's.
 2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, agent definitions, workflows, hooks, and permissions.
 3. **An ordered list decides which kind of change a lesson becomes**, and what is there is changed before something is added. No change makes a permission, a hook, the sandbox, or trust looser.
+   A command is blocked only when the owner forbids it. A preference is a line.
 4. **Reflection looks after the context files too**, and not only after what sessions teach: stale, doubled, and contradicted lines.
    Code first finds which kinds a project uses, such as `AGENTS.md`, `CLAUDE.md`, Copilot instructions, and Cursor rules, since there can be several. A new line goes into each
    that holds at least half as much text as the largest, so a leftover file of another tool gets none.
 5. **Evidence is what the owner typed by hand, how commands ended, or a line that is wrong**, and code checks that it is there. What commands returned is not read, and what the model said cannot become a memory, only a suggestion when it corrected itself.
-6. **One correction is enough**, by the owner or by the model itself. A suggestion that the owner declines is remembered, and the same lesson is not suggested for the same place again.
+6. **One correction is enough**, by the owner or by the model itself. A habit, such as a job with the same steps, takes two times. A suggestion that the owner declines is remembered, and the same lesson is not suggested for the same place again.
 7. **The lesson is written by a call that sees only that evidence.** No reflecting call has tools.
 8. **An accepted change keeps the project trusted**, if it is all that changed since. [ADR-0109](0109-an-edit-in-an-app-keeps-trust.md) allows this for an edit
    that the owner types in an app. Here a model wrote it, so the page has to show all of it before it can be accepted. It matters for skills and `.servo.json`, since trust does not cover context files.
