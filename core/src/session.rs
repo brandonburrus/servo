@@ -3738,14 +3738,14 @@ impl Session {
         self.let_go_of_media();
         // First, so what the log has as steered after this record was not for this turn.
         self.turn.steering.shut();
+        // What a surface asks of an idle session is read from here, so it has to
+        // include the turn that just ended, and a surface asks once it is told of the end.
+        self.sync_context();
         self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
             stopped_by: stopped_by.clone(),
         });
-        // What a surface asks of an idle session is read from here, so it has to
-        // include the turn that just ended.
-        self.sync_context();
         self.hooks
             .run_turn_end(TurnEndInput::new(turn_id.clone(), reason))
             .await;

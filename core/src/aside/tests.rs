@@ -606,6 +606,7 @@ async fn the_fork_asks_what_the_session_asks_next() {
     assert_eq!(asked[1].reasoning_effort, Some(high));
     assert_eq!(asked[1].params["temperature"], 0.25);
 }
+
 /// The tool says when a long command becomes a job, which depends on the session's
 /// settings and commands. A fork has neither, and still says the same.
 #[tokio::test]
