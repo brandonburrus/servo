@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     AssistantBlock, ContentPart, Error, Message, ModelRequest, ReasoningBlock, Result, TextBlock,
     ToolCall, WireRequest,
@@ -61,7 +62,7 @@ pub(super) fn encode_body(
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(true);
     body.insert("stream".to_owned(), json!(stream));
 
-    let body = serde_json::to_vec(&Value::Object(body))
+    let body = serde_json::to_vec(&sorted(Value::Object(body)))
         .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
     Ok(WireRequest::new(body).with_stream(stream))
 }

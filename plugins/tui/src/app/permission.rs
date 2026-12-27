@@ -34,7 +34,8 @@ use servo_agent_sdk::{
 };
 
 use super::{
-    Action, App, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval, shorten,
+    Action, App, Block, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval,
+    shorten,
 };
 use crate::input::Input;
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -502,23 +503,20 @@ impl Conversation {
         true
     }
 
-    /// The mode as the status row names it: nothing while everything runs and the
-    /// project asks for nothing else.
-    pub(crate) fn mode_label(&self) -> Option<String> {
-        let mode = self.mode.as_str();
-        let mode = format!("{}{}", mode[..1].to_uppercase(), &mode[1..]);
-        let mut notes = Vec::new();
-        notes.extend(
-            self.project_mode
-                .map(|project| format!("project: {}", project.as_str())),
-        );
-        if self.mode == PermissionMode::Auto {
-            notes.extend(self.reviews.state().map(str::to_owned));
+    /// Say in the transcript which mode is in force, in place of the last time when nothing
+    /// came after it.
+    pub(crate) fn say_mode(&mut self) {
+        const SAID: &str = "Permission mode: ";
+        let text = format!("{SAID}{}", self.mode.as_str());
+        let last = self.blocks.end().saturating_sub(1);
+        if let Some(Block::Note { text: said, .. }) = self.blocks.get_mut(last)
+            && said.starts_with(SAID)
+        {
+            *said = text;
+            self.touch(last);
+        } else {
+            self.feedback(text);
         }
-        if notes.is_empty() {
-            return (self.mode != PermissionMode::All).then(|| format!("{mode} permissions"));
-        }
-        Some(format!("{mode} permissions ({})", notes.join(", ")))
     }
 
     /// Put a question behind the ones already waiting.

@@ -736,16 +736,15 @@ fn planned_tui_keys_are_rejected_with_their_owner_hint() {
             "submit_while_running": "queue",
             "editing_mode": "vim",
             "diff_tint": false,
-            "start": "sessions"
+            "start": "sessions",
+            "thinking_verbosity": "block",
+            "max_width": "full",
+            "tips": false,
+            "max_completions": 0,
+            "components": { "titleline": { "left": ["{cwd}"] } }
         } }))
     .expect("current TUI keys are accepted");
 
-    let error = user(json!({ "tui": { "components": {} } })).expect_err("planned TUI key");
-    assert_eq!(
-        error.problem(),
-        "sets tui.components, which this build does not read"
-    );
-    assert!(error.hint().contains("titleline"), "{}", error.hint());
     let unknown = user(json!({ "tui": { "layout": "compact" } })).expect_err("unknown TUI key");
     assert!(
         unknown.hint().contains("tui.bash_verbosity"),
@@ -1123,6 +1122,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("model.backup_switch", json!("ask"), UserOnly("model.backup_switch"), Reload),
         ("providers", json!({}), Project, Reload),
         ("providers.any", json!({}), Project, Reload),
+        ("providers.any.display_name", json!("x"), UserOnly("providers.any.display_name"), Reload),
         ("providers.any.preset", json!("x"), UserOnly("providers.any.preset"), Reload),
         ("providers.any.api_by_model", json!({}), UserOnly("providers.any.api_by_model"), Reload),
         ("providers.any.api_by_model.any", json!("x"), UserOnly("providers.any.api_by_model"), Reload),
@@ -1163,6 +1163,29 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.editing_mode", json!("x"), UserOnly("tui.editing_mode"), NextSession),
         ("tui.diff_tint", json!(false), UserOnly("tui.diff_tint"), NextSession),
         ("tui.start", json!("x"), UserOnly("tui.start"), NextSession),
+        ("tui.thinking_verbosity", json!("x"), Project, Reload),
+        ("tui.max_width", json!(80), UserOnly("tui.max_width"), Reload),
+        ("tui.tips", json!(false), UserOnly("tui.tips"), Reload),
+        ("tui.max_completions", json!(0), UserOnly("tui.max_completions"), Reload),
+        ("tui.components", json!({}), Project, Reload),
+        ("tui.components.titleline", json!({}), Project, Reload),
+        ("tui.components.titleline.left", json!([]), Project, Reload),
+        ("tui.components.titleline.center", json!([]), Project, Reload),
+        ("tui.components.titleline.right", json!([]), Project, Reload),
+        ("tui.components.titleline.command", json!("/x"), UserOnly("tui.components.titleline.command"), Reload),
+        ("tui.components.titleline.args", json!([]), UserOnly("tui.components.titleline.args"), Reload),
+        ("tui.components.titleline.refresh_s", json!(5), UserOnly("tui.components.titleline.refresh_s"), Reload),
+        ("tui.components.titleline.every_s", json!(5), UserOnly("tui.components.titleline.every_s"), Reload),
+        ("tui.components.titleline.timeout_s", json!(5), UserOnly("tui.components.titleline.timeout_s"), Reload),
+        ("tui.components.statusline", json!({}), Project, Reload),
+        ("tui.components.statusline.left", json!([]), Project, Reload),
+        ("tui.components.statusline.center", json!([]), Project, Reload),
+        ("tui.components.statusline.right", json!([]), Project, Reload),
+        ("tui.components.statusline.command", json!("/x"), UserOnly("tui.components.statusline.command"), Reload),
+        ("tui.components.statusline.args", json!([]), UserOnly("tui.components.statusline.args"), Reload),
+        ("tui.components.statusline.refresh_s", json!(5), UserOnly("tui.components.statusline.refresh_s"), Reload),
+        ("tui.components.statusline.every_s", json!(5), UserOnly("tui.components.statusline.every_s"), Reload),
+        ("tui.components.statusline.timeout_s", json!(5), UserOnly("tui.components.statusline.timeout_s"), Reload),
         ("tui.notifications", json!({}), UserOnly("tui.notifications"), NextSession),
         ("tui.notifications.method", json!("x"), UserOnly("tui.notifications"), NextSession),
         ("tui.notifications.on", json!([]), UserOnly("tui.notifications"), NextSession),
@@ -1262,6 +1285,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("providers.any.models.any.backup", json!(["p/m"])),
         ("providers.any.models.any.default_reasoning_effort", json!("x")),
         ("providers.any.models.any.context_window", json!(1)),
+        ("providers.any.models.any.display_name", json!("x")),
     ] {
         keys.push((key, value, UserOnly(key), Reload));
     }
@@ -1332,9 +1356,9 @@ fn every_key_keeps_its_project_scope_and_apply_timing() {
 #[test]
 fn gated_plugin_keys_are_listed_before_gated_provider_keys() {
     let document = json!({
-        "zed": { "auto": true },
-        "providers": { "p": { "extra_body": {} } },
         "alpha": {},
+        "providers": { "p": { "extra_body": {} } },
+        "zed": { "auto": true },
     });
     let gated = scan_project(&document, Path::new("/repo/.servo.json")).unwrap();
     assert_eq!(

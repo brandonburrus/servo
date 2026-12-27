@@ -7,6 +7,7 @@
 //! untrusted project) exits 2 in the usual two lines; a failure of a server exits 1,
 //! because it is the server that failed and not the way it was asked about.
 
+use servo_agent_sdk::json::sorted;
 use std::io::{self, Write};
 
 use serde_json::{Value, json};
@@ -478,7 +479,7 @@ fn write_json(out: &mut dyn Write, value: &Value) -> Result<(), Fail> {
 }
 
 fn pretty(value: &Value) -> Result<String, Fail> {
-    serde_json::to_string_pretty(value)
+    serde_json::to_string_pretty(&sorted(value.clone()))
         .map(|text| escape_json(&text).into_owned())
         .map_err(|error| {
             Fail::new(

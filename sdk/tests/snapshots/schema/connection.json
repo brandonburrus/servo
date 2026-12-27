@@ -6274,6 +6274,13 @@
             "null"
           ]
         },
+        "display_name": {
+          "description": "What a person calls it, when something says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "effort": {
           "description": "The level it would be asked for: the one last used with it, or its default.",
           "type": [
@@ -7856,6 +7863,25 @@
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
         },
+        "max_completions": {
+          "default": 8,
+          "description": "The most options a completion list shows at once, or 0 for no list.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_width": {
+          "default": 120,
+          "description": "The most columns the conversation takes, or `None` for all there are.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "notifications": {
           "$ref": "#/$defs/Notifications",
           "default": {
@@ -7870,6 +7896,16 @@
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
+        },
+        "thinking": {
+          "$ref": "#/$defs/ThinkingVerbosity",
+          "default": "line",
+          "description": "How much of a thought the surface shows while the model has it."
+        },
+        "tips": {
+          "default": true,
+          "description": "Whether an empty conversation shows a tip.",
+          "type": "boolean"
         },
         "transcript": {
           "$ref": "#/$defs/TranscriptVerbosity",
@@ -8160,6 +8196,13 @@
     "ProviderOffers": {
       "description": "One provider and what it offers.",
       "properties": {
+        "display_name": {
+          "description": "What a person calls it, when something says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "listed_at": {
           "description": "When it last listed its models, in seconds since 1970.",
           "format": "uint64",
@@ -8483,6 +8526,10 @@
     },
     "ReadSpending": {
       "description": "Read what the session and everything below it spent.",
+      "type": "object"
+    },
+    "ReadSpendingTotals": {
+      "description": "Read the sums of what the session and everything below it spent.",
       "type": "object"
     },
     "ReapOutcome": {
@@ -9689,6 +9736,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "charged": {
+          "default": 0,
+          "description": "What a provider that names its own charge took, without saying what it went on.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "input": {
           "description": "The input that no cache had part in.",
           "format": "uint64",
@@ -9932,6 +9986,39 @@
       ],
       "type": "object"
     },
+    "SpendingTotals": {
+      "description": "The sums of a [`SpendingReport`], which stay small in a long session. Amounts are in\ntrillionths of a US dollar.",
+      "properties": {
+        "cost": {
+          "description": "What the session and everything below it cost. Absent before the first request, with\na model that has no known price, and when a log could not be read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost_limit": {
+          "description": "The cost limit of the session itself.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "What each message of the person's cost, with everything the agents did for it. One\nwhose cost is not known is left out, as all are when a log could not be read.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "Spent": {
       "description": "What the session and everything below it spent.",
       "properties": {
@@ -9939,6 +10026,23 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SpendingReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when no plugin keeps count."
+        }
+      },
+      "type": "object"
+    },
+    "SpentTotals": {
+      "description": "The sums of what the session and everything below it spent.",
+      "properties": {
+        "totals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpendingTotals"
             },
             {
               "type": "null"
@@ -10518,6 +10622,21 @@
       ],
       "type": "object"
     },
+    "ThinkingVerbosity": {
+      "description": "How much of a thought the terminal surface shows while the model has it.",
+      "oneOf": [
+        {
+          "const": "line",
+          "description": "The start of its newest line, on one row.",
+          "type": "string"
+        },
+        {
+          "const": "block",
+          "description": "All of it as it arrives, in a block of limited height.",
+          "type": "string"
+        }
+      ]
+    },
     "ToolCall": {
       "description": "A tool call the assistant made, with its arguments unparsed on purpose: a\nparse failure is reported back to the model instead of failing the turn.",
       "properties": {
@@ -10737,6 +10856,15 @@
         },
         "cached_tokens": {
           "description": "Input tokens the provider read from its prompt cache, when it says.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "charged_nano_usd": {
+          "description": "What the provider says it charged for the reply, in billionths of a US\ndollar, when it says. It is the cost, whatever the token counts come to.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -11216,6 +11344,14 @@
       },
       "reply": {
         "$ref": "#/$defs/Spent"
+      }
+    },
+    "spending.totals": {
+      "params": {
+        "$ref": "#/$defs/ReadSpendingTotals"
+      },
+      "reply": {
+        "$ref": "#/$defs/SpentTotals"
       }
     },
     "state": {

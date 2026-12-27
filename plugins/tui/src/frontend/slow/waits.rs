@@ -274,7 +274,7 @@ async fn asking_for_a_mode_that_changed_does_not_hold_the_surface() {
     desk.stays_up_during(Call::Permissions).await;
 
     desk.gates.let_go(Call::Permissions);
-    desk.lands_once("Manual permissions").await;
+    desk.lands_once("Manual  Shift").await;
 }
 
 /// No event says so before the next turn.
@@ -283,11 +283,11 @@ async fn a_mode_that_another_terminal_set_is_shown() {
     let desk = Desk::open().await;
     desk.session().tree.in_its_own_process(2, false);
     *desk.session().mode.lock().expect("not poisoned") = PermissionMode::Manual;
-    desk.shows("Manual permissions").await;
+    desk.shows("Manual  Shift").await;
 
     *desk.session().mode.lock().expect("not poisoned") = PermissionMode::All;
     desk.until("the mode is gone", |desk| {
-        desk.shared.app().mode_label().is_none()
+        desk.shared.app().mode == PermissionMode::All
     })
     .await;
 }
@@ -299,7 +299,7 @@ async fn a_mode_that_is_being_set_is_shown_once_it_is() {
     desk.session().tree.in_its_own_process(2, false);
     *desk.session().mode.lock().expect("not poisoned") = PermissionMode::Manual;
     desk.stays_up_during(Call::PermissionMode).await;
-    assert_eq!(desk.shared.app().mode_label(), None);
+    assert_eq!(desk.shared.app().mode, PermissionMode::All);
 }
 
 /// The prompt was held behind a command, and waits to hear how that one ended.

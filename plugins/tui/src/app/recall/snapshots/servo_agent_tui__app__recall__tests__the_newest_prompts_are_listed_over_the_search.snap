@@ -2,7 +2,7 @@
 source: plugins/tui/src/app/recall/tests.rs
 expression: shown(&mut app)
 ---
-/work/project
+ /work/project
 
 
 
@@ -14,15 +14,15 @@ expression: shown(&mut app)
 
 
 
-╭─ Your earlier prompts ───────────────────────────────────────────────────────╮
-│ Why does the login page flash?                                               │
-│ Rename the limiter                                                           │
-│ Review the diff                                                              │
-│ Look at the error paths first.                                               │
-│ Then the tests.                                                              │
-│ Make the login test steady                                                   │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ Search                                                                       │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ ╭─ Your earlier prompts ─────────────────────────────────────────────────────╮
+ │ Why does the login page flash?                                             │
+ │ Rename the limiter                                                         │
+ │ Review the diff                                                            │
+ │ Look at the error paths first.                                             │
+ │ Then the tests.                                                            │
+ │ Make the login test steady                                                 │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ Search                                                                     │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-4 found                             Ctrl+R Older  Enter Put in prompt  Esc Close
+ 4 found                           Ctrl+R Older  Enter Put in prompt  Esc Close

@@ -991,7 +991,7 @@ fn a_compaction_says_what_it_replaced() {
             "# What it replaced: no longer sent, but still here\n◆ Fix the build\n$ Build it",
             "Before = ~2.0k",
             "After = ~7",
-            "Model = large, 2 requests in 1.4s",
+            "Model = acme/large, 2 requests in 1.4s",
             "Cost = $0.0040",
         ],
     );
@@ -1038,7 +1038,7 @@ fn a_compaction_that_failed_says_why() {
         &[
             "Nothing changed. The model still gets every message.\n# Why\nno route\n",
             "Fix: retry it",
-            "Model = large, answered in 700ms",
+            "Model = acme/large, answered in 700ms",
         ],
     );
     let failed = |inspection| {

@@ -1,20 +1,20 @@
 ---
-source: plugins/tui/src/view.rs
+source: plugins/tui/src/view/tests.rs
 expression: drawn
 ---
-~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+ ~/src/servo ⤷ agents/tui-visual-design
 
 
 
 
 
 
-╭─ Commands and skills ────────────────────────────────────────────────────────╮
-│ /help                                                      keys and commands │
-│ /model                                              show or change the model │
-│ /new                                                   start a fresh session │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ /                                                                          → │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ ╭─ Commands and skills ──────────────────────────────────────────────────────╮
+ │ /help                                                    keys and commands │
+ │ /model                                            show or change the model │
+ │ /new                                                 start a fresh session │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ /                                                                        → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                                ↑/↓ Move  Tab Complete  Esc Close
+ Sonnet 5                                     ↑/↓ Move  Tab Complete  Esc Close

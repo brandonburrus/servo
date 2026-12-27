@@ -5,7 +5,7 @@ order: 34
 ---
 
 `/btw` asks the model one question about the conversation so far and shows the
-answer in a sidebar over the right of the terminal. The question and the answer
+answer in a sidebar at the right of the terminal. The question and the answer
 are never added to the conversation: the model does not see them on its next
 turn, and the session log does not hold them.
 
@@ -39,10 +39,16 @@ shown.
 ## The sidebar
 
 The sidebar shows your question and how long ago you asked it, then the answer
-rendered as markdown, or the error if the question could not be answered. It
-takes half the width of the terminal and at least 50 columns. A terminal
-narrower than 60 columns gives it the whole width. An answer taller than the
-sidebar scrolls. While the sidebar is open it takes every key.
+rendered as markdown, or the error if the question could not be answered. An answer
+taller than the sidebar scrolls. While the sidebar is open it takes every key.
+
+Where it goes depends on the width of the terminal:
+
+| Terminal | Sidebar |
+|---|---|
+| 130 columns or more | Beside the conversation, which moves over and wraps again, so nothing is hidden. It takes two fifths of the width, from 50 to 80 columns. |
+| 60 to 129 columns | Over the right half of the conversation, and at least 50 columns wide. |
+| Under 60 columns | Over the whole width. |
 
 | Key | Action |
 |---|---|

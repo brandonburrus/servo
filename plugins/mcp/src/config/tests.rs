@@ -755,7 +755,11 @@ fn the_definition_digest_is_deterministic_and_covers_every_effective_field() {
     }))
     .expect("parses");
     assert_eq!(base.definition_sha256(), again.definition_sha256());
-    assert_eq!(base.definition_sha256().as_str().len(), 64);
+    // Pinned: a build that hashes it another way asks for every approval again.
+    assert_eq!(
+        base.definition_sha256().as_str(),
+        "4cce326607e4afe9ca61c46c1dbfb327ec7767b5279203258b9b51e5b3c8a31b"
+    );
 
     let variants = [
         json!({ "command": "/usr/bin/other", "args": ["a"], "env": { "K": { "secret": "token" } }, "cwd": "/work", "description": "d" }),

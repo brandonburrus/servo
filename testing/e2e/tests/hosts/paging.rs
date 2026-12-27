@@ -198,6 +198,11 @@ fn a_long_session_crosses_only_as_far_as_it_is_read() {
     let whole = std::fs::metadata(log).expect("a log").len();
     let (mut terminal, relay) = overheard(&home, &mock, &id);
     assert_eq!(relay.calls::<History>(), 0);
+    // What the lines show of the session is asked for as it opens.
+    let mut last = 0;
+    while std::mem::replace(&mut last, relay.answered()) != last {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
     let opened = u64::try_from(relay.answered()).expect("a size");
     assert!(opened < whole / 5, "{opened} of {whole} bytes");
 

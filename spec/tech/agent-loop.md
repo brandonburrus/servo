@@ -253,7 +253,7 @@ before first use.
 
 {command_index}
 
-When the task is complete, reply with an overview summary of what you did.
+You can reply in GFM markdown (with mermaid).
 ```
 
 Three contributions produce it, and the split is what lets a plugin place its own block:
@@ -265,6 +265,7 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
 - Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
 - The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)).
+- The closing line says what a reply may be drawn with, since the terminal draws tables, code, and `mermaid` diagrams. It asks for no summary, which gave paragraphs where a table or a list says more.
 - The tool description, not the prompt, says what a named shell keeps.
 - The index section is omitted entirely when no command is visible to the model, its introduction included. An owner-capable session lists the core `ask-user` command; a headless or child session has no owner and omits it. A command's `Command::requires_owner` filters commands from the prompt index, `PATH` shims, and dispatcher catalog together.
 - `inspect --system-prompt --json` reports those contributions by tag, and lists the same command index as `commands[]`, which is what a test reads to check that a plugin's command reached the model.
@@ -273,4 +274,4 @@ The plugin-system spec owns the ordering rule, the duplicate-name and reserved-n
 - Budget:
   - Base contribution: ≤100 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
   - Base plus index plus contributions: the warning-only budget `budgets.system_prompt_warn_limit` (default 10000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors, without trimming context.
-- `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. `/system-prompt` brings the same report to the TUI as a page, for the running session's own prompt rather than a fresh render from configuration, and `/inspect` brings the session's messages and the records behind them.
+- `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. In the TUI, `/inspect` shows the running session's own prompt, each contribution under its name, with its messages and the records behind them.

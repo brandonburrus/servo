@@ -1352,7 +1352,6 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
             "diff",
             "cost",
             "model",
-            "system-prompt",
             "inspect",
             "effort",
             "plugin",

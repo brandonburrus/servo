@@ -14,7 +14,7 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, HelpTopic, ListFilter,
-    NoticeKind, PickItem, Result, SessionHandle, SessionId, SessionMeta, SlashCommand,
+    ModelNames, NoticeKind, PickItem, Result, SessionHandle, SessionId, SessionMeta, SlashCommand,
     SlashCommandEntry, SlashCommandOptions, ThemeList, Warning, WatchFrom,
 };
 
@@ -110,7 +110,7 @@ impl SlashCommand for Help {
 /// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 33] = [
+const LISTED: [&str; 32] = [
     "new",
     "sessions",
     "fork",
@@ -133,7 +133,6 @@ const LISTED: [&str; 33] = [
     "plugin",
     "permissions",
     "sandbox",
-    "system-prompt",
     "inspect",
     "storage",
     "theme",
@@ -348,7 +347,7 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 23] = [
+const OFFERED: [&str; 22] = [
     "new",
     "sessions",
     "fork",
@@ -357,7 +356,6 @@ const OFFERED: [&str; 23] = [
     "diff",
     "cost",
     "model",
-    "system-prompt",
     "inspect",
     "effort",
     "plugin",
@@ -879,6 +877,8 @@ struct Stored {
     checkouts: Vec<PathBuf>,
     /// The checkout the line was typed in, which a row does not need to name.
     here: Option<PathBuf>,
+    /// What the models are called.
+    names: ModelNames,
 }
 
 impl Stored {
@@ -892,6 +892,15 @@ impl Stored {
             false => ListFilter::all().with_limit(usize::MAX),
         };
         let listed = services.sessions().list(filter).await?;
+        let names = match services.surfaces() {
+            Some(surfaces) => {
+                let folder = here.to_owned();
+                // It reads files.
+                let read = tokio::task::spawn_blocking(move || surfaces.model_names(&folder));
+                read.await.unwrap_or_default()
+            }
+            None => ModelNames::default(),
+        };
         let mut entries = listed.entries;
         entries.retain(|meta| meta.id.as_str() != current);
         if !checkouts.is_empty() {
@@ -901,6 +910,7 @@ impl Stored {
             entries,
             warnings: listed.warnings,
             here: resume::checkout_of(here, &checkouts).cloned(),
+            names,
             checkouts,
         })
     }
@@ -919,7 +929,11 @@ impl Stored {
     /// When a session last moved and its model, after the name of its checkout
     /// when that is not this one.
     fn detail(&self, meta: &SessionMeta) -> String {
-        let detail = format!("{} · {}", when(&meta.updated_at), meta.model);
+        let detail = format!(
+            "{} · {}",
+            when(&meta.updated_at),
+            self.names.text(&meta.model)
+        );
         match self.elsewhere(meta) {
             Some(checkout) => format!("{checkout} · {detail}"),
             None => detail,

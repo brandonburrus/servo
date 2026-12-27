@@ -53,6 +53,10 @@ fn it_adds_up_the_session_and_its_agents_and_leads_to_their_steps() {
     surface.type_at("say goodbye\r");
     surface.wait_for("so long");
     surface.wait_until_idle();
+    // Each turn closes with its own, and the title line has all of it.
+    surface.wait_for_row("Completed in", &["$1.70"]);
+    surface.wait_for("$0.05");
+    surface.wait_for_row("project", &["$1.75"]);
 
     surface.type_at("/cost\r");
     surface.wait_for("Cost \u{b7} $1.75 of $5.00");

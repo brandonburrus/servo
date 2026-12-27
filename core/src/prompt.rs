@@ -46,12 +46,12 @@ const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
 before first use.";
 
-const CLOSING: &str = "When the task is complete, reply with an overview summary of what you did.";
+const CLOSING: &str = "You can reply in GFM markdown (with mermaid).";
 
 /// The most bytes of workspace path the environment block prints, ellipsis included.
 ///
 /// The base prompt budget is fixed while a valid checkout path is not, so the one
-/// variable part is bounded: with the rest of the base at 164 bytes a 120-byte
+/// variable part is bounded: with the rest of the base at 135 bytes a 120-byte
 /// path keeps the whole contribution well inside [`BASE_PROMPT_MAX_TOKENS`].
 const CWD_MAX_BYTES: usize = 120;
 

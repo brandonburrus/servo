@@ -2,7 +2,7 @@
 source: plugins/tui/src/opening/tests.rs
 expression: "desk.shared.drawn()[0]"
 ---
-~/project
+ ~/project
 
 
 
@@ -19,10 +19,10 @@ expression: "desk.shared.drawn()[0]"
 
 
 
+  ⟡ Tip: /help explains everything by topic
 
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ What's next?                                                             → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-╭──────────────────────────────────────────────────────────────────────────────╮
-│                                                                            → │
-╰──────────────────────────────────────────────────────────────────────────────╯
-
-                                              Shift+Enter Newline  Ctrl+O Expand
+                                             Shift+Enter Newline  Ctrl+O Expand

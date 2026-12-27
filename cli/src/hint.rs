@@ -36,10 +36,42 @@ impl Context {
     }
 }
 
+/// The API that is a program on this machine and not an address.
+const COPILOT: &str = "copilot";
+
+/// The next step for a failure of GitHub Copilot, which has no address or key to check.
+fn copilot_error(kind: &str, status: Option<u16>) -> Option<&'static str> {
+    Some(match (kind, status) {
+        ("invalid_key", _) | (_, Some(401)) => "sign in again with copilot login",
+        ("quota", _) => {
+            "the account has no AI credits left: see github.com/settings/copilot for when they \
+             reset, or pick a model of another provider with -m"
+        }
+        ("rate_limit", _) | (_, Some(429)) => {
+            "GitHub is limiting this account: wait, or pick another model with -m"
+        }
+        (_, Some(403)) => {
+            "the account's plan or its organization may not allow this model: check \
+             github.com/settings/copilot, or pick another model with -m"
+        }
+        ("context_length", _) => {
+            "the request is longer than the model's context window: summarize older messages with \
+             /compact in the terminal UI, or pick a model with a larger window with -m"
+        }
+        ("connect" | "timeout" | "process", _) => {
+            "check that copilot works by itself in this terminal, and update it with copilot update"
+        }
+        _ => return None,
+    })
+}
+
 /// The next step for a `model.error`, or `None` when the failure says nothing
 /// about the configuration.
 pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) -> Option<String> {
     let key = context.key();
+    if context.api == COPILOT {
+        return copilot_error(kind, status).map(str::to_owned);
+    }
     let hint = match (kind, status) {
         ("invalid_key", _) | ("http_status" | "invalid_request", Some(401 | 403)) => match &context.key {
             KeyHint::Unneeded => format!(

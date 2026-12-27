@@ -3,6 +3,7 @@
 //! Trust lives outside project config in `$SERVO_HOME/trust.json`, so this
 //! command needs neither a user config nor a model provider.
 
+use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::Path;
@@ -260,10 +261,10 @@ fn run_with(
         TrustArgs::Status { json } => {
             let standing = store.standing(&content).map_err(trust_fail)?;
             if json {
-                let line = serde_json::json!({
+                let line = sorted(serde_json::json!({
                     "root": root.as_path().to_string_lossy(),
                     "trusted": !matches!(standing, Standing::Untrusted(_)),
-                });
+                }));
                 writeln!(out, "{line}").map_err(write_error)?;
             } else {
                 writeln!(out, "{}", style::stdout(format_args!("Project: {root}")))
@@ -343,7 +344,7 @@ fn list(store: &TrustStore, json: bool, out: &mut dyn Write) -> Result<u8, Fail>
                 })
             })
             .collect();
-        format!("{}\n", serde_json::Value::Array(rows))
+        format!("{}\n", sorted(serde_json::Value::Array(rows)))
     } else if rows.is_empty() {
         "No project is trusted.\n".to_owned()
     } else {

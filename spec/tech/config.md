@@ -124,6 +124,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `capabilities.reasoning.echo`: how a stored reasoning is sent back, one of `"reasoning_content"`, `"reasoning"`, `"reasoning_details"`, or `"none"`, each sending every stored thought in that shape. Of the built-in APIs, only `chat_completions` reads it. A boolean is refused with a hint naming the four strings. `reasoning_details` with no stored details sends nothing rather than guessing from text. An undeclared echo takes the field the catalog lists for the model (`reasoning_content` or `reasoning_details`). With neither, the default sends back under `reasoning_content` only the thoughts that arrived as `reasoning_content`, and none that arrived as `reasoning` or from another API ([providers](providers.md)); declaring `"reasoning_content"` sends those too.
   - `capabilities.request_params`: the request knobs the model accepts, any of `tool_choice`, `parallel_tool_calls`, `response_format`, `strict_tools`, `max_completion_tokens`, `seed`. Undeclared means nothing is refused on declaration grounds. A model's list replaces its provider's.
   - `capabilities.parts` also accepts `"audio"`, sent as an `input_audio` part on `chat_completions` for a wav or mp3 attachment. A list that leaves it out refuses a recording before anything is sent; an undeclared list sends every kind, except an image, PDF, or audio file that every source listing the model's input kinds leaves out. The refusal names those sources and the declaration that overrides them. A declaration, model over provider, always wins.
+  - `display_name` and `models.<id>.display_name` (user-only): what Servo calls the provider and the model where a person reads it ([display names](#display-names)).
   - `models.<id>.request` (user-only): the typed request knobs sent with every request to that model, and absent means none is sent. `tool_choice` is `"auto"`, `"none"`, or `"required"` (`"required"` goes only on the first model request of a turn, a retry of it included, and the turn's later requests omit `tool_choice`, so the turn can end; the other two go on every request); `parallel_tool_calls` is a boolean, whose `false` `generate_content` and `interactions` refuse; `response_format` is `"text"`, `"json_object"`, or `{ "json_schema": { "name", "schema", "strict"? } }`; `strict_tools` is a boolean that rewrites each tool schema at encode time (`additionalProperties: false`, every property required, optional ones nullable), except on `generate_content` and `interactions`, which set a calling mode instead; `max_completion_tokens` is a whole number above zero; `seed` is a whole number. A knob is refused at config load, naming the key, when a declaration or a catalog fact says the model lacks it: `request_params` declared and missing it, the catalog's `tool_call: false` for `tool_choice`, `parallel_tool_calls`, and `strict_tools`, or a `structured_output` that the endpoint's list or the catalog denies and neither affirms, for a `response_format` of `json_object` or `json_schema` (`text` asks for no structured output), which on `interactions` is refused when no source says either ([provider APIs](provider-apis.md#interactions)); a `request_params` that names the knob overrides the catalog. The catalog refusal names both ways out, `capabilities.request_params` and the cache file, because the cache is refreshed only after a config loads and a wrong fact would otherwise fail every load. `n` above 1 and the knobs whose answer Servo discards (`logprobs`, `top_logprobs`, `modalities`, `audio`, `web_search_options`) are not `request` keys: on `chat_completions`, one set in `extra_body` is refused at session start and at a model switch, before any credential is read, and one in the merged body of a request about to be sent is refused when it is encoded, each naming the key (`session inspect request` re-encodes a stored request without these checks). Two knobs follow what a session does with tools: a request that offers no tool (a `tools: false` child, such as the compaction summarizer, or a session that has tools off) leaves out `tool_choice` and `parallel_tool_calls`, which an endpoint rejects without tools (a request a `model.request` hook emptied of tools drops them as well, except one the hook set to a value the profile does not name), and a session that refuses every call (a side question's copy) leaves out `tool_choice: "required"`, which it could never satisfy. A child on the summarizer role (`ModelRole::Summarizer`, such as the compaction summarizer) and the session-title request are sent no `response_format`, whatever the model or the endpoint's `extra_body` is configured with, because their answers are prose; a person's own session keeps it, tools or not. Both carry `"response_format": null` in `params`, which the encoder reads as leaving the key out of the merged body, so an endpoint that names no format anywhere is sent the same bytes as before, and `model.request` records the `null`.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions`, `messages`, `responses`, `generate_content`, and `interactions` factories. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (the highest-priority registered policy, `identity` when none is registered; [ADR-0019](../adr/0019-model-managed-context-by-edits-and-priority-selection.md)) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
@@ -322,10 +323,17 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   two modes. `tui.editing_mode` is `default` or `vim`
   ([vim editing](vim-editing.md#turning-it-on)), user-only and read at the same time. `tui.diff_tint` is `true` (the default) or `false`, and says whether
   [`/diff`](visibility.md#the-screen) fills changed lines, user-only and read at the same time. `tui.start` is `new` (the default) or `sessions`, user-only, and says
-  what plain `servo` [opens](sessions-screen.md#getting-there). The remaining planned rendering key is
-  `tui.components.titleline` / `tui.components.statusline` (each with `left`,
-  `center`, and `right` lists; `F155`, [title and status rows](title-and-status-rows.md));
-  it is rejected with a hint until it ships. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
+  what plain `servo` [opens](sessions-screen.md#getting-there). Five more say how the main view looks, and `/reload` applies them:
+
+  | Key | Default | Values |
+  |---|---|---|
+  | `tui.max_width` | `120` | The most columns of the conversation and what is around it, 60 or more, or `"full"`. User-only |
+  | `tui.thinking_verbosity` | `line` | `line` shows a running thought on one row, `block` shows its newest rows |
+  | `tui.tips` | `true` | Whether an empty conversation shows a tip. User-only |
+  | `tui.max_completions` | `8` | The most rows of the completion list, 1 to 32, or 0 for no list. User-only |
+  | `tui.components` | | The [title line and the status line](title-and-status-rows.md) |
+
+  Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
   stripped before the TUI plugin reads its settings; presentation-only `tui` config
   is not passed to plugin settings, so a build without the TUI plugin linked still
   accepts `tui.bash_verbosity`, `tui.transcript_verbosity`, and
@@ -492,6 +500,21 @@ A cut is marked with `…`. The refusal of a headless run and the text of `servo
 same way. So does the warning after a decline that goes on,
 `project <root> is not trusted: skipped config keys <keys>`, which ends at `not trusted` when there
 are none. Every message with the reason names its file this way.
+
+## Display names
+
+A person reads a model's name, such as `Opus 5.6`, and config, flags, commands, and logs keep its ID.
+`Config::display_names` works the names out, and a surface asks for them with `SessionSurfaces::model_names`.
+The first of these that there is wins:
+
+1. `display_name` in the user's config, at most 60 characters.
+2. For a model the name in the public catalog, without `Claude ` before it and ` (latest)` after it.
+   For a provider the title of its preset, then the catalog's.
+3. For a model, what its ID says, when it is a Claude or a GPT one: `claude-opus-5-6` is `Opus 5.6`.
+4. The ID.
+
+The provider's name goes before the model's, as `Anthropic / Opus 5.6`, only when two models that the
+person can use read the same. One whose provider has no key is not counted.
 
 ## JSON Schema
 
@@ -759,10 +782,10 @@ place.
 
     // USER-ONLY (F139/S584): what plain `servo` opens, "new" or "sessions".
     "start": "new",
-    // PLANNED F155 — what each row draws. These are the defaults.
+    // What the first and the last row show (F155). These are the defaults.
     "components": {
-      "titleline": { "left": ["cwd", "branch"], "center": [], "right": ["tokens"] },
-      "statusline": { "left": ["model", "effort", "permission_mode", "mode", "preview"], "center": [], "right": ["hints"] }
+      "titleline": { "left": ["{cwd} {branch}"], "center": [], "right": ["{context.percent} context", "{cost}"] },
+      "statusline": { "left": ["{vim}", "{model}", "{effort}"], "center": [], "right": ["{hints}"] }
     }
   },
 
@@ -924,8 +947,7 @@ Future domains, owned by existing roadmap slices, are:
   `DenyOnly` ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
 - **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and `sandbox.network.connect`, empty by
   default ([executors](executors.md#listening-on-this-computer)).
-- **TUI:** `tui.components.titleline`/`statusline`
-  (`F155`, [title and status rows](title-and-status-rows.md)). The user-only
+- **TUI:** the user-only
   `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)) and the dedicated
   `~/.servo/keybinds.json` already ship (`F93`/`S299`, with the `/keybinds`
   screen that writes it, `S412`), and so do theme selection and theme files
