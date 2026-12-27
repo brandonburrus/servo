@@ -16,8 +16,7 @@ In `auto`, a model reviews each command that no rule decides, so the owner hears
 the risky ones. This spec adds to [Permissions](permissions.md), whose rules, answers, and
 questions stay as they are.
 
-The owner approved the config keys, events, and SDK names below on 2026-12-25. A change to one goes
-back to the owner before it is built.
+The owner approved the config keys, events, and SDK names below on 2026-12-25.
 
 ## Configuration
 

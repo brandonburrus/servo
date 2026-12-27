@@ -18,8 +18,8 @@ the topic that owns the contract you are changing.
 ## Surfaces and extension
 
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
-* [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
-* [Plugin packages](plugin-packages.md) - The planned packages: installing plugins made for other agents, in the Agent Plugins format and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
+* [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
+* [Agent Plugins](agent-plugins.md) - The planned support for Agent Plugins: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The planned github plugin: signing in to GitHub or using gh's login, pull requests by branch, composer #<number> references, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it.
 * [Agent visibility](visibility.md) - The /diff and /cost screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags.

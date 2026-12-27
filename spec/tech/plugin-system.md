@@ -12,6 +12,11 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0002](../adr/0002-compile-time-plugins-then-jsonrpc.md), [ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)
 
+These are Servo's **harness plugins**: they extend the harness itself, are written against the SDK, and are compiled in, or
+one day [run as programs of their own](protocols.md#external-plugin-protocol). In the spec and the code "plugin" alone means one of these.
+[Agent Plugins](agent-plugins.md) are something else: folders of skills, MCP servers, and hooks in Claude Code's plugin format or the
+[Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec).
+
 This document defines the plugin half of `servo-agent-sdk`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
 
 ## Lifecycle
@@ -712,7 +717,7 @@ pub struct FrontendStart {
     as a developer message after the message. A note holds no words of a model or a definition.
 
   The owner approved the contract on 2026-12-26, before `mcp` used `ReferenceSource`. It takes that trait's place.
-  How MCP resources move to it, with blocks and attributes of their own, is reviewed with the owner before it is built:
+  How MCP resources move to it, with blocks and attributes of their own, is planned:
 
   ```rust
   pub enum NameSign { At, Hash }                 // the character a name starts with
@@ -1552,5 +1557,5 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 ## Compatibility rules
 
 - `servo-agent-sdk` follows semver. `api_version` in the manifest must fall within the host's supported range (`MIN_API_VERSION..=API_VERSION`), or startup fails naming the plugin.
-- Within a published major version, changes are additive only: new hook points, new optional trait methods with defaults, and new fields and variants on the open types.
+- Until 1.0 any release may break the SDK and the protocols, and its changelog marks each break. From 1.0, changes within a major version are additive only: new hook points, new optional trait methods with defaults, and new fields and variants on the open types.
 - Every public SDK struct with public fields and every public enum is `#[non_exhaustive]`. A struct a plugin or host builds has `new(required fields)` or `Default`, then `with_<field>` setters; the declarations on this page omit the attribute. The JSON-RPC envelopes, `HostPort`, and the palette enums stay closed. `scripts/check-sdk-non-exhaustive.py`, run by `task invariants`, holds the rule and names each exception ([ADR-0052](../adr/0052-sdk-contract-shape.md)).

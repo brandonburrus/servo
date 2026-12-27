@@ -16,8 +16,7 @@ Once several agents run at once, the owner needs to see what changed, what it co
 something needs them, without watching the terminal. This spec covers that, and the flags
 that let a script do the same.
 
-The owner approved the commands, flags, config keys, key bindings, and SDK names below. A
-change to one goes back to the owner before it is built. They approved a mock of `/diff` and `/cost` on
+The owner approved the commands, flags, config keys, key bindings, and SDK names below. They approved a mock of `/diff` and `/cost` on
 2026-12-26, with the changes to the earlier design that it lists.
 
 ## `/diff`

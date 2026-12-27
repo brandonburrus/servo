@@ -16,8 +16,7 @@ Anyone should be able to use a model without editing a config file, and keep wor
 provider is down. This spec covers setting a provider up, choosing a model, and switching to a
 backup. The [provider APIs](provider-apis.md) spec covers what goes over the wire.
 
-The owner approved the commands, flags, config keys, key bindings, and events below. A change
-to one goes back to the owner before it is built.
+The owner approved the commands, flags, config keys, key bindings, and events below.
 
 ## Presets
 

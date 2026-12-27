@@ -16,8 +16,7 @@ Servo should never fill a disk or slow a machine down. A session is a small conv
 bulky extras beside it, so Servo removes old extras by itself and leaves conversations alone unless
 the owner says otherwise.
 
-The owner approved the config keys and commands below. A change to one goes back to the owner before
-it is built.
+The owner approved the config keys and commands below.
 
 **Core does it**, in `servo_agent_core::storage`, and no setting turns the code off. It knows only the
 files it writes itself. A plugin [lists its own in its manifest](#what-a-plugin-lists).

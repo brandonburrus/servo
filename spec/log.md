@@ -5,6 +5,11 @@
 - The [browser canvas](tech/browser.md) is a part of the Mac app only, by owner decision
   ([ADR-0112](adr/0112-the-browser-is-a-part-of-the-mac-app.md)): no plugin or crate, nothing in the terminal, and no Linux
   version (`F167` and `S756` are dropped). Only sessions that were started or resumed in the app have the `browser` command.
+- New standing rules, by owner decision. Anything may break until 1.0, and semver holds from then on
+  ([versioning](tech/quality.md)). Contracts no longer need the owner's review. Interface changes to the terminal, the Mac app, or the
+  web interface do, with an approved mock when they are large.
+- Two names for two things, as the owner set them: [harness plugins](tech/plugin-system.md) extend Servo, and
+  [Agent Plugins](tech/agent-plugins.md) are the ones made for coding agents, which the spec called plugin packages.
 - Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
   and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
@@ -102,7 +107,7 @@
 - Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
   [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
   instead. `M19` is now packages and editors.
-- Designed [plugin packages](tech/plugin-packages.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
+- Designed [plugin packages](tech/agent-plugins.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
   owner: how they are installed, pinned, approved, updated after a delay, and run. After a review the owner also approved that
   each variable of the environment is granted on its own, and that a package's MCP servers start in its folder and not in the project.
 - Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F184`), which such packages expect. The owner approved

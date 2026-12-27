@@ -19,7 +19,7 @@ more.
 
 A point marked † is not stated in GitHub's documentation, and is checked on a real run before release.
 
-The owner approved the inputs, the outputs, who may start a run, and how work gets back. A change to one goes back to the owner before it is built.
+The owner approved the inputs, the outputs, who may start a run, and how work gets back.
 
 ## Using it
 

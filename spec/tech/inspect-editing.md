@@ -19,7 +19,6 @@ messages on the `/inspect` page and drop, summarize, or pin them. Every change i
 
 The owner approved the keys, the refusals, and the SDK and connection additions below, and on
 2026-12-26 that every command's actions on a page share one set of types, which this design uses.
-A change to one goes back to the owner before it is built.
 Marking the rows of one reply together came with the new page (`S818`), and the owner is still to approve it.
 
 ## The page

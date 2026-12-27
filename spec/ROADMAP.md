@@ -96,7 +96,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165`, `F166` |
 | M18 | Linux app | open | `F160` |
-| M19 | Plugin packages and editors | open | `F73`, `F80`, `F184`, `F183` |
+| M19 | Agent Plugins and editors | open | `F73`, `F80`, `F184`, `F183` |
 | M20 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
 | M21 | Platforms | open | `F39`, `F40`, `F130` |
 <!-- /generated:milestones -->
@@ -140,7 +140,7 @@ Every open feature, by priority, with deferred ones last:
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
-| [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
+| [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
 | [F184](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |

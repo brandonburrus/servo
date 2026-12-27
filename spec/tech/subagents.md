@@ -17,8 +17,7 @@ conversation, its own log, and one task. The model starts agents with the `agent
 the owner with `/agents`, and a script runs one with `servo run --agent`. This is the base
 planned [workflows](workflows.md) (`F58`) build on.
 
-The owner approved the commands, flags, config keys, file fields, and SDK names below. A
-change to one goes back to the owner before it is built.
+The owner approved the commands, flags, config keys, file fields, and SDK names below.
 
 ## Constraints
 

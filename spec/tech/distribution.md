@@ -17,7 +17,7 @@ minutes to compile. This adds binaries to each release, a script that installs o
 that replaces it with a newer one. `cargo install` stays.
 
 The owner approved the file names, the release order, the commands, flags, and exit codes, the config
-key, and the messages below. A change to one goes back to the owner before it is built.
+key, and the messages below.
 
 ## What a release holds
 

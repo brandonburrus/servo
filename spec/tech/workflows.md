@@ -792,7 +792,7 @@ A report that a run made would be lost if the next run replaced it, so each sess
 
 ## SDK additions
 
-The owner approved these additions. Their exact names and signatures are worked out against the code and reviewed with the owner before they are built.
+The owner approved these additions. Their exact names and signatures are worked out against the code.
 
 | Addition | Purpose |
 |---|---|
