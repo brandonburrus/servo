@@ -100,6 +100,11 @@ impl Conversation {
                     .messages
                     .splice(0..0, std::mem::take(&mut before.heard));
                 ended.costs(&self.costs);
+                if let Some(mut routed) = before.routed.take() {
+                    routed.merge(ended.routed.take().unwrap_or_default());
+                    routed.say(&self.names);
+                    ended.routed = Some(routed);
+                }
                 self.touch(at);
             }
         }
@@ -110,6 +115,10 @@ impl Conversation {
             // ends in, or of none.
             self.turn_start = start + before.turn_start;
             self.heard.splice(0..0, before.heard);
+            if let Some(mut routed) = before.routed {
+                routed.merge(self.routed.take().unwrap_or_default());
+                self.routed = Some(routed);
+            }
             self.turn = before.turn;
             self.turn_since = before.turn_since;
             self.turn_began = before.turn_began;

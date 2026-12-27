@@ -26,6 +26,10 @@ to be installed by tests, so a line floor on it grades the fakes its own tests
 need rather than anything a person runs. Its real behaviour is the end-to-end
 suite's, and that suite is outside this measurement. It still appears in the
 table, so a drop is visible; it just cannot fail the gate.
+
+A pull request runs only the tests it can break, so CI names the crates it changed
+with ``--only``. All the tests that cover those ran. The rest were measured by a part of
+their tests, so they are left out.
 """
 
 from __future__ import annotations
@@ -147,6 +151,11 @@ def main() -> int:
         help="the lcov files cargo-llvm-cov wrote, one for each part of the run",
     )
     parser.add_argument(
+        "--only",
+        metavar="CRATES",
+        help="hold only these crates to their floor, given in one argument (default: all)",
+    )
+    parser.add_argument(
         "--summary",
         type=Path,
         help="append the markdown table here (CI passes $GITHUB_STEP_SUMMARY)",
@@ -171,7 +180,14 @@ def main() -> int:
         )
         return 1
 
-    measured = sorted(crates.values(), key=lambda crate: crate.name)
+    only = None if artifacts.only is None else set(artifacts.only.split())
+    if only is not None and (unknown := only - set(crates)):
+        # A crate without a line, or one that no longer runs a test.
+        print(f"no records for: {', '.join(sorted(unknown))}\n")
+    measured = sorted(
+        (crate for crate in crates.values() if only is None or crate.name in only),
+        key=lambda crate: crate.name,
+    )
     skipped = [crate for crate in measured if crate.total == 0]
     measured = [crate for crate in measured if crate.total > 0]
 

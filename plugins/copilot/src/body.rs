@@ -16,6 +16,9 @@ use sha2::{Digest, Sha256};
 /// The model name that routes a request through Copilot Fusion.
 pub(crate) const FUSION: &str = "fusion";
 
+/// The model that is whichever one Copilot picks for the conversation.
+pub(crate) const AUTO: &str = "auto";
+
 /// The Fusion tiers, which are its effort levels, cheapest first.
 pub(crate) const TIERS: [&str; 3] = ["standard", "high", "max"];
 
@@ -131,6 +134,15 @@ impl Body {
 
     pub(crate) fn is_fusion(&self) -> bool {
         self.model == FUSION
+    }
+
+    /// What a person calls the model when it is one that chooses others to answer.
+    pub(crate) fn router(&self) -> Option<&'static str> {
+        match self.model.as_str() {
+            FUSION => Some("Fusion"),
+            AUTO => Some("Auto"),
+            _ => None,
+        }
     }
 }
 
