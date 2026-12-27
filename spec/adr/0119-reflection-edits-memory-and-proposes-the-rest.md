@@ -32,7 +32,9 @@ happened and suggest the change. It reads what an attacker may have written, tho
 6. **The lesson is written by a call that sees only that evidence.** No reflecting call has tools.
 7. **An accepted change keeps the project trusted**, if it is all that changed since. [ADR-0109](0109-an-edit-in-an-app-keeps-trust.md) allows this for an edit
    that the owner types in an app. Here a model wrote it, so the page has to show all of it before it can be accepted. It matters for skills and `.servo.json`, since trust does not cover context files.
-8. **It runs by itself only when the owner turns that on.** It sends past sessions to a model and costs money.
+8. **What is wrong outside the project can be corrected there**, such as a ticket. An accepted suggestion starts a session that has that one MCP server and nothing else, and Servo asks again
+   with the exact change, in every permission mode, because others see it under the owner's name.
+9. **It runs by itself only when the owner turns that on.** It sends past sessions to a model and costs money.
 
 [Reflection](../tech/reflection.md) is the full contract.
 
