@@ -1051,7 +1051,7 @@ impl Manager {
     /// The sources a config command reads and writes: the user file this process
     /// resolved, whatever workspace the surface is in.
     pub(crate) fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
-        Ok(servo_agent_core::Sources::from_process()?
+        Ok(app::process_sources()?
             .with_overrides(&self.inner.overrides.overrides)
             .with_overrides(&self.inner.overrides.entries.now()))
     }
@@ -1062,6 +1062,7 @@ impl Manager {
     fn user_sources(&self) -> servo_agent_core::Sources {
         let here = std::env::current_dir().unwrap_or_default();
         servo_agent_core::Sources::from_process_in(here)
+            .with_plugins_check(crate::plugins::takes)
             .with_overrides(&self.inner.overrides.overrides)
     }
 

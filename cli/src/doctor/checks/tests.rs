@@ -9,6 +9,7 @@ fn passing_diagnosis() -> ConfigDiagnosis {
             path: PathBuf::from("/tmp/config.json"),
             state: ConfigLayerState::Loaded,
             skipped_keys: Vec::new(),
+            ignored_keys: Vec::new(),
         }],
         errors: Vec::new(),
         skipped: Vec::new(),
@@ -357,6 +358,7 @@ fn layer(state: ConfigLayerState, skipped_keys: &[&str]) -> ConfigLayerDiagnosis
         path: PathBuf::from("/tmp/config.json"),
         state,
         skipped_keys: skipped_keys.iter().map(|key| (*key).to_owned()).collect(),
+        ignored_keys: Vec::new(),
     }
 }
 
@@ -392,6 +394,26 @@ fn config_names_each_layer_state_and_the_keys_an_untrusted_layer_held_back() {
     assert_eq!(layers[2]["state"], "invalid");
     assert_eq!(layers[2]["problem"], "expected a comma");
     assert_eq!(layers[2]["hint"], "fix the JSON");
+}
+
+#[test]
+fn config_lists_the_experimental_settings_this_build_ignores_and_still_passes() {
+    let mut diagnosis = passing_diagnosis();
+    let mut user = layer(ConfigLayerState::Loaded, &[]);
+    user.ignored_keys = vec!["experimental.jobs.new".to_owned()];
+    diagnosis.layers = vec![user];
+
+    let result = config_check(&diagnosis);
+
+    assert_eq!(result.status, Status::Pass);
+    assert_eq!(
+        result.data["layers"][0]["ignored_keys"][0],
+        "experimental.jobs.new"
+    );
+    assert_eq!(
+        result.data["details"][0],
+        "/tmp/config.json: this version of Servo ignores experimental.jobs.new"
+    );
 }
 
 #[test]

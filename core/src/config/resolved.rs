@@ -6,7 +6,7 @@
 //! file on its own, which the caller names with [`LayerRule`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{ConfigScope, PermissionMode, PermissionVerdict};
@@ -152,6 +152,11 @@ fn shown(path: &Path) -> String {
     path.display().to_string()
 }
 
+/// What set `key` within `layer`.
+fn source_of(layer: &LayerSource, key: &KeyPath) -> String {
+    shown(layer.origins.get(key).unwrap_or(&layer.path))
+}
+
 fn owned(key: &[&str]) -> KeyPath {
     key.iter().map(|segment| (*segment).to_owned()).collect()
 }
@@ -212,10 +217,7 @@ impl Settings {
             .iter()
             .filter(|layer| layer.scope == ConfigScope::User)
         {
-            let value = block(layer);
-            let mut from = Origins::new();
-            files::collect_origins(&value, &mut Vec::new(), &layer.path, &mut from);
-            files::merge_origins(&mut owner, value, &mut origins, &from);
+            files::merge_origins(&mut owner, block(layer), &mut origins, &layer.origins);
         }
         let mut said: Vec<(KeyPath, Value, String)> = Self::merged(&owner, &origins)
             .0
@@ -292,30 +294,35 @@ fn stricter(key: &[String], value: &Value, held: &Value) -> bool {
 fn apply_rule(settings: &mut Vec<ResolvedSetting>, rule: LayerRule, layers: &[LayerSource]) {
     match rule {
         LayerRule::NearestWhole(prefix) => {
-            let mut nearest: BTreeMap<&String, (&Value, &PathBuf)> = BTreeMap::new();
+            let mut nearest: BTreeMap<&String, (&Value, &LayerSource)> = BTreeMap::new();
             for layer in layers {
                 let named = at(&layer.value, prefix).and_then(Value::as_object);
                 for (name, value) in named.into_iter().flatten() {
-                    nearest.insert(name, (value, &layer.path));
+                    nearest.insert(name, (value, layer));
                 }
             }
             settings.retain(|setting| {
                 setting.key.len() <= prefix.len() || !starts_with(&setting.key, prefix)
             });
-            for (name, (value, path)) in nearest {
+            for (name, (value, layer)) in nearest {
                 let mut whole = Value::Object(Map::new());
                 let mut key = owned(prefix);
                 key.push(name.clone());
                 insert_at(&mut whole, &key, value.clone());
                 let under = leaves(&whole).into_iter();
-                settings.extend(under.map(|(key, value)| setting(key, value, shown(path))));
+                settings.extend(under.map(|(key, value)| {
+                    let source = source_of(layer, &key);
+                    setting(key, value, source)
+                }));
             }
         }
         LayerRule::Together(key) => {
             settings.retain(|setting| !starts_with(&setting.key, key));
             settings.extend(layers.iter().filter_map(|layer| {
                 let value = at(&layer.value, key)?.clone();
-                Some(setting(owned(key), value, shown(&layer.path)))
+                let key = owned(key);
+                let source = source_of(layer, &key);
+                Some(setting(key, value, source))
             }));
         }
     }

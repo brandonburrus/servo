@@ -113,7 +113,7 @@ pub use config::{
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
-    Override as ConfigOverride, ResolvedSetting, UserConfig, add_provider,
+    Override as ConfigOverride, PluginsCheck, ResolvedSetting, UserConfig, add_provider,
     applies as config_applies, changed_keys as changed_config_keys, check_provider_name,
     check_user_settings, config_json_schema, key_text as config_key_text,
     locate_key as locate_config_key, parse_key as parse_config_key,

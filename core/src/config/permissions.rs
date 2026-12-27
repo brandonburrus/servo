@@ -26,7 +26,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
     let of = |scope| layers.iter().filter(move |layer| layer.scope == scope);
     let mut owner = Block::new();
     for layer in of(ConfigScope::User) {
-        owner.merge(&layer.value, &layer.path);
+        owner.merge(&layer.value, &layer.origins);
     }
     let mut config = PermissionsConfig {
         mode: owner.mode()?.unwrap_or_default(),
@@ -121,18 +121,18 @@ impl Block {
 
     pub(super) fn of(layer: &Value, source: &Path) -> Self {
         let mut block = Self::new();
-        block.merge(layer, source);
+        let mut origins = Origins::new();
+        files::collect_origins(layer, &mut Vec::new(), source, &mut origins);
+        block.merge(layer, &origins);
         block
     }
 
-    fn merge(&mut self, layer: &Value, source: &Path) {
+    fn merge(&mut self, layer: &Value, origins: &Origins) {
         let Some(permissions) = layer.get("permissions") else {
             return;
         };
         let layer = json!({ "permissions": permissions });
-        let mut origins = Origins::new();
-        files::collect_origins(&layer, &mut Vec::new(), source, &mut origins);
-        files::merge_origins(&mut self.value, layer, &mut self.origins, &origins);
+        files::merge_origins(&mut self.value, layer, &mut self.origins, origins);
     }
 
     pub(super) fn mode(&self) -> Result<Option<PermissionMode>, ConfigError> {

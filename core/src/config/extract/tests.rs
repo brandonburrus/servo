@@ -10,6 +10,7 @@ fn source(scope: ConfigScope, path: &str, value: Value) -> LayerSource {
         scope,
         path: PathBuf::from(path),
         value,
+        origins: Origins::new(),
     }
 }
 

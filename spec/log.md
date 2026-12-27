@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- [`experimental`](tech/config.md#experimental-settings) in the user config mirrors the root of the file and ignores what a build does not take
+  (`F190`, [ADR-0117](adr/0117-experimental-mirrors-the-config.md)), as the owner asked. New settings live there until their feature is released.
 - The release workflow publishes the crates, through trusted publishing, which the owner set up on crates.io in place of publishing from their machine
   (`S890`, [ADR-0114](adr/0114-crates-are-published-by-the-release-workflow.md)). A new crate needs the owner's approval from now on, by owner decision.
 - Every subcommand of `agent`, `job`, and `context` answers `--help` and `-h` with a page of its own (`S891`), as the owner asked after a

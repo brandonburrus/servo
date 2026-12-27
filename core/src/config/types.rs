@@ -2084,6 +2084,8 @@ pub struct Sources {
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
     pub(super) walk: ProjectWalk,
+    /// What says whether the plugins of this build take a config.
+    pub(super) plugins_check: Option<PluginsCheck>,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
@@ -2152,6 +2154,7 @@ impl Sources {
             run_trust: None,
             held: None,
             walk: ProjectWalk::default(),
+            plugins_check: None,
         }
     }
 
@@ -2182,6 +2185,7 @@ impl Sources {
             run_trust: None,
             held: None,
             walk: ProjectWalk::default(),
+            plugins_check: None,
         }
     }
 
@@ -2203,6 +2207,14 @@ impl Sources {
     /// Add one environment variable.
     pub fn with_env(mut self, name: &str, value: &str) -> Self {
         self.env.insert(name.to_owned(), value.to_owned());
+        self
+    }
+
+    /// Ask `check` whether this build's plugins take what is set under `experimental`.
+    /// Without it only core's own checks decide, and a plugin can still refuse a setting.
+    #[must_use]
+    pub fn with_plugins_check(mut self, check: PluginsCheck) -> Self {
+        self.plugins_check = Some(check);
         self
     }
 

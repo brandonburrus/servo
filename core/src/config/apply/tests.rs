@@ -62,12 +62,22 @@ fn what_a_process_reads_once_needs_a_restart() {
         "telemetry",
         "trust.deny_behavior",
         "trust",
-        "experimental.anything",
+        "experimental",
+        "experimental.theme",
         "theme",
     ] {
         assert_eq!(at(key), ConfigApply::Restart, "{key}");
     }
     assert_eq!(applies(&[]), ConfigApply::Restart);
+}
+
+#[test]
+fn a_setting_under_experimental_is_read_when_the_one_at_the_root_is() {
+    assert_eq!(
+        at("experimental.bash.default_timeout_s"),
+        ConfigApply::Reload
+    );
+    assert_eq!(at("experimental.tui.start"), ConfigApply::NextSession);
 }
 
 #[test]

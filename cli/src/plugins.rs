@@ -556,6 +556,12 @@ pub(crate) fn check_settings(
     }
 }
 
+/// Whether every plugin takes the settings of `setup`, for what a config sets under
+/// `experimental`.
+pub(crate) fn takes(setup: &servo_agent_core::PromptSetup, sources: &Sources) -> bool {
+    check_settings(&setup.plugins, &setup.runtime, &setup.pricing, sources).is_ok()
+}
+
 /// The set a toggle produces, validated. Turning a plugin off has to work while
 /// an external program is missing, so only turning one on insists that every
 /// program can run.
