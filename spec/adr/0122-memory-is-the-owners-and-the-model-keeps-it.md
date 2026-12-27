@@ -23,7 +23,7 @@ works, and keeps them until somebody removes them.
 
 ## Decision
 
-1. **The model writes its own notes, while it works**, through one command. Nobody is asked by default. `memory.approve` makes the model's changes wait for the owner, or reflection's, or both.
+1. **The model writes its own notes, while it works**, through one command that only its own line can use, and no script. Nobody is asked by default. `memory.approve` makes the model's changes wait for the owner, or reflection's, or both.
 2. **Notes live in the Servo home, by repository**, and never in it. They are Markdown files that the owner can edit.
 3. **A new session gets one line for each note, as a message** in the `report` role. A note has no more authority than an agent's answer.
    An untrusted project gets none, and runs that strangers can start get none and write none.
