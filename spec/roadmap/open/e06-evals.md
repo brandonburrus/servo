@@ -26,6 +26,3 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S177** — Record fresh-shell and dispatcher latency against their targets as the paths become available.
   - [x] **S178** — Measure large-session resume and large-store listing against their targets with criterion benches in `core/benches/resume.rs` and `core/benches/sessions.rs` (`task bench`).
   - [ ] **S179** — Measure live delta-to-frame latency; report target results separately from instrumentation.
-- [ ] **F61 — Acceptance and transport coverage** (M13) (P2)
-  - [ ] **S166** — Map non-human acceptance criteria to offline cases as their features land.
-  - [x] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.

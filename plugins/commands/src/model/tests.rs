@@ -280,8 +280,10 @@ async fn a_chosen_model_is_said_by_its_name() {
     surface.surfaces = Some(Arc::new(Names));
     assert!(does_its_work("model", "", &surface, session.clone()).await);
     assert!(does_its_work("model", "a/one", &surface, session.clone()).await);
-    assert_eq!(session.switches(), ["b/two", "a/one"]);
+    assert!(does_its_work("model", "b/two", &surface, session.clone()).await);
+    assert_eq!(session.switches(), ["b/two", "a/one", "b/two"]);
     let said = surface.said();
     assert_eq!(said[0], "The model is now Two 2.0");
     assert_eq!(said[1], "The model is now a/one");
+    assert_eq!(said[2], "The model is now Two 2.0");
 }

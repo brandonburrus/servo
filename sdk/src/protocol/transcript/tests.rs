@@ -81,6 +81,7 @@ fn a_notice_enters_no_transcript_or_snapshot() {
     transcript.apply(&EventPayload::Notice {
         kind: NoticeKind::Compaction,
         message: "compacted".to_owned(),
+        models: Vec::new(),
     });
     assert!(transcript.is_empty());
     assert_eq!(transcript.snapshot().warnings, before.warnings);

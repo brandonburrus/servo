@@ -98,5 +98,96 @@ class SpecLintTests(unittest.TestCase):
         self.assertTrue(any("limit 1000" in error for error in self.errors()))
 
 
+REQUIREMENTS = """## Loop
+- Acceptance criteria:
+  - One tool is offered.
+  - The reply streams,
+    even when it is long.
+- Inputs: text.
+  - Not a criterion.
+- Edge cases: no reply; a long one.
+"""
+ACCEPTANCE = """## Loop
+
+- "One tool"
+  - `core/tests.rs::one_tool`
+- "The reply streams"
+  - Waiting on `F2`: long replies.
+- "Edge cases"
+  - `evals/test_run.py::test_no_reply`
+"""
+RUST_TESTS = """/// One tool.
+#[tokio::test]
+async fn one_tool() {
+}
+
+#[test]
+#[ignore = "slow"]
+fn ignored() {
+}
+
+fn helper() {
+}
+"""
+
+
+class AcceptanceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        self.root = Path(tempdir.name)
+        self.write("spec/product/requirements.md", REQUIREMENTS)
+        self.write("spec/product/acceptance-tests.md", ACCEPTANCE)
+        self.write("spec/roadmap/open/e01.md", "- [ ] **F2 — Open.**\n")
+        self.write("core/tests.rs", RUST_TESTS)
+        self.write("evals/test_run.py", "def test_no_reply() -> None:\n    pass\n")
+
+    def write(self, path: str, text: str) -> None:
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    def errors_with(self, old: str, new: str) -> str:
+        self.assertIn(old, ACCEPTANCE)
+        self.write("spec/product/acceptance-tests.md", ACCEPTANCE.replace(old, new))
+        return "\n".join(self.errors())
+
+    def errors(self) -> list[str]:
+        return spec_lint.check_acceptance(self.root / "spec", self.root)
+
+    def test_a_complete_list_passes(self) -> None:
+        self.assertEqual(self.errors(), [])
+
+    def test_a_criterion_without_an_entry_fails(self) -> None:
+        errors = self.errors_with('- "One tool"\n  - `core/tests.rs::one_tool`\n', "")
+        self.assertIn('0 entries in Loop for "One tool is offered."', errors)
+
+    def test_edge_cases_without_an_entry_fail(self) -> None:
+        errors = self.errors_with('- "Edge cases"\n  - `evals/test_run.py::test_no_reply`\n', "")
+        self.assertIn('0 entries in Loop for "Edge cases', errors)
+
+    def test_an_entry_that_matches_no_criterion_fails(self) -> None:
+        self.assertIn('"Two tools" opens 0 criteria', self.errors_with('"One tool"', '"Two tools"'))
+
+    def test_an_entry_without_a_test_fails(self) -> None:
+        errors = self.errors_with("  - `core/tests.rs::one_tool`\n", "")
+        self.assertIn('"One tool" names no test', errors)
+
+    def test_a_test_that_is_gone_ignored_or_no_test_fails(self) -> None:
+        for name in ("gone", "ignored", "helper"):
+            with self.subTest(name):
+                self.assertIn(f"no test {name}", self.errors_with("::one_tool", f"::{name}"))
+
+    def test_a_file_that_is_gone_fails(self) -> None:
+        self.assertIn("no file core/gone.rs", self.errors_with("core/tests.rs", "core/gone.rs"))
+
+    def test_a_line_that_is_neither_a_test_nor_a_reason_fails(self) -> None:
+        self.assertIn("expected a test", self.errors_with("`core/tests.rs::one_tool`", "Soon."))
+
+    def test_waiting_on_a_delivered_feature_fails(self) -> None:
+        self.write("spec/roadmap/delivered/e01.md", "- [x] **F2 — Done.**\n")
+        self.assertIn("F2 is delivered", "\n".join(self.errors()))
+
+
 if __name__ == "__main__":
     unittest.main()
