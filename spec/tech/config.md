@@ -417,7 +417,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   explicit name. Any other key
   is an error. With `worktree.disabled: true`, `servo run --worktree` is refused
   naming the plugin and `worktree.auto` has no effect. A project layer sets the
-  entry only with a trust grant, like any plugin entry.
+  entry only with a trust grant, like any plugin entry, and `root` and `snapshots`
+  are user-only.
 - **Checkpoint settings** (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)) are
   the `checkpoints` plugin's entry, with three keys. `checkpoints.max_file_size` (`F135`), default `"50MiB"`, is
   the largest file a checkpoint captures. `checkpoints.max_history`, the

@@ -108,6 +108,7 @@ async fn a_reload_goes_on_asking_in_a_session_that_a_surface_has_open() {
                 ApprovalReport::new(ApprovalPolicy::Never).with_asks(true),
             )),
             permissions: &SharedPermissions {
+                hooks: Default::default(),
                 held: Arc::new(Permissions::new(&prepared.config.permissions)),
                 own: open_in_a_surface,
             },
