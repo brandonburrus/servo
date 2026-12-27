@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::protocol::connection::{Call, History};
-use servo_agent_sdk::{EventStream, HistoryPage, Moment, Result, WatchFrom, Watched};
+use servo_agent_sdk::{
+    Event, EventSink as _, EventStream, HistoryPage, Moment, Result, WatchFrom, Watched,
+};
 use tokio::sync::Mutex;
 
 use super::super::client::Client;
@@ -18,7 +20,8 @@ pub(super) struct Log {
     /// They, and everything after, for whoever reads them in this process.
     pub(super) fanout: Arc<Fanout>,
     /// The `seq` of the first event in `fanout`, or `None` when the log has none before
-    /// it. Held while more is read back, so that nothing is asked for twice.
+    /// it. Held while more is read back, so that nothing is asked for twice, and until
+    /// what was read is with who asked, so that none of it is let go of.
     first: Mutex<Option<u64>>,
 }
 
@@ -35,13 +38,28 @@ impl Log {
         }
     }
 
-    /// Read the log back until every event after `since` is here. `ask` says whose it is.
-    pub(super) async fn read_back<C>(
+    /// Take in the next event. When there are many here, the old ones are let go of, and
+    /// asked for again by whoever wants them.
+    pub(super) fn write(&self, event: Event) {
+        // It is written nowhere but here, so there is nothing to fail.
+        let _ = self.fanout.write(event);
+        // Not while somebody counts on them, who holds this.
+        if let Ok(mut first) = self.first.try_lock()
+            && let Some(start) = self.fanout.let_go_of_old()
+        {
+            *first = Some(start);
+        }
+    }
+
+    /// Read the log back until every event after `since` is here, and give what `then`
+    /// makes of them, with whether there are more before them. `ask` says whose it is.
+    pub(super) async fn since<C, T>(
         &self,
         client: &Client,
         since: u64,
         ask: impl Fn(History) -> C,
-    ) -> Result<()>
+        then: impl FnOnce(&Arc<Fanout>, bool) -> T,
+    ) -> Result<T>
     where
         C: Call<Reply = HistoryPage>,
     {
@@ -59,19 +77,46 @@ impl Log {
             self.fanout.restore_history(pages.concat());
             *first = start;
         }
-        Ok(())
+        Ok(then(&self.fanout, first.is_some()))
     }
 
-    pub(super) fn subscribe(&self, since: Option<u64>) -> EventStream {
-        self.fanout.subscribe(since)
+    /// The events from `since` on, or from now.
+    pub(super) async fn subscribe<C>(
+        &self,
+        client: &Client,
+        since: Option<u64>,
+        ask: impl Fn(History) -> C,
+    ) -> Result<EventStream>
+    where
+        C: Call<Reply = HistoryPage>,
+    {
+        let Some(after) = since else {
+            return Ok(self.fanout.subscribe(None));
+        };
+        self.since(client, after, ask, |fanout, _| fanout.subscribe(since))
+            .await
     }
 
-    pub(super) async fn watch(&self, from: WatchFrom) -> Result<Watched> {
-        // Held, so that `more` is said of the page that is given with it.
-        let first = self.first.lock().await;
-        let mut watched = self.fanout.watch(from)?;
-        watched.moment.page.more |= first.is_some();
-        Ok(watched)
+    pub(super) async fn watch<C>(
+        &self,
+        client: &Client,
+        from: WatchFrom,
+        ask: impl Fn(History) -> C,
+    ) -> Result<Watched>
+    where
+        C: Call<Reply = HistoryPage>,
+    {
+        let since = match from {
+            WatchFrom::After(since) => since,
+            // What is here is the newest there is.
+            _ => u64::MAX,
+        };
+        self.since(client, since, ask, |fanout, more| {
+            let mut watched = fanout.watch(from)?;
+            watched.moment.page.more |= more;
+            Ok(watched)
+        })
+        .await?
     }
 }
 

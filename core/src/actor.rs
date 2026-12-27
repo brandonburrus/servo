@@ -544,6 +544,9 @@ pub(crate) fn launch(
     if let (Some(fanout), Some(title)) = (&fanout, session.called()) {
         fanout.call(title);
     }
+    if let Some(fanout) = &fanout {
+        fanout.share(session.entries());
+    }
     let published = session.shared_context().unwrap_or_default();
     let changes = session.change_sources();
     let accounts = session.spending_sources();
@@ -2606,6 +2609,9 @@ async fn run(
         Ended::of(reason, stopped_by.as_ref())
     };
     let unread = sent.filter(|_| session.entries().len() == before);
+    if let Some(fanout) = &watch.fanout {
+        fanout.share(session.entries());
+    }
     attention.turn_over(ended, unread);
     // Recorded before the count is released, because whoever sees that the session is
     // finished reads in the log how its run went.

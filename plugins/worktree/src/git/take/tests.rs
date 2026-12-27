@@ -249,6 +249,63 @@ fn changes_that_stop_half_way_are_put_back() {
     assert_eq!(world.state(), before);
 }
 
+/// They are copied many at a time first, which must not mix up two of the same name.
+#[test]
+fn files_of_the_same_name_are_put_back_where_they_were() {
+    let world = World::new();
+    let names = [
+        "a/mod",
+        "b/mod",
+        "b/MOD.x",
+        "c/mod.X",
+        "c/\u{e9}",
+        "d/e\u{301}",
+        "d/-n o",
+    ];
+    for name in names {
+        for checkout in [&world.source, &world.fork] {
+            let file = checkout.join(name);
+            fs::create_dir_all(file.parent().expect("folder")).expect("dir");
+            let whose = if *checkout == world.fork {
+                "new"
+            } else {
+                "mine"
+            };
+            fs::write(file, format!("{name} {whose}\n")).expect("written");
+        }
+    }
+    commit(&world.source, "the source has them too");
+    let changes = Changes::between(
+        &Repo::at(&world.source).expect("repo"),
+        world.source.clone(),
+        run(&world.source, &["rev-parse", "HEAD"]).trim().to_owned(),
+        {
+            commit(&world.fork, "changed");
+            run(&world.fork, &["rev-parse", "HEAD"]).trim().to_owned()
+        },
+        Way::Into,
+    )
+    .expect("compared");
+    assert_eq!(changes.files.len(), names.len());
+    let before = world.state();
+    let breaking = |line: &str| match line.contains(" apply ") && !line.starts_with("LC_ALL") {
+        true => {
+            for name in names {
+                fs::remove_file(world.source.join(name)).expect("removed");
+            }
+            Err("fatal: No space left on device".to_owned())
+        }
+        false => sandboxed(line),
+    };
+    let refused = scratched(|scratch| changes.apply(scratch, &breaking));
+    let refused = refused.expect_err("it stopped").problem;
+    assert!(refused.contains("every file is as it was"), "{refused}");
+    for name in names {
+        assert_eq!(world.read(name), format!("{name} mine\n"));
+    }
+    assert_eq!(world.state(), before);
+}
+
 /// Neither the owner's settings for a diff nor those for a patch change what is brought.
 #[test]
 fn settings_of_the_owner_do_not_matter() {

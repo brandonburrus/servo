@@ -46,6 +46,9 @@ impl StorageAdmin for Host {
         let which = request.session.map(|id| id.to_string());
         let how = if request.preview { "preview" } else { "trim" };
         self.asked(format!("{how} [{kinds}] {days:?} {which:?}"))?;
+        for id in request.delete {
+            self.asked(format!("delete {id}"))?;
+        }
         Ok(self.trimmed.clone())
     }
 
@@ -164,6 +167,7 @@ fn host() -> Host {
                 StoragePart::new("checkpoints", Some(1 << 30)).with_note("2 sessions".to_owned()),
             ])
             .with_outside(vec![StoragePart::new("logs", None)])
+            .with_memory(vec![StoragePart::new("this terminal", Some(30 << 20))])
             .with_largest(vec![old, kept])
             .with_next("Next trim: nothing to remove".to_owned()),
         trimmed: TrimReport::new(1 << 30).with_freed(vec![TrimmedSession::new(
@@ -185,6 +189,8 @@ async fn storage_only_prints_the_report() {
         "**Stored sessions: 2.0 GiB of 16 GiB**",
         "| checkpoints | 1.0 GiB | 50% | 2 sessions |",
         "| logs | ? |  |",
+        "**Memory in use**",
+        "| this terminal | 30 MiB |  |",
         "Next trim: nothing to remove",
         "`/storage sessions`",
         "`/storage trim`",
@@ -336,4 +342,29 @@ async fn a_refusal_is_a_warning_with_something_to_do() {
         "{said}"
     );
     assert!(Surface::default().run("storage").await.is_err(), "no host");
+}
+
+/// Each session that is deleted is named before the person agrees, and only those go.
+#[tokio::test]
+async fn whole_sessions_are_named_and_agreed_to() {
+    let gone = |bytes| {
+        let what = vec![("the whole session".to_owned(), bytes)];
+        TrimmedSession::new(SessionId::from(OLD), Some("old talk".to_owned()), what)
+    };
+    let mut both = host();
+    both.trimmed = both
+        .trimmed
+        .with_deleted(vec![gone(3 << 20)])
+        .with_holding(vec![(SessionId::from(OLD), "its worktree".to_owned())]);
+    let surface = Surface::picking(both, [1]);
+    surface.run("storage trim").await.expect("done");
+    let said = surface.said();
+    for words in [
+        "| old talk | 3.0 MiB | the whole session |",
+        "and deleted 1 session with its conversation (3.0 MiB)",
+        "was not deleted because it holds work: its worktree",
+    ] {
+        assert!(said.contains(words), "{words}:\n{said}");
+    }
+    assert_eq!(surface.asked().last(), Some(&format!("delete {OLD}")));
 }

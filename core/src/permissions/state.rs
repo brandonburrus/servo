@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use super::examine::remembered_as;
 use super::history::History;
 use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
+use super::lineage::{Held, Lineage};
 use super::policy::{Allowed, Policy};
 use super::read_only;
 use crate::config::{CommandRule, PermissionsConfig};
@@ -91,6 +92,9 @@ struct State {
     /// What the session that started this run allows it, for a nested run. It is
     /// a ceiling: nothing this run's own config, flags, or log say goes past it.
     parent: Option<Inherited>,
+    /// What the sessions above hold this one to, for an agent's session that
+    /// somebody opened.
+    held: Option<Held>,
     /// What config asks for. A reload replaces it.
     configured: Policy,
     /// Entries the owner added with "always", in force until the next reload
@@ -175,6 +179,7 @@ impl Permissions {
             reviews: Arc::default(),
             state: Mutex::new(State {
                 parent,
+                held: None,
                 policy: Arc::new(configured.clone()),
                 configured,
                 added: Vec::new(),
@@ -293,12 +298,30 @@ impl Permissions {
         state.rebuild();
     }
 
+    /// Hold a session that another one started, and that somebody opened, to what the
+    /// sessions above it are held to: the strictest mode chosen in one of them, and the
+    /// relative file entries in their checkouts. `workspace` is where this one works.
+    pub fn hold_to(&self, lineage: &Lineage, workspace: &Path) -> Result<()> {
+        let held = Held::of(lineage, &checkout_of(workspace, workspace));
+        let mut state = self.state();
+        held.check(&state.configured)?;
+        state.held = Some(held);
+        state.rebuild();
+        Ok(())
+    }
+
     /// Take what a reloaded config asks for.
     pub fn configure(&self, config: &PermissionsConfig) {
         let mut state = self.state();
         let Ok(configured) = state.configured_by(config) else {
             return;
         };
+        // An entry that cannot be kept in a checkout above leaves things as they are.
+        if let Some(held) = &state.held
+            && held.check(&configured).is_err()
+        {
+            return;
+        }
         state.configured = configured;
         state.added.clear();
         state.rebuild();
@@ -307,9 +330,10 @@ impl Permissions {
     /// The files a sandbox guards for this session, as `config` would leave them.
     #[must_use]
     pub fn file_rules(&self, config: &PermissionsConfig) -> Vec<FileRule> {
-        self.state()
+        let state = self.state();
+        state
             .configured_by(config)
-            .map(|policy| policy.file_rules())
+            .map(|policy| state.holding(policy).file_rules())
             .unwrap_or_default()
     }
 
@@ -421,7 +445,12 @@ impl Permissions {
     /// what it would have to. A reload asks before it changes anything.
     pub fn check_review(&self, config: &PermissionsConfig, source: &ReviewSource) -> Result<()> {
         let state = self.state();
-        let mode = state.chosen.unwrap_or(state.configured_by(config)?.mode);
+        let mut policy = state.configured_by(config)?;
+        if let Some(held) = &state.held {
+            held.check(&policy)?;
+        }
+        policy.mode = state.chosen.unwrap_or(policy.mode);
+        let mode = state.holding(policy).mode;
         if mode == PermissionMode::Auto {
             source.start(state.parent_review())?;
         }
@@ -509,6 +538,7 @@ impl Permissions {
     /// Choose the mode for this session, and record it. `Error::Invalid` says that the
     /// mode cannot be had, which for `auto` is why its reviewer cannot start.
     pub fn choose(&self, mode: PermissionMode) -> Result<()> {
+        self.state().refuse_looser_than_held(mode)?;
         if mode == PermissionMode::Auto {
             self.reviewing()
                 .map_err(|error| servo_agent_sdk::Error::Invalid(plain_error(&error)))?;
@@ -728,6 +758,24 @@ impl State {
         )))
     }
 
+    fn refuse_looser_than_held(&self, mode: PermissionMode) -> Result<()> {
+        match self.held.as_ref().and_then(Held::mode) {
+            Some(held) if mode < held => Err(servo_agent_sdk::Error::Invalid(format!(
+                "the session that started this one is in {}, and this one cannot be looser",
+                held.as_str()
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// `policy` with what the sessions above hold this one to.
+    fn holding(&self, mut policy: Policy) -> Policy {
+        if let Some(held) = &self.held {
+            held.apply(&mut policy);
+        }
+        policy
+    }
+
     fn configured_by(&self, config: &PermissionsConfig) -> Result<Policy> {
         match &self.parent {
             Some(parent) => Policy::under(parent, config),
@@ -743,7 +791,7 @@ impl State {
         }
         policy.commands.extend(self.added.iter().cloned());
         policy.answers.extend(self.answers.iter().cloned());
-        self.policy = Arc::new(policy);
+        self.policy = Arc::new(self.holding(policy));
     }
 
     fn redacted(&self, text: &str) -> String {

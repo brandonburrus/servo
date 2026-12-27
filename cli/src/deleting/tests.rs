@@ -369,3 +369,74 @@ fn what_cannot_be_removed_is_named_and_tried_again() {
         world.nothing_is_left_to_do();
     });
 }
+
+/// To make room, a session goes only when no work of its own would be lost or forgotten.
+#[test]
+fn a_session_that_holds_work_is_not_deleted_for_space() {
+    in_world(
+        "a_session_that_holds_work_is_not_deleted_for_space",
+        |world| {
+            let given = Given::default();
+            let plan = |id: &SessionId| {
+                let host = ForSpace {
+                    store: &world.store,
+                    overrides: &given,
+                };
+                host.plan(contents(&world.store, id).expect("read"))
+            };
+            let holds = |id: &SessionId| match plan(id) {
+                Plan::Holds(what) => what,
+                Plan::Goes(going) => panic!("{going:?}"),
+            };
+
+            let clean = world.session("clean", &world.worktree("clean"), None, &[]);
+            assert!(matches!(plan(&clean), Plan::Goes(going) if going.worktrees.len() == 1));
+            // The work of the main checkout is not the session's.
+            fs::write(world.project.join("note"), "mine").expect("written");
+            let main = world.session("main", &world.project, None, &[]);
+            assert!(matches!(plan(&main), Plan::Goes(_)));
+
+            let draft = world.worktree("draft");
+            fs::write(draft.join("note"), "not committed").expect("written");
+            let dirty = world.session("dirty", &draft, None, &[]);
+            let what = holds(&dirty);
+            assert!(what.contains("uncommitted work: ~/"), "{what}");
+            // One of two that work there can go, and the other then has it.
+            let second = world.session("second", &draft, None, &[]);
+            assert!(matches!(plan(&dirty), Plan::Goes(going) if going.worktrees.is_empty()));
+            fs::remove_dir_all(world.store.dir(&dirty).expect("a plain id")).expect("gone");
+            assert!(holds(&second).contains("uncommitted work"));
+
+            // A worktree the person made is theirs to look after.
+            let own = world.home.join("own");
+            world.git(&[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "own",
+                own.to_str().expect("text"),
+            ]);
+            fs::write(own.join("note"), "mine").expect("written");
+            let foreign = world.session("foreign", &own, None, &[]);
+            assert!(matches!(plan(&foreign), Plan::Goes(going) if going.worktrees.is_empty()));
+
+            // What an agent did that is on its branch alone, and where the only copy may be.
+            let start = world.git(&["rev-parse", "HEAD"]);
+            let work = world.uncommitted();
+            world.agent_branch("agents/parser", &work);
+            let parent = world.session(
+                "parent",
+                &world.project,
+                None,
+                &[world.queued("agents/parser", &start)],
+            );
+            assert_eq!(holds(&parent), "The branch agents/parser, not merged");
+            let gone = json!({"type": "agent.queued", "id": "a1", "label": "", "spec": {
+            "prompt": "go",
+            "worktree": {"source": "/nowhere", "branch": "agents/x", "start": start}}});
+            let unsure = world.session("unsure", &world.project, None, &[gone]);
+            assert!(holds(&unsure).contains("only copy"));
+        },
+    );
+}

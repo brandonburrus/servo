@@ -265,6 +265,39 @@ async fn a_long_session_is_read_back_whole() {
     assert_eq!(from.moment, theirs.moment);
 }
 
+/// A surface of a long session holds only the newest events, and asks for the others again
+/// when somebody wants them.
+#[tokio::test]
+async fn what_a_surface_let_go_of_is_read_back() {
+    let host = Host::start();
+    host.session.send("hello".into()).await.unwrap();
+    host.model.say(0, "yes").await;
+    soon("the turn ends", host.session.wait_idle())
+        .await
+        .unwrap();
+    let (session, _left) = joined(&host).await;
+    for turn in 1..=900 {
+        host.session.send("again".into()).await.unwrap();
+        host.model.say(turn, "yes").await;
+        soon("the turn ends", host.session.wait_idle())
+            .await
+            .unwrap();
+    }
+    let logged = host.logged();
+    assert!(
+        logged.len() > 4_096,
+        "enough to let go of: {}",
+        logged.len()
+    );
+
+    let mut events = session.subscribe(Some(0)).await.expect("its events");
+    assert_eq!(seqs(&read(&mut events, 901).await), logged);
+    assert_eq!(
+        session.snapshot().await.unwrap(),
+        host.session.snapshot().await.unwrap()
+    );
+}
+
 #[tokio::test]
 async fn a_remote_session_is_watched_and_paged_like_any_other() {
     let host = Host::start();

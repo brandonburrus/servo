@@ -1246,9 +1246,43 @@ fn a_link_in_a_table_is_tagged_and_a_local_one_is_not() {
     for plain in [
         "[file](file:///etc/hosts)",
         "[rel](docs/a.md)",
-        "https://bare",
+        "`https://example.com`",
+        "```\nhttps://example.com\n```",
+        "[https://example.com](docs/a.md)",
     ] {
         assert!(!tagged(plain), "{plain}");
+    }
+}
+
+/// An address written out is one link, whatever style it is in and however many
+/// rows it takes, and the sentence around it is not.
+#[test]
+fn a_bare_address_is_clickable_in_any_style_and_across_a_wrap() {
+    let address = "https://example.com/some_long_path/pull/271";
+    for reply in [
+        format!("It is open: {address}."),
+        format!("It is open: **{address}**"),
+        format!("~~*{address}*~~, done"),
+        format!("# Now {address}"),
+        format!("- item ({address})"),
+        format!("> {address}, quoted"),
+        format!("| a |\n| - |\n| **{address}** |\n"),
+    ] {
+        for width in [20, 80] {
+            let lines = render(&reply, width);
+            let mut tags = Vec::new();
+            let mut words = String::new();
+            for span in lines.iter().flat_map(|line| &line.spans) {
+                if let Some(tag) = span.style.underline_color {
+                    assert!(span.style.add_modifier.contains(Modifier::UNDERLINED));
+                    tags.push(tag);
+                    words.push_str(span.content.trim());
+                }
+            }
+            tags.dedup();
+            assert_eq!(words, address, "{reply} at {width}");
+            assert_eq!(tags, [crate::links::tag(address).expect("a tag")]);
+        }
     }
 }
 

@@ -5,7 +5,6 @@
 //! record with the host on every read, and never lets a stale write walk a
 //! terminal state backwards.
 
-use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -15,13 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    AgentState, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
-    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, CallId, Error,
-    JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps, without_escapes,
+    BackgroundKill, BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus,
+    CallId, Error, JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps,
+    without_escapes,
 };
 use tokio::sync::Mutex;
 
-use crate::agents;
 use crate::settings::ID as PLUGIN_ID;
 
 /// The default number of trailing log lines `job logs` prints.
@@ -99,32 +97,21 @@ pub(crate) struct Listed {
     pub log: Option<PathBuf>,
 }
 
-/// What a non-blocking `job wake` request did.
-///
-/// The host reports which jobs it selected while holding its wake lock. A
-/// verified running job is armed; an unverified job is reported but never
-/// armed; and a verified job that settled before the host selected it is
-/// reported as settled instead of armed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum WakeOutcome {
-    /// At least one verified running job or agent has a wake armed. `settled` and
-    /// `unverified` carry the other jobs the selection observed.
-    Armed {
-        jobs: Vec<String>,
-        agents: Vec<String>,
-        settled: Vec<Record>,
-        unverified: Vec<BackgroundUnverified>,
-    },
-    /// No wake was armed because every verified selected job had stopped by
-    /// the time the host selected it.
-    Settled {
-        jobs: Vec<Record>,
-        unverified: Vec<BackgroundUnverified>,
-    },
-    /// The one agent the request named had already ended.
-    AgentEnded(AgentState),
-    /// There was no running or unverified job to report among the kind asked for.
-    NothingRunning(Option<BackgroundKind>),
+/// How waiting treats a job from the moment it starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Waits {
+    /// Arm a wake for it.
+    pub(crate) wake: bool,
+    /// Leave it out of a wake for all or for any.
+    pub(crate) exclude: bool,
+}
+
+/// What a start says besides the command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Asked {
+    /// The `bash` call that asked for it.
+    pub(crate) origin: Option<CallId>,
+    pub(crate) waits: Waits,
 }
 
 /// Which part of a log to read.
@@ -593,13 +580,17 @@ async fn cleanup_started(
     host: &Host,
     background: &Arc<dyn BackgroundProcesses>,
     id: &str,
+    origin: Option<CallId>,
 ) -> Option<String> {
     let mut problems = Vec::new();
     let mut after = background.status(id).await;
     if let Some(status) = &after
         && (status.state.is_running() || status.unverified.is_some())
     {
-        match background.kill(id).await {
+        match background
+            .kill_for(&BackgroundKill::new(id).with_origin(origin))
+            .await
+        {
             Ok(stopped) => after = Some(stopped),
             Err(error) => {
                 problems.push(error.to_string());
@@ -639,7 +630,7 @@ pub(crate) async fn start(
     argv: &[String],
     name: Option<&str>,
     cwd: &Path,
-    origin: Option<CallId>,
+    asked: Asked,
     log_cap: u64,
 ) -> Result<Record> {
     if argv.is_empty() {
@@ -653,11 +644,15 @@ pub(crate) async fn start(
     background.set_log_cap(log_cap);
     let highest = in_store(move || highest_recorded(&dir)).await?;
     let id = background.next_id(highest).await?;
-    let job = BackgroundStart::new(&id, argv.to_vec(), cwd).with_origin(origin);
+    let job = BackgroundStart::new(&id, argv.to_vec(), cwd)
+        .with_origin(asked.origin.clone())
+        .with_label(name.map(str::to_owned))
+        .with_wake(asked.waits.wake)
+        .with_excluded(asked.waits.exclude);
     let status = match background.start_for(&job).await {
         Ok(status) => status,
         Err(error) => {
-            let cleanup = cleanup_started(host, &background, &id).await;
+            let cleanup = cleanup_started(host, &background, &id, asked.origin.clone()).await;
             return Err(match cleanup {
                 Some(problem) => Error::Process(format!("{error}; cleanup: {problem}")),
                 None => error,
@@ -668,7 +663,7 @@ pub(crate) async fn start(
     match persist(host, &record).await {
         Ok(()) => Ok(record),
         Err(write_error) => {
-            let cleanup = cleanup_started(host, &background, &id).await;
+            let cleanup = cleanup_started(host, &background, &id, asked.origin.clone()).await;
             let message = match cleanup {
                 Some(problem) => format!("{write_error}; cleanup: {problem}"),
                 None => write_error.to_string(),
@@ -875,295 +870,20 @@ fn common_prefix_len(left: &str, right: &str) -> usize {
     length
 }
 
-/// Arm a non-blocking wake for the selected jobs.
-///
-/// This returns as soon as the host has armed its watch. The session wakes the
-/// agent with a new turn when the selected jobs settle; a job that already
-/// settled is returned here instead of arming a wake just for it. Unverified
-/// jobs are reported in the outcome but never armed.
-pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOutcome> {
-    match &selector {
-        BackgroundWake::Job(id) => {
-            let agent = agents::list(host)
-                .into_iter()
-                .find(|(agent, _)| agent.id == *id);
-            if let Some((_, state)) = agent {
-                return wake_agent(host, id, state).await;
-            }
-            let record = {
-                let _guard = store_lock().lock().await;
-                get_locked(host, id).await?.0
-            };
-            if let Some(reason) = &record.unverified {
-                return Err(unverified_wake_error(&[BackgroundUnverified::new(
-                    id.clone(),
-                    reason.clone(),
-                )]));
-            }
-            if !record.status.is_running() {
-                return Ok(WakeOutcome::Settled {
-                    jobs: vec![record],
-                    unverified: Vec::new(),
-                });
-            }
-            let Some(background) = host.background() else {
-                return Err(Error::Invalid(format!(
-                    "background job {id} has no live session host to wake on"
-                )));
-            };
-            let (report, _) = arm(&background, selector.clone()).await?;
-            let mut armed = Vec::new();
-            let mut settled = Vec::new();
-            let mut unverified = Vec::new();
-            for (reported_id, status) in report {
-                if let Some(reason) = status.unverified {
-                    push_unverified(
-                        &mut unverified,
-                        BackgroundUnverified::new(reported_id, reason),
-                    );
-                } else if status.state.is_running() {
-                    armed.push(reported_id);
-                } else {
-                    let current = sync_after(host, &reported_id).await?;
-                    collect_settled(&reported_id, current, &mut settled, &mut unverified)?;
-                }
-            }
-            // If the host reported no entry for a job we saw running, do not
-            // claim a watch was armed. Reconcile it: a job that settled in the
-            // race is returned as settled; anything still running is refused.
-            if !armed.iter().any(|job| job == id)
-                && !settled.iter().any(|record| record.id == *id)
-                && unverified.is_empty()
-            {
-                let current = sync_after(host, id).await?;
-                if current.unverified.is_some() || !current.status.is_running() {
-                    collect_settled(id, current, &mut settled, &mut unverified)?;
-                } else if settled.is_empty() {
-                    return Err(Error::Process(format!(
-                        "background job {id} is still running but the session host did not arm a wake for it"
-                    )));
-                }
-            }
-            if !armed.is_empty() {
-                return Ok(WakeOutcome::Armed {
-                    jobs: armed,
-                    agents: Vec::new(),
-                    settled,
-                    unverified,
-                });
-            }
-            if settled.is_empty() {
-                if unverified.is_empty() {
-                    return Ok(WakeOutcome::NothingRunning(None));
-                }
-                return Err(unverified_wake_error(&unverified));
-            }
-            Ok(WakeOutcome::Settled {
-                jobs: settled,
-                unverified,
-            })
-        }
-        BackgroundWake::All
-        | BackgroundWake::Any
-        | BackgroundWake::AllOf(_)
-        | BackgroundWake::AnyOf(_) => {
-            let only = match &selector {
-                BackgroundWake::AllOf(kind) | BackgroundWake::AnyOf(kind) => Some(*kind),
-                _ => None,
-            };
-            let records = if only == Some(BackgroundKind::Agent) {
-                Vec::new()
-            } else {
-                refresh(host).await?
-            };
-            let agent_live = only != Some(BackgroundKind::Command)
-                && agents::list(host).iter().any(|(_, state)| state.is_live());
-            let mut running = Vec::new();
-            let mut listed_unverified = Vec::new();
-            for record in &records {
-                if let Some(reason) = &record.unverified {
-                    push_unverified(
-                        &mut listed_unverified,
-                        BackgroundUnverified::new(record.id.clone(), reason.clone()),
-                    );
-                } else if record.status.is_running() {
-                    running.push(record.id.clone());
-                }
-            }
-            if running.is_empty() && !agent_live {
-                if !listed_unverified.is_empty() {
-                    return Err(unverified_wake_error(&listed_unverified));
-                }
-                return Ok(WakeOutcome::NothingRunning(only));
-            }
-            let Some(background) = host.background() else {
-                return Err(Error::Invalid(
-                    "background jobs have no live session host to wake on".to_owned(),
-                ));
-            };
-            let (report, selected) = arm(&background, selector.clone()).await?;
-            // One that ended before the host selected it is left out: its answer
-            // reaches the session without a wake.
-            let agents: Vec<String> = selected
-                .into_iter()
-                .filter(|(_, state)| state.is_live())
-                .map(|(id, _)| id)
-                .collect();
-            let mut armed = Vec::new();
-            let mut settled = Vec::new();
-            let mut unverified: Vec<BackgroundUnverified> = Vec::new();
-            let mut reported = BTreeSet::new();
-            for (id, status) in report {
-                reported.insert(id.clone());
-                if let Some(reason) = status.unverified {
-                    push_unverified(&mut unverified, BackgroundUnverified::new(id, reason));
-                } else if status.state.is_running() {
-                    armed.push(id);
-                } else {
-                    let current = sync_after(host, &id).await?;
-                    collect_settled(&id, current, &mut settled, &mut unverified)?;
-                }
-            }
-            for record in &records {
-                if reported.contains(&record.id) {
-                    continue;
-                }
-                if !record.status.is_running() && record.unverified.is_none() {
-                    continue;
-                }
-                // A job listed as running that the host did not report
-                // settled during the race. Reconcile before reporting it.
-                let current = sync_after(host, &record.id).await?;
-                collect_settled(&record.id, current, &mut settled, &mut unverified)?;
-            }
-            sort_unverified(&mut unverified);
-            sort_records(&mut settled);
-            if !armed.is_empty() || !agents.is_empty() {
-                armed.sort_by(|a, b| natural_cmp(a, b));
-                return Ok(WakeOutcome::Armed {
-                    jobs: armed,
-                    agents,
-                    settled,
-                    unverified,
-                });
-            }
-            if settled.is_empty() {
-                if unverified.is_empty() {
-                    return Ok(WakeOutcome::NothingRunning(only));
-                }
-                return Err(unverified_wake_error(&unverified));
-            }
-            Ok(WakeOutcome::Settled {
-                jobs: settled,
-                unverified,
-            })
-        }
-        _ => Err(Error::Invalid(
-            "unsupported background wake selector".to_owned(),
-        )),
-    }
-}
-
-/// Arm a wake for agent `id`, which stands as `state`.
-async fn wake_agent(host: &Host, id: &str, state: AgentState) -> Result<WakeOutcome> {
-    if !state.is_live() {
-        return Ok(WakeOutcome::AgentEnded(state));
-    }
-    let background = host.background().ok_or_else(unavailable)?;
-    let (_, selected) = arm(&background, BackgroundWake::Job(id.to_owned())).await?;
-    match selected.into_iter().find(|(agent, _)| agent == id) {
-        Some((_, state)) if !state.is_live() => Ok(WakeOutcome::AgentEnded(state)),
-        Some((id, _)) => Ok(WakeOutcome::Armed {
-            jobs: Vec::new(),
-            agents: vec![id],
-            settled: Vec::new(),
-            unverified: Vec::new(),
-        }),
-        None => Err(Error::Process(format!(
-            "agent {id} is still running but the session host did not arm a wake for it"
-        ))),
-    }
-}
-
-type Selected = (Vec<(String, BackgroundStatus)>, Vec<(String, AgentState)>);
-
-/// Arm the wake, and part what the host selected into processes and agents.
-async fn arm(
-    background: &Arc<dyn BackgroundProcesses>,
-    selector: BackgroundWake,
-) -> Result<Selected> {
-    let mut jobs = Vec::new();
-    let mut agents = Vec::new();
-    for entry in background.wake_entries(selector).await? {
-        match entry.state {
-            BackgroundEntryState::Command(status) => jobs.push((entry.id, status)),
-            BackgroundEntryState::Agent(state) => agents.push((entry.id, state)),
-            _ => {}
-        }
-    }
-    Ok((jobs, agents))
-}
-
-fn collect_settled(
-    id: &str,
-    current: Record,
-    settled: &mut Vec<Record>,
-    unverified: &mut Vec<BackgroundUnverified>,
-) -> Result<()> {
-    if let Some(reason) = &current.unverified {
-        push_unverified(
-            unverified,
-            BackgroundUnverified::new(current.id.clone(), reason.clone()),
-        );
-        return Ok(());
-    }
-    if current.status.is_running() {
-        return Err(Error::Process(format!(
-            "background job {id} is still running but the session host did not arm a wake for it"
-        )));
-    }
-    if !settled.iter().any(|record| record.id == current.id) {
-        settled.push(current);
-    }
-    Ok(())
-}
-
-fn push_unverified(list: &mut Vec<BackgroundUnverified>, item: BackgroundUnverified) {
-    if let Some(existing) = list.iter_mut().find(|entry| entry.id == item.id) {
-        *existing = item;
-    } else {
-        list.push(item);
-    }
-}
-
-fn sort_unverified(items: &mut [BackgroundUnverified]) {
-    items.sort_by(|left, right| natural_cmp(&left.id, &right.id));
-}
-
-fn unverified_wake_error(items: &[BackgroundUnverified]) -> Error {
-    let details = items
-        .iter()
-        .map(|item| {
-            if item.reason.is_empty() {
-                item.id.to_string()
-            } else {
-                format!("{} ({})", item.id, item.reason)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    Error::Process(format!(
-        "the running background jobs are unverified and cannot be woken on: {details}"
-    ))
-}
-
-/// Stop a job and return its terminal record.
-pub(crate) async fn kill(host: &Host, id: &str) -> Result<Record> {
+/// Stop a job and return its terminal record. `origin` is the `bash` call that
+/// asked, so the host knows whether the model did.
+pub(crate) async fn kill(host: &Host, id: &str, origin: Option<&CallId>) -> Result<Record> {
     let record = {
         let _guard = store_lock().lock().await;
         get_locked(host, id).await?.0
     };
+    let kill = BackgroundKill::new(id).with_origin(origin.cloned());
     if !record.status.is_running() && record.unverified.is_none() {
+        // Printing how it ended is telling it, which the host has to hear of. A job
+        // from an earlier run of the session is one it no longer holds.
+        if let Some(background) = host.background() {
+            let _ = background.kill_for(&kill).await;
+        }
         return Ok(record);
     }
     let Some(background) = host.background() else {
@@ -1175,7 +895,7 @@ pub(crate) async fn kill(host: &Host, id: &str) -> Result<Record> {
             "background job {id} could not be killed: {problem}"
         )));
     };
-    match background.kill(id).await {
+    match background.kill_for(&kill).await {
         Ok(_) => sync_after(host, id).await,
         Err(error) => {
             let _ = sync_after(host, id).await;

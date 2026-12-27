@@ -375,7 +375,7 @@ const SKILLS: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_skills::PLUGIN_ID,
     off: Some("the skills plugin is off, so there are no skills to list or load"),
 });
-const BUDGETING: Option<Owner> = Some(Owner {
+pub(crate) const BUDGETING: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_budgeting::PLUGIN_ID,
     off: Some("the budgeting plugin is off, so there is no usage report"),
 });
