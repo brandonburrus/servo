@@ -7,9 +7,10 @@ Usage:
   release-assets.py immutable
   release-assets.py check VERSION COMMIT
 
-The release workflow runs `pack` in each build job and `sums` in its last one.
-The release skill runs `immutable` before it starts and before it publishes, and
-`check` on the draft before anything final happens. `check` downloads the files
+The release workflow runs `pack` in each build job, `sums` before the upload, and
+`check` on the draft before anything final happens. The release skill runs `immutable`
+before it starts: only an administrator may read that setting, so the workflow cannot.
+`check` downloads the files
 and passes only when the release is a draft that holds exactly the expected files,
 each archive matches its checksum and holds what it should, and each file has an
 attestation from the release workflow, run on this version's tag and commit.

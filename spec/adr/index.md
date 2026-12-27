@@ -25,7 +25,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Accepted, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041, 0043, 0054, 0061, 0063, 0117 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
 | 0013 | [Publish the secrets plugin](0013-publish-the-secrets-plugin.md) | Accepted, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0040, 0042 | 2026-12-16 |
-| 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Accepted, amended by 0016, 0024, 0029, 0042, 0081, 0114 | 2026-12-17 |
+| 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Accepted, amended by 0016, 0024, 0029, 0042, 0081, 0114, 0121 | 2026-12-17 |
 | 0015 | [macOS containment uses the macos executor, narrowable project policy, and a loopback egress broker](0015-macos-containment-policy-and-egress.md) | Accepted, amended by 0018, 0025, 0034, 0056, 0078, 0079, 0080, 0087 | 2026-12-14 |
 | 0016 | [Publish the sandbox plugin](0016-publish-the-sandbox-plugin.md) | Accepted, amended by 0020, 0024, 0026, 0029, 0042 | 2026-12-17 |
 | 0017 | [Project trust is a versioned user store keyed by canonical project root](0017-project-trust-store.md) | Accepted, amends 0011, amended by 0028, 0040, 0043, 0072, 0093, 0097 | 2026-12-17 |
@@ -88,7 +88,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0078 | [A sandboxed command reads the arguments and environment of only its own processes](0078-a-command-reads-only-its-own-processes.md) | Accepted, amends 0015, 0074 | 2026-12-23 |
 | 0079 | [A session writes in its own worktree under the Servo home](0079-a-session-writes-in-its-own-worktree.md) | Accepted, amends 0015, 0028, amended by 0080, 0108 | 2026-12-23 |
 | 0080 | [A session directory that became a link is refused under the sandbox](0080-a-directory-that-became-a-link-is-refused.md) | Accepted, amends 0015, 0079 | 2026-12-23 |
-| 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082, 0088, 0114 | 2026-12-24 |
+| 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082, 0088, 0114, 0121 | 2026-12-24 |
 | 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081 | 2026-12-24 |
 | 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted, amended by 0104 | 2026-12-24 |
 | 0084 | [The web interface signs in with a key, not a cookie](0084-the-web-interface-signs-in-with-a-key.md) | Accepted | 2026-12-24 |
@@ -121,7 +121,8 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Accepted, amends 0036, 0056 | 2026-12-26 |
 | 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |
 | 0113 | [A configured hook can run without a session](0113-a-configured-hook-can-run-without-a-session.md) | Accepted, amends 0040 | 2026-12-27 |
-| 0114 | [The release workflow publishes the crates](0114-crates-are-published-by-the-release-workflow.md) | Accepted, amends 0014, 0081 | 2026-12-27 |
+| 0114 | [The release workflow publishes the crates](0114-crates-are-published-by-the-release-workflow.md) | Accepted, amends 0014, 0081, amended by 0121 | 2026-12-27 |
 | 0117 | [The experimental block mirrors the config, and a build ignores what it does not take there](0117-experimental-mirrors-the-config.md) | Accepted, amends 0011 | 2026-12-27 |
 | 0118 | [A tool's parameters keep the order they are declared in](0118-a-tools-parameters-keep-their-order.md) | Accepted, amends 0106 | 2026-12-27 |
 | 0119 | [A call that would leave a process behind is not run](0119-a-call-leaves-no-process-behind.md) | Accepted, amends 0036 | 2026-12-27 |
+| 0121 | [Merging the release pull request starts the release](0121-merging-the-release-pull-request-releases.md) | Accepted, amends 0014, 0081, 0114 | 2026-12-27 |

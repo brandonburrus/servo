@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
+  before anything public, by owner decision. The skill ends at the pull request. Not yet used for a release.
 - The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
   (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
   The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of

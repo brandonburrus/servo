@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0121](0121-merging-the-release-pull-request-releases.md)
 **Amends**: [ADR-0014](0014-local-releases-with-the-release-skill.md) · [ADR-0081](0081-release-binaries-built-in-ci.md)
 
 ## Context
