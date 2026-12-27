@@ -30,7 +30,7 @@ export const pageIcons: Record<string, IconName> = {
   'customize/secrets': 'key-round',
   'customize/themes': 'palette',
   'customize/keybinds': 'command',
-  'customize/main-view': 'square-terminal',
+  'customize/tui': 'square-terminal',
   'customize/configuration-and-trust': 'settings',
   'understand/how-a-turn-works': 'bot',
   'understand/sessions-and-memory': 'file-database',
