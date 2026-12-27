@@ -271,6 +271,10 @@ Three members support
 
 The executor only detects and enforces. The core tool path asks and reruns.
 
+`ExecutorContext::reads_denials` is `false` when nothing will call
+`ExecChild::denials`. An executor can then skip the setup that detects refusals. It
+must still refuse the same things.
+
 An executor can also hold the owner's
 [file entries](/docs/use/sandbox-and-permissions/#protect-files) while a command
 runs:
