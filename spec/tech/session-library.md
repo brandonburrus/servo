@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Session library
-description: "The planned ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree."
+description: "The ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree."
 tags: [spec, tech, sessions, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,12 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Session library
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22 · Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-Sessions pile up, and today they cannot be searched, exported, archived, or deleted. This spec
-adds finding one by what was said in it, writing one to a file, hiding it, and deleting it. Limits
-on space are in [storage](storage.md).
+Sessions pile up. A person can find one by what was said in it, write one to a file, hide it, and
+delete it. Limits on space are in [storage](storage.md).
 
 The owner approved the commands, flags, and keys below. A change to one goes back to the owner before
 it is built.
@@ -39,29 +38,43 @@ works on one agent alone, and the message names its parent.
 
 ## Finding a session
 
-**[`/sessions`](sessions-screen.md) is the one place to look.** Typing there searches:
+**[`/sessions`](sessions-screen.md) is the one place to look.** `/` begins a search there:
 
 ```
-Sessions                                                     All projects
-
- > token bucket
-
- Titles
- > Rate limiter for the API          2 days ago    working
- In the conversation
-   Fix flaky login test              last week     ~/api
-     "...swap the token bucket for a sliding window..."
-   Billing spike                     Nov 3         ~/billing    archived
-     $ rg "token bucket" src/
+╭ Sessions ────────────────────────────────────────────────────────────────╮
+│                                                                          │
+│ token bucket                                               Every project │
+│                                                                          │
+│ Titles                                                                   │
+│ ◜ Token bucket limiter                                               12m │
+│                                                                          │
+│ In conversations                                                         │
+│   Fix flaky login test                                            Dec 19 │
+│   Swap the token bucket for a sliding window                     +2 more │
+│   Billing spike            ~/billing                               Nov 3 │
+│   $ rg "token bucket" src/                                               │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+ ~/api   Enter Open  → Preview  Tab This project  Ctrl+K More  Esc Clear
 ```
 
-- **Titles match at once**, and the conversations follow as they are found. `/sessions search <text>`
+- **Titles match at once**, and the conversations follow as they are found, in one group each. A
+  session whose title matches is only in the first. `/sessions search <text>`
   opens the same screen with the text filled in.
+- **A search covers every project**, whatever the list shows. `Tab` narrows it to this one, and the
+  field says which it is. Words that match are highlighted.
+- **`→` shows what is around the match** in the [preview](sessions-screen.md#preview), and `Enter` opens
+  the session there too.
+- **The host is asked 80 ms after the last key.** Until it answers, what it found before stays for as
+  long as it still matches.
 - **What is searched**: titles, what the owner typed, the model's replies, and commands with their
   descriptions, in every project. Command output and thinking are not, since they are long and mostly
   noise, and neither are the contents of files, skills, and references that a prompt brought in. `user.message`
   [records the typed text by itself](auto-permissions.md#what-the-reviewer-sees) for this. In older
   logs, the blocks that a mention, a reference, or a skill added are left out by their markers.
+- **`--here`** is this repository with its worktrees, or this folder outside Git, which is also what comes
+  first without it. `--since` goes by the UTC day on which something was said, and for a title by when
+  the session was last used.
 - **How it matches**: every word has to be in the same message, in any order and also inside a longer
   word, ignoring case in every language. `"two words"` keeps words together, across a line break too,
   and `\"` is a quote mark. There are no patterns.
@@ -70,29 +83,55 @@ Sessions                                                     All projects
 - **A fork repeats nothing.** It holds a copy of its source's messages, and those count only when the
   source is gone.
 - **`Enter` opens the session at the match.** A running one is joined, and a match in an agent
-  opens the agent's page.
-- Archived sessions are found too, and marked.
+  opens the agent's page. In the session that is open already, the view goes there. Pages of the
+  conversation load until the match is there, and whoever scrolls first is left where they are.
+- Archived sessions are found too, and marked, once there are any.
+- **A surface asks `SessionLibrary::search`**, a stream that gives each session as it is found and what
+  could not be read at the end. Dropping it ends the search. `SessionLibrary::around` gives the
+  part of a stored log around one event, at most about 4,000 of them.
 - **What is shown is redacted again** and has control characters removed, as is everything exported.
   Servo uses the secrets it can know without unlocking the keychain: variables, patterns, and any it
   has already read.
-- `--json` prints one object for each match: the session's ID, title, folder, and state, and the event's
-  number, kind, time, and line. Finding nothing is not an error.
+- `--json` prints one object for each match, and not only for the newest three of a session: `session_id`, `agent_id` when an
+  agent said it, `title`, `cwd`, `state`, `kind` (`title`, `prompt`, `reply`, or `command`), `seq`, `at`, and
+  `line`. Finding nothing is not an error.
 
 **There is no index.** A search reads the logs, so nothing can be out of date and nothing more is
 stored. In two trials on about 1 GB of made-up logs, a scan took 0.1 to 0.5 seconds with every
 core and up to 3 with one, with the files already in memory. Logs are read with the SDK's
 `visit_committed`, which gives one line at a time and refuses links and logs from a newer Servo.
 Lines are checked as bytes first, for the words as they are written in JSON, and only those that
-can match are read as events. Two cases skip that check, because the bytes differ where the letters
-match: a word with letters outside ASCII, and a line that holds one of the 19 characters outside ASCII
-that match plain letters when case is ignored, such as the Kelvin sign for `k` or `ß` for `ss`. A search
+can match are read as events. Some lines are read whatever their bytes are, because the bytes differ
+where the letters match: a line that holds one of the 19 characters outside ASCII that match plain
+letters when case is ignored (such as the Kelvin sign for `k`, or `ß` for `ss`), an escaped control
+character, or a skill's text. A word with letters outside ASCII is not checked as bytes either. A search
 never loads a whole log into memory, and a new letter cancels the one before.
 
 ### Recalling a prompt
 
-`Ctrl+R` in the prompt field searches the prompts typed before, in every session, newest first. `Enter`
-puts one in the field to edit. It is never sent by that key. The up and down keys work as today, and so
-do the limits of 1,000 prompts and 256 KiB. The file keeps its form, so an older Servo can share it.
+`Ctrl+R` in the prompt field searches the prompts typed before, in every session, newest first.
+
+```
+╭─ Your earlier prompts ───────────────────────────────────────────────────╮
+│ Why does the login page flash?                                           │
+│ Review the diff                                                          │
+│ Look at the error paths first.                                           │
+│ Make the login test steady                                               │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Search                                                                   │
+╰──────────────────────────────────────────────────────────────────────────╯
+ 4 found                             Ctrl+R Older  Enter Put in prompt  Esc Close
+```
+
+- **The selected prompt shows all of its lines**, as far as ten fit, and any other its first one with
+  `+N lines`. `Ctrl+R` again goes to an older one.
+- **`Enter` puts one in the field to edit.** It is never sent by that key. `Down` then brings back
+  what was being typed, and the status row says so. `Esc` leaves the draft as it was.
+- **A question that needs an answer** is in front of the list, which is there again after it.
+- With [vim editing](vim-editing.md), the key is redo in NORMAL and opens the list in INSERT.
+- The action is `prompt.search_prompts` in the keybinds file.
+
+The up and down keys work as before, and so do the limits of 1,000 prompts and 256 KiB. The file keeps its form, so an older Servo can share it.
 
 ## Exporting
 
@@ -116,6 +155,8 @@ its own ID.
 - `servo session export` writes to standard output, or to `--out`. `/sessions export [file]` writes to
   `exports/` in Servo's home, readable only by the owner, and prints the path. It does not write to the
   project, where the next snapshot or commit would pick it up. Neither overwrites a file.
+- `/sessions export` takes `--json` and `--thinking` too, and the list of `Ctrl+K` writes Markdown. Without a
+  name, the file is called after the title, and a number is added when that name is taken.
 - A running session is exported up to its last recorded event. The source is never changed.
 - **Secrets Servo knows are removed**, as they are from the log. The output says that others may
   still be in it.
@@ -129,7 +170,8 @@ session ls --archived` lists them.
 - Nothing is deleted. [Trimming](storage.md#when-it-happens) treats it like any other.
 - **Using it brings it back.** `storage.json` holds the time it was archived, and it is hidden only
   while its log has nothing later. So an older Servo that opens one brings it back too.
-- A running session cannot be archived.
+- A running session cannot be archived, so `/sessions archive` names another one than it is typed in.
+- `SessionLibrary::stored` tells of archived sessions and says which they are. A surface leaves them out.
 
 ## Deleting
 
@@ -164,6 +206,11 @@ Delete "Rate limiter for the API"?
   would lose the only copy of some work.
 - Several IDs are shown and confirmed together.
 
+- **In `/sessions`**, `Delete` is in the list of `Ctrl+K`, and `/sessions rm [title]` asks over the same
+  list. Keeping, exporting, archiving, and deleting have no key until the owner binds one.
+- **It is refused when anything changed since the question**, so nobody agrees to what they did not see.
+- **A worktree stays while a `worktree_remove` hook is configured**, since only a session runs one.
+
 **A crash cannot leave half a session in the lists.** With every lock of the unit held, Servo first
 writes down all that will go: the IDs, refs, worktree, and prompts. From then on no list shows any of
 it, and the next start of Servo finishes what was not done. The folders go in the
@@ -185,8 +232,8 @@ it, and the next start of Servo finishes what was not done. The folders go in th
 | Metric | Target | Measured by |
 |---|---|---|
 | Titles filtered, 5,000 sessions | At most 50 ms for each letter | In-process test |
-| First result of a search in 1 GB of logs, files in memory, every core | At most 300 ms | Criterion bench |
-| All results of the same | At most 1 s | Criterion bench |
+| First result of a search in 1 GB of logs, files in memory, every core | At most 300 ms | Criterion bench `sessions/1gb_search_first` |
+| All results of the same | At most 1 s | Criterion bench `sessions/1gb_search_all` |
 | Memory added by a search | At most 20 MB | Criterion bench |
 
 From a disk that has not been read yet, a search is as fast as the disk. That was not measured.

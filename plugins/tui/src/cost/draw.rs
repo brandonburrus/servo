@@ -594,6 +594,7 @@ impl Details<'_> {
             ("Cache reads", cost.cache_reads, Role::Accent),
             ("Cache writes", cost.cache_writes, Role::Warn),
             ("New input", cost.input, Role::Steer),
+            ("As billed", cost.charged, Role::Prose),
         ];
         let most = parts.iter().map(|(_, units, _)| *units).max().unwrap_or(1);
         let mut rows = self.heading("What it went on");

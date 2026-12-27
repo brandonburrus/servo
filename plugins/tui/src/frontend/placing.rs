@@ -377,6 +377,7 @@ impl Attended<'_> {
         }
         self.shared.replace(app);
         self.bring_draft();
+        self.go_to_place();
         self.reads(stream);
         // What the other session was asked is no answer of this one.
         self.files = Asking::default();

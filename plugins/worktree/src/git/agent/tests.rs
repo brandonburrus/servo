@@ -688,6 +688,68 @@ fn the_command_that_deletes_a_kept_ref_deletes_it_and_does_nothing_else() {
     assert!(!world.repo.join("ran").exists());
 }
 
+#[test]
+fn what_is_held_for_a_deleted_session_goes_while_it_is_what_was_seen() {
+    let world = World::new();
+    world.write("draft", "the only copy\n");
+    let agent = world.start("parser");
+    run(&world.repo, &["branch", "-D", &agent.branch]);
+    run(
+        &world.repo,
+        &["update-ref", "refs/servo/forks/ses_1/a", "HEAD"],
+    );
+    let refs = held(&world.repo, &["ses_1"]).expect("git answers");
+    let seen: Vec<_> = refs
+        .iter()
+        .map(|held| (held.reference.as_str(), held.only_copy))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("refs/servo/agents/ses_1/parser", true),
+            ("refs/servo/forks/ses_1/a", false)
+        ]
+    );
+    assert_eq!(held(&world.repo, &["ses_"]), Ok(Vec::new()));
+
+    run(&world.repo, &["update-ref", &refs[0].reference, "HEAD"]);
+    for held in refs.iter().chain([&refs[1]]) {
+        let commit = &held.commit;
+        let gone = let_go_of(&world.repo, &held.reference, commit, &sandboxed);
+        assert_eq!(gone, Ok(()));
+    }
+    let left = held(&world.repo, &["ses_1"]).expect("git answers");
+    assert_eq!(left.len(), 1, "it is at another commit now");
+    assert_eq!(left[0].reference, refs[0].reference);
+    let (reference, commit) = (&left[0].reference, &left[0].commit);
+    assert!(let_go_of(&world.repo, reference, commit, &broken).is_err());
+}
+
+#[test]
+fn a_worktree_says_what_would_be_lost_with_it() {
+    let world = World::new();
+    let agent = world.start("parser");
+    let path = world.tree(&agent).attach(&sandboxed).expect("made");
+    assert_eq!(
+        holds(&path),
+        Ok(Some("a lock on it")),
+        "it is not filled yet"
+    );
+    world.tree(&agent).fill(&path, &sandboxed).expect("filled");
+    world.tree(&agent).settle(&path).expect("ready");
+    assert_eq!(holds(&path), Ok(None));
+    assert_eq!(branch(&world.repo, &agent.branch), Ok(Branch::Merged));
+    fs::write(path.join("work"), "w\n").expect("written");
+    assert_eq!(holds(&path), Ok(Some("uncommitted work")));
+    run(&path, &["add", "work"]);
+    run(&path, &["commit", "-q", "-m", "work"]);
+    assert_eq!(holds(&path), Ok(None));
+    assert_eq!(branch(&world.repo, &agent.branch), Ok(Branch::Unmerged));
+    drop_merged(&world.repo, &agent.branch, &sandboxed).expect("git answers");
+    assert!(world.has_branch(&agent.branch));
+    assert_eq!(branch(&world.repo, "main"), Ok(Branch::None));
+}
+
 /// `git update-ref` follows such a link unless it is told not to.
 #[test]
 fn a_ref_that_is_a_link_goes_without_what_it_leads_to() {

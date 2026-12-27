@@ -13,14 +13,15 @@ use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses,
     BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
     ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
-    ConfigChange, ConfigEntry, CreateOpts, Delivery, EndReason, Error, Event, EventStream,
-    ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing, ModelInfo, Opened, PermissionAnswer,
-    PermissionId, PermissionMode, PermissionPattern, PermissionReport, Placed, Presentation,
-    Preview, QuestionId, QuestionReply, QueueId, Result, ResumeOpts, Row, RowEntry, RowTemplate,
-    RunningSession, RunningState, SessionControl, SessionDriver, SessionHandle, SessionId,
-    SessionLibrary, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList,
-    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched,
+    ConfigChange, ConfigEntry, CreateOpts, Deleted, Deletion, Delivery, EndReason, Error, Event,
+    EventStream, ExportRequest, ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing,
+    ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport, Placed, Presentation, Preview, QuestionId, QuestionReply, QueueId, Result,
+    ResumeOpts, Row, RowEntry, RowTemplate, RunningSession, RunningState, SearchStream,
+    SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary, SessionOps,
+    SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry,
+    Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
+    TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -314,11 +315,36 @@ impl SessionLibrary for SlowHost {
         Ok(name.to_owned())
     }
 
+    async fn export(&self, _: &SessionId, _: ExportRequest) -> Result<PathBuf> {
+        Err(Error::Invalid("nothing here exports one".to_owned()))
+    }
+
+    async fn deletion(&self, _: &SessionId) -> Result<Deletion> {
+        Err(Error::Invalid("nothing here deletes one".to_owned()))
+    }
+
+    async fn delete(&self, _: &Deletion) -> Result<Deleted> {
+        Err(Error::Invalid("nothing here deletes one".to_owned()))
+    }
+
+    async fn archive(&self, _: &SessionId, _: bool) -> Result<bool> {
+        Ok(true)
+    }
+
     async fn stop(&self, _: &SessionId) -> Result<()> {
         self.gates.pass(Call::StopSession).await
     }
 
     async fn preview(&self, _: &SessionId) -> Result<Preview> {
+        Err(Error::Invalid("nothing is looked at here".to_owned()))
+    }
+
+    async fn search(&self, _: SessionQuery) -> Result<SearchStream> {
+        self.gates.pass(Call::Library).await?;
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    async fn around(&self, _: &SessionId, _: u64) -> Result<HistoryPage> {
         Err(Error::Invalid("nothing is looked at here".to_owned()))
     }
 

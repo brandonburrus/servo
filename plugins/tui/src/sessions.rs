@@ -7,11 +7,13 @@
 //! [`crate::opening::choose`].
 
 mod compose;
+mod deleting;
 mod drafts;
 mod draw;
 #[cfg(test)]
 pub(crate) mod fake;
 mod looking;
+mod place;
 mod preview;
 mod rows;
 mod watch;
@@ -21,21 +23,27 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
-use servo_agent_sdk::{Ended, Error, PickItem, Result, RunningSession, SessionId, SessionMeta};
+use servo_agent_sdk::{
+    Deletion, Ended, Error, FoundSession, PickItem, Result, RunningSession, SearchItem, SessionId,
+    SessionMeta,
+};
 
 use crate::app::{App, notch, plain, shorten};
 use crate::input::Input;
 use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::list;
 use crate::picker::{self, Picker};
+use crate::words::Words;
 
 use compose::Compose;
 pub(crate) use compose::Starting;
+use deleting::Question;
 pub(crate) use drafts::Drafts;
 pub(crate) use draw::draw;
+pub(crate) use place::{Place, Places};
 pub(crate) use preview::{Answer, Foot, Sending};
 use preview::{Did, Look, Preview};
-use rows::{Group, Row};
+use rows::{Mark, Row};
 use watch::Project;
 pub(crate) use watch::{Told, Watch};
 
@@ -43,6 +51,8 @@ pub(crate) use watch::{Told, Watch};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
     Open(Chosen),
+    /// Go to a place in the session that is open here.
+    Go(Place),
     Stop {
         id: SessionId,
         title: String,
@@ -52,6 +62,28 @@ pub(crate) enum Ask {
         name: String,
     },
     Seen(SessionId),
+    /// Keep its files from every cleanup, or stop that.
+    Keep {
+        id: SessionId,
+        kept: bool,
+    },
+    /// Write it down as Markdown.
+    Export(SessionId),
+    /// Put it out of sight, or back.
+    Archive {
+        id: SessionId,
+        archived: bool,
+    },
+    /// Find out what would go with it, to ask whether to delete it.
+    Deletion {
+        id: SessionId,
+        title: String,
+    },
+    /// Delete what was agreed to.
+    Delete {
+        title: String,
+        deletion: Box<Deletion>,
+    },
     Send(Box<Sending>),
     Start(Box<Starting>),
     Answer {
@@ -69,6 +101,10 @@ pub(crate) struct Chosen {
     /// The folder it works in, unless it runs already. Its project may have to be trusted
     /// first, which one that runs has settled.
     pub(crate) dir: Option<PathBuf>,
+    /// What was found in it, when that is why it is opened.
+    pub(crate) place: Option<Place>,
+    /// Whether it is archived, which it is not any more once it is open.
+    pub(crate) archived: bool,
 }
 
 /// What a keypress did to the screen.
@@ -84,8 +120,8 @@ pub(crate) enum Outcome {
 pub(crate) enum Mode {
     /// The list, and whether there is a session in it to act on.
     List { any: bool },
-    /// The search, and whether it has found a session.
-    Search { any: bool },
+    /// The search, and what is under the cursor.
+    Search(Hit),
     /// The question whether to stop a session.
     Confirm,
     /// The list of everything else that can be done.
@@ -104,6 +140,16 @@ pub(crate) enum Mode {
     Opening { left: bool },
 }
 
+/// What the cursor is on in a search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hit {
+    Nothing,
+    /// A session that is found by its title.
+    Title,
+    /// Something that was said in one.
+    Said,
+}
+
 /// What `Ctrl+K` lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
@@ -111,6 +157,10 @@ enum Act {
     Scope,
     Rename,
     Seen,
+    Keep,
+    Export,
+    Archive,
+    Delete,
 }
 
 /// What is over the list.
@@ -123,6 +173,8 @@ enum Over {
         picker: Picker,
         acts: Vec<Act>,
     },
+    /// The question whether to delete a session.
+    Delete(Box<Question>),
     Rename {
         id: SessionId,
         was: String,
@@ -150,9 +202,36 @@ pub(crate) struct Stored {
     pub(crate) projects: Vec<PathBuf>,
 }
 
+/// What the host found.
+#[derive(Default)]
+struct Found {
+    sessions: Vec<FoundSession>,
+    /// Whether these are of a search before the one that goes on, which has found nothing
+    /// yet. They are shown until it does, or the list would flash with each letter.
+    stale: bool,
+    /// How many sessions could not be read.
+    unread: usize,
+    /// Whether that was all.
+    ended: bool,
+}
+
+impl Found {
+    /// Leave out what is shown of the sessions that does not have `words`.
+    fn narrow(&mut self, words: &Words) {
+        self.stale = true;
+        self.ended = false;
+        self.sessions.retain_mut(|session| {
+            session.matches.retain(|line| words.are_in(&line.text));
+            !session.matches.is_empty()
+        });
+    }
+}
+
 pub(crate) struct Saved {
     pub(crate) meta: SessionMeta,
     pub(crate) here: bool,
+    pub(crate) archived: bool,
+    pub(crate) kept: bool,
 }
 
 /// The `/sessions` screen.
@@ -167,6 +246,9 @@ pub(crate) struct Screen {
     search: Input,
     /// Whether what is typed goes to the search. The search is empty otherwise.
     searching: bool,
+    /// Whether a search looks only through the sessions of this project.
+    only: bool,
+    found: Found,
     /// Whether the stored sessions of every project are listed.
     everywhere: bool,
     /// What the list shows now, in its order.
@@ -208,6 +290,8 @@ impl Screen {
             stored: None,
             search: Input::default(),
             searching: false,
+            only: false,
+            found: Found::default(),
             everywhere: false,
             rows: Vec::new(),
             picked: 0,
@@ -243,10 +327,14 @@ impl Screen {
             return Mode::Preview(preview.foot());
         }
         match &self.over {
-            None if self.searching => Mode::Search { any },
+            None if self.searching => Mode::Search(match self.selected() {
+                None => Hit::Nothing,
+                Some(row) if row.said.is_some() => Hit::Said,
+                Some(_) => Hit::Title,
+            }),
             None => Mode::List { any },
             Some(Over::Confirm { .. }) => Mode::Confirm,
-            Some(Over::More { .. }) => Mode::More,
+            Some(Over::More { .. } | Over::Delete(_)) => Mode::More,
             Some(Over::Rename { .. }) => Mode::Rename,
             Some(Over::Opening(_)) => Mode::Opening {
                 left: self.current.is_none(),
@@ -276,6 +364,65 @@ impl Screen {
         }
         self.selected()
             .map_or_else(String::new, |row| row.place.clone())
+    }
+
+    /// Where a search looks once the key for that is pressed.
+    pub(crate) fn other_scope(&self) -> &'static str {
+        match self.only {
+            true => "Every project",
+            false => "This project",
+        }
+    }
+
+    fn words(&self) -> Words {
+        Words::parse(self.search.text())
+    }
+
+    /// Start with a search for `text`.
+    pub(crate) fn search_for(&mut self, text: &str) {
+        self.searching = true;
+        self.search.insert(text);
+        self.searched();
+    }
+
+    /// What the host is to look for, and whether only in this project.
+    fn wanted(&self) -> Option<(&str, bool)> {
+        (!self.words().is_empty()).then(|| (self.search.text(), self.only))
+    }
+
+    /// The host begins to look for what is wanted now.
+    fn seeks(&mut self) {
+        self.found.stale = true;
+        self.found.unread = 0;
+        self.found.ended = false;
+    }
+
+    /// Take what the host found, or `None` once that was all.
+    fn sought(&mut self, item: Option<Result<SearchItem>>) {
+        if std::mem::take(&mut self.found.stale) {
+            self.found.sessions.clear();
+        }
+        match item {
+            Some(Ok(SearchItem::Found(session))) => self.found.sessions.push(session),
+            Some(Ok(SearchItem::Unread(_))) => self.found.unread += 1,
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                self.found.ended = true;
+                self.refuse(&format!("The search did not work: {}", why(&error)));
+            }
+            None => self.found.ended = true,
+        }
+        self.arrange();
+    }
+
+    /// What was found in the session of `row`, to go to.
+    fn place_of(&self, row: &Row) -> Option<Place> {
+        let said = row.said.as_ref()?;
+        Some(Place {
+            agent: (said.session != row.id).then(|| said.session.clone()),
+            seq: said.seq,
+            words: self.words(),
+        })
     }
 
     fn selected(&self) -> Option<&Row> {
@@ -359,6 +506,19 @@ impl Screen {
                 }
                 Outcome::Stay
             }
+            Some(Over::Delete(question)) => match question.key(keymap, key) {
+                deleting::Answer::None => Outcome::Stay,
+                deleting::Answer::No => {
+                    self.over = None;
+                    Outcome::Stay
+                }
+                deleting::Answer::Yes(deletion) => {
+                    let title = question.title().to_owned();
+                    self.over = None;
+                    self.say(format!("Deleting {title}"));
+                    Outcome::Ask(Ask::Delete { title, deletion })
+                }
+            },
             Some(Over::Rename { id, name, .. }) => {
                 match keymap.sessions(key) {
                     Some(KeyAction::SessionsClose) => self.over = None,
@@ -373,7 +533,7 @@ impl Screen {
                             _ => Outcome::Ask(ask),
                         };
                     }
-                    _ => edit(name, keymap, key),
+                    _ => name.edit_line(keymap, key),
                 }
                 Outcome::Stay
             }
@@ -398,6 +558,10 @@ impl Screen {
             Some(KeyAction::SessionsNew) => self.composes(),
             Some(KeyAction::SessionsScope) => return self.act(Act::Scope),
             Some(KeyAction::SessionsStop) => return self.act(Act::Stop),
+            Some(KeyAction::SessionsKeep) => return self.act(Act::Keep),
+            Some(KeyAction::SessionsExport) => return self.act(Act::Export),
+            Some(KeyAction::SessionsArchive) => return self.act(Act::Archive),
+            Some(KeyAction::SessionsDelete) => return self.act(Act::Delete),
             Some(KeyAction::SessionsMore) => self.more(keymap),
             _ => {
                 if let Some(scroll) = keymap.scroll(key, Context::Sessions) {
@@ -413,7 +577,7 @@ impl Screen {
                     return Outcome::Stay;
                 }
                 let before = self.search.edits();
-                edit(&mut self.search, keymap, key);
+                self.search.edit_line(keymap, key);
                 if self.search.edits() != before {
                     self.searched();
                 }
@@ -433,17 +597,20 @@ impl Screen {
         let Some(row) = self.selected() else {
             return;
         };
-        if self.is_current(&row.id) {
+        let place = self.place_of(row);
+        if self.is_current(&row.id) && place.is_none() {
             return self.refuse("This session is open in this terminal. Press Enter to go to it");
         }
-        self.preview = Some(Box::new(Preview::new(
+        let mut preview = Preview::new(
             row.id.clone(),
             row.title.clone(),
             (row.cwd.clone(), row.place.clone()),
             row.runs,
             self.look.clone(),
             self.drafts.clone(),
-        )));
+        );
+        preview.found = place;
+        self.preview = Some(Box::new(preview));
         // Going back is to the same session.
         self.moved = true;
     }
@@ -482,6 +649,8 @@ impl Screen {
         let did = preview.key(keymap, key);
         let (id, title) = (preview.id.clone(), preview.title.clone());
         let dir = (!preview.runs()).then(|| preview.cwd.clone());
+        let place = preview.found.clone();
+        let archived = self.rows.iter().any(|row| row.id == id && row.archived);
         match did {
             Did::Stay => Outcome::Stay,
             Did::Back => {
@@ -492,7 +661,16 @@ impl Screen {
                 self.refuse(why);
                 Outcome::Stay
             }
-            Did::Open => self.opens(Chosen { id, title, dir }),
+            Did::Open => match place {
+                Some(place) if self.is_current(&id) => Outcome::Ask(Ask::Go(place)),
+                place => self.opens(Chosen {
+                    id,
+                    title,
+                    dir,
+                    place,
+                    archived,
+                }),
+            },
             Did::Send {
                 input,
                 steer,
@@ -533,6 +711,8 @@ impl Screen {
     /// Go back to the whole list, with the cursor on the session it is on now.
     fn ends_search(&mut self) {
         self.searching = false;
+        self.only = false;
+        self.found = Found::default();
         if !self.search.is_empty() {
             self.search.clear();
             self.moved = self.selected().is_some();
@@ -543,6 +723,7 @@ impl Screen {
     /// What was found for other words is another list, with its own first row.
     fn searched(&mut self) {
         self.moved = false;
+        self.found.narrow(&self.words());
         self.arrange();
     }
 
@@ -550,13 +731,19 @@ impl Screen {
         let Some(row) = self.selected() else {
             return Outcome::Stay;
         };
+        let place = self.place_of(row);
         if self.is_current(&row.id) {
-            return Outcome::Close;
+            return match place {
+                Some(place) => Outcome::Ask(Ask::Go(place)),
+                None => Outcome::Close,
+            };
         }
         let chosen = Chosen {
+            place,
             id: row.id.clone(),
             title: row.title.clone(),
             dir: (!row.runs).then(|| row.cwd.clone()),
+            archived: row.archived,
         };
         self.opens(chosen)
     }
@@ -573,11 +760,14 @@ impl Screen {
         if row.is_some_and(|row| row.runs && !self.is_current(&row.id)) {
             acts.push(Act::Stop);
         }
-        if row.is_some_and(|row| row.group == Group::Finished) {
+        if row.is_some_and(|row| matches!(row.mark, Mark::Done | Mark::Failed)) {
             acts.push(Act::Seen);
         }
         if row.is_some() {
-            acts.push(Act::Rename);
+            acts.extend([Act::Rename, Act::Keep, Act::Export]);
+        }
+        if row.is_some_and(|row| !row.runs && !self.is_current(&row.id)) {
+            acts.extend([Act::Archive, Act::Delete]);
         }
         acts.push(Act::Scope);
         acts
@@ -585,11 +775,25 @@ impl Screen {
 
     fn more(&mut self, keymap: &Keymap) {
         let acts = self.acts();
+        let is = |said: fn(&Row) -> bool| self.selected().is_some_and(said);
+        let (kept, archived) = (is(|row| row.kept), is(|row| row.archived));
         let items = acts.iter().map(|act| {
             let (label, key) = match act {
+                Act::Scope if self.searching && self.only => {
+                    ("Search every project", Some(KeyAction::SessionsScope))
+                }
+                Act::Scope if self.searching => {
+                    ("Search only this project", Some(KeyAction::SessionsScope))
+                }
                 Act::Stop => ("Stop", Some(KeyAction::SessionsStop)),
                 Act::Seen => ("Mark as seen", None),
                 Act::Rename => ("Rename", None),
+                Act::Keep if kept => ("Stop keeping its files", Some(KeyAction::SessionsKeep)),
+                Act::Keep => ("Keep its files", Some(KeyAction::SessionsKeep)),
+                Act::Export => ("Export as Markdown", Some(KeyAction::SessionsExport)),
+                Act::Archive if archived => ("Unarchive", Some(KeyAction::SessionsArchive)),
+                Act::Archive => ("Archive", Some(KeyAction::SessionsArchive)),
+                Act::Delete => ("Delete", Some(KeyAction::SessionsDelete)),
                 Act::Scope if self.everywhere => {
                     ("Show only this project", Some(KeyAction::SessionsScope))
                 }
@@ -608,8 +812,16 @@ impl Screen {
 
     fn act(&mut self, act: Act) -> Outcome {
         if act == Act::Scope {
-            self.everywhere = !self.everywhere;
-            self.arrange();
+            match self.searching {
+                true => {
+                    self.only = !self.only;
+                    self.searched();
+                }
+                false => {
+                    self.everywhere = !self.everywhere;
+                    self.arrange();
+                }
+            }
             return Outcome::Stay;
         }
         let Some(row) = self.selected() else {
@@ -622,6 +834,12 @@ impl Screen {
             }
             Act::Stop if !row.runs => self.refuse(&format!("{title} is not running")),
             Act::Stop => self.over = Some(Over::Confirm { id, title }),
+            Act::Archive | Act::Delete if self.is_current(&id) => {
+                self.refuse("This session is open here. Go to another one first");
+            }
+            Act::Archive | Act::Delete if row.runs => {
+                self.refuse(&format!("{title} is running. Stop it first"));
+            }
             Act::Rename => {
                 let mut name = Input::default();
                 name.insert(&title);
@@ -632,9 +850,32 @@ impl Screen {
                 });
             }
             Act::Seen => return Outcome::Ask(Ask::Seen(id)),
+            Act::Keep => {
+                let kept = !row.kept;
+                return Outcome::Ask(Ask::Keep { id, kept });
+            }
+            Act::Export => return Outcome::Ask(Ask::Export(id)),
+            Act::Archive => {
+                let archived = !row.archived;
+                return Outcome::Ask(Ask::Archive { id, archived });
+            }
+            Act::Delete => {
+                self.say(format!("Reading what goes with {title}"));
+                return Outcome::Ask(Ask::Deletion { id, title });
+            }
             Act::Scope => {}
         }
         Outcome::Stay
+    }
+
+    /// Ask whether to delete the session called `title`, unless the person has gone on to
+    /// something else.
+    pub(crate) fn asks_to_delete(&mut self, title: String, deletion: Deletion) {
+        self.notice = None;
+        if self.over.is_none() && self.preview.is_none() {
+            let question = Question::new(title, deletion);
+            self.over = Some(Over::Delete(Box::new(question)));
+        }
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
@@ -808,6 +1049,41 @@ impl Screen {
                     self.refuse(&format!("{title}: {problem}"));
                 }
             }
+            Told::Kept(kept, Ok(_)) => self.say(match kept {
+                true => "Its files are kept from every cleanup".to_owned(),
+                false => "A cleanup may remove its files again".to_owned(),
+            }),
+            Told::Kept(_, Err(error)) => {
+                self.refuse(&format!("That could not be changed: {}", why(&error)));
+            }
+            Told::Exported(Ok(path)) => self.say(exported(&path)),
+            Told::Exported(Err(error)) => {
+                self.refuse(&format!("It was not exported: {}", why(&error)));
+            }
+            Told::Archived(archived, Ok(_)) => self.say(match archived {
+                true => "Archived. A search still finds it".to_owned(),
+                false => "Not archived any more".to_owned(),
+            }),
+            Told::Archived(true, Err(error)) => {
+                self.refuse(&format!("It was not archived: {}", why(&error)));
+            }
+            Told::Archived(false, Err(error)) => {
+                self.refuse(&format!("It is still archived: {}", why(&error)));
+            }
+            Told::Deletion(title, Ok(deletion)) => self.asks_to_delete(title, deletion),
+            Told::Deletion(_, Err(error)) => {
+                self.refuse(&format!("It can't be deleted: {}", why(&error)));
+            }
+            Told::Deleted(title, Ok(deleted)) => self.say(match &deleted.left[..] {
+                [] => format!("Deleted {title}"),
+                left => format!(
+                    "Deleted {title}. The next start tries again to remove the rest: {}",
+                    plain(&left.join("; "))
+                ),
+            }),
+            Told::Deleted(_, Err(error)) => {
+                self.refuse(&format!("It was not deleted: {}", why(&error)));
+            }
             Told::Seen(Ok(())) => {}
             Told::Seen(Err(error)) => {
                 self.refuse(&format!("It could not be marked as seen: {}", why(&error)));
@@ -846,11 +1122,25 @@ impl Screen {
         if waits && starting.open {
             self.over = Some(Over::Opening(title.clone()));
             let dir = None;
-            return Some(Chosen { id, title, dir });
+            return Some(Chosen {
+                id,
+                title,
+                dir,
+                place: None,
+                archived: false,
+            });
         }
         self.say(format!("Started {title}"));
         None
     }
+}
+
+/// Where a session was written down, and what whoever shares it has to know.
+pub(crate) fn exported(path: &Path) -> String {
+    format!(
+        "Exported to {}. It can still hold secrets Servo doesn't know",
+        plain(&shorten(path))
+    )
 }
 
 /// Why something was refused, in the words of whoever refused it.
@@ -858,21 +1148,6 @@ pub(crate) fn why(error: &Error) -> String {
     match error {
         Error::Invalid(why) | Error::Locked(why) | Error::Other(why) => why.clone(),
         other => other.to_string(),
-    }
-}
-
-/// Edit a field of one line with a key of the prompt.
-pub(crate) fn edit(field: &mut Input, keymap: &Keymap, key: &KeyEvent) {
-    match keymap.focus(key) {
-        Some(KeyAction::CursorLeft) => drop(field.left()),
-        Some(KeyAction::CursorRight) => drop(field.right()),
-        Some(KeyAction::LineStart) => drop(field.line_start()),
-        Some(KeyAction::LineEnd) => drop(field.line_end()),
-        Some(KeyAction::DeleteBackward) => drop(field.backspace()),
-        Some(KeyAction::DeleteForward) => drop(field.delete()),
-        Some(KeyAction::DeleteWord) => drop(field.delete_word()),
-        Some(_) => {}
-        None => field.type_key(key),
     }
 }
 

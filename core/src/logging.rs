@@ -20,6 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{EventPayload, HookPoint, SessionId, ToolCall};
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
@@ -652,9 +653,7 @@ fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Opti
         .map(|call| {
             let arguments_raw = match serde_json::from_str::<serde_json::Value>(&call.arguments_raw)
             {
-                Ok(value) => {
-                    redactions.sanitize(&sanitize_json_value(value, redactions).to_string())
-                }
+                Ok(value) => redactions.sanitize(&redactions.sanitize_json(value).to_string()),
                 Err(_) => "[unparseable]".to_owned(),
             };
             serde_json::json!({
@@ -664,30 +663,7 @@ fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Opti
             })
         })
         .collect();
-    serde_json::to_string(&calls).ok()
-}
-
-fn sanitize_json_value(value: serde_json::Value, redactions: &Redactions) -> serde_json::Value {
-    match value {
-        serde_json::Value::String(text) => serde_json::Value::String(redactions.sanitize(&text)),
-        serde_json::Value::Array(values) => serde_json::Value::Array(
-            values
-                .into_iter()
-                .map(|value| sanitize_json_value(value, redactions))
-                .collect(),
-        ),
-        serde_json::Value::Object(map) => serde_json::Value::Object(
-            map.into_iter()
-                .map(|(key, value)| {
-                    (
-                        redactions.sanitize(&key),
-                        sanitize_json_value(value, redactions),
-                    )
-                })
-                .collect(),
-        ),
-        other => other,
-    }
+    Some(sorted(calls.into()).to_string())
 }
 
 fn valid_day(value: &str) -> bool {

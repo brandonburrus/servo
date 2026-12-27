@@ -89,6 +89,41 @@ fn a_stored_session_says_what_it_came_to_until_it_is_seen() {
 }
 
 #[test]
+fn a_session_is_archived_until_it_is_opened() {
+    at_home(
+        "host::hosted::tests::library::a_session_is_archived_until_it_is_opened",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let sessions = hosted(&root);
+            let id = SessionId::from(STORED);
+            let store = SessionStore::new(root.join("home/.servo"));
+            servo_agent_core::storage::keep(&store, &id, true).expect("kept");
+            let list = sessions.stored().await.expect("read");
+            assert_eq!((list.archived, list.kept), (vec![], vec![id.clone()]));
+
+            assert!(sessions.archive(&id, true).await.expect("archived"));
+            assert!(!sessions.archive(&id, true).await.expect("it is already"));
+            let list = sessions.stored().await.expect("read");
+            assert_eq!(list.archived, std::slice::from_ref(&id));
+            assert_eq!(list.listing.entries.len(), 1, "it is told of all the same");
+
+            let opened = sessions.resume(stored(&root, STORED)).await;
+            let session = opened.expect("it opens").session;
+            eventually("it is back", || {
+                let listed = store.list(None).expect("a listing").entries;
+                let marks = servo_agent_core::storage::marks(&store, &listed);
+                marks.archived.is_empty()
+            })
+            .await;
+            let refused = sessions.archive(&id, true).await.expect_err("it runs");
+            assert!(refused.to_string().contains("is open"), "{refused}");
+            let ended = sessions.close(session, EndReason::Completed);
+            ended.await.expect("it ends");
+        },
+    );
+}
+
+#[test]
 fn a_session_is_looked_at_and_nobody_is_there() {
     at_home(
         "host::hosted::tests::library::a_session_is_looked_at_and_nobody_is_there",
