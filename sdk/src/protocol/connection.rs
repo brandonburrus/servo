@@ -31,9 +31,9 @@ use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, EmptyResult, ForkTake, NoticeKind,
-    PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
-    SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, id_type,
+    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, ContextInfo, EmptyResult, ForkTake,
+    NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply,
+    QueueId, SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -170,6 +170,7 @@ methods! {
         PreviewAnswer => "page.preview" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
+        ReadContext => "context" -> ContextInfo,
         ReadChangeViews => "changes.views" -> ChangeViews,
         ReadChanges => "changes" -> ChangeSet,
         ReadFileChanges => "changes.file" -> FileDiff,
@@ -1183,6 +1184,12 @@ impl ChangeViews {
         Self { views }
     }
 }
+
+/// Read what the session's context holds and how full it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadContext {}
 
 /// Read what the session and everything below it spent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

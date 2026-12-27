@@ -772,6 +772,11 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
 }
 
 #[test]
+fn the_context_is_asked_for_with_nothing_beside_it() {
+    called(&ReadContext::default(), "context", json!({}));
+}
+
+#[test]
 fn data_is_asked_and_answered_by_its_source() {
     called(&ReadData::Prompt, "data", json!({"source": "prompt"}));
     called(

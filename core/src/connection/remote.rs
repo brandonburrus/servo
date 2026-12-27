@@ -19,17 +19,17 @@ use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, Complete, Data, DeliveryKind,
     DropQueued, History, Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges,
-    ReadData, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals, Reload, RunShell,
-    SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
+    ReadContext, ReadData, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals, Reload,
+    RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
-    Completions, ConfigApplied, Delivery, Error, Event, EventPayload, EventStream, FileDiff,
-    ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck,
-    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptAdornment,
-    PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result,
-    SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    Completions, ConfigApplied, ContextInfo, Delivery, Error, Event, EventPayload, EventStream,
+    FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
+    PermissionCheck, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
+    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
     SlashCommandEntry, Spawned, SpendingReport, SpendingTotals, Standing, StatusContribution,
     StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome,
     TurnReason, WarnParams, WatchFrom, Watched,
@@ -761,6 +761,10 @@ impl SessionOps for RemoteSession {
 
     async fn record_take(&self, take: ForkTake) -> Result<()> {
         self.call(take).await.map(drop)
+    }
+
+    async fn context(&self) -> Result<ContextInfo> {
+        self.call(ReadContext::default()).await
     }
 
     async fn complete(&self, typed: &str) -> Result<Completions> {

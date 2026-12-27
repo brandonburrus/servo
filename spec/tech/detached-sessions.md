@@ -391,6 +391,7 @@ answer may get. What waits for the feature that needs it is marked *Later*.
 | A page row whose detail is made when it is opened, and a search through what is behind the rows | Host | `page.detail`, `page.find` |
 | Closing an aside, which ends its work | Host | `aside.close` |
 | The prompt, and a stored request | Host | `data`, with the source's name. *Later*: what is behind `/storage` |
+| How full the context is, for the title line | Host | `context` |
 | What changed in the files, for `/diff` | Host | `changes.views`, `changes`, and `changes.file` |
 | What the session and those below it spent, for `/cost` | Host | `spending` |
 | The sums of that, for the title line and the row that closes a turn | Host | `spending.totals` |

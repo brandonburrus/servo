@@ -340,6 +340,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"` | `report`: the prompt, its parts, and the tool definitions |
 | `data` | `source: "request"`, `seq` | `request`: `verified`, with `body`, or with `reason` and `hint` |
+| `context` | none | The `ContextInfo`: the messages an edit can name, the edits, `measured_edits`, `last_input_tokens`, and `limit`. Answered while a turn runs |
 | `leave`, `stop` | none | `{}` |
 
 | Host to client | Kind | Holds |

@@ -17,11 +17,11 @@ use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
     CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
     ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
-    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges, ReadData,
-    ReadDetail, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
-    Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted,
-    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
-    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges, ReadContext,
+    ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals,
+    ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set,
+    ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput,
+    Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, ForkTake,
@@ -1104,6 +1104,9 @@ impl Served {
             }
             ReadData::METHOD => self.run(id, params, |asked: ReadData| async move {
                 read_data(session, asked).await
+            }),
+            ReadContext::METHOD => self.run(id, params, |_: ReadContext| async move {
+                session.context().await
             }),
             ReadChangeViews::METHOD => self.run(id, params, |_: ReadChangeViews| async move {
                 Ok(ChangeViews::new(session.change_views().await?))
