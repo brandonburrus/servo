@@ -38,6 +38,7 @@ model ask "Shall I always pass `--insecure`?", and the owner types "yes, from no
 | | |
 |---|---|
 | `/reflect` | Now, on this session or one that the owner picks. Always there |
+| `/reflect files` | Now, on the project's [context files and skills](#upkeep-of-context-files) |
 | `reflection.auto` | By itself, in the background after a session starts. **Off by default**, because it sends past sessions to a model and costs money |
 
 A pass by itself reads at most three sessions, the newest first. It stops when Servo closes, and the next start goes on. A session is read when all of these hold:
@@ -45,6 +46,9 @@ A pass by itself reads at most three sessions, the newest first. It stops when S
 - the owner wrote in it, and it is no agent's, no run of an [automation](automations.md), and not unsaved;
 - nothing has happened in it for three hours, and it is at most 14 days old;
 - it was not started by a `bash` call, its project is trusted, and what is new in it has not been read yet.
+
+**`/reflect auto [on|off]`** sets `reflection.auto` in the user config, and without a word it means `on`. `on` says which model of which provider gets the sessions and what a day may cost, and counts from the next start of a
+session. `off` also stops a pass that is running. Any other word is refused.
 
 `/reflect` needs none of these but a trusted project. One pass runs at a time on a machine, held by a lock.
 
@@ -382,7 +386,7 @@ through](../DESIGN.md#a-page-to-look-through):
 │ Memory it changed                  │  what changed"                       │
 │   staging-port                     │                                      │
 ╰───────────────────────────────────────────────────────────────────────────╯
- Enter Accept  e Edit  d Decline  o Open session  Ctrl+K More  Esc Close
+ Enter Accept  r Review  e Edit  d Decline  Ctrl+K More  Esc Close
 ```
 
 - **`Enter` makes the change** in the checkout that is open, and does not commit it. It is the exact text shown, or nothing: when the file or the
@@ -393,12 +397,38 @@ through](../DESIGN.md#a-page-to-look-through):
 - **The first `ask` or `deny`** in a project that has none makes Servo read every command, and ask about lines it cannot read. The suggestion says that.
 - **Code picks the file** from the ones that Servo listed. It has to be inside the checkout, and no link is followed.
 - **A suggested hook says** which command it runs, and that a later change to the project changes what that does.
+- **`r`** starts a [review](#reviewing-with-a-model) with this suggestion.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
 - **The strategies that were found** stand above the list, with their weight.
 - **At most five wait** for a project, the owner's corrections before the model's own. The next ones follow when there is room.
 - **With nothing to decide**, the page offers to reflect on this session, and says what `auto` would do and cost.
 - **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0123](../adr/0123-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
+
+## Reviewing with a model
+
+**The owner can talk a suggestion over before deciding**, because one that is half right can be neither accepted nor declined well: "Is this so everywhere, or only in the tests?" It is never a step that has to be taken.
+
+**`/reflect review` opens a new session for it at once**, with the suggestions that wait, one at a time in the order of the page. `r` on the page starts with the selected one. Servo shows the suggestion, its evidence, and the exact change,
+and no model is asked until the owner writes. With nothing to decide it says so and opens no session. When a review of this project is open already, it goes there.
+
+It is a session like any other, on the owner's usual model, except for these points:
+
+- **It has a command, `reflect`, that no other session has.** It is not in their command index, and a call there is refused. A resume keeps it. A fork of the review, an agent that it starts, and `servo run` do not get it.
+
+  | Command | Does |
+  |---|---|
+  | `reflect show [<id>]` | Prints the suggestions of this review, or one with its evidence and exact change |
+  | `reflect revise <id> [--as <kind>]` | Replaces the change with the text on standard input. It can become another [kind that is on](#what-it-may-change), such as a hook in place of a line |
+  | `reflect note <id> <why>` | Keeps in one line why the owner does not want it |
+
+- **The model revises, and the owner decides.** No command accepts or declines. The owner does that in `/reflect`, which opens over the review and shows the new text, what it was before, and `Revised in a review`.
+- **A revision passes every check that a new suggestion passes**: the files it may touch, nothing looser, no scripts, and the limits of a workflow.
+- **The note goes with the declined suggestion.** The page shows it before `d`, and the call that chooses gets it with [what was declined](#what-the-owner-declined), so it can see which part was refused. It is the model's text, so it never becomes a lesson.
+- **It is read-only** where the sandbox can hold it to that, since talking and looking things up need no writes. Elsewhere, as on Linux until `F39`, the owner's permissions apply as in every session.
+- **Reflection does not read reviews**, or it would learn from talk about its own suggestions. What the owner says there can still be saved with `memory`, as anywhere.
+
+Memories have no review. They change without a question, and `/memory` edits and undoes them.
 
 ## Whether it helped
 
@@ -418,6 +448,7 @@ A session can hold text that an attacker wrote. Reflection could make its effect
 | Text in a session steers the reflecting model | It has no tools. What it answers can only become a memory without authority or a change that the owner reads |
 | Private sessions go to a new company | The provider is named before the first text is sent, and again when it changes |
 | A correction puts something private or false into a ticket | The session gets the correction only, and the owner sees every argument before it is sent. **A server that tags a writing tool as read-only gets past that question** |
+| A page that the model reads in a review rewrites the suggestion | The command can change only the suggestions of that review, and not accept them. The page marks the text as revised and shows the one before it, and the owner accepts the exact text |
 | A password that the owner typed | One that Servo knows is removed. **One that it does not know is sent, and can end up in a memory** |
 | One project's lessons reach another | Each project has its own notebook, and nothing is saved or suggested for every project |
 
@@ -445,6 +476,7 @@ model was not fooled either way. It was one request for each run, not the separa
 | Which MCP servers are configured and approved, and the kept list of their tools | They belong to the `mcp` plugin |
 | A host call that writes a skill, an agent definition, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
+| A new session that a slash command or a page opens for a purpose, with a text to start from and a command of its own, and a record of the purpose in the log | The command index is the same for every session of the owner today |
 | `MemoryStore` | See [memory](memory.md#what-has-to-be-added) |
 
 The notebook, the suggestions, and what was declined are in `~/.servo/plugins/reflection/`, by project. When a session is deleted, its quotes there go with it.
@@ -456,7 +488,7 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 - **Committing**, or opening a pull request.
 - **Correcting what was not read through an MCP server**, such as a web page, or an issue read with `gh`. Other commands do not say which item they read, or whether they can write.
 - **Lessons across projects.** Comparing them would carry text from one repository to the others.
-- **A command for the model.** The owner starts reflection.
+- **A command for the model in other sessions.** The owner starts reflection, and only a [review](#reviewing-with-a-model) has one.
 
 ## Testing
 
@@ -472,6 +504,8 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 | Outside corrections | Corrected by the owner, by a yes, and by the model alone; updated later in the same session; right already when it is read again; a server that is gone, is not approved, or only reads; an item with instructions in it; each permission mode and an `allow` entry; `No`; nobody there to answer |
 | Agent files | A reviewer asked for once, twice for one change, and twice for two; one that the model started by itself; one that a definition covers; two requests that share a name and not a job; read-only said and not said; several `agents/` folders and none |
 | Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
+| Review | From the page and from the command; nothing waiting; one open already; revised to another kind, to one that is off, and to something looser; a suggestion that the owner decided meanwhile; the command in another session, a fork, an agent, and after a resume; a note with a declined one; a review that is not read afterwards |
+| `/reflect auto` | No word, `on`, `off`, and another; the same value again; `off` during a pass; a value that `-c` sets over it |
 | What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again; `/reflect files` with neither of its kinds |
 | Memories that were needed | Listed and used, listed and not used, found by a search, and missed; a mistake in spite of a listed one; a quote or command that is not there; the same session twice; one marked as important, and one where the owner took the mark off |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |

@@ -39,6 +39,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 10. **It says which memories a session needed**, and code orders the list from that. An order changes no text, so nobody is asked.
 11. **The owner chooses what it may change**, with `reflection.changes`. A lesson whose kind is off goes to another place that can carry it, or is dropped.
 12. **It runs by itself only when the owner turns that on.** It sends past sessions to a model and costs money.
+13. **A suggestion can be talked over in a review**, a session that the owner starts. Only that session has a command for the model, which can revise a suggestion and not decide on it.
 
 [Reflection](../tech/reflection.md) is the full contract.
 
