@@ -2614,6 +2614,26 @@ async fn a_stream_that_keeps_sending_chunks_is_not_cut_by_a_total_deadline() {
     server.await.expect("the server finishes");
 }
 
+/// An endpoint that takes the request and hangs up has answered nothing, so asking again
+/// repeats nothing.
+#[tokio::test]
+async fn a_connection_closed_before_the_response_is_a_retryable_stream_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let address = listener.local_addr().expect("has an address");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accepts");
+        let mut request = [0u8; 1024];
+        let read = socket.read(&mut request).await.expect("reads the request");
+        assert!(read > 0, "the request arrived");
+    });
+    let provider = served(&format!("http://{address}"));
+    let wire = provider.encode(&request()).expect("encodes");
+    let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+    assert!(matches!(error, Error::Stream(_)), "{error:?}");
+    assert!(error.is_retryable());
+    server.await.expect("the server finishes");
+}
+
 #[tokio::test]
 async fn an_unreachable_endpoint_is_a_connect_error() {
     // A fixed port nothing serves. One that was bound and freed can go to another

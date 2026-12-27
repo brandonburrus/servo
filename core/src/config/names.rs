@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use servo_agent_sdk::{ModelNames, SecretStore};
+use servo_agent_sdk::{ListedModel, ModelNames, SecretStore};
 
 use super::{Config, KeySource, ProviderConfig};
 
@@ -47,7 +47,8 @@ impl Config {
                 None => ids.extend(self.catalog.models(catalog).map(|(id, _)| id)),
             }
             for id in ids {
-                if let Some(title) = self.model_title(name, entry, id) {
+                let listed = listing.as_ref().and_then(|listing| listing.model(id));
+                if let Some(title) = self.model_title(name, entry, id, listed) {
                     names = names.with_model(format!("{name}/{id}"), title, usable);
                 }
             }
@@ -55,18 +56,26 @@ impl Config {
         names
     }
 
-    /// What a person calls the model `id` of the provider `name`.
+    /// What a person calls the model `id` of the provider `name`, whose endpoint lists it
+    /// as `listed`.
     pub(crate) fn model_title(
         &self,
         name: &str,
         entry: &ProviderConfig,
         id: &str,
+        listed: Option<&ListedModel>,
     ) -> Option<String> {
+        let ours = || {
+            let titles = entry.preset?.model_titles;
+            titles.iter().find(|(model, _)| *model == id)
+        };
         let given = entry.models.get(id);
         let known = || self.catalog.facts(entry.catalog_name(name), id).name;
         given
             .and_then(|profile| profile.display_name.clone())
+            .or_else(|| ours().map(|(_, title)| (*title).to_owned()))
             .or_else(|| known().map(|name| short(&name)))
+            .or_else(|| listed?.name.as_deref().map(short))
             .or_else(|| read_out(id))
     }
 

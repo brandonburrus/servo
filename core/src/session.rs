@@ -6196,7 +6196,7 @@ impl StreamedReply {
                     events.push(event);
                 }
             }
-            ModelDelta::Served(_) | ModelDelta::Finish { .. } => {}
+            ModelDelta::Served(_) | ModelDelta::Notice { .. } | ModelDelta::Finish { .. } => {}
             _ => {}
         }
         events
@@ -6407,7 +6407,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
         }) => (*block, Some(text.clone()), None, None, opaque.clone()),
         // Who served the reply is a fact for the committed record, not something
         // a surface draws as it streams.
-        ModelDelta::Served(_) => return None,
+        ModelDelta::Served(_) | ModelDelta::Notice { .. } => return None,
         ModelDelta::Text(TextDelta {
             text,
             block,

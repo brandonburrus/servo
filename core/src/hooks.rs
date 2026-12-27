@@ -290,6 +290,7 @@ impl HookChain {
             notices.commit(CommittedPayload::Notice {
                 kind,
                 message: message.to_owned(),
+                models: Vec::new(),
             });
         }));
         let progress = emitter.clone();
