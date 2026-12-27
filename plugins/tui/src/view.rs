@@ -34,6 +34,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use crate::ansi;
 use crate::app::editing::Open;
 use crate::app::modal::Shown;
+use crate::app::recall::Recall;
 use crate::app::{
     Above, Aimed, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind,
     Question, Status, Summary, Tool, ToolState, TurnEnd, Unit, carried_thought, group_normal_start,
@@ -93,6 +94,10 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
+    /// The list of earlier prompts, whose search has the place of the prompt.
+    pub(crate) recall: Option<&'a Recall>,
+    /// How to come back to what was typed before a prompt was picked there.
+    pub(crate) way_back: Option<String>,
     /// Stretches of the prompt drawn in a role of their own: spoken words that may
     /// still change, pasted text, typed mentions, and a typed slash command, in that order of precedence.
     pub(crate) marks: Vec<(Range<usize>, Role)>,
@@ -377,6 +382,10 @@ impl<'a> From<&'a App> for View<'a> {
             blocks: app.blocks.all(),
             prompt,
             cursor: app.input.cursor(),
+            recall: app
+                .recalling()
+                .filter(|_| front == Front::Prompt && writing),
+            way_back: app.way_back(),
             marks: app
                 .input
                 .unsettled()
@@ -687,6 +696,14 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let over = view.picker.filter(|open| open.typing && !modal);
     let floor = if listing > 0 { 1 } else { TRANSCRIPT_FLOOR };
     let listing = over.map_or(listing, |open| open.shown(LISTED).len() + 2);
+    // The earlier prompts take the list's rows, and their search the field's.
+    let listing = match view.recall {
+        Some(recall) => {
+            let most = (area.height as usize).saturating_sub(chrome(1, dock, 1) + 1);
+            recall.height(area.width as usize, most) + 1
+        }
+        None => listing,
+    };
     // A startup, permission, or owner question is the only thing to answer, so it may
     // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
@@ -703,7 +720,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         permission::rows(view, ask, area.width as usize, most)
     } else if questioning {
         question_rows(view, area.width as usize, most)
-    } else if view.force_stop {
+    } else if view.recall.is_some() || view.force_stop {
         1
     } else if let Some(open) = listed {
         open.shown(LISTED.min(most)).len()
@@ -762,6 +779,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         permission::draw(frame, layout[5], view, ask, rows, !view.on_a_screen());
     } else if questioning {
         draw_question(frame, layout[5], view, rows, !view.on_a_screen());
+    } else if let Some(recall) = view.recall {
+        recall.draw(frame, layout[4], view.palette);
+        let caret = recall.draw_search(frame, layout[5], view.palette);
+        frame.set_cursor_position(caret);
     } else if view.force_stop {
         settled.force_stop_shown = draw_force_stop(frame, layout[5], view);
     } else if let Some(open) = listed {
@@ -1092,6 +1113,15 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
                 line.left
                     .push(Item::Said(vec![Word::new(editing, Role::Dim)]));
             }
+        }
+        // While an earlier prompt is looked for, or can be left again, that is what the
+        // line says.
+        if let Some(said) = view.recall.map(Recall::count).or(view.way_back.clone()) {
+            line = Filled {
+                left: vec![Item::Said(vec![Word::new(said, Role::Dim)])],
+                right: vec![Item::Hints],
+                ..Filled::default()
+            };
         }
         boxed = view.boxed();
         let taught = Which::BOTH
@@ -1738,6 +1768,17 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             moving(keys, previous, next, !open.typing),
             hint(choose, "Choose"),
             hint(KeyAction::PickerCancel, "Close"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(recall) = view.recall {
+        let any = recall.any();
+        return [
+            hint(KeyAction::SearchPrompts, "Older").filter(|_| any),
+            hint(KeyAction::Submit, "Put in prompt").filter(|_| any),
+            hint(KeyAction::Cancel, "Close"),
         ]
         .into_iter()
         .flatten()

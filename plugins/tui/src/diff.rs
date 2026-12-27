@@ -718,7 +718,7 @@ impl Screen {
             KeyCode::Char('c') if held => self.writing = None,
             _ => {
                 if let Some(writing) = &mut self.writing {
-                    crate::sessions::edit(&mut writing.field, keymap, key);
+                    writing.field.edit_line(keymap, key);
                 }
             }
         }

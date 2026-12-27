@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Session library
 
-**Status**: Approved by the owner on 2026-12-22. [Finding a session](#finding-a-session) is built, except for archived ones, and the rest is planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. [Finding a session](#finding-a-session) is built, except for archived ones, and so is [recalling a prompt](#recalling-a-prompt). The rest is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 Sessions pile up, and today they can be searched, but not exported, archived, or deleted. This spec
@@ -110,9 +110,29 @@ never loads a whole log into memory, and a new letter cancels the one before.
 
 ### Recalling a prompt
 
-`Ctrl+R` in the prompt field searches the prompts typed before, in every session, newest first. `Enter`
-puts one in the field to edit. It is never sent by that key. The up and down keys work as today, and so
-do the limits of 1,000 prompts and 256 KiB. The file keeps its form, so an older Servo can share it.
+`Ctrl+R` in the prompt field searches the prompts typed before, in every session, newest first.
+
+```
+╭─ Your earlier prompts ───────────────────────────────────────────────────╮
+│ Why does the login page flash?                                           │
+│ Review the diff                                                          │
+│ Look at the error paths first.                                           │
+│ Make the login test steady                                               │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Search                                                                   │
+╰──────────────────────────────────────────────────────────────────────────╯
+ 4 found                             Ctrl+R Older  Enter Put in prompt  Esc Close
+```
+
+- **The selected prompt shows all of its lines**, as far as ten fit, and any other its first one with
+  `+N lines`. `Ctrl+R` again goes to an older one.
+- **`Enter` puts one in the field to edit.** It is never sent by that key. `Down` then brings back
+  what was being typed, and the status row says so. `Esc` leaves the draft as it was.
+- **A question that needs an answer** is in front of the list, which is there again after it.
+- With [vim editing](vim-editing.md), the key is redo in NORMAL and opens the list in INSERT.
+- The action is `prompt.search_prompts` in the keybinds file.
+
+The up and down keys work as before, and so do the limits of 1,000 prompts and 256 KiB. The file keeps its form, so an older Servo can share it.
 
 ## Exporting
 

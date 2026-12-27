@@ -5,6 +5,7 @@ use super::terminal::Terminal;
 use super::*;
 
 const CTRL_END: &str = "\u{1b}[1;5F";
+const CTRL_R: &str = "\u{12}";
 const ESC: &str = "\u{1b}";
 const RIGHT: &str = "\u{1b}[C";
 
@@ -83,6 +84,35 @@ fn a_search_that_finds_nothing_says_so() {
     terminal.wait_for("/ to search");
     terminal.type_at(ESC);
     terminal.wait_until_gone(LIST);
+    drop(terminal);
+    home.stop_all();
+}
+
+/// What was sent in one session is there in another, and picking it sends nothing.
+#[test]
+fn a_prompt_of_another_session_is_used_again() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("An answer."), says("Another answer.")]);
+    let mut first = Terminal::open(home.path(), &mock, &[]);
+    first.wait_until_ready();
+    first.type_at("Review the parser\r");
+    first.wait_for("An answer.");
+    drop(first);
+
+    let mut terminal = Terminal::open(home.path(), &mock, &[]);
+    terminal.wait_until_ready();
+    terminal.type_at("half a line");
+    terminal.wait_for("half a line");
+    terminal.type_at(CTRL_R);
+    terminal.wait_for("Your earlier prompts");
+    terminal.type_at("parser");
+    terminal.wait_for("1 found");
+    terminal.type_at("\r");
+    terminal.wait_until_gone("Your earlier prompts");
+    terminal.wait_for("brings back what you were typing");
+    terminal.type_at(" again\r");
+    terminal.wait_for("Another answer.");
+    terminal.wait_for("Review the parser again");
     drop(terminal);
     home.stop_all();
 }
