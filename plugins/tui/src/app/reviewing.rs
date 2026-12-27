@@ -7,9 +7,9 @@ use servo_agent_sdk::{CallId, EventPayload, PERMISSIONS_ID, ReviewResult};
 
 use super::Conversation;
 
-/// How long a call waits before the status row says what for.
+/// How long a call waits before the row over the prompt says what for.
 const WAITS: Duration = Duration::from_secs(1);
-/// How many reviews in a row fail before the status row says so.
+/// How many reviews in a row fail before the row under the prompt says so.
 const FAILURES: u32 = 3;
 
 /// The reviews of this session, as far as the surface shows them.
@@ -59,15 +59,15 @@ impl Reviews {
         }
     }
 
-    /// What the status row adds to the mode.
-    pub(super) fn state(&self) -> Option<&'static str> {
-        if self.waiting.is_some_and(|since| since.elapsed() >= WAITS) {
-            Some("reviewing")
-        } else if self.failures >= FAILURES {
-            Some("the reviewer is not answering")
-        } else {
-            None
-        }
+    /// Whether a call waits for the reviewer, for longer than a moment.
+    pub(crate) fn waits(&self) -> bool {
+        self.waiting.is_some_and(|since| since.elapsed() >= WAITS)
+    }
+
+    /// Whether the reviewer has stopped answering, so that every call it is asked about
+    /// is refused.
+    pub(crate) fn is_silent(&self) -> bool {
+        self.failures >= FAILURES
     }
 }
 

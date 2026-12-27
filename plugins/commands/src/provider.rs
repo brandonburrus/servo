@@ -10,6 +10,7 @@ use servo_agent_sdk::{
 };
 
 use crate::model;
+use crate::names;
 use crate::text::{cell, first_word};
 use crate::turn::running;
 
@@ -158,16 +159,20 @@ async fn remove(
         ));
         return Ok(());
     };
+    let names = names::of(services, &**session).await;
     if session.model().split('/').next() == Some(name) {
         services.warn(&Warning::new(
-            format!("this session asks {}", session.model()),
+            format!("this session asks {}", names.text(&session.model())),
             format!("choose another model with /model, then remove {name}"),
         ));
         return Ok(());
     }
     if let Some(model) = &provider.default_model {
         services.warn(&Warning::new(
-            format!("new sessions start on {name}/{model}"),
+            format!(
+                "new sessions start on {}",
+                names.text(&format!("{name}/{model}"))
+            ),
             format!("choose another default in /model with Ctrl+S, then remove {name}"),
         ));
         return Ok(());

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent visibility
-description: "The /diff and /cost screens, and the planned cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
+description: "The /diff and /cost screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
 tags: [spec, tech, tui, cli, notifications]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). [`/diff`](#diff) and [`/cost`](#cost) are built. The figures in the [title row](#the-title-row) are not (`F125`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). [`/diff`](#diff), [`/cost`](#cost), and the figures of the [title line](#the-title-line) are built (`F125`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -207,23 +207,27 @@ The owner approved this page on 2026-12-24.
 - **All sessions are read in the background**, with a count while it goes on, and `Esc` stops it. Nothing is asked of a
   provider.
 
-## The title row
+## The title line
 
-The right side of the title row gains two figures, with cost last, at the edge:
+The right side of the title line ends with the cost:
 
 ```
-~/servo ⤷ servo-parser           +142 -31 · 820 in · 1.2k out · $1.84
+~/servo ⤷ servo-parser                                      24% context  $1.84
 ```
 
 - **Cost** is the tree's, as `/cost` totals it. It is left out before the first priced reply,
   when any model used has no known price, and with `budgeting` disabled. It takes the warning
-  tone at 80% of a cost limit.
-- **Line counts** are the session view's added and removed lines. They are left out when they
-  are zero or when that view is not available. They are counted again after each command.
-- **When the row is narrow**, line counts go first, then the token counts, then cost.
-- They are the `lines` and `cost` components of the [title row](title-and-status-rows.md), and join its
-  default right group as `["lines", "tokens", "cost"]`.
-- Money is written as `servo usage` writes it: four places under a dollar, two from there up.
+  tone at 80% of a cost limit. It is asked for after each reply, and every two seconds while
+  agents work.
+- **Line counts** are the session view's added and removed lines, for a template that shows
+  them. They are left out when nothing changed or when that view is not available. They are
+  counted again after each command, and only while a line shows them.
+- They are the values `cost`, `diff.added`, `diff.removed`, and `diff.files` of the
+  [title line and the status line](title-and-status-rows.md).
+- **A turn closes with its own** ([DESIGN](../DESIGN.md#the-readout)): the lines that it changed, and what its
+  messages cost as `/cost` has it by message. That goes on growing while an agent works for
+  them. A turn that a resumed session shows has its cost too, and no line counts.
+- Money is written in cents, since it is read at a glance. `/cost` has the rest.
 
 ## Notifications
 
@@ -459,6 +463,8 @@ pub struct SpendingMessage { pub id: MsgId, pub text: String }
   git did not give never reaches git.
 - `Registry::spending_source` registers one that keeps count, and the first by plugin priority is asked.
   A surface reads it with `spending_report` of `SessionDriver`, and over a connection with `spending`.
+  `spending_totals` and `spending.totals` give `SpendingTotals`, its sums alone (`cost`, `cost_limit`, and `messages`), which
+  stay small in a long session. The terminal asks for them after each reply.
   Money is in trillionths of a dollar, and `Pricing::spending_of` splits what a reply cost.
 - `Browser::view` is the view a page to look through opens on, which is how `/inspect cost` does.
 - `Palette::tint(role)` gives the fill of a changed line, and `Presentation::diff_tint` says whether to draw it.
@@ -500,7 +506,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 | Hostile repository | A configured filter, external diff, and text conversion never run; `* -diff` hides nothing; escape sequences and direction overrides in contents and names are spelled out |
 | Diff actions | Comments on one line and several; a quoted `@path` attaches nothing and a file named `!x` runs nothing; nothing sent without Enter; a line that changed since; the editor's line forms; a file named `+q`; the editor during a turn |
 | `/cost` | Agents and models; limits; savings; an unpriced model anywhere in the tree gives `Unknown` and the link; a price of zero; `budgeting` off |
-| Title row | Each figure alone and together; narrow rows; an unpriced model; near a limit |
+| Title line | Each figure alone and together; narrow rows; an unpriced model; near a limit |
 | Notifications | Each event; one `finished` after agents, and none while one runs; in front, away, and before any focus report; several at once; each terminal's sequence; tmux; nothing from a command or an answer in the text; focus reports off after a panic |
 | Headless | Each limit, on a new and a resumed session and with agents; an unpriced model |
 | Structured | A fit, a misfit, a refusal; a run with several turns; unsupported and unknown models; a bad schema; one the provider rejects; `--json` |

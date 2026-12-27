@@ -92,7 +92,7 @@ pub(crate) enum Came {
     /// What decides the session's commands, and whether changing it went well when that is
     /// what was asked. The lines sent `since` were sent after it.
     Mode {
-        changed: Result<()>,
+        changed: Result<bool>,
         /// Why `auto` was passed over, when it was.
         skipped: Option<String>,
         report: Option<Box<PermissionReport>>,

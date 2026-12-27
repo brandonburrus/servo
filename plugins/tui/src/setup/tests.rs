@@ -268,7 +268,7 @@ async fn a_key_that_is_refused_can_be_given_again() {
     desk.step("anthropic/large").await;
     assert!(admin.added().is_empty());
     desk.enter();
-    desk.step("When should Servo use anthropic/large?").await;
+    desk.step("When should Servo use large?").await;
     desk.press(KeyCode::Down, KeyModifiers::NONE);
     desk.enter();
     let set_up = doing

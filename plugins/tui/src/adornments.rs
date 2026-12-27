@@ -30,9 +30,10 @@ impl PromptAdornment for BackgroundJobs {
             PromptAdornmentSpan::new(" ", Role::Dim),
         ];
         if env.agents > 0 {
+            spans.push(PromptAdornmentSpan::new("Agents: ".to_owned(), Role::Dim));
             spans.push(PromptAdornmentSpan::new(
-                format!("Agents: {}", env.agents),
-                Role::Dim,
+                env.agents.to_string(),
+                Role::Accent,
             ));
         }
         if env.agents > 0 && env.background_jobs > 0 {
@@ -40,8 +41,12 @@ impl PromptAdornment for BackgroundJobs {
         }
         if env.background_jobs > 0 {
             spans.push(PromptAdornmentSpan::new(
-                format!("Background Jobs: {}", env.background_jobs),
+                "Background Jobs: ".to_owned(),
                 Role::Dim,
+            ));
+            spans.push(PromptAdornmentSpan::new(
+                env.background_jobs.to_string(),
+                Role::Accent,
             ));
         }
         Some(spans)

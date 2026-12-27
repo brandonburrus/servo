@@ -114,3 +114,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |
 | 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Proposed, amends 0043 | 2026-12-26 |
 | 0106 | [GitHub Copilot is asked through GitHub's own runtime](0106-github-copilot-through-its-own-runtime.md) | Accepted, amends 0089 | 2026-12-26 |
+| 0107 | [The title line and the status line are made of templates](0107-lines-are-templates.md) | Accepted | 2026-12-26 |

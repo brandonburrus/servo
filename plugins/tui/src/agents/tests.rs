@@ -290,12 +290,13 @@ async fn the_cursor_stays_on_its_agent_when_the_list_grows() {
     assert_eq!(surface.at(), "3", "the list wraps");
 }
 
-/// A session in a process of its own can answer the first time from before the newest
+/// A session in a process of its own can answer the first two times from before the newest
 /// agent. The list still opens on its first row, and stays put from the next list on.
 #[tokio::test(start_paused = true)]
-async fn the_list_opens_on_its_first_row_when_the_first_answer_was_old() {
+async fn the_list_opens_on_its_first_row_when_the_first_answers_were_old() {
     let tree = FakeTree::of([agent("1", "first", AgentState::Running)]);
     let mut surface = Surface::over(&tree).await;
+    surface.turn().await;
     tree.add(agent("2", "second", AgentState::Running));
     surface.until("second").await;
     assert_eq!(surface.at(), "2");

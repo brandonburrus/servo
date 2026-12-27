@@ -697,7 +697,13 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     self.main
                         .get_or_insert_with(|| format!("{}/{}", from.provider, from.model));
                 }
-                if let Some(note) = payload.backup_note(self.main.as_deref()).filter(|_| !quiet) {
+                if let Some(note) = payload
+                    .backup_note(
+                        self.main.as_deref(),
+                        &servo_agent_sdk::ModelNames::default(),
+                    )
+                    .filter(|_| !quiet)
+                {
                     let note = servo_agent_sdk::display_safe(&note);
                     let _ = writeln!(out, "{}", ink.paint(Role::Dim, &note));
                 }

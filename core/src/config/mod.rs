@@ -31,11 +31,13 @@ mod load;
 mod loaded;
 mod model;
 mod models_dev;
+mod names;
 mod narrow;
 mod permissions;
 mod presets;
 mod request;
 mod resolved;
+mod rows;
 mod schema;
 mod settings;
 pub(crate) mod source;
@@ -58,8 +60,8 @@ use servo_agent_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
     FileRule, HostPort, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
     PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
-    ReasoningEffort, ReviewContext, SubmitWhileRunning, SystemRole, TranscriptVerbosity,
-    redacted_url,
+    ReasoningEffort, ReviewContext, Rows, SubmitWhileRunning, SystemRole, ThinkingVerbosity,
+    TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{
@@ -109,6 +111,7 @@ pub use edit::*;
 pub use entries::{NewProvider, add_provider, check_provider_name, remove_provider};
 pub use load::*;
 use narrow::*;
+use rows::narrow_project_rows;
 pub use types::*;
 
 #[cfg(test)]

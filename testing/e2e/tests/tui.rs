@@ -3984,55 +3984,6 @@ fn lines_sent_while_the_keychain_is_locked_are_not_lost_when_the_turn_is_stopped
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// `/system-prompt` opens the prompt the model reads as a page over the surface, with
-/// what each part costs, and closing it gives the surface back. A page is looked at:
-/// it spends no turn and the conversation is as it was.
-#[test]
-fn system_prompt_opens_a_page_the_person_reads_and_closes() {
-    let scratch = tempfile::TempDir::new().expect("a scratch directory");
-    let mock = Mock::start(Vec::new());
-    let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_until_ready();
-
-    surface.type_at("/system-prompt\r");
-    surface.wait_for("Contributions");
-    // The sizes come first, then the prompt exactly as the model reads it, from the
-    // base contribution to the closing line.
-    surface.wait_for("core.base");
-    surface.wait_for("The prompt, exactly as the model reads it");
-    // The prompt stands under a line across the page, its first block named.
-    surface.wait_for("──────────");
-    surface.wait_for("You are servo, a helpful coding agent.");
-    surface.wait_for("[core.base]");
-    surface.wait_for("Esc Close");
-    assert!(
-        !surface.screen.text().contains(SETTLED),
-        "the page holds the keys while it is up:\n{}",
-        surface.screen.text()
-    );
-
-    // The page is longer than a 24-row screen, so it scrolls to the closing line.
-    // The command index is longer than the screen too, so its name holds the top
-    // row while the view is inside it.
-    surface.type_at("\u{1b}[F");
-    surface.wait_for("When the task is complete, reply with an overview summary");
-    surface.wait_for("[core.index]");
-
-    surface.type_at("\u{1b}");
-    surface.wait_for(SETTLED);
-    surface.wait_until_gone("The prompt, exactly as the model reads it");
-    assert_eq!(mock.received(), 0, "a page spends no turn");
-
-    // The command can be run again: the surface is the one it was before.
-    surface.type_at("/system-prompt\r");
-    surface.wait_for("Contributions");
-    surface.type_at("\u{3}");
-    surface.wait_for(SETTLED);
-
-    surface.type_at("\u{3}");
-    assert_eq!(surface.wait_for_exit(), 0);
-}
-
 /// A link in a reply is written as one a terminal can open, and reads as before.
 #[test]
 fn a_link_in_a_reply_is_written_as_a_terminal_link() {
@@ -4062,14 +4013,14 @@ fn the_wheel_moves_a_page_and_a_picker() {
     let mut surface = Surface::start(scratch.path(), &mock);
     surface.wait_until_ready();
 
-    surface.type_at("/system-prompt\r");
-    surface.wait_for("Contributions");
-    // Enough to reach the end, in fewer than the 1024 bytes crossterm reads at
-    // once: what is left over a read waits for the next byte to arrive.
+    surface.type_at("/changelog\r");
+    surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
+    // Enough to reach the oldest release, in fewer than the 1024 bytes crossterm
+    // reads at once: what is left over a read waits for the next byte to arrive.
     surface.type_at(&NOTCH_DOWN.repeat(60));
-    surface.wait_for("When the task is complete, reply with an overview summary");
+    surface.wait_for("Changelog › 0.1.0");
     surface.type_at("\u{1b}");
-    surface.wait_until_gone("reply with an overview summary");
+    surface.wait_until_gone("Changelog › 0.1.0");
 
     // The list opens on the theme in use, `dark`, and one notch is one row.
     surface.type_at("/theme\r");
@@ -4255,8 +4206,8 @@ fn a_page_opens_over_a_running_turn_and_the_turn_finishes_behind_it() {
 
     surface.type_at("start the build\r");
     surface.wait_for("Executing");
-    surface.type_at("/system-prompt\r");
-    surface.wait_for("The prompt, exactly as the model reads it");
+    surface.type_at("/inspect\r");
+    surface.wait_for("Inspect · 1 message");
     // The command is still running when the page opens. Wait until the turn has had
     // time to finish and ask the model again, with the page still up.
     let deadline = Instant::now() + PATIENCE;

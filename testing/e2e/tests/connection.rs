@@ -425,7 +425,6 @@ async fn every_slash_command_of_the_build_ends_over_the_connection() {
         "reload",
         "rename",
         "sandbox",
-        "system-prompt",
         "undo",
         "worktree",
     ] {

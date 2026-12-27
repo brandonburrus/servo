@@ -151,6 +151,30 @@ fn form_schema(form: Form) -> Value {
     match form {
         Form::Token(values) => json!({ "type": "string", "enum": values }),
         Form::SignedInteger => json!({ "type": "integer" }),
+        Form::Width => json!({
+            "anyOf": [{ "type": "integer", "minimum": 60 }, { "type": "string", "enum": ["full"] }]
+        }),
+        Form::RowEntries => json!({
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+                "anyOf": [
+                    { "type": "string" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "command": { "type": "string" },
+                            "args": { "type": "array", "items": { "type": "string" } },
+                            "refresh_s": { "type": "integer", "minimum": 1, "maximum": 3600 },
+                            "every_s": { "type": "integer", "minimum": 1, "maximum": 3600 },
+                            "timeout_s": { "type": "integer", "minimum": 1, "maximum": 30 },
+                        },
+                        "required": ["command"],
+                        "additionalProperties": false,
+                    },
+                ],
+            },
+        }),
         Form::ResponseFormat => json!({
             "anyOf": [
                 { "type": "string", "enum": ["text", "json_object"] },

@@ -19,11 +19,12 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
-    HookOutcome, HookPayload, HookPoint, ListFilter, Listing, OpenOptions, Opened, PermissionMode,
-    PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
-    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
-    SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
-    StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice, WorktreeRemoved,
+    HookOutcome, HookPayload, HookPoint, ListFilter, Listing, ModelNames, OpenOptions, Opened,
+    PermissionMode, PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation,
+    PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget,
+    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
+    StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
+    WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -482,7 +483,7 @@ impl Manager {
         let trust::Inspection { question, loaded } = trust::inspect(sources)?;
         let answer = self.start_from(loaded, None)?;
         let Some(question) = question else {
-            return Ok(StartupStep::Ready(answer));
+            return Ok(StartupStep::ready(answer));
         };
         let ask = question.question();
         self.asks(Some(Pending {
@@ -510,7 +511,7 @@ impl Manager {
         let Some(question) = question else {
             self.asks(None);
             self.treats(dir, policy);
-            return Ok(StartupStep::Ready(StartupAnswer::proceed()));
+            return Ok(StartupStep::ready(StartupAnswer::proceed()));
         };
         let question = question.about_a_session();
         let ask = question.question();
@@ -1859,7 +1860,7 @@ async fn forget(session: &Arc<dyn SessionHandle>) {
 impl SessionControl for Manager {
     async fn startup(&self) -> Result<StartupStep> {
         if self.inner.launch.is_none() {
-            return Ok(StartupStep::Ready(StartupAnswer::proceed()));
+            return Ok(StartupStep::ready(StartupAnswer::proceed()));
         }
         let work = {
             // Held from the look to the write, so of two calls one starts it.
@@ -1960,6 +1961,10 @@ impl SessionSurfaces for Manager {
             self.policy(),
             &self.inner.overrides,
         ))
+    }
+
+    fn model_names(&self, cwd: &Path) -> ModelNames {
+        app::names_at_policy(Some(cwd), self.policy(), &self.inner.overrides)
     }
 
     fn slash_commands(
@@ -2413,6 +2418,11 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
         .with_editing_mode(tui.editing_mode)
         .with_diff_tint(tui.diff_tint)
         .with_notifications(tui.notifications)
+        .with_thinking(tui.thinking_verbosity)
+        .with_max_width(tui.max_width)
+        .with_tips(tui.tips)
+        .with_max_completions(tui.max_completions)
+        .with_rows(tui.components.clone())
 }
 
 /// The session that takes the place of one moving into the worktree at `path`:

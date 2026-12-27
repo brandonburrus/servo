@@ -107,7 +107,6 @@ export const pageIcons: Record<string, IconName> = {
   'reference/slash-commands/permissions': 'message-circle-dashed-check',
   'reference/slash-commands/jobs': 'monitor-cog',
   'reference/slash-commands/agents': 'bot',
-  'reference/slash-commands/system-prompt': 'file-text',
   'reference/slash-commands/inspect': 'file-braces',
   'reference/slash-commands/mcp': 'brand-mcp',
   'reference/themes': 'palette',

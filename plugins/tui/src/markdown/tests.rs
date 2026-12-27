@@ -384,26 +384,24 @@ fn a_table_keeps_its_rows_and_its_cells_apart() {
     );
 }
 
-/// A table spans the width it is given, its last column taking what the
-/// cells do not need, and a right margin keeps its frame off the edge while
+/// A table is as wide as its cells need, and a right margin keeps its frame off the edge while
 /// leaving prose's room alone.
 #[test]
-fn a_table_fills_the_width_it_is_given_and_honours_a_right_margin() {
+fn a_table_is_as_wide_as_its_cells_and_honours_a_right_margin() {
     let rows = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 20));
     assert_eq!(
         rows,
         [
-            "╭───┬──────────────╮",
-            "│ a │ b            │",
-            "├───┼──────────────┤",
-            "│ 1 │ two          │",
-            "╰───┴──────────────╯",
+            "╭───┬─────╮",
+            "│ a │ b   │",
+            "├───┼─────┤",
+            "│ 1 │ two │",
+            "╰───┴─────╯",
         ],
         "{rows:?}"
     );
-    assert!(rows.iter().all(|row| display_width(row) == 20));
     let rows = text(&render_with_margin(
-        "| a | b |\n| - | - |\n| 1 | two |\n",
+        "| a | b |\n| - | - |\n| 1 | two hundred |\n",
         20,
         chrome(),
         3,
@@ -415,6 +413,7 @@ fn a_table_fills_the_width_it_is_given_and_honours_a_right_margin() {
             "│ a │ b         │",
             "├───┼───────────┤",
             "│ 1 │ two       │",
+            "│   │ hundred   │",
             "╰───┴───────────╯",
         ],
         "{rows:?}"

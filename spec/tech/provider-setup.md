@@ -302,9 +302,9 @@ in the middle of a turn, between two requests.
   dearer backup pass a cost limit unchecked. It counts as one more request in budgets.
 - The effort level carries over when the backup has it. Otherwise its own default is used. It is
   not remembered as the owner's choice for that model.
-- The conversation shows `anthropic/claude-opus-5-6 is not answering, using openai/gpt-6.2-sol as
-  your backup for now`, in the owner's words, and the status row marks the model as a backup. When the
-  main model takes over from a backup, the line ends in `back on` and its name. `/inspect` says
+- For as long as a backup answers, the [attention line](../DESIGN.md#the-attention-line) says `Opus 5.6 is not
+  answering, using GPT-6.2 Sol as your backup for now`, in the owner's words. When the main model takes over
+  from a backup, a line in the conversation ends in `back on` and its name. `/inspect` says
   what was wrong with the provider.
 - What the new model can read of earlier thinking is in [provider APIs](provider-apis.md#thinking).
 - **Each session decides for itself.** An agent that is rate limited does not move the others.

@@ -1,6 +1,6 @@
 //! A person answering for a command before it runs, at a real terminal.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{says, to};
 use servo_agent_e2e::common::scenario::ToolCall;
 
@@ -21,6 +21,14 @@ impl World {
     fn new(config: &str, replies: Vec<Reply>) -> Self {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
         std::fs::create_dir_all(scratch.path().join(".servo")).expect("the home");
+        // One with comments in it is left as it is.
+        let config = match serde_json::from_str::<Value>(config) {
+            Ok(mut read) => {
+                read["tui"] = harness::mode_in_the_title_line();
+                read.to_string()
+            }
+            Err(_) => config.to_owned(),
+        };
         std::fs::write(scratch.path().join(".servo/config.json"), config).expect("the config");
         Self {
             scratch,
@@ -418,7 +426,7 @@ pub(super) fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
     surface.type_at("go\r");
     surface.wait_for("Command: touch made");
     assert_eq!(worktrees_of(world.path()).len(), 1);
-    surface.wait_for("Manual permissions");
+    surface.wait_for("Asked by permission mode manual");
     surface.type_at(ESC);
     surface.wait_for("answered in the worktree");
     surface.wait_until_idle();
@@ -429,14 +437,14 @@ pub(super) fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
 /// A project can ask for a stricter mode, and the owner can still choose another
 /// for their own session.
 #[test]
-fn a_projects_mode_is_named_beside_the_one_the_owner_chose() {
+fn the_owner_can_choose_another_mode_than_their_project() {
     let world = World::new("{\"sandbox\": {\"mode\": \"none\"}}", Vec::new());
     world.write(".servo.json", "{\"permissions\": {\"mode\": \"manual\"}}");
     let mut surface = Surface::start_in(world.path(), world.path(), &[], &world.mock);
     surface.trust_the_project();
     surface.wait_for("Manual permissions");
     surface.type_at("/permissions all\r");
-    surface.wait_for("project: manual");
+    surface.wait_for("All permissions");
     leave(surface);
 }
 

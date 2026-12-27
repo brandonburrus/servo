@@ -22,6 +22,8 @@ pub(crate) struct Conversation {
     pub(crate) model: String,
     /// The model the owner chose, when the log says.
     main_model: Option<String>,
+    /// What people call the models.
+    pub(crate) names: servo_agent_sdk::ModelNames,
     /// The backup the session went on with, until it is on another model again.
     backup: Option<String>,
     pub(crate) effort: Option<String>,
@@ -52,7 +54,7 @@ pub(crate) struct Conversation {
     pub(crate) mode: PermissionMode,
     /// The mode the project asks for, when it is not the one in force.
     pub(crate) project_mode: Option<PermissionMode>,
-    pub(super) reviews: super::reviewing::Reviews,
+    pub(crate) reviews: super::reviewing::Reviews,
     pub(crate) question: Option<Question>,
     pub(crate) questions: VecDeque<WaitingQuestion>,
     pub(crate) replaying: bool,
@@ -77,6 +79,14 @@ pub(crate) struct Conversation {
     pub(crate) reply: Option<usize>,
     pub(crate) composing: Vec<ComposingCall>,
     pub(crate) turn_since: Option<Instant>,
+    /// When the turn began, in the time of the log.
+    pub(super) turn_began: Option<i64>,
+    /// How often it did what the title row's figures may change with.
+    pub(crate) beats: crate::figures::Beats,
+    /// The messages of the turn that runs, or of the next one.
+    pub(super) heard: Vec<MsgId>,
+    /// What each message cost, as last told.
+    pub(super) costs: BTreeMap<MsgId, u64>,
     pub(crate) thinking: Option<Instant>,
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
@@ -164,7 +174,9 @@ impl Compacting {
 /// goes on beside it, so its blocks are not simply the last ones.
 #[derive(Debug, Default)]
 pub(super) struct Own {
-    /// The line that ran it, when that is shown.
+    /// The line that ran it, until it says something, which the line is shown with.
+    pub(super) held: Option<String>,
+    /// Where that line is shown.
     pub(super) line: Option<usize>,
     /// Oldest first.
     pub(super) said: Vec<usize>,
@@ -189,6 +201,7 @@ impl Conversation {
             blocks: Blocks::default(),
             model,
             main_model: None,
+            names: Default::default(),
             backup: None,
             effort: None,
             usage: None,
@@ -226,6 +239,10 @@ impl Conversation {
             reply: None,
             composing: Vec::new(),
             turn_since: None,
+            turn_began: None,
+            beats: Default::default(),
+            heard: Vec::new(),
+            costs: BTreeMap::new(),
             thinking: None,
             turn_ms: None,
             background_jobs: 0,
@@ -421,35 +438,6 @@ impl Conversation {
         };
         self.mark(from.min(at));
         self.blocks.push(block);
-    }
-
-    /// The end of the reply being written, for the status row.
-    ///
-    /// A transcript scrolled away from the reply looks like a surface doing
-    /// nothing at all, so the row keeps the newest line the model sent whatever
-    /// row the reader is on. A round with no words in it yet keeps the newest line
-    /// of the command it is calling, because that is the round that looks stalled.
-    pub(crate) fn preview(&self) -> Option<Cow<'_, str>> {
-        self.blocks
-            .rposition(|block| matches!(block, Block::Reply { running: true, .. }))
-            .and_then(|at| match &self.blocks[at] {
-                Block::Reply { text, .. } => {
-                    text.lines().rev().find(|line| !line.trim().is_empty())
-                }
-                _ => None,
-            })
-            .map(Cow::Borrowed)
-            // The command the model is writing, when this round has no words in it
-            // yet. A model answering with nothing but a call would otherwise leave
-            // the row that previews it bare for as long as the call takes to write,
-            // which is the stretch a call is easiest to mistake for a stall.
-            .or_else(|| {
-                self.composing
-                    .iter()
-                    .rev()
-                    .find_map(|call| call.call.command_text())
-                    .map(Cow::Borrowed)
-            })
     }
 
     /// The warnings a resumed session brings with it, and the settled state the
@@ -814,7 +802,7 @@ impl Conversation {
         let (payload, person) = as_tool_event(event.payload);
         let change = self.canonical.apply(&payload);
         self.reviews.saw(&payload, self.replaying);
-        let backup_note = payload.backup_note(self.main_model.as_deref());
+        let backup_note = payload.backup_note(self.main_model.as_deref(), &self.names);
         match payload {
             // A resume restates the model it is running with, and only when this
             // run's differs from the one the log recorded — that is what `-m` on a
@@ -854,7 +842,8 @@ impl Conversation {
                         self.set_status(Status::Working);
                     }
                 }
-                if let Some(note) = backup_note {
+                // While a backup answers, a line under the prompt says so.
+                if let Some(note) = backup_note.filter(|_| self.backup.is_none()) {
                     self.feedback(note);
                 }
                 true
@@ -908,19 +897,25 @@ impl Conversation {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
             EventPayload::UserMessage {
-                steered, queue_id, ..
+                msg_id,
+                steered,
+                queue_id,
+                ..
             } => {
+                self.heard.push(msg_id);
                 let listed = queue_id.is_some();
                 self.queue.heard(queue_id, steered);
                 self.user_message(change, steered, listed)
             }
             EventPayload::OutsideMessage {
+                msg_id,
                 content,
                 from,
                 steered,
                 queue_id,
                 ..
             } => {
+                self.heard.push(msg_id);
                 self.queue.heard(queue_id, steered);
                 self.outside_message(&from, outside_words(&content))
             }
@@ -1089,7 +1084,13 @@ impl Conversation {
                 turn_id,
                 reason,
                 stopped_by,
-            } => self.turn_finished(turn_id, reason, stopped_by),
+            } => {
+                self.beats.spent += 1;
+                if !self.replaying {
+                    self.beats.worked += 1;
+                }
+                self.turn_finished(turn_id, reason, stopped_by, at)
+            }
             EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) => {
                 self.queue_changed(queue, unsent);
                 true
@@ -1432,6 +1433,7 @@ impl Conversation {
         self.turn_start = self.blocks.end();
         self.log_end = None;
         self.turn_since = self.began(at);
+        self.turn_began = at;
         self.turn_ms = Some(0);
         self.thinking = None;
         true
@@ -1493,7 +1495,6 @@ impl Conversation {
                 text: said,
                 reasoning: thought,
                 thought: clock,
-                reasoning_tokens,
                 ..
             }) = self.blocks.get_mut(at)
             {
@@ -1505,7 +1506,6 @@ impl Conversation {
                 if let Some(thought_ms) = thought_ms {
                     *clock = Some(Duration::from_millis(thought_ms));
                 }
-                *reasoning_tokens = usage.reasoning_tokens;
             }
         }
         // The response's measurement is the exact window; settling the
@@ -1745,6 +1745,7 @@ impl Conversation {
         turn_id: TurnId,
         reason: TurnReason,
         stopped_by: Option<StoppedBy>,
+        at: Option<i64>,
     ) -> bool {
         if self.approval.take().is_some() {
             self.stand_permission();
@@ -1766,7 +1767,9 @@ impl Conversation {
         if !self.replaying {
             self.ended = Some((Work::Turn, Ending::of_turn(reason)));
         }
-        if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
+        let own = self.turn.as_ref().is_none_or(|current| current == &turn_id);
+        let began = self.turn_began.take_if(|_| own);
+        if own {
             self.turn = None;
             self.turn_start = self.blocks.end();
             self.drop_call_permissions();
@@ -1795,7 +1798,72 @@ impl Conversation {
                 ),
             });
         }
+        if own {
+            let mut ended = TurnEnd {
+                id: turn_id,
+                reason,
+                took: None,
+                at,
+                cost: None,
+                messages: std::mem::take(&mut self.heard),
+                lines: None,
+            };
+            ended.began(began);
+            ended.costs(&self.costs);
+            self.push_block(Block::Turn(ended));
+        }
         true
+    }
+
+    /// Say on the row that each turn ended on what it cost, now that the messages cost
+    /// `costs`. Says whether one is new.
+    pub(crate) fn turns_cost(&mut self, costs: BTreeMap<MsgId, u64>) -> bool {
+        if self.costs == costs {
+            return false;
+        }
+        let mut new = Vec::new();
+        for (at, block) in self.blocks.numbered_mut() {
+            if let Block::Turn(ended) = block
+                && ended.costs(&costs)
+            {
+                new.push(at);
+            }
+        }
+        self.costs = costs;
+        for at in &new {
+            self.touch(*at);
+        }
+        !new.is_empty()
+    }
+
+    /// The last turn that ended, while none runs.
+    pub(crate) fn ended_turn(&self) -> Option<&TurnId> {
+        if self.turn.is_some() {
+            return None;
+        }
+        let at = self
+            .blocks
+            .rposition(|block| matches!(block, Block::Turn(_)))?;
+        match &self.blocks[at] {
+            Block::Turn(ended) => Some(&ended.id),
+            _ => None,
+        }
+    }
+
+    /// Say on the row that `turn` ended on what it changed. Says whether that is new.
+    pub(crate) fn turn_changed(&mut self, turn: &TurnId, lines: Option<Lines>) -> bool {
+        let of_it = |block: &Block| matches!(block, Block::Turn(ended) if ended.id == *turn);
+        let Some(at) = self.blocks.rposition(of_it) else {
+            return false;
+        };
+        let Some(Block::Turn(ended)) = self.blocks.get_mut(at) else {
+            return false;
+        };
+        let new = std::mem::replace(&mut ended.lines, lines) != lines;
+        if new {
+            self.touch(at);
+        }
+        new
     }
 
     /// Ask the owner now, or queue the question behind what is on screen.
@@ -1947,14 +2015,12 @@ impl Conversation {
                 reasoning,
                 running,
                 thought,
-                reasoning_tokens,
                 thinking,
                 ..
             } => {
                 *running = true;
                 if fresh {
                     *thought = Some(Duration::ZERO);
-                    *reasoning_tokens = None;
                 }
                 *thinking = true;
                 reasoning
@@ -2233,7 +2299,6 @@ impl Conversation {
             reasoning,
             running,
             thought,
-            reasoning_tokens,
             thinking,
             ..
         }) = self.blocks.get_mut(at)
@@ -2245,7 +2310,6 @@ impl Conversation {
             text.clear();
             reasoning.clear();
             *thought = None;
-            *reasoning_tokens = None;
             *thinking = false;
             *running = false;
             // A reply with no reasoning is not open to `Ctrl+O` any more.
@@ -2275,7 +2339,6 @@ impl Conversation {
             running: true,
             thought: None,
             thinking: false,
-            reasoning_tokens: None,
         });
         self.reply = Some(at);
         at
@@ -2298,8 +2361,17 @@ impl Conversation {
     }
 
     /// Whether a backup model answers instead of the one the owner chose.
-    pub(crate) fn on_backup(&self) -> bool {
+    fn on_backup(&self) -> bool {
         self.backup.as_ref() == Some(&self.model)
+    }
+
+    /// The line that says so.
+    pub(crate) fn backup_line(&self) -> Option<String> {
+        let main = self.main_model.as_deref().filter(|_| self.on_backup())?;
+        let names = &self.names;
+        let (main, now) = (names.text(main), names.text(&self.model));
+        let said = format!("{main} is not answering, using {now} as your backup for now");
+        Some(crate::app::plain(&said))
     }
 
     /// The machine saying what it did to itself — a session started, a leftover
