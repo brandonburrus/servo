@@ -90,12 +90,12 @@ The crate root re-exports four areas:
   snapshot, hook, prompt, and usage types.
 - **`servo_agent_sdk::resume`**: which stored sessions a resume chooses among,
   and which of them an id or the words of a title names.
-- **`servo_agent_sdk::palette`**: the role-based colours both terminal surfaces
+- **`servo_agent_sdk::palette`**: the role-based colors both terminal surfaces
   share. `Theme` carries the five built-in themes (`Theme::BUILTIN`,
   `Theme::builtin(name)`, and `Default`, which is `dark`) and the builders
   `named`, `with_role`, `with_code`, and `without_page` that a user theme is
   made with. `Role` (sixteen, with `Page`) and `Code` (fourteen groups) name
-  what a theme colours.
+  what a theme colors.
 
   `Palette::for_terminal(theme)` resolves a theme for the terminal this process
   talks to, from `COLORTERM` and `NO_COLOR`, and
@@ -103,7 +103,7 @@ The crate root re-exports four areas:
   `Palette::paint(role)` and `Palette::code(group)` return a `Paint` to turn
   into a drawing library's style, and `Palette::ansi(role)` the escape for a
   written stream. `is_theme_name`, `parse_hex`, and `hex` check and spell the
-  names and `#rrggbb` colours a theme file uses.
+  names and `#rrggbb` colors a theme file uses.
 
   The palette reads no environment variable except `COLORTERM` and `NO_COLOR`;
   the theme comes from the host.

@@ -208,7 +208,7 @@ disables only that handler until `/reload`, where it can run again.
 Configured handlers never rewrite a payload. Only Rust hooks can change a tool
 call, model request, prompt, or turn.
 
-Cancelling an operation aborts its in-flight handlers. Terminal events
+Canceling an operation aborts its in-flight handlers. Terminal events
 (`interrupt`, `turn_end`, `session_end`) run after cancellation with their own
 timeout.
 

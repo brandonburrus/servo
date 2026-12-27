@@ -68,7 +68,7 @@ The terminal interface runs each command on a thread of its own, one at a time,
 and goes on drawing and taking keys. A command that blocks its thread does not
 stop the screen.
 
-A cancelled command is reported as `/name was cancelled; nothing was changed`.
+A canceled command is reported as `/name was cancelled; nothing was changed`.
 When it had already printed something, the report ends with
 `what it had already said stands`, and when it had opened a session, with
 `the session it had opened is shown`. When it had shown a compaction with
@@ -134,8 +134,8 @@ process starts, so it is the same in every workspace the surface opens
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
 | `pick_model` | Shows a `ModelOffers` as a list of models to search, and answers the `ModelPick`: the model, its effort, and whether new sessions start on it too. `None` means the person backed out. The surface changes nothing itself. The default is an error, for a surface that draws no such list. |
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
-| `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
-| `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
+| `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colors of its own. |
+| `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colors to change. |
 | `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. `Page::browser(title, browser, source)` is a [page to look through](#a-page-to-look-through). Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
 | `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
@@ -233,7 +233,7 @@ registry.slash_command_with(
 `help_section` adds a list to `/help` of things a person set up and uses through
 the command. The `agents` plugin lists agent definitions this way. Return a
 `HelpSection` with a name, a sentence or two about the entries, and one
-`HelpEntry` for each: a name, a summary, labelled facts, Markdown text, and the
+`HelpEntry` for each: a name, a summary, labeled facts, Markdown text, and the
 `insert` text that choosing the entry writes in the prompt. `with_empty` sets
 what is shown when there are no entries. The default is `None`, which adds
 nothing.

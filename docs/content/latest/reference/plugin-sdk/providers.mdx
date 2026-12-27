@@ -93,7 +93,7 @@ pub trait ExecChild: Send {
 `encode` must be deterministic: the same request and `encoder_version` produce
 identical bytes so stored `body_sha256` hashes re-verify. Bump `encoder_version`
 in the same change that alters encoding. `send` ends after a
-`ModelDelta::Finish`; cancelling the token stops it promptly.
+`ModelDelta::Finish`; canceling the token stops it promptly.
 
 `prepare` resolves what the provider needs before it encodes or sends, such as a
 key held by a secret store. The host awaits it before a turn's first request, off

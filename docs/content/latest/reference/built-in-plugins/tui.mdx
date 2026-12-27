@@ -41,7 +41,7 @@ can be turned off with `tui.disabled`.
   model reads it with your next message. Its line is shown like a message of
   yours, with a green `$`.
 - `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
-- Prompt colours: a typed leading `/` command turns cyan, a typed `@` mention
+- Prompt colors: a typed leading `/` command turns cyan, a typed `@` mention
   of a file turns blue and one of an agent purple, and a line starting with `!`
   turns the prompt outline and send arrow orange. A large paste placeholder is pale purple.
 - The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
@@ -81,7 +81,7 @@ can be turned off with `tui.disabled`.
   `Waiting for user input...` and the turn and total duration timers are hidden.
   An approval, permission, or startup question takes precedence and hides the box while
   keeping the draft, chosen options, and context; replay never reopens a
-  resolved or cancelled question.
+  resolved or canceled question.
 
 - A plugin's live status takes the activity line above the prompt: the first
   non-empty status in plugin-priority then registration order is drawn as an
@@ -163,14 +163,14 @@ prompt. One command runs at a time, and a line you send meanwhile
 
 | Key | While a command runs |
 |---|---|
-| `Esc` / `Ctrl+C` | Cancel a command that can be cancelled, such as `/compact`. Any other command finishes, and the key does what it does without one. The lines waiting behind the command come back unsent either way. |
+| `Esc` / `Ctrl+C` | Cancel a command that can be canceled, such as `/compact`. Any other command finishes, and the key does what it does without one. The lines waiting behind the command come back unsent either way. |
 | `Esc` / `Ctrl+C`, while your first prompt waits for its worktree | Put the prompt back in the field, unsent. The worktree is still made, and your next prompt goes there. |
 
 A list, a question, or a page that the command opens takes the keys until it closes.
 `Enter` in one is ignored for the first half second, so a key meant for the prompt
 cannot answer it, and what you were writing is back afterwards.
 
-If you quit while a command that cannot be cancelled is at work, Servo asks first,
+If you quit while a command that cannot be canceled is at work, Servo asks first,
 gives the terminal back, and waits for the command. After a second it says what it is
 waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
 
@@ -270,7 +270,7 @@ Each held line waits for the work ahead of it:
 |---|---|
 | The turn completes, the `!` command exits 0, or the `/` command does what it was asked | The next one goes out. |
 | The `!` command exits with an error, or a signal you did not send ends it | `!` and `/` lines go to the input history and are not run. Text still goes out. |
-| Anything else, such as a failed turn, a cancelled command, a timeout, or a refusal | All of them come back unsent. |
+| Anything else, such as a failed turn, a canceled command, a timeout, or a refusal | All of them come back unsent. |
 
 Held lines also come back when you decline to trust the project and
 `trust.deny_behavior` is `no_config`.
@@ -314,7 +314,7 @@ Keys are not a `tui` setting. They live in their own file,
 `~/.servo/keybinds.json`, which the `/keybinds` screen edits; see
 [Keybinds](/reference/configuration/keybinds/#customize-keybinds).
 
-The colours are not a `tui` setting. The top-level `theme` key chooses them, for
+The colors are not a `tui` setting. The top-level `theme` key chooses them, for
 the terminal interface and the `servo run` stream alike; see
 [Themes](/reference/configuration/themes/).
 
