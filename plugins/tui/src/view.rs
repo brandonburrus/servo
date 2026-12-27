@@ -4349,7 +4349,8 @@ fn thought_line(wait: Duration, hide_timers: bool) -> String {
     }
 }
 
-/// The row a turn ends on: how, how long it took, what it cost, and what it changed.
+/// The row a turn ends on: how, how long it took, what it cost, what it changed, and which
+/// models a router chose for it.
 fn turn_line(ended: &TurnEnd, width: usize, ink: Ink) -> Line<'static> {
     let (mark, tone, did) = match ended.reason {
         TurnReason::Completed => ('✓', ink.mark, "Completed in"),
@@ -4376,6 +4377,10 @@ fn turn_line(ended: &TurnEnd, width: usize, ink: Ink) -> Line<'static> {
             Span::raw(" "),
             Span::styled(format!("\u{2212}{}", lines.removed), ink.alert),
         ]);
+    }
+    // Last, because it is the longest and the row is cut at its end.
+    if let Some(routed) = &ended.routed {
+        apart(vec![Span::styled(routed.said.clone(), ink.dim)]);
     }
     Line::from(cut_spans(spans, width))
 }
@@ -5009,6 +5014,7 @@ fn block_lines_stream(
         Block::Output(text) => output_lines(out, text, width, ink, cache),
         Block::Turn(ended) => out.push(turn_line(ended, width, ink)),
         Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),
+        Block::Models(note) => note_lines(out, NoteKind::Feedback, &note.said, width, ink),
         Block::Warning { message, hint } => warning_lines(out, message, hint, width, ink),
         Block::Failure { problem, hint } => failure_lines(out, problem, hint, width, ink),
         Block::Tool(tool) => {
