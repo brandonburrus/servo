@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- [Usage records](tech/usage-records.md) (`F188`, `F189`, planned) bring `/usage` closer to a provider's bill, as the owner asked: `/btw`,
+  titles, and requests that were cut off are recorded, the last with an estimate ([ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)). A deleted
+  session leaves its token counts ([ADR-0116](adr/0116-usage-outlives-its-session.md)).
 - Every subcommand of `agent`, `job`, and `context` answers `--help` and `-h` with a page of its own (`S891`), as the owner asked after a
   model ran `agent start --help` and was refused. A plugin gives its own with [`CommandSpec::with_subcommand`](tech/plugin-system.md).
 - `worktree_remove` hooks run outside a session too, for `servo worktree rm` and when a session is deleted (`F174`). A handler there gets
