@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Memory
 
-**Status**: Draft for the owner's edits, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-27, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F131`) · **Decisions**: [ADR-0118](../adr/0118-memory-is-the-owners-and-the-model-keeps-it.md)
 
 A memory is one short note that a later session is better off knowing, such as the port that staging listens on. The model keeps its
@@ -18,8 +18,7 @@ memories itself. They belong to the owner and live in the Servo home, never in t
 [Reflection](reflection.md) is a second plugin that learns from finished sessions. Memory works without it.
 
 The owner decided on 2026-12-27 that these are two plugins, that the model manages memory by itself unless
-[`memory.approve`](#configuration) says otherwise, and that a save shows in the [Transcript Rollup](../DESIGN.md#transcript-verbosity). The
-[screens](#what-the-owner-sees) are proposals until the owner approves them.
+[`memory.approve`](#configuration) says otherwise, and that a save shows in the [Transcript Rollup](../DESIGN.md#transcript-verbosity).
 
 ## What belongs in memory
 
@@ -195,8 +194,6 @@ Both this and `memory.disabled` are user-only. A project can set nothing here.
 value of `approve` leaves what waits where it is.
 
 ## What the owner sees
-
-**These are proposals.**
 
 ### In the transcript
 
