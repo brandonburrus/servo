@@ -1,6 +1,6 @@
 ---
 title: Managing Sessions
-description: "Go back to a conversation, switch between several, and fork, rename, move, or inspect them."
+description: "Go back to a conversation, switch between several, and fork, rename, move, export, archive, delete, or inspect them."
 order: 10
 ---
 
@@ -82,8 +82,32 @@ Sessions that run are listed whatever project they work in, and the ones that wa
 come first. `Finished` holds work that ended while you were not there. Below that are the
 saved sessions of this project, worktrees included. `Tab` shows those of every project.
 
-Move with the arrow keys, or with `j` and `k`, and press `Enter` to go to a session. To find
-one by title or folder, press `/` and type a few letters. `Esc` takes you back to where you were. From the shell, `servo -s` opens the same list.
+Move with the arrow keys, or with `j` and `k`, and press `Enter` to go to a session.
+`Esc` takes you back to where you were. From the shell, `servo -s` opens the same list.
+
+### Search your sessions
+
+Press `/` in the list and type the words you remember:
+
+```text
+token bucket                                    Every project
+
+Titles
+  Token bucket limiter                                 Dec 22
+
+In conversations
+  Fix flaky login test    ~/api                        Dec 19
+  Swap the token bucket for a sliding window          +2 more
+```
+
+`Enter` opens the session where the words were said. Press `Right` first to read what is around
+them. `/sessions search token bucket` starts the same search from the prompt.
+
+### Use an earlier prompt again
+
+`Ctrl+R` in the prompt lists what you sent before, in any session. Type `diff` to find the
+review instructions from last week, and press `Enter`. The prompt is in the field for you to
+change, and nothing is sent yet.
 
 ### Answer a session from the list
 
@@ -177,6 +201,19 @@ afterwards. See
 [Run without keeping a session](/reference/commands/run/#run-without-keeping-a-session)
 for what happens to worktrees and to a run that is killed.
 
+## Search from the shell
+
+`servo session search` finds the same as [a search in `/sessions`](#search-your-sessions):
+
+```sh
+servo session search token bucket
+```
+
+This looks through the titles, your messages, the replies, and the commands of every project.
+Each session is shown with the lines that match and its ID, which `servo -r` opens. Add `--here`
+to stay in this project, or `--since 2026-12-01` to leave out what is older. The
+[reference](/reference/commands/session/#servo-session-search-text-options) has the rest.
+
 ## List and name sessions
 
 List sessions for the project you are in, or for every directory:
@@ -225,6 +262,53 @@ servo session move <id> <dir>
 Nothing on disk is moved. See
 [`servo session move`](/reference/commands/session/#servo-session-move-id-dir)
 for what carries over.
+
+## Export a session
+
+To show someone how a session went, write it to a file:
+
+```sh
+servo session export <id> --out flaky-test.md
+```
+
+The file has your messages, the replies, and each command with its output, as Markdown. Files you
+attached are only named. Inside Servo, `/sessions export` does the same for the session you are in and
+says where the file is.
+
+Servo removes the secrets it knows, such as your API keys. It cannot know every secret that a command
+printed, so read the file before you share it. The
+[reference](/reference/commands/session/#servo-session-export-id-options) says what else is in it, and
+how to export every event as JSON.
+
+## Archive a session
+
+Archive a session when you are done with it but may want to look something up later:
+
+```sh
+servo session archive <id>
+```
+
+It leaves your lists, and `servo -r` without an ID no longer picks it. Nothing is deleted, and a search
+still finds it. When you go on in it, it is back in the lists. Inside Servo, press `Ctrl+K` on a session
+in the `/sessions` list and choose `Archive`.
+
+To see what you archived:
+
+```sh
+servo session ls --all --archived
+```
+
+## Delete a session
+
+To remove a session for good, with its agents and its prompts in the history:
+
+```sh
+servo session rm <id>
+```
+
+Servo shows what goes and what stays before it asks. A worktree or a branch with work in it stays and
+is named. Nothing brings the session back, so [archive](#archive-a-session) it if you are not sure.
+Inside Servo, press `Ctrl+K` on a session in the `/sessions` list and choose `Delete`.
 
 ## Fork a session
 
@@ -382,6 +466,9 @@ and output field.
   worktree of its own. `/fork take` or `servo session take <id>` brings its changes back.
 - `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
   are in. The session you leave goes on running.
+- `servo session export <id>` writes a session as Markdown, and `servo session archive <id>` hides one
+  from the lists.
+- `servo session rm <id>` deletes a session for good, and leaves worktrees with work in them.
 - `/model` and `/effort` change the model for the conversation that follows.
 - `servo storage` shows what sessions take on disk, and `servo session keep <id>`
   protects one from the cleanup.

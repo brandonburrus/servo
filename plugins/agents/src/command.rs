@@ -193,7 +193,7 @@ impl AgentCommand {
                 let mut out = String::new();
                 for info in &agents {
                     out.push_str(&if json {
-                        render::object(info, &redact).to_string()
+                        servo_agent_sdk::json::sorted(render::object(info, &redact)).to_string()
                     } else {
                         render::line(info, render::now_ms(), &redact)
                     });

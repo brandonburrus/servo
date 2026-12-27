@@ -170,7 +170,8 @@ the owner's index.
 | By model | The most expensive first, one with no known price before it | The same |
 
 - **`Whole session` is the first row of each view**, and where the cursor starts.
-- **Every row has** what the money went on (output, cache reads, cache writes, new input), its
+- **Every row has** what the money went on (output, cache reads, cache writes, new input, and what a
+  provider like [Copilot](copilot.md#cost) charged without a breakdown), its
   tokens, the share of its input that came from the cache, and what the cache saved.
 - **Limits** show what is used of each one that is set: the session's in `Whole session`, and one
   an agent was started with in that agent's row. From 80% they take the warning tone.
@@ -447,7 +448,7 @@ pub struct SpendingEntry {                               // one session, message
     pub session: SessionId, pub message: Option<MsgId>, pub model: String, pub purpose: Option<String>,
     pub requests: u64, pub usage: Usage, pub cost: Option<SpendingCost>, // None: no known price
 }
-pub struct SpendingCost { pub input: u64, pub cache_reads: u64, pub cache_writes: u64, pub output: u64, pub saved: i64 }
+pub struct SpendingCost { pub input: u64, pub cache_reads: u64, pub cache_writes: u64, pub output: u64, pub charged: u64, pub saved: i64 }
 pub struct SpendingLimit { pub session: SessionId, pub kind: SpendingLimitKind, pub used: Option<u64>, pub limit: u64 }
 pub enum SpendingLimitKind { Cost, Requests, Tokens, Turns }
 pub struct SpendingSession { pub id: SessionId, pub above: Option<SessionId>, pub label: String, pub task: String }

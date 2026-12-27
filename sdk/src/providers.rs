@@ -121,6 +121,9 @@ pub struct ProviderChoice {
     pub key_env_set: Vec<String>,
     /// It is a server on this machine, which needs no key.
     pub local: bool,
+    /// It is reached through a program that is signed in on its own, so it is asked for
+    /// no key.
+    pub signs_in: bool,
     /// It answered just now.
     pub running: bool,
     /// It comes from the public catalog, so nobody has tried it with Servo.
@@ -144,6 +147,7 @@ impl ProviderChoice {
         with_key_env => key_env: Vec<String>,
         with_key_env_set => key_env_set: Vec<String>,
         with_local => local: bool,
+        with_signs_in => signs_in: bool,
         with_running => running: bool,
         with_untested => untested: bool,
     );

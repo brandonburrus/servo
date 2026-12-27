@@ -841,6 +841,22 @@ pub(crate) fn newest_page(mut events: Vec<Event>, limit: usize) -> HistoryPage {
     page_of(&events, start > 0)
 }
 
+/// The page of about `limit` of `events` around the one numbered `seq`, or fewer that are
+/// long. It starts where a page may, so what is there can be folded on its own.
+pub(crate) fn around_page(mut events: Vec<Event>, seq: u64, limit: usize) -> HistoryPage {
+    let through = events.partition_point(|event| event.seq().is_none_or(|at| at <= seq));
+    let start = page_start(|at| &events[at].payload, through, limit / 2);
+    let before: Vec<_> = events.drain(start..through).map(Arc::new).collect();
+    let mut page = page_of(&before, start > 0);
+    let mut size = 0;
+    let after = events.drain(start..).take(limit / 2).take_while(|event| {
+        size += written(event);
+        size <= PAGE_BYTES
+    });
+    page.events.extend(after);
+    page
+}
+
 /// Whether this event opens a turn or a person's command, so nothing before it is
 /// still open. A turn's message is recorded just ahead of its `turn.started`.
 fn opens_work(payload: &EventPayload) -> bool {

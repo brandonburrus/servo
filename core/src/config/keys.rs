@@ -7,6 +7,7 @@
 //! path; a listing prints the quoted form, and only where a segment needs it.
 
 use serde_json::Value;
+use servo_agent_sdk::json::sorted;
 
 /// Parse a key such as `providers.openai.models."gpt-4.1".context_window`.
 ///
@@ -53,7 +54,7 @@ pub fn display(path: &[String]) -> String {
 /// `output` is a string and `5000` a number without quoting either; a string
 /// that would parse as something else is written quoted, `'"true"'`.
 pub fn parse_value(text: &str) -> Value {
-    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
+    serde_json::from_str(text).map_or_else(|_| Value::String(text.to_owned()), sorted)
 }
 
 /// Whether `segment` reads back as itself without quoting.

@@ -8,6 +8,7 @@ use std::time::Duration;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     CACHE_DIR, CommandSpec, ConfigScope, HostContext, LOCKS_DIR, PluginConfig, SettingsLayer,
     Sha256Hex,
@@ -260,7 +261,8 @@ impl ServerDef {
         if let Some(seconds) = self.timeout_s {
             entry.insert("timeout_s".into(), json!(seconds));
         }
-        Value::Object(entry)
+        // In key order, because the hash of an approval covers it.
+        sorted(Value::Object(entry))
     }
 }
 

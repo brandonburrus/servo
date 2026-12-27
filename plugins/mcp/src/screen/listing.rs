@@ -707,6 +707,9 @@ fn tool_details(tool: &Tool) -> Vec<PagePart> {
         parts.push(PagePart::note("Nothing."));
         return parts;
     };
+    // A JSON object keeps its order in some builds and not in others.
+    let mut properties: Vec<_> = properties.iter().collect();
+    properties.sort_unstable_by_key(|(name, _)| *name);
     for (name, schema) in properties {
         let about = schema.get("description").and_then(Value::as_str);
         let kind = kind_of(schema);

@@ -1491,6 +1491,10 @@ pub(crate) struct App {
     pub(crate) follow: bool,
     /// How far the view is from what is not loaded of the session.
     pub(crate) reading: Reading,
+    /// What the view goes to on its own, and marks.
+    aim: Option<aim::Aim>,
+    /// The list of earlier prompts, while one is looked for.
+    recall: Option<recall::Recall>,
     /// How many rows of transcript the last draw showed.
     ///
     /// A page key moves by a page, and the draw is the only thing that knows how
@@ -1802,6 +1806,8 @@ impl App {
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reading: Reading::default(),
+            aim: None,
+            recall: None,
             ticks: 0,
             adornment_ticks: 0,
             force_stop: false,
@@ -2225,6 +2231,9 @@ impl App {
         self.furthest = settled.furthest;
         self.command = settled.command;
         self.near_first(settled.near_first);
+        if settled.reached {
+            self.reaches_aim();
+        }
         if settled.follow {
             self.frozen = None;
             self.frozen_high = 0;
@@ -2665,7 +2674,7 @@ impl App {
             screen.paste(text);
         } else if let Some(screen) = &mut self.sessions {
             screen.paste(text);
-        } else if self.aside.is_none() && !self.force_stop {
+        } else if self.aside.is_none() && !self.force_stop && !self.recall_paste(text) {
             self.stop_dictation();
             self.paste_into_prompt(text);
         }
@@ -2986,8 +2995,9 @@ impl App {
     }
 
     /// Take what the session opened with off the screen as a line goes to it, once the
-    /// person has had it in front of them.
+    /// person has had it in front of them, and the marks of what they searched for.
     fn put_startup_warnings_away(&mut self) {
+        self.aim = None;
         if self.seen {
             self.clear_startup_warnings();
         }
@@ -3207,6 +3217,7 @@ impl App {
             || self.cost.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
+            || self.recall.is_some()
             || self.force_stop;
         let listed = self.list().is_some_and(|menu| !menu.rows.is_empty());
         if covered || listed || !self.input.on_first_line() || self.history.walking() {
@@ -3914,7 +3925,7 @@ impl App {
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
         // Nothing is typed in NORMAL, whose keys the list would compete with.
-        if self.unlisted || self.input.normal() == Some(true) {
+        if self.unlisted || self.input.normal() == Some(true) || self.recalling().is_some() {
             return None;
         }
         let most = match self.screen_height {
@@ -4003,6 +4014,10 @@ impl App {
     /// What a key of the field or the transcript does, once nothing in front of
     /// them has taken it.
     pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        if self.recalling().is_some() {
+            self.recall_prompts_key(keymap, key);
+            return Action::None;
+        }
         let Some(key) = &self.vim_key(keymap, key, Field::Prompt) else {
             return Action::None;
         };
@@ -4187,6 +4202,7 @@ impl App {
             KeyAction::CyclePermissions => return Action::CyclePermissions,
             KeyAction::Dictate => return Action::Dictate,
             KeyAction::Sessions => return Action::ShowSessions,
+            KeyAction::SearchPrompts => self.recall_prompts(),
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
@@ -4298,6 +4314,10 @@ impl App {
             | KeyAction::SessionsNew
             | KeyAction::SessionsScope
             | KeyAction::SessionsStop
+            | KeyAction::SessionsKeep
+            | KeyAction::SessionsExport
+            | KeyAction::SessionsArchive
+            | KeyAction::SessionsDelete
             | KeyAction::SessionsMore
             | KeyAction::SessionsClose => {}
         }
@@ -4686,17 +4706,20 @@ fn holds_through_approval(action: KeyAction) -> bool {
 }
 
 mod agent_steps;
+mod aim;
 pub(crate) mod attaching;
 mod blocks;
 mod conversation;
 pub(crate) mod editing;
 pub(crate) mod modal;
 mod older;
+pub(crate) use aim::Aimed;
 #[cfg(test)]
 pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) mod permission;
 mod queue;
+pub(crate) mod recall;
 mod reviewing;
 pub(crate) mod vim;
 

@@ -1356,9 +1356,9 @@ fn every_key_keeps_its_project_scope_and_apply_timing() {
 #[test]
 fn gated_plugin_keys_are_listed_before_gated_provider_keys() {
     let document = json!({
-        "zed": { "auto": true },
-        "providers": { "p": { "extra_body": {} } },
         "alpha": {},
+        "providers": { "p": { "extra_body": {} } },
+        "zed": { "auto": true },
     });
     let gated = scan_project(&document, Path::new("/repo/.servo.json")).unwrap();
     assert_eq!(

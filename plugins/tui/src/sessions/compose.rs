@@ -11,7 +11,6 @@ use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 use servo_agent_sdk::resume;
 
 use super::drafts::Drafts;
-use super::edit;
 use super::preview::{Look, goes_back};
 use crate::app::vim::Field;
 use crate::app::{App, notch, plain, shorten};
@@ -284,7 +283,7 @@ impl Folders {
                     self.picked = window.picked;
                 } else if self.searching {
                     let before = self.search.edits();
-                    edit(&mut self.search, keymap, key);
+                    self.search.edit_line(keymap, key);
                     if self.search.edits() != before {
                         self.picked = 0;
                     }

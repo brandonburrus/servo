@@ -131,6 +131,7 @@ impl Invocation {
             self.command = Command::Session(SessionArgs::Ls {
                 all: false,
                 running: false,
+                archived: false,
                 json: false,
                 limit: None,
             });
@@ -366,6 +367,31 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
     }
 }
 
+/// What `servo session search` looks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SearchArgs {
+    pub(crate) text: String,
+    /// `--here`: only the sessions of this project.
+    pub(crate) here: bool,
+    /// `--since`: only what was said on this UTC day or later.
+    pub(crate) since: Option<Day>,
+    /// `--limit`: at most this many sessions.
+    pub(crate) limit: Option<usize>,
+    pub(crate) json: bool,
+}
+
+/// What `servo session export` writes down, and where.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ExportArgs {
+    pub(crate) id: String,
+    /// `--out`: a file that is not there yet, instead of standard output.
+    pub(crate) out: Option<PathBuf>,
+    /// `--json`: the log instead of Markdown.
+    pub(crate) json: bool,
+    /// `--thinking`: Markdown with what the model thought.
+    pub(crate) thinking: bool,
+}
+
 /// `servo session`: what to do with stored sessions.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SessionArgs {
@@ -376,6 +402,19 @@ pub(crate) enum SessionArgs {
         id: String,
         off: bool,
     },
+    /// Write a session down for somebody else.
+    Export(ExportArgs),
+    /// Put sessions out of sight, or bring them back.
+    Archive {
+        ids: Vec<String>,
+        archived: bool,
+    },
+    /// Delete sessions with their agents for good.
+    Rm {
+        ids: Vec<String>,
+        /// `--yes`: without asking.
+        yes: bool,
+    },
     /// Give a stored session another folder.
     Move {
         id: String,
@@ -385,10 +424,14 @@ pub(crate) enum SessionArgs {
         all: bool,
         /// `--running`: only the sessions that run now, wherever they work.
         running: bool,
+        /// `--archived`: only the sessions that are archived.
+        archived: bool,
         json: bool,
         /// `--limit`: only this many of the newest.
         limit: Option<usize>,
     },
+    /// Find sessions by what was said in them.
+    Search(SearchArgs),
     /// Bring a stored session back in the terminal, as `servo --resume` does.
     Resume(TerminalArgs),
     /// End the running sessions that `ids` name, or with `all` every one.
@@ -784,6 +827,7 @@ pub(crate) enum HelpTopic {
     Run,
     Session,
     SessionLs,
+    SessionSearch,
     SessionResume,
     SessionStop,
     SessionSend,
@@ -793,6 +837,10 @@ pub(crate) enum HelpTopic {
     SessionRename,
     SessionMove,
     SessionKeep,
+    SessionExport,
+    SessionArchive,
+    SessionUnarchive,
+    SessionRm,
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
@@ -2236,12 +2284,13 @@ pub(crate) fn session(line: &mut Line<'_>) -> Result<Command, Fail> {
     if line.parser.raw_args()?.peek().is_none() {
         return Ok(Command::Session(SessionArgs::Browse));
     }
-    group(line, "ls", &["all", "running", "json", "limit"])
+    group(line, "ls", &["all", "running", "archived", "json", "limit"])
 }
 
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
     let mut running = line.lead == Some("running");
+    let mut archived = line.lead == Some("archived");
     let mut json = line.lead == Some("json");
     let mut limit = None;
     if line.lead == Some("limit") {
@@ -2251,6 +2300,7 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Long("all") => all = true,
             Long("running") => running = true,
+            Long("archived") => archived = true,
             Long("json") => json = true,
             Long("limit") => session_limit(&mut limit, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
@@ -2260,9 +2310,66 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Ls {
         all,
         running,
+        archived,
         json,
         limit,
     }))
+}
+
+/// `servo session search <text> [--here] [--since DATE] [--limit N] [--json]`.
+pub(crate) fn session_search(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut words: Vec<String> = Vec::new();
+    let (mut here, mut json) = (false, false);
+    let (mut since, mut limit) = (None, None);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionSearch)),
+            Long("here") => here = true,
+            Long("json") => json = true,
+            Long("limit") => session_limit(&mut limit, parser)?,
+            Long("since") => since_day(&mut since, parser)?,
+            Value(value) => words.push(value.into_string().map_err(|_| {
+                Fail::new(
+                    "what to search for has to be text",
+                    "see servo session search --help",
+                )
+            })?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let text = words.join(" ");
+    if text.trim().is_empty() {
+        return Err(Fail::new(
+            "session search needs the words to look for",
+            "such as servo session search token bucket",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Search(SearchArgs {
+        text,
+        here,
+        since,
+        limit,
+        json,
+    })))
+}
+
+/// Read the day after `--since`, which is given once.
+fn since_day(since: &mut Option<Day>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
+    let text = parser.value()?.into_string().unwrap_or_default();
+    let day = Day::parse(&text).ok_or_else(|| {
+        Fail::new(
+            format!("--since {text} is not a date"),
+            "write it as YYYY-MM-DD, such as --since 2026-12-18",
+        )
+    })?;
+    if since.replace(day).is_some() {
+        return Err(Fail::new(
+            "--since was given twice",
+            "pass the one day to count from",
+        ));
+    }
+    Ok(())
 }
 
 /// Read the number after `--limit`, which is given once.
@@ -2592,6 +2699,94 @@ pub(crate) fn session_keep(line: &mut Line<'_>) -> Result<Command, Fail> {
             "such as servo session keep 01MAN5; see servo session ls",
         )),
     }
+}
+
+/// `servo session export <id> [--out FILE] [--json] [--thinking]`.
+pub(crate) fn session_export(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut id, mut out) = (None, None);
+    let (mut json, mut thinking) = (false, false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionExport)),
+            Long("json") => json = true,
+            Long("thinking") => thinking = true,
+            Long("out") => {
+                let file = PathBuf::from(line.parser.value()?);
+                if file.as_os_str().is_empty() || out.replace(file).is_some() {
+                    return Err(Fail::new(
+                        "--out takes the one file to write",
+                        "such as --out session.md",
+                    ));
+                }
+            }
+            Value(value) if id.is_none() => id = Some(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let id = id.filter(|id| !id.is_empty()).ok_or_else(|| {
+        Fail::new(
+            "session export takes the id of a session",
+            "such as servo session export 01MAN5; see servo session ls",
+        )
+    })?;
+    Ok(Command::Session(SessionArgs::Export(ExportArgs {
+        id,
+        out,
+        json,
+        thinking,
+    })))
+}
+
+/// `servo session archive <id>...`.
+pub(crate) fn session_archive(line: &mut Line<'_>) -> Result<Command, Fail> {
+    archives(line, true)
+}
+
+/// `servo session unarchive <id>...`.
+pub(crate) fn session_unarchive(line: &mut Line<'_>) -> Result<Command, Fail> {
+    archives(line, false)
+}
+
+fn archives(line: &mut Line<'_>, archived: bool) -> Result<Command, Fail> {
+    let mut ids = Vec::new();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Value(value) => ids.push(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if ids.is_empty() || ids.iter().any(String::is_empty) {
+        let (verb, listing) = match archived {
+            true => ("archive", "servo session ls"),
+            false => ("unarchive", "servo session ls --archived"),
+        };
+        return Err(Fail::new(
+            format!("session {verb} takes the ids of sessions"),
+            format!("such as servo session {verb} 01MAN5; see {listing}"),
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Archive { ids, archived }))
+}
+
+/// `servo session rm <id>... [--yes]`.
+pub(crate) fn session_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (mut ids, mut yes) = (Vec::new(), false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("yes") => yes = true,
+            Value(value) => ids.push(session_id(value)?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if ids.is_empty() || ids.iter().any(String::is_empty) {
+        return Err(Fail::new(
+            "session rm takes the ids of sessions",
+            "such as servo session rm 01MAN5; see servo session ls",
+        ));
+    }
+    Ok(Command::Session(SessionArgs::Rm { ids, yes }))
 }
 
 /// `servo session rename <id> <name>...`.
@@ -3130,21 +3325,7 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     ));
                 }
             }
-            Long("since") => {
-                let text = parser.value()?.into_string().unwrap_or_default();
-                let day = Day::parse(&text).ok_or_else(|| {
-                    Fail::new(
-                        format!("--since {text} is not a date"),
-                        "write it as YYYY-MM-DD, such as --since 2026-12-18",
-                    )
-                })?;
-                if args.since.replace(day).is_some() {
-                    return Err(Fail::new(
-                        "--since was given twice",
-                        "pass the one day to count from",
-                    ));
-                }
-            }
+            Long("since") => since_day(&mut args.since, parser)?,
             Value(_) => {
                 return Err(Fail::new(
                     "usage takes no arguments",
@@ -3870,6 +4051,7 @@ is no terminal.
 
 Sub-commands:
   ls [options]       List sessions, newest first (alias: list)
+  search <text>      Find sessions of every project by what was said in them
   resume [session]   Open a session in the terminal, running or stored
   stop <id>...       End running sessions
   send <id> <message|->
@@ -3882,7 +4064,11 @@ Sub-commands:
   rename <id> <name>
                      Give a session a name
   move <id> <dir>    Give a closed session another folder
+  export <id>        Write a session down as Markdown or JSON
+  archive <id>...    Hide sessions from the lists until you go on in them
+  unarchive <id>...  Bring archived sessions back
   keep <id> [--off]  Never remove this session's files to free disk space
+  rm <id>...         Delete sessions for good (aliases: remove, delete)
   inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
@@ -3897,8 +4083,32 @@ Aliases: `list`.
 Options:
   --all        List sessions from every directory
   --running    List only the sessions that are running, from every directory
+  --archived   List only the archived sessions, which are left out otherwise
   --limit N    List only the N newest of them
   --json       Print one JSON object per session
+";
+
+pub(crate) const SESSION_SEARCH_HELP: &str = "\
+Usage: servo session search <text> [options]
+
+Find sessions by their titles, what you typed, what the model replied, and the
+commands that ran. Sessions of this repository come first, then those last used.
+Output of commands, thinking, and the contents of files are not searched.
+
+Arguments:
+  <text>          The words to look for, in any order and in any case. All of them
+                  have to be in one message. Quotes keep words together, so quote
+                  them for your shell too: '\"token bucket\" refill'
+
+Options:
+  --here          Search only the sessions of this repository and its worktrees, or
+                  of this directory outside Git
+  --since <date>  Search only what was said on this UTC day or later, written
+                  YYYY-MM-DD
+  --limit N       Find at most N sessions (default: 50)
+  --json          Print one JSON object for each matching line
+
+Shows the newest three matching lines of each session. Exits 0 when nothing matches.
 ";
 
 pub(crate) const SESSION_RESUME_HELP: &str = "\
@@ -4083,6 +4293,72 @@ Arguments:
 
 Options:
   --off    Stop keeping it
+";
+
+pub(crate) const SESSION_EXPORT_HELP: &str = "\
+Usage: servo session export <id> [options]
+
+Write a session down as Markdown, for reading and sharing: what you typed, what the
+model replied, and the commands that ran with the output the model saw. Files that
+came with a message are named only. A running session is written as far as it has come.
+
+Arguments:
+  <id>          A session id, or enough of one to name it
+
+Options:
+  --out <file>  Write a file that only you can read, instead of standard output. A
+                file that exists is never overwritten
+  --json        Write the session's log instead, one JSON event on each line
+  --thinking    Include what the model thought, which --json always does
+
+Secrets Servo knows are removed. Others can still be in it, so read it before you
+share it.
+";
+
+pub(crate) const SESSION_ARCHIVE_HELP: &str = "\
+Usage: servo session archive <id>...
+
+Hide sessions and their agents from `servo session ls` and from /sessions, and pass
+over them when a session is resumed without an id. Nothing is deleted. A search
+still finds them, and going on in one brings it back. A running session cannot be
+archived.
+
+Arguments:
+  <id>     A session id, or enough of one to name it
+
+`servo session ls --archived` lists them, and `servo session unarchive` brings one
+back without opening it.
+";
+
+pub(crate) const SESSION_UNARCHIVE_HELP: &str = "\
+Usage: servo session unarchive <id>...
+
+Bring archived sessions back into the lists.
+
+Arguments:
+  <id>     A session id, or enough of one to name it, as `servo session ls
+           --archived` prints it
+";
+
+pub(crate) const SESSION_RM_HELP: &str = "\
+Usage: servo session rm <id>... [--yes]
+
+Delete sessions and their agents for good: their conversations and files, their prompts
+in the history, and their cost in `servo usage`. It says what goes and what stays, then
+asks. A running session cannot be deleted. To only hide one, use `servo session archive`.
+Aliases: `remove`, `delete`.
+
+A worktree Servo made for a session goes with it unless there is work in it. Such a
+worktree stays and is named, as does a branch that is not merged. Forks stay too.
+
+Arguments:
+  <id>     A session id, or enough of one to name it
+
+Options:
+  --yes    Do not ask. Refused for a session you keep, and for one whose deletion could
+           lose the only copy of uncommitted work
+
+Exits 1 when a session cannot be deleted, or when the answer is no.
 ";
 
 pub(crate) const SESSION_MOVE_HELP: &str = "\

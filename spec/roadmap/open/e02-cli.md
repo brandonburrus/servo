@@ -13,12 +13,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/surfaces.md#cli-surface))
   - [ ] **S795** — Run `worktree_remove` hooks for `servo worktree rm`, which refuses while one is configured, by giving hooks a way to run without a session (contract open).
-- [ ] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
-  - [ ] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
-  - [ ] **S580** — Recall a prompt from any session with `Ctrl+R`, into the field and never sent.
-  - [ ] **S60** — Export a session as Markdown, or as its events with `--json`, without changing it, with the secrets Servo knows removed.
-  - [ ] **S61** — Archive a session with its agents, hiding it from lists until it is used again.
-  - [ ] **S283** — Delete a session and its agents for good with `servo session rm`, after a yes or no that names what is lost, keeping any worktree or branch that holds something, and finishing after a crash. Automatic trimming is defined separately by `F135`.
 - [ ] **F135 — Storage and memory limits** (M12) (P2) ([ADR-0061](../../adr/0061-storage-is-trimmed-before-sessions.md), [spec](../../tech/storage.md))
   - [ ] **S443** — Keep stored sessions under `session.storage.limit`, `16GiB` by default, by trimming the extras the owner allows from the least recently used sessions, deleting whole sessions only when set to, and never touching one that is open or kept.
   - [x] **S566** — Trim the extras of a session unused for 30 days, a number the owner can change, and say what was removed.
@@ -41,7 +35,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S717** — Serve a whole app over standard input and output with `servo rpc`: find, watch, open, and end sessions, ask about trust first, and pass each session's own messages on.
   - [ ] **S718** — Make the conversation in the session's host, as blocks that every surface draws, and use them in the terminal.
   - [ ] **S719** — Add what an app cannot read from files: completion of files and arguments, full output, attached files, progress, and startup warnings.
-  - [ ] **S720** — Offer config, providers, prompt history, usage, storage, and diagnosis over the same process.
+  - [ ] **S720** — Offer config, a project's own included, providers, prompt history, usage, storage, and diagnosis over the same process.
+  - [ ] **S876** — List, find, read, and watch a workspace's files, keep the names of workspaces, make new ones, say the pull request of each branch, open chats, and make one a project, with nothing readable that an attachment could not name.
+  - [ ] **S877** — Take lines of a file with a message, as the owner saw them ([spec](../../tech/terminal-attachments.md#lines-of-a-file)).
+  - [ ] **S878** — Offer a session's records and requests, and voice input, to an app.
+  - [ ] **S880** — List and write the agent definitions of the owner and of a trusted project, say what the card about a session shows, set the budget of one session, fork one and bring a fork's changes over, export one, and read the changelog, for an app.
   - [ ] **S721** — Name every event, block, and call in the schema, and generate Swift and TypeScript types from it.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
   - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.

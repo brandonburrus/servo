@@ -6,7 +6,12 @@ export interface TuiDemoSegment {
 export interface TuiDemoTurn {
   n: number;
   prompt: string;
-  usage: string;
+  /** The title line once this turn has ended. */
+  context: string;
+  cost: string;
+  /** What closes the turn. */
+  took: string;
+  turnCost: string;
   reasoning: string;
   thoughtMs: number;
   command: {
@@ -21,7 +26,10 @@ export const tuiDemoTurns: TuiDemoTurn[] = [
   {
     n: 1,
     prompt: 'Find title validation.',
-    usage: '1.5k in · 84 out',
+    context: '2% context',
+    cost: '$0.01',
+    took: '4s',
+    turnCost: '$0.01',
     reasoning:
       'Title validation is probably in src/todos.ts or the todo tests. Search both for validateTitle.',
     thoughtMs: 1200,
@@ -41,7 +49,10 @@ export const tuiDemoTurns: TuiDemoTurn[] = [
   {
     n: 2,
     prompt: 'Run the todo tests.',
-    usage: '2.2k in · 26 out',
+    context: '3% context',
+    cost: '$0.02',
+    took: '5s',
+    turnCost: '$0.01',
     reasoning: 'Run the todo suite and confirm that every test passes.',
     thoughtMs: 900,
     command: {
@@ -57,16 +68,14 @@ export const tuiDemoTurns: TuiDemoTurn[] = [
   },
 ];
 
-export const tuiDemoFinalUsage = '2.2k in · 26 out';
-
 export function elapsed(ms: number): string {
   if (ms < 1_000) return `${ms}ms`;
   if (ms < 60_000) return `${(ms / 1_000).toFixed(1)}s`;
   return `${Math.floor(ms / 60_000)}m ${String(Math.floor((ms % 60_000) / 1_000)).padStart(2, '0')}s`;
 }
 
-export function summaryText(thoughtMs: number, commands = 0): string {
+/** A folded group with one command says what that command did, not that one ran. */
+export function summaryText(thoughtMs: number, did?: string): string {
   const thought = `Thought for ${elapsed(thoughtMs)}`;
-  if (commands === 0) return thought;
-  return `${thought} and ran ${commands} ${commands === 1 ? 'command' : 'commands'}`;
+  return did ? `${thought}, then: ${did}` : thought;
 }

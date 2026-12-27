@@ -11,22 +11,31 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e07-desktop.md](../delivered/e07-desktop.md)
 
-- [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F66`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
-  - [ ] **S184** — View events, prompt/context, and stored requests and their verification status.
+- [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F157`) ([spec](../../tech/mac-app.md#the-inspector))
+  - [ ] **S184** — Show each step with its records, the prompt and context, and the exact request with whether it matches its hash, in the app's first release.
 - [ ] **F66 — Mac app** (M14) (P3) (after `F157`, `F139`, `F125`, `F75`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/mac-app.md))
-  - [ ] **S182** — Drive Servo from a native Mac app through `servo rpc`, linking no crate of Servo's and carrying a `servo` of its own version.
+  - [ ] **S182** — Drive Servo from a native Mac app through `servo rpc`, linking no crate of Servo's, carrying a `servo` of its own version, and leading from a folder to a first session on the first start.
   - [ ] **S183** — Open a session that a terminal has open, and the other way around, with both able to type and to answer.
-  - [ ] **S722** — Show every session in a sidebar by what needs the owner, in windows and tabs, where closing one stops nothing.
+  - [ ] **S722** — Show every session in a sidebar, grouped by workspace with those pinned first, or by status, with filters and the pull request of each branch, in windows and tabs, where closing one stops nothing.
   - [ ] **S723** — Show and drive the whole conversation: steering, waiting messages, slash commands, completion, search, and questions and approvals that no stray key can answer.
   - [ ] **S188** — Attach files by drop and paste, and show pictures.
-  - [ ] **S323** — Show changes with hunks, colors, and one or two columns, comment on lines, and show the tree of agents.
+  - [ ] **S323** — Show changes with hunks, colors, and one or two columns, comment on lines, and show the tree of agents and the background jobs.
+  - [ ] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change.
+  - [ ] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project.
+  - [ ] **S872** — Find sessions, files, commands, and settings from one field with a shortcut.
+  - [ ] **S873** — Dictate into the message field with the voice plugin.
+  - [ ] **S874** — Change every setting of Servo and of the app in a settings window, for all workspaces or, where a project may, for one in its `.servo.json`, with a page for each workspace that also holds the project's own agents, skills, and MCP servers.
+  - [ ] **S883** — Offer signing in to GitHub as a step of the first start that can be left out, show the pull requests of each branch with it, and hide them without it.
+  - [ ] **S881** — Show what a session cost and the budget it has, what undoing would change, side questions, and the backup model at work. Fork with a choice of files, bring a fork's changes over, archive, export, and delete a session, and show what storage takes and what is new.
+  - [ ] **S879** — Draw GitHub's Markdown with `mermaid` diagrams in replies and in files, which open formatted or as source.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.
   - [ ] **S725** — Show who needs the owner in the menu bar, and start or steer a session from a small window with a shortcut.
   - [ ] **S726** — Release the app signed and notarized with each version, signed in CI after the owner approves, and update it.
-- [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
+- [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
   - [ ] **S727** — Show sessions in widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
   - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
+  - [ ] **S875** — Edit what the model sees from the inspector, as `/inspect` does.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
   - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
   - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.

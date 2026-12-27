@@ -195,9 +195,9 @@ async fn each_kind_of_refusal_is_told_apart_by_its_status() {
 
 #[tokio::test]
 async fn an_endpoint_that_does_not_answer_is_tried_again() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
-    let address = listener.local_addr().expect("has an address");
-    drop(listener);
+    // A fixed port nothing serves. One that was bound and freed can go to another
+    // test before the request is sent.
+    let address = "127.0.0.1:1";
     let error = send(&subject(&format!("http://{address}/v1")))
         .await
         .expect_err("nobody listens");

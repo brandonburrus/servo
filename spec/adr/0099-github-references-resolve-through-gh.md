@@ -13,6 +13,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 **Date**: 2026-12-25
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0017](0017-project-trust-store.md)
+**Amended by**: [ADR-0110](0110-servo-signs-in-to-github.md)
 **Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
 
 ## Context
