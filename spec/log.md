@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- The [performance targets of forks](tech/fork-worktrees.md#performance-targets) are measured in a release build with
+  `scripts/fork-bench.py`. A fork and a `take` are about 45% faster on macOS, and start fewer programs. The owner set new targets from what was measured there, and all three are met, which completes `F8`.
 - `session.storage.over_limit` can be `delete`: whole sessions go when trimming is not enough, except those that
   hold work ([storage](tech/storage.md#everything-else), `S443`). `TrimRequest` and `TrimReport` name them, so a surface deletes only what the owner saw.
 - [Memory](tech/storage.md#memory) holds the conversation and not the rest of the log (`S569`, which completes `F135`): old events are read from the disk, a
