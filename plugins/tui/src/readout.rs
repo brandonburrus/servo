@@ -8,6 +8,7 @@
 pub(crate) mod script;
 
 use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::protocol::ContextUse;
 use servo_agent_sdk::{
     COST_UNITS_PER_USD, PermissionMode, Row, RowEntry, RowPart, RowTemplate, RowValue, Rows, Usage,
     format_usd,
@@ -44,14 +45,6 @@ const TITLE: usize = 40;
 
 /// From how much of a limit a figure warns, in percent.
 const NEAR: u64 = 80;
-
-/// How full the context of the session is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ContextUse {
-    /// The tokens of the last request, until an edit changes what the next one holds.
-    pub(crate) used: Option<u64>,
-    pub(crate) window: Option<u64>,
-}
 
 /// What the session says of itself that no event does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

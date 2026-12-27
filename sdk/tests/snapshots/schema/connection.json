@@ -2063,141 +2063,6 @@
         }
       ]
     },
-    "ContextEdit": {
-      "description": "One `context.edit` the log recorded, in the shape a context policy reads it.",
-      "properties": {
-        "msg_ids": {
-          "items": {
-            "$ref": "#/$defs/MsgId"
-          },
-          "type": "array"
-        },
-        "op": {
-          "$ref": "#/$defs/ContextOp"
-        },
-        "text": {
-          "description": "The summary, for [`ContextOp::Summarize`] and for nothing else.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "op",
-        "msg_ids"
-      ],
-      "type": "object"
-    },
-    "ContextEntry": {
-      "description": "One message a context edit can name.\n\nA tool result has no entry of its own: its size is counted into the assistant\nmessage that made the call, which is also what an edit of that message\nremoves.",
-      "properties": {
-        "bytes": {
-          "description": "The text this message adds to what the model is sent, in bytes: its own, the\nreasoning that goes back with it on an endpoint that takes it, and the\nresults of its tool calls. It is what dropping it would take out.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "id": {
-          "$ref": "#/$defs/MsgId"
-        },
-        "role": {
-          "description": "`user`, `assistant`, or `outside` for text that came from somewhere else.",
-          "type": "string"
-        },
-        "steered": {
-          "description": "A user message delivered into a turn that was already running. It sits\ninside that turn rather than opening one, so a caller that looks for where\nthe last turn began must not stop at it.",
-          "type": "boolean"
-        },
-        "tool_calls": {
-          "default": false,
-          "description": "An assistant message that called tools. The last one of a turn that did not\nis the turn's answer, so a caller can tell the work from what was said.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "role",
-        "bytes",
-        "steered"
-      ],
-      "type": "object"
-    },
-    "ContextInfo": {
-      "description": "What a session's context holds and how full it is, for a command that\nreports it or edits it.",
-      "properties": {
-        "edits": {
-          "description": "The edits made so far, in log order.",
-          "items": {
-            "$ref": "#/$defs/ContextEdit"
-          },
-          "type": "array"
-        },
-        "entries": {
-          "description": "Every message an edit can name, in transcript order.",
-          "items": {
-            "$ref": "#/$defs/ContextEntry"
-          },
-          "type": "array"
-        },
-        "last_input_tokens": {
-          "description": "The input tokens the model last reported for a request, when one has.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "limit": {
-          "description": "The model's context window in tokens, when anything states it.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "limit_source": {
-          "description": "Who stated [`limit`](Self::limit), in words such as `your config`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "measured_edits": {
-          "default": 0,
-          "description": "How many of [`edits`](Self::edits) the request behind\n[`last_input_tokens`](Self::last_input_tokens) already carried. More edits\nthan this means the count describes a context that has since changed.",
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "prompt_cache": {
-          "description": "Whether the model's endpoint has a prompt cache this session speaks of:\nfalse when its `caching.mode` is `none`, and for a context no session\nbuilt. An edit or a compaction says what it does to that cache only when\nthis is set.",
-          "type": "boolean"
-        },
-        "rejected_for_length": {
-          "description": "Whether the endpoint's last answer was a refusal to take the request for\nbeing longer than the model's window. Set when such a failure ends a\nturn and cleared by the next reply, so a surface can say why the meter\nis full even though no reply reported a count.",
-          "type": "boolean"
-        },
-        "summarizer_limit": {
-          "description": "The summarizer model's context window in tokens, when it is known, so\nwhat that model is given can be sized to it.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "entries",
-        "edits",
-        "prompt_cache",
-        "rejected_for_length"
-      ],
-      "type": "object"
-    },
     "ContextOp": {
       "description": "What a context edit does to the model's view of the transcript.\n\nThe log is never rewritten: an edit is its own record, and the view a policy\nbuilds from the log changes while the stored messages stay as they were.",
       "oneOf": [
@@ -2222,6 +2087,30 @@
           "type": "string"
         }
       ]
+    },
+    "ContextUse": {
+      "description": "How full a session's context is.",
+      "properties": {
+        "used": {
+          "description": "The input tokens of the last request, when they are known and nothing was edited\nsince.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "window": {
+          "description": "The model's context window in tokens, when anything states it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "Data": {
       "description": "The answer to [`ReadData`].",
@@ -8661,8 +8550,8 @@
       ],
       "type": "object"
     },
-    "ReadContext": {
-      "description": "Read what the session's context holds and how full it is.",
+    "ReadContextUse": {
+      "description": "Read how full the session's context is.",
       "type": "object"
     },
     "ReadData": {
@@ -11379,12 +11268,12 @@
         "$ref": "#/$defs/Completions"
       }
     },
-    "context": {
+    "context.use": {
       "params": {
-        "$ref": "#/$defs/ReadContext"
+        "$ref": "#/$defs/ReadContextUse"
       },
       "reply": {
-        "$ref": "#/$defs/ContextInfo"
+        "$ref": "#/$defs/ContextUse"
       }
     },
     "data": {

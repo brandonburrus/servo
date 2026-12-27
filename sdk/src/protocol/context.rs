@@ -100,6 +100,39 @@ impl ContextInfo {
         with_rejected_for_length => rejected_for_length: bool,
         with_measured_edits => measured_edits: usize,
     );
+
+    /// How full the context is, without what it holds. An edit since the last request
+    /// makes its count one of another context, so there is none until the next reply.
+    #[must_use]
+    pub fn in_use(&self) -> ContextUse {
+        ContextUse {
+            used: self
+                .last_input_tokens
+                .filter(|_| self.edits.len() <= self.measured_edits),
+            window: self.limit,
+        }
+    }
+}
+
+/// How full a session's context is.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ContextUse {
+    /// The input tokens of the last request, when they are known and nothing was edited
+    /// since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
+    /// The model's context window in tokens, when anything states it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+}
+
+impl ContextUse {
+    with_fields!(
+        with_used => used: Option<u64>,
+        with_window => window: Option<u64>,
+    );
 }
 
 #[cfg(test)]

@@ -52,3 +52,17 @@ fn an_empty_context_report_round_trips() {
         ContextInfo::default()
     );
 }
+
+/// The count is of the last request, so an edit after it makes it one of something else.
+#[test]
+fn a_count_from_before_an_edit_is_not_of_what_is_in_use() {
+    let mut info = ContextInfo::default()
+        .with_last_input_tokens(Some(42_000))
+        .with_limit(Some(200_000));
+    assert_eq!(info.in_use().used, Some(42_000));
+    info.edits = vec![ContextEdit::summarize(vec!["msg_2".into()], "short")];
+    assert_eq!(info.in_use().used, None);
+    assert_eq!(info.in_use().window, Some(200_000));
+    info.measured_edits = 1;
+    assert_eq!(info.in_use().used, Some(42_000));
+}

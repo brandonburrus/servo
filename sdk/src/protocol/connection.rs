@@ -31,7 +31,7 @@ use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, ContextInfo, EmptyResult, ForkTake,
+    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, ContextUse, EmptyResult, ForkTake,
     NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply,
     QueueId, SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, id_type,
 };
@@ -170,7 +170,7 @@ methods! {
         PreviewAnswer => "page.preview" -> DetailText,
         CloseAside => "aside.close" -> EmptyResult,
         ReadData => "data" -> Data,
-        ReadContext => "context" -> ContextInfo,
+        ReadContextUse => "context.use" -> ContextUse,
         ReadChangeViews => "changes.views" -> ChangeViews,
         ReadChanges => "changes" -> ChangeSet,
         ReadFileChanges => "changes.file" -> FileDiff,
@@ -1185,11 +1185,11 @@ impl ChangeViews {
     }
 }
 
-/// Read what the session's context holds and how full it is.
+/// Read how full the session's context is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
-pub struct ReadContext {}
+pub struct ReadContextUse {}
 
 /// Read what the session and everything below it spent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

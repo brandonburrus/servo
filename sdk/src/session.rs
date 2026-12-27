@@ -23,9 +23,9 @@ use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, DEFAULT_MAX_DEPTH, Event, ForkTake, ModelRole, PermissionId, PermissionMode,
-    QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot,
-    SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
+    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, ModelRole, PermissionId,
+    PermissionMode, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId,
+    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -895,6 +895,12 @@ pub trait SessionDriver: SessionOps {
     async fn spending_totals(&self) -> Result<Option<SpendingTotals>> {
         let report = self.spending_report().await?;
         Ok(report.map(|report| report.totals()))
+    }
+
+    /// How full the context is: [`SessionOps::context`] without what it holds, for what is
+    /// shown all the time. It answers while a turn runs.
+    async fn context_use(&self) -> Result<ContextUse> {
+        Ok(self.context().await?.in_use())
     }
 
     /// How the file at index `file` of `set` differs, as it was when the set was made.

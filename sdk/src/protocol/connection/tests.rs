@@ -772,8 +772,13 @@ fn a_page_to_look_through_is_sent_with_its_rows_and_read_by_sheet() {
 }
 
 #[test]
-fn the_context_is_asked_for_with_nothing_beside_it() {
-    called(&ReadContext::default(), "context", json!({}));
+fn how_full_the_context_is_leaves_out_what_is_not_known() {
+    called(&ReadContextUse::default(), "context.use", json!({}));
+    shaped(&ContextUse::default(), json!({}));
+    let full = ContextUse::default()
+        .with_used(Some(5))
+        .with_window(Some(9));
+    shaped(&full, json!({"used": 5, "window": 9}));
 }
 
 #[test]

@@ -1548,7 +1548,7 @@ pub(crate) struct App {
     /// What the session says of itself, for the title line and the status line.
     pub(crate) about: crate::readout::About,
     /// How full its context is.
-    pub(crate) context: Option<crate::readout::ContextUse>,
+    pub(crate) context: Option<servo_agent_sdk::protocol::ContextUse>,
     /// What was spent and what changed, for the title row.
     pub(crate) figures: crate::figures::Figures,
     /// What the programs of the two lines printed.
