@@ -5,8 +5,9 @@
 //! that file does, which is free as soon as the process is gone, so its number is never
 //! another process's by then.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,13 +39,7 @@ const MOMENT: Duration = Duration::from_secs(1);
 const NEXT_LOOK: Duration = Duration::from_millis(20);
 
 pub(crate) fn run(ids: &[String], all: bool) -> Result<u8, Fail> {
-    let home = home()?;
-    let stopping = Stopping {
-        store: store()?.0,
-        files: HostFiles::new(&home),
-        home,
-        patience: PATIENCE,
-    };
+    let stopping = Stopping::at(&home()?);
     let mut out = Out::stdout();
     let mut code = 0;
     let each = stopping.each(ids, all, |said| match said {
@@ -62,14 +57,56 @@ pub(crate) fn run(ids: &[String], all: bool) -> Result<u8, Fail> {
 
 /// End the session `id` if it runs, as [`run`] does, for a surface that says so itself.
 pub(crate) async fn stop(id: &SessionId) -> Result<(), Fail> {
-    let home = home()?;
-    let stopping = Stopping {
-        store: store()?.0,
-        files: HostFiles::new(&home),
-        home,
-        patience: PATIENCE,
-    };
+    let stopping = Stopping::at(&home()?);
     stopping.end(id).await.map(drop)
+}
+
+/// Every session that something has open.
+pub(crate) struct Open {
+    /// Those in processes of their own.
+    hosts: Vec<SessionId>,
+    /// The others, by the process that has them: a `servo run`, with the agents it started.
+    /// The number is 0 while a process has not said which it is.
+    held: BTreeMap<u32, Vec<SessionId>>,
+}
+
+impl Open {
+    pub(crate) fn read(home: &Path) -> Result<Self, Fail> {
+        Stopping::at(home).open()
+    }
+
+    /// How many there are. An agent's session counts with the one that started it.
+    pub(crate) fn len(&self) -> usize {
+        self.hosts.len() + self.held.len()
+    }
+}
+
+/// End every session under `home`, also one that a `servo run` works in, and tell `said` of
+/// each as soon as it ended. What does not end in time is killed.
+pub(crate) fn stop_all(
+    home: &Path,
+    mut said: impl FnMut(String) -> Result<(), Fail>,
+) -> Result<(), Fail> {
+    let stopping = Stopping::at(home);
+    let mut left = None;
+    let each = async {
+        let hosts = stopping.open()?.hosts;
+        let hosts: Vec<_> = hosts.iter().map(ToString::to_string).collect();
+        let hosts = Stopping::at(home).each(&hosts, false, |ended| match ended {
+            Ok(line) => said(line),
+            Err(why) => {
+                left = Some(why);
+                Ok(())
+            }
+        });
+        hosts.await?;
+        match left {
+            Some(why) => Err(why),
+            None => stopping.end_held(&mut said).await,
+        }
+    };
+    let runtime = crate::driving_runtime()?;
+    crate::see_out("waiting for the sessions to end", || runtime.block_on(each))
 }
 
 /// The one session that `id` starts, whether it is stored or has only just begun to run.
@@ -126,6 +163,115 @@ struct Stopping {
 }
 
 impl Stopping {
+    fn at(home: &Path) -> Self {
+        Self {
+            store: SessionStore::new(home),
+            files: HostFiles::new(home),
+            home: home.to_path_buf(),
+            patience: PATIENCE,
+        }
+    }
+
+    fn open(&self) -> Result<Open, Fail> {
+        let hosts = self.files.list().map_err(|error| running::unread(&error))?;
+        let theirs: BTreeSet<u32> = hosts.hosts.iter().map(|host| host.pid).collect();
+        let hosts = sessions_of(hosts);
+        let mut held: BTreeMap<u32, Vec<SessionId>> = BTreeMap::new();
+        for entry in fs::read_dir(self.store.root()).into_iter().flatten() {
+            let Ok(entry) = entry else { continue };
+            let session = SessionId::from(entry.file_name().to_string_lossy().into_owned());
+            if hosts.contains(&session) {
+                continue;
+            }
+            match self.store.holder(&session) {
+                Ok(None) | Err(StoreError::NotFound(_) | StoreError::InvalidId(_)) => {}
+                // An agent of a session in a process of its own.
+                Ok(Some(pid)) if theirs.contains(&pid) => {}
+                Ok(Some(pid)) => held.entry(pid).or_default().push(session),
+                Err(error) => return Err(fail(error)),
+            }
+        }
+        Ok(Open { hosts, held })
+    }
+
+    /// End the processes that have sessions and are no hosts. Each is asked as a person who
+    /// closes its terminal does, which saves its session.
+    async fn end_held(
+        &self,
+        said: &mut impl FnMut(String) -> Result<(), Fail>,
+    ) -> Result<(), Fail> {
+        let named_by = Instant::now() + self.patience.min(MOMENT);
+        let mut held = self.open()?.held;
+        // One that took its session just now writes its number in a moment.
+        while held.contains_key(&0) && Instant::now() < named_by {
+            sleep(NEXT_LOOK).await;
+            held = self.open()?.held;
+        }
+        let mut asked = Vec::new();
+        for (pid, sessions) in held {
+            let Some(process) = other_process(pid) else {
+                let why = "the process that has it could not be found";
+                return Err(not_ended(&sessions[0], why));
+            };
+            signal(process, Signal::SIGTERM, &sessions[0])?;
+            asked.push((pid, process, sessions));
+        }
+        let give_up = Instant::now() + self.patience;
+        for (pid, process, sessions) in asked {
+            let ended = self.is_let_go(pid, &sessions, give_up).await?;
+            if !ended {
+                // It still has the session, so the number is still its own.
+                signal(process, Signal::SIGKILL, &sessions[0])?;
+                let give_up = Instant::now() + MOMENT;
+                if !self.is_let_go(pid, &sessions, give_up).await? {
+                    let why = format!("its process {pid} did not end");
+                    return Err(not_ended(&sessions[0], &why));
+                }
+                for session in &sessions {
+                    if !block_in_place(|| moving::settle_tree(&self.store, session))? {
+                        return Err(not_settled(session));
+                    }
+                }
+            }
+            for session in &sessions {
+                said(match ended {
+                    true => format!("Stopped {session}."),
+                    false => self.killed(session),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Wait until the process `pid` has none of `sessions`, and say whether that was before
+    /// `give_up`.
+    async fn is_let_go(
+        &self,
+        pid: u32,
+        sessions: &[SessionId],
+        give_up: Instant,
+    ) -> Result<bool, Fail> {
+        loop {
+            let mut has = false;
+            for session in sessions {
+                match self.store.holder(session) {
+                    Ok(holder) => has |= holder == Some(pid),
+                    Err(StoreError::NotFound(_)) => {}
+                    Err(error) => return Err(fail(error)),
+                }
+            }
+            if !has || Instant::now() >= give_up {
+                return Ok(!has);
+            }
+            sleep(NEXT_LOOK).await;
+        }
+    }
+
+    fn killed(&self, session: &SessionId) -> String {
+        let patience = self.patience.as_secs_f32();
+        format!("Killed {session}, which had not ended after {patience} seconds.")
+    }
+
     /// End the sessions `ids` name, or all that run, at once, and tell `said` of each as
     /// soon as it is known what became of it.
     async fn each(
@@ -302,16 +448,35 @@ impl Stopping {
             sleep(NEXT_LOOK).await;
         }
         if !block_in_place(|| moving::settle_tree(&self.store, session))? {
-            return Err(Fail::new(
-                format!("session {session} was killed, but not all that it had started"),
-                "check whether that is still running, and stop it",
-            ));
+            return Err(not_settled(session));
         }
-        Ok(format!(
-            "Killed {session}, which had not ended after {} seconds.",
-            self.patience.as_secs_f32()
-        ))
+        Ok(self.killed(session))
     }
+}
+
+/// The process `pid`, unless that is this one or no single one: 0 and what is below stand
+/// for groups of them, and 1 is the system's.
+fn other_process(pid: u32) -> Option<Pid> {
+    let process = i32::try_from(pid).ok().filter(|pid| *pid > 1)?;
+    (pid != std::process::id()).then(|| Pid::from_raw(process))
+}
+
+/// Send `signal` to `process`, which has `session`. One that is gone is no error.
+fn signal(process: Pid, signal: Signal, session: &SessionId) -> Result<(), Fail> {
+    match kill(process, signal) {
+        Ok(()) | Err(Errno::ESRCH) => Ok(()),
+        Err(error) => {
+            let why = format!("its process {process} could not be stopped: {error}");
+            Err(not_ended(session, &why))
+        }
+    }
+}
+
+fn not_settled(session: &SessionId) -> Fail {
+    Fail::new(
+        format!("session {session} was killed, but not all that it had started"),
+        "check whether that is still running, and stop it",
+    )
 }
 
 /// What came of asking a host to end.

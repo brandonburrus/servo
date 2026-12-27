@@ -54,6 +54,11 @@ impl Running {
         self
     }
 
+    /// How many run, those that could not be read included.
+    pub(crate) fn len(&self) -> usize {
+        self.hosts.len() + self.unreadable.len()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.hosts.is_empty()
     }

@@ -22,7 +22,8 @@ owner point at them.
 | **[Browser](browser.md)** | A website or a dev server | Mac app | Second (`F164`) |
 | **Panel** | An MCP server or a plugin | Mac app, web interface | Third (`F165`) |
 
-This document has pages, panels, and what all three share. The browser has [its own](browser.md).
+This document has pages, panels, and what all three share. The browser has [its own](browser.md), and is
+a part of the Mac app.
 
 The owner chose the three kinds and their order, that a page's messages wait at the field, that each
 site is asked about, that a panel's calls follow the permission rules, and what a plugin's own panel

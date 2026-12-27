@@ -19,8 +19,7 @@ may do, what it may spend, and how the owner finds out.
 Every run is an ordinary [detached session](detached-sessions.md). It can be opened, answered, and
 stopped from any surface, and is in every list.
 
-The owner approved the file and its keys, the triggers, where a run goes, the limits, and the commands, as below. A change
-to one goes back to the owner before it is built.
+The owner approved the file and its keys, the triggers, where a run goes, the limits, and the commands, as below.
 
 ## The file
 
@@ -392,7 +391,7 @@ Approved by the owner on 2026-12-26. None exists yet but `RunTerms`, `SendInput`
 
 **`ReadScope`** is what a sandbox lets a command read. `ExecutorContext::reads` is `Open`, the default, or `Only` with a list of paths.
 `ExecutorFactory::enforces_read_scope()` says whether an executor holds to it, and is `false` unless the executor says otherwise. The prototype can
-still change this part, and a change goes back to the owner.
+still change this part.
 
 **`RunTerms`**, which a headless run already has, also goes with a message, as the optional `SendInput::terms`. It gains three optional fields:
 

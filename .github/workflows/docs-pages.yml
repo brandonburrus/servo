@@ -52,7 +52,8 @@ jobs:
     name: Build docs
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.event_name != 'schedule'
+    # A release candidate leaves the site alone: its pages describe the latest release.
+    if: github.event_name != 'schedule' && !github.event.release.prerelease
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

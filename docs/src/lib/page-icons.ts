@@ -69,6 +69,8 @@ export const pageIcons: Record<string, IconName> = {
   'reference/commands/sandbox': 'scan-box',
   'reference/commands/completions': 'command',
   'reference/commands/doctor': 'life-buoy',
+  'reference/commands/update': 'refresh-cw',
+  'reference/commands/uninstall': 'log-out',
   'reference/commands/docs': 'book-open',
   'reference/commands/skill': 'scroll-text',
   'reference/commands/usage': 'gauge',

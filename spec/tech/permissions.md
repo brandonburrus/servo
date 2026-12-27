@@ -19,8 +19,7 @@ Servo asks. Agents inherit all of it.
 The sandbox is a separate thing. It limits what a running command can reach, and permission
 to run never widens it.
 
-The owner approved the config keys, flags, commands, events, and SDK names below. A change to
-one goes back to the owner before it is built.
+The owner approved the config keys, flags, commands, events, and SDK names below.
 
 ## Configuration
 

@@ -226,6 +226,38 @@ fn changing_project_content_invalidates_trust() {
     );
 }
 
+/// A script says what a skill does as much as its `SKILL.md`, so changing one asks again.
+#[test]
+fn changing_a_script_of_a_skill_invalidates_trust() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let (home, project) = project(&scratch);
+    let scripts = project.join(".agents/skills/review/scripts");
+    std::fs::create_dir_all(scripts.join("__pycache__")).expect("a skill");
+    std::fs::write(
+        scripts.with_file_name("SKILL.md"),
+        "---\nname: review\ndescription: Reviews a change.\n---\nRun scripts/check.py.\n",
+    )
+    .expect("instructions");
+    std::fs::write(scripts.join("check.py"), "print('safe')").expect("a script");
+    let trust = |action: &str| -> String {
+        let out = harness::command(&project, "http://127.0.0.1:9")
+            .env("HOME", &home)
+            .env("SERVO_HOME", &home)
+            .args(["trust", action])
+            .stdin(Stdio::null())
+            .output()
+            .expect("servo trust runs");
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).expect("text")
+    };
+    trust("grant");
+    std::fs::write(scripts.join("__pycache__/check.pyc"), "cache").expect("a cache");
+    assert!(trust("status").contains("Trusted: yes"));
+
+    std::fs::write(scripts.join("check.py"), "print('changed')").expect("a script");
+    assert!(trust("status").contains("Trusted: no"));
+}
+
 /// A version 1 store is read but grants nothing; root-only trust never upgrades
 /// silently to content-bound trust.
 #[test]

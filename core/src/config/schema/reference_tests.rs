@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 /// The roots whose tables are written from the tree.
-const TABLES: [&str; 9] = [
+const TABLES: [&str; 10] = [
     "budgets",
     "sandbox",
     "permissions",
@@ -21,6 +21,7 @@ const TABLES: [&str; 9] = [
     "tui",
     "telemetry",
     "logging",
+    "update",
     "session",
     "trust",
 ];

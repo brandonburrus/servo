@@ -24,8 +24,7 @@ events from its output. It never opens a socket, tests a lock, or reads a file o
 app  <-- JSON-RPC over stdin and stdout -->  servo rpc  <-- session connection -->  a host for each session
 ```
 
-The owner approved the command, its methods, and the form of a block, as below. A change to one goes back to the
-owner before it is built. That includes the additions for the [web interface](web.md#what-the-server-does).
+The owner approved the command, its methods, and the form of a block, as below. That includes the additions for the [web interface](web.md#what-the-server-does).
 
 ## The process
 
