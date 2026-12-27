@@ -61,6 +61,7 @@ struct BackgroundConfig {
 
 struct Job {
     label: Option<String>,
+    excluded: bool,
     status: watch::Sender<BackgroundStatus>,
     signal: Option<Arc<dyn ProcessSignal>>,
     kill: AsyncMutex<()>,
@@ -71,6 +72,7 @@ impl Job {
         let (sender, _) = watch::channel(status);
         Self {
             label: None,
+            excluded: false,
             status: sender,
             signal,
             kill: AsyncMutex::new(()),
@@ -113,6 +115,15 @@ struct WakeState {
     tasks: Vec<(Vec<String>, JoinHandle<()>)>,
     /// The jobs whose end nobody is owed a word about. Ids are never reused.
     told: BTreeMap<String, Told>,
+    /// The excluded jobs, whose ends go out with the next message a wake brings.
+    excluded: Vec<Excluded>,
+}
+
+/// A job that a wake for all or for any leaves out.
+struct Excluded {
+    id: String,
+    label: Option<String>,
+    status: watch::Receiver<BackgroundStatus>,
 }
 
 impl WakeState {
@@ -149,9 +160,24 @@ impl WakeState {
             SettledTarget::Command(id, ..) => self.mark(id, Told::Reported),
             SettledTarget::Agent(..) => false,
         });
-        if !settled.is_empty() {
-            listener(wake_event(settled));
+        if settled.is_empty() {
+            return;
         }
+        let mut names = Vec::new();
+        let mut also_ended = Vec::new();
+        let excluded = std::mem::take(&mut self.excluded);
+        for job in excluded {
+            let status = job.status.borrow().clone();
+            if status.is_running() {
+                self.excluded.push(job);
+            } else if self.mark(&job.id, Told::Reported) {
+                names.extend(job.label.map(|label| (job.id.clone(), label)));
+                also_ended.push((job.id, status));
+            }
+        }
+        let mut event = wake_event(settled);
+        event.names.extend(names);
+        listener(event.with_also_ended(also_ended));
     }
 
     fn call_off(&mut self) {
@@ -167,8 +193,7 @@ impl WakeState {
 /// which would arrive with more authority than it has.
 #[must_use]
 pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
-    let mut input = String::from("Background jobs you asked to wake on ended:\n");
-    for (id, status) in &event.jobs {
+    let line = |(id, status): &(String, BackgroundStatus)| {
         let called = event
             .names
             .iter()
@@ -181,10 +206,13 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
             .filter(|_| status.unverified.is_none())
             .map(|ended| format!(" after {}", age(ended.saturating_sub(status.started_at_ms))))
             .unwrap_or_default();
-        input.push_str(&format!(
-            "- {id}{called}: {}{ran}\n",
-            describe_status(status)
-        ));
+        format!("- {id}{called}: {}{ran}\n", describe_status(status))
+    };
+    let mut input = String::from("Background jobs you asked to wake on ended:\n");
+    input.extend(event.jobs.iter().map(line));
+    if !event.also_ended.is_empty() {
+        input.push_str("Excluded jobs that ended too:\n");
+        input.extend(event.also_ended.iter().map(line));
     }
     input.push_str("Use job logs <id> for the output, then continue.");
     input
@@ -725,6 +753,19 @@ impl Background {
                 cwd.display()
             )));
         }
+        // Refused before anything runs, so that a start that fails arms nothing.
+        if job.wake
+            && self
+                .wake
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .listener
+                .is_none()
+        {
+            return Err(Error::Invalid(
+                "no session is listening for background wake-ups".to_owned(),
+            ));
+        }
         self.ensure_dirs()
             .map_err(|error| Error::Process(format!("could not create jobs directory: {error}")))?;
         let (executor, mut env, _) = self.config();
@@ -816,10 +857,35 @@ impl Background {
         let signal = child.signal_handle();
         let output = child.output();
         let status = BackgroundStatus::new(BackgroundState::Running, log_path, now_ms());
+        let BackgroundStart {
+            label,
+            excluded,
+            wake,
+            ..
+        } = job;
         let job = Arc::new(Job {
-            label: job.label.clone(),
+            label: label.clone(),
+            excluded: *excluded,
             ..Job::new(status.clone(), signal.clone())
         });
+        // Watched before anything can see the process end, so a job that ends at once
+        // still wakes the session.
+        {
+            let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+            if *excluded {
+                state.excluded.push(Excluded {
+                    id: id.clone(),
+                    label: label.clone(),
+                    status: job.status.subscribe(),
+                });
+            }
+            if *wake {
+                let target = Target::Command(id.clone(), label.clone(), job.status.subscribe());
+                let handle =
+                    tokio::spawn(dispatch_wake(true, vec![target], Arc::clone(&self.wake)));
+                state.tasks.push((vec![id.clone()], handle));
+            }
+        }
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -957,7 +1023,7 @@ impl Background {
         let mut targets = Vec::new();
         let mut report = Vec::new();
         for entry in self.listed(&self.agents()) {
-            if kind.is_some_and(|kind| kind != entry.kind) {
+            if kind.is_some_and(|kind| kind != entry.kind) || entry.excluded {
                 continue;
             }
             // An unverified job has no watch to arm, but its status is part of the
@@ -1046,7 +1112,11 @@ impl Background {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|(id, job)| BackgroundEntry::command(id.clone(), job.status()))
+            .map(|(id, job)| {
+                BackgroundEntry::command(id.clone(), job.status())
+                    .with_label(job.label.clone())
+                    .with_excluded(job.excluded)
+            })
             .collect();
         entries.extend(agents.entries());
         in_order(&mut entries);

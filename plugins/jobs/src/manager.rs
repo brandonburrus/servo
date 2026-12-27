@@ -97,6 +97,23 @@ pub(crate) struct Listed {
     pub log: Option<PathBuf>,
 }
 
+/// How waiting treats a job from the moment it starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Waits {
+    /// Arm a wake for it.
+    pub(crate) wake: bool,
+    /// Leave it out of a wake for all or for any.
+    pub(crate) exclude: bool,
+}
+
+/// What a start says besides the command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Asked {
+    /// The `bash` call that asked for it.
+    pub(crate) origin: Option<CallId>,
+    pub(crate) waits: Waits,
+}
+
 /// Which part of a log to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LogSelection {
@@ -563,13 +580,17 @@ async fn cleanup_started(
     host: &Host,
     background: &Arc<dyn BackgroundProcesses>,
     id: &str,
+    origin: Option<CallId>,
 ) -> Option<String> {
     let mut problems = Vec::new();
     let mut after = background.status(id).await;
     if let Some(status) = &after
         && (status.state.is_running() || status.unverified.is_some())
     {
-        match background.kill(id).await {
+        match background
+            .kill_for(&BackgroundKill::new(id).with_origin(origin))
+            .await
+        {
             Ok(stopped) => after = Some(stopped),
             Err(error) => {
                 problems.push(error.to_string());
@@ -609,7 +630,7 @@ pub(crate) async fn start(
     argv: &[String],
     name: Option<&str>,
     cwd: &Path,
-    origin: Option<CallId>,
+    asked: Asked,
     log_cap: u64,
 ) -> Result<Record> {
     if argv.is_empty() {
@@ -624,12 +645,14 @@ pub(crate) async fn start(
     let highest = in_store(move || highest_recorded(&dir)).await?;
     let id = background.next_id(highest).await?;
     let job = BackgroundStart::new(&id, argv.to_vec(), cwd)
-        .with_origin(origin)
-        .with_label(name.map(str::to_owned));
+        .with_origin(asked.origin.clone())
+        .with_label(name.map(str::to_owned))
+        .with_wake(asked.waits.wake)
+        .with_excluded(asked.waits.exclude);
     let status = match background.start_for(&job).await {
         Ok(status) => status,
         Err(error) => {
-            let cleanup = cleanup_started(host, &background, &id).await;
+            let cleanup = cleanup_started(host, &background, &id, asked.origin.clone()).await;
             return Err(match cleanup {
                 Some(problem) => Error::Process(format!("{error}; cleanup: {problem}")),
                 None => error,
@@ -640,7 +663,7 @@ pub(crate) async fn start(
     match persist(host, &record).await {
         Ok(()) => Ok(record),
         Err(write_error) => {
-            let cleanup = cleanup_started(host, &background, &id).await;
+            let cleanup = cleanup_started(host, &background, &id, asked.origin.clone()).await;
             let message = match cleanup {
                 Some(problem) => format!("{write_error}; cleanup: {problem}"),
                 None => write_error.to_string(),

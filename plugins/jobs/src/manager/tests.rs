@@ -540,16 +540,23 @@ async fn start_list_logs_and_kill_reconcile_through_the_host() {
         &words(&["echo", "hi"]),
         Some("build"),
         &work,
-        None,
+        Asked::default(),
         1 << 20,
     )
     .await
     .unwrap();
     assert_eq!(first.id, "1");
     assert_eq!(first.status, JobStatus::Running);
-    let second = start(&host, &words(&["sleep", "1"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    let second = start(
+        &host,
+        &words(&["sleep", "1"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(second.id, "2");
     assert!(host.metadata_dir().unwrap().join("1.json").exists());
 
@@ -599,13 +606,27 @@ async fn ids_continue_after_the_highest_existing_number() {
     record.id = "7".to_owned();
     write_record_atomic(dir, &record).unwrap();
 
-    let next = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    let next = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(next.id, "8");
-    let after = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    let after = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(after.id, "9");
 }
 
@@ -618,9 +639,16 @@ async fn an_unreadable_record_keeps_its_number() {
     fs::write(dir.join("notes.json"), b"{}").unwrap();
     fs::write(dir.join(".9.1.0.tmp"), b"{}").unwrap();
 
-    let next = start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap();
+    let next = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        temp.path(),
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(next.id, "5");
     assert_eq!(fs::read(dir.join("4.json")).unwrap(), b"not json");
 }
@@ -629,9 +657,16 @@ async fn an_unreadable_record_keeps_its_number() {
 async fn jobs_and_agents_draw_from_one_set_of_ids() {
     let (temp, host, fake) = test_host();
     assert_eq!(fake.put_agent("parser", AgentState::Running), "1");
-    let job = start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap();
+    let job = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        temp.path(),
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(job.id, "2");
     assert_eq!(fake.put_agent("docs", AgentState::Queued), "3");
 }
@@ -641,8 +676,8 @@ async fn two_starts_at_once_get_two_ids() {
     let (temp, host, _) = test_host();
     let argv = words(&["echo"]);
     let (left, right) = tokio::join!(
-        start(&host, &argv, None, temp.path(), None, 1 << 20),
-        start(&host, &argv, None, temp.path(), None, 1 << 20),
+        start(&host, &argv, None, temp.path(), Asked::default(), 1 << 20),
+        start(&host, &argv, None, temp.path(), Asked::default(), 1 << 20),
     );
     let mut ids = [left.unwrap().id, right.unwrap().id];
     ids.sort();
@@ -655,9 +690,16 @@ async fn a_job_the_service_has_no_id_for_is_not_started() {
     let (temp, host, fake) = test_host();
     fake.no_ids
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    let error = start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap_err();
+    let error = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        temp.path(),
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("no ids"), "{error}");
     assert!(fake.jobs.lock().unwrap().is_empty());
     assert!(list(&host).await.unwrap().is_empty());
@@ -669,9 +711,16 @@ async fn a_failed_start_leaves_an_unsettled_guard_and_reports_cleanup() {
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
     *fake.start_failure.lock().unwrap() = Some((true, true));
-    let error = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap_err();
+    let error = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap_err();
     let message = error.to_string();
     assert!(message.contains("spawn failed"), "{message}");
     assert!(message.contains("left in place"), "{message}");
@@ -684,9 +733,16 @@ async fn killing_an_unverified_job_does_not_claim_it_stopped() {
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     let mut unverified = fake.status("1").await.unwrap();
     unverified.unverified = Some("guard cannot be checked".to_owned());
     fake.put(unverified);
@@ -701,9 +757,16 @@ async fn logs_read_only_the_selected_tail_and_redact_across_the_selection_bounda
     let (temp, host, _fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     let (_record, log) = {
         let _guard = store_lock().lock().await;
         get_locked(&host, "1").await.unwrap()
@@ -756,7 +819,7 @@ async fn unavailable_host_and_unknown_ids_are_reported() {
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
     assert!(
-        start(&host, &words(&["echo"]), None, &work, None, 10)
+        start(&host, &words(&["echo"]), None, &work, Asked::default(), 10)
             .await
             .is_err()
     );
@@ -773,9 +836,16 @@ async fn stopping_a_job_tells_the_host_which_call_asked() {
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     let call = CallId::new("call-1");
 
     kill(&host, "1", Some(&call)).await.unwrap();
@@ -792,9 +862,16 @@ async fn a_job_is_started_under_the_name_it_was_given() {
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
     for name in [Some("build"), None] {
-        start(&host, &words(&["echo"]), name, &work, None, 1 << 20)
-            .await
-            .unwrap();
+        start(
+            &host,
+            &words(&["echo"]),
+            name,
+            &work,
+            Asked::default(),
+            1 << 20,
+        )
+        .await
+        .unwrap();
     }
     let labels: Vec<Option<String>> = fake
         .started_for
@@ -804,4 +881,43 @@ async fn a_job_is_started_under_the_name_it_was_given() {
         .map(|job| job.label.clone())
         .collect();
     assert_eq!(labels, [Some("build".to_owned()), None]);
+}
+
+#[tokio::test]
+async fn a_start_carries_how_waiting_treats_the_job() {
+    let (temp, host, fake) = test_host();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    for waits in [
+        Waits {
+            wake: true,
+            exclude: false,
+        },
+        Waits {
+            wake: false,
+            exclude: true,
+        },
+    ] {
+        start(
+            &host,
+            &words(&["echo"]),
+            None,
+            &work,
+            Asked {
+                origin: None,
+                waits,
+            },
+            1 << 20,
+        )
+        .await
+        .unwrap();
+    }
+    let carried: Vec<(bool, bool)> = fake
+        .started_for
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|job| (job.wake, job.excluded))
+        .collect();
+    assert_eq!(carried, [(true, false), (false, true)]);
 }

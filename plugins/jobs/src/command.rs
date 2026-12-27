@@ -7,7 +7,7 @@ use servo_agent_sdk::{
 use tokio::io::AsyncWriteExt;
 
 use crate::agents;
-use crate::manager::{self, Host, LogSelection};
+use crate::manager::{self, Asked, Host, LogSelection, Waits};
 use crate::render::{list_rows, noun, safe_text, status_label_with};
 use crate::settings::Settings;
 
@@ -15,7 +15,7 @@ const SUMMARY: &str = "Use when work should continue in the background, or a bac
      status, output, or cleanup is needed: start, list, read logs of, or kill session jobs, agents \
      included (wait for them with `wake`, not `sleep`).";
 
-const HELP: &str = "usage: job start [--name NAME] -- <command...>
+const HELP: &str = "usage: job start [--name NAME] [--wake | --exclude] -- <command...>
        job list [--only agents|commands]
        job logs <id> [--tail LINES] [--from BYTE]
        job kill <id>
@@ -29,9 +29,14 @@ not wait for it to finish. Every job gets a new id; ids are never reused.
 
 Options of start:
   --name NAME    a label for `job list`
+  --wake         also arm a wake for this job, as `wake <id>` does; you can then safely
+                 end your turn
+  --exclude      leave this job out of `wake all` and `wake any`; for one that runs until
+                 it is stopped, such as a development server
 
-A job that ends does not wake you. Use `wake` to wait for jobs that are running, and
-prefer it over `sleep`.
+Without --wake, a job that ends does not wake you. Use `wake` to wait for jobs that are
+already running, and prefer it over `sleep`. If an excluded job ends by itself, the next
+wake says so.
 
 Each job writes merged standard output and error to a private log under the session.
 `job logs` reads the last 200 lines by default; `--tail N` reads the last N lines and
@@ -39,9 +44,9 @@ Each job writes merged standard output and error to a private log under the sess
 `--from` beyond the end of the log is refused with both offsets. The log has a size cap
 and is marked truncated once output past the cap is discarded.
 
-`job list` shows each job's id, name, status, kind, age, and log size, and whether it has
-a wake armed. Unverified jobs say why they could not be checked; they are not reported
-as running or stopped.
+`job list` shows each job's id, name, status, kind, age, and log size, and whether it is
+excluded or has a wake armed. Unverified jobs say why they could not be checked; they
+are not reported as running or stopped.
 
 `job kill` sends TERM, waits two seconds, then sends KILL to the job's process group. A
 job that already ended is left alone.
@@ -57,7 +62,7 @@ A job's status is `running`, `exited N`, or `killed`. An agent's is `queued`, `r
 Exit codes: 0 on success, 2 for bad usage, 1 for an unknown id, a refusal, or any other
 failure.";
 
-const USAGE: &str = "usage: job start [--name NAME] -- <command...>
+const USAGE: &str = "usage: job start [--name NAME] [--wake | --exclude] -- <command...>
        job list [--only agents|commands]
        job logs <id> [--tail LINES] [--from BYTE]
        job kill <id>";
@@ -125,13 +130,16 @@ impl Command for JobCommand {
         let host = Host::for_session(session.as_ref());
         let redact = |text: &str| session.redact_text(text);
         let result = match request {
-            Request::Start { name, argv } => {
+            Request::Start { name, argv, waits } => {
                 match manager::start(
                     &host,
                     &argv,
                     name.as_deref(),
                     &invocation.cwd,
-                    invocation.call_id.clone(),
+                    Asked {
+                        origin: invocation.call_id.clone(),
+                        waits,
+                    },
                     self.settings.max_log_bytes,
                 )
                 .await
@@ -198,6 +206,7 @@ pub(crate) enum Request {
     Start {
         name: Option<String>,
         argv: Vec<String>,
+        waits: Waits,
     },
     List {
         only: Option<BackgroundKind>,
@@ -319,6 +328,7 @@ fn take_only(
 
 fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
     let mut name = None;
+    let mut waits = Waits::default();
     let mut index = 0;
     let mut separated = false;
     while index < args.len() {
@@ -328,7 +338,13 @@ fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
             index += 1;
             break;
         }
-        if token == "--name" {
+        if token == "--wake" {
+            waits.wake = true;
+            index += 1;
+        } else if token == "--exclude" {
+            waits.exclude = true;
+            index += 1;
+        } else if token == "--name" {
             if name.is_some() {
                 return Err("--name may be given only once".to_owned());
             }
@@ -357,9 +373,16 @@ fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
     if argv.is_empty() {
         return Err("job start needs a command after --".to_owned());
     }
+    if waits.wake && waits.exclude {
+        return Err(
+            "--exclude is for a job that runs until it is stopped, so it takes no --wake"
+                .to_owned(),
+        );
+    }
     Ok(Request::Start {
         name,
         argv: argv.to_vec(),
+        waits,
     })
 }
 

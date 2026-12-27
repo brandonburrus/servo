@@ -167,7 +167,7 @@ pub enum BackgroundEntryState {
 pub struct BackgroundEntry {
     pub id: String,
     pub kind: BackgroundKind,
-    /// What the host calls it. Only an agent has a name the host knows.
+    /// What the host calls it: an agent's label, or the name a job was started with.
     pub label: Option<String>,
     pub state: BackgroundEntryState,
     /// When it started, in milliseconds since the Unix epoch.
@@ -178,6 +178,8 @@ pub struct BackgroundEntry {
     pub note: Option<String>,
     /// Whether a wake that is still pending covers it.
     pub wake_armed: bool,
+    /// Whether a wake for all or for any leaves it out.
+    pub excluded: bool,
 }
 
 impl BackgroundEntry {
@@ -193,6 +195,7 @@ impl BackgroundEntry {
             state: BackgroundEntryState::Command(status),
             note: None,
             wake_armed: false,
+            excluded: false,
         }
     }
 
@@ -214,12 +217,25 @@ impl BackgroundEntry {
             ended_at_ms,
             note: None,
             wake_armed: false,
+            excluded: false,
         }
     }
 
     #[must_use]
     pub fn with_note(mut self, note: Option<String>) -> Self {
         self.note = note;
+        self
+    }
+
+    #[must_use]
+    pub fn with_label(mut self, label: Option<String>) -> Self {
+        self.label = label;
+        self
+    }
+
+    #[must_use]
+    pub fn with_excluded(mut self, excluded: bool) -> Self {
+        self.excluded = excluded;
         self
     }
 
@@ -252,6 +268,9 @@ pub struct BackgroundWakeEvent {
     pub agents: Vec<(String, AgentState)>,
     /// What the jobs that were given a name are called, under their ids.
     pub names: Vec<(String, String)>,
+    /// The excluded jobs that have ended since the model last heard of any, which no
+    /// wake waited for.
+    pub also_ended: Vec<(String, BackgroundStatus)>,
 }
 
 impl BackgroundWakeEvent {
@@ -259,7 +278,7 @@ impl BackgroundWakeEvent {
     #[must_use]
     pub fn trigger(&self) -> crate::WakeTrigger {
         crate::WakeTrigger::BackgroundJobs {
-            count: self.jobs.len() + self.agents.len(),
+            count: self.jobs.len() + self.agents.len() + self.also_ended.len(),
         }
     }
 
@@ -270,12 +289,14 @@ impl BackgroundWakeEvent {
             jobs,
             agents: Vec::new(),
             names: Vec::new(),
+            also_ended: Vec::new(),
         }
     }
 
     with_fields!(
         with_agents => agents: Vec<(String, AgentState)>,
         with_names => names: Vec<(String, String)>,
+        with_also_ended => also_ended: Vec<(String, BackgroundStatus)>,
     );
 }
 
@@ -295,6 +316,12 @@ pub struct BackgroundStart {
     pub origin: Option<crate::CallId>,
     /// What the job is called, which a wake shows beside its id.
     pub label: Option<String>,
+    /// Have a wake for all or for any leave it out, as one that runs until it is
+    /// stopped should be.
+    pub excluded: bool,
+    /// Arm a wake for it as it starts, before anything can see it end. The start is
+    /// refused when nobody listens for wakes.
+    pub wake: bool,
 }
 
 impl BackgroundStart {
@@ -307,12 +334,16 @@ impl BackgroundStart {
             cwd: cwd.into(),
             origin: None,
             label: None,
+            excluded: false,
+            wake: false,
         }
     }
 
     with_fields!(
         with_origin => origin: Option<crate::CallId>,
         with_label => label: Option<String>,
+        with_excluded => excluded: bool,
+        with_wake => wake: bool,
     );
 }
 

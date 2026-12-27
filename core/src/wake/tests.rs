@@ -302,3 +302,105 @@ fn a_job_that_cannot_be_checked_is_named_and_not_armed() {
     let refused = super::report(&[stuck], false).unwrap_err();
     assert!(refused.to_string().contains("no guard"), "{refused}");
 }
+
+impl Running {
+    /// Start `script` under `id`, as `made` sets the start up.
+    async fn add(
+        &self,
+        id: &str,
+        script: &str,
+        made: impl FnOnce(BackgroundStart) -> BackgroundStart,
+    ) {
+        let argv = ["/bin/sh", "-c", script].map(str::to_owned).to_vec();
+        let job = made(BackgroundStart::new(id, argv, self.root.path()));
+        self.background.start_for(&job).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn all_and_any_leave_an_excluded_job_out_and_its_id_does_not() {
+    let mut running = Running::start(&[ENDS_SOON]).await;
+    running
+        .add("2", "exec sleep 30", |job| job.with_excluded(true))
+        .await;
+
+    for line in ["all", "any", "--only commands"] {
+        assert_eq!(running.wake(line).await.1, "wake armed for 1\n", "{line}");
+    }
+    assert_eq!(running.armed(), ["1"]);
+    running.message().await;
+    assert_eq!(running.wake("2").await.1, "wake armed for 2\n");
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_excluded_jobs_running_is_said_and_arms_nothing() {
+    let running = Running::start(&[]).await;
+    running
+        .add("1", "exec sleep 30", |job| {
+            job.with_excluded(true)
+                .with_label(Some("dev server".to_owned()))
+        })
+        .await;
+    assert_eq!(
+        running.wake("").await.1,
+        "nothing to wait for: job 1 (dev-server) is excluded; wake 1 waits for it\n"
+    );
+    running
+        .add("2", "exec sleep 30", |job| job.with_excluded(true))
+        .await;
+    assert_eq!(
+        running.wake("any").await.1,
+        "nothing to wait for: jobs 1, 2 are excluded; wake 1 2 waits for them\n"
+    );
+    assert_eq!(
+        running.wake("--only agents").await.1,
+        "no agents are running\n"
+    );
+    assert!(!running.background.has_pending_wake());
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_excluded_job_that_ended_by_itself_is_told_once_with_the_next_wake() {
+    let mut running = Running::start(&[ENDS_SOON, (None, "sleep 1")]).await;
+    running
+        .add("3", "exit 1", |job| {
+            job.with_excluded(true).with_label(Some("dev".to_owned()))
+        })
+        .await;
+    running.ended("3").await;
+    // It starts no turn of its own.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(running.events.try_recv().is_err());
+
+    running.wake("1").await;
+    let first = running.message().await;
+    assert!(
+        first.contains("Excluded jobs that ended too:\n- 3 (dev): exited 1 after 0s\n"),
+        "{first}"
+    );
+    running.wake("2").await;
+    let second = running.message().await;
+    assert!(!second.contains("Excluded"), "{second}");
+}
+
+#[tokio::test]
+async fn a_wake_armed_as_a_job_starts_hears_one_that_ends_at_once() {
+    let mut running = Running::start(&[]).await;
+    running.add("1", "exit 0", |job| job.with_wake(true)).await;
+    assert!(running.message().await.contains("- 1: exited 0"));
+}
+
+#[tokio::test]
+async fn a_start_that_cannot_arm_its_wake_starts_nothing() {
+    let running = Running::start(&[]).await;
+    running.background.set_wake_listener(None);
+    let argv = vec!["/bin/sleep".to_owned(), "30".to_owned()];
+    let job = BackgroundStart::new("1", argv, running.root.path()).with_wake(true);
+
+    let error = running.background.start_for(&job).await.unwrap_err();
+
+    assert!(error.to_string().contains("no session is listening"));
+    assert!(running.background.entries().is_empty());
+}

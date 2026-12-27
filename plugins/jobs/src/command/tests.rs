@@ -183,8 +183,10 @@ fn a_read_only_session_is_offered_the_command() {
         "--only agents|commands",
         "agent stop",
         "agent transcript <id>",
-        "Use `wake` to wait for jobs that are running",
-        "whether it has a wake armed",
+        "Use `wake` to wait for jobs that are already running",
+        "also arm a wake for this job",
+        "leave this job out of `wake all` and `wake any`",
+        "has a wake armed",
     ] {
         assert!(help.contains(told), "{told}");
     }
@@ -206,6 +208,7 @@ fn start_keeps_the_exact_argv_after_the_separator() {
         Request::Start {
             name: Some("build".to_owned()),
             argv: vec!["sh".to_owned(), "-c".to_owned(), "echo --name".to_owned()],
+            waits: Waits::default(),
         }
     );
 }
@@ -217,6 +220,7 @@ fn start_accepts_the_equals_form_and_rejects_bad_names_and_missing_parts() {
         Request::Start {
             name: Some("job".to_owned()),
             argv: vec!["echo".to_owned()],
+            waits: Waits::default(),
         }
     );
     for bad in [
@@ -352,7 +356,9 @@ async fn a_job_is_started_for_the_call_that_asked() {
     }
 
     let started = |id: &str, call: &Option<CallId>| {
-        BackgroundStart::new(id, words(&["git", "push"]), temp.path()).with_origin(call.clone())
+        BackgroundStart::new(id, words(&["git", "push"]), temp.path())
+            .with_origin(call.clone())
+            .with_label(Some("push".to_owned()))
     };
     assert_eq!(
         *fake.started_for.lock().unwrap(),
@@ -512,4 +518,22 @@ async fn a_list_says_which_jobs_and_agents_a_wake_covers() {
         .map(|line| line.ends_with("\twake armed"))
         .collect();
     assert_eq!(armed, [true, false, true], "{listed}");
+}
+
+#[test]
+fn start_takes_a_wake_or_leaves_the_job_out_and_not_both() {
+    let waits = |args: &[&str]| match parse(args).unwrap() {
+        Request::Start { waits, .. } => (waits.wake, waits.exclude),
+        other => panic!("expected a start, got {other:?}"),
+    };
+    assert_eq!(waits(&["start", "--", "make"]), (false, false));
+    assert_eq!(waits(&["start", "--wake", "--", "make"]), (true, false));
+    assert_eq!(
+        waits(&["start", "--name", "dev", "--exclude", "--", "serve"]),
+        (false, true)
+    );
+    // After the separator they are the command's own.
+    assert_eq!(waits(&["start", "--", "make", "--wake"]), (false, false));
+    let refused = parse(&["start", "--wake", "--exclude", "--", "serve"]).unwrap_err();
+    assert!(refused.contains("takes no --wake"), "{refused}");
 }

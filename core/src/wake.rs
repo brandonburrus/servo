@@ -30,7 +30,8 @@ What to wait for:
   any            the first of them to end
   <id>...        these ones, once all of them have ended
 
-Jobs started after the wake was armed are not part of it.
+`all` and `any` skip jobs started with `job start --exclude`. An id never does. Jobs
+started after the wake was armed are not part of it.
 
 Options:
   --only agents|commands   narrow all or any to one kind; not with an id
@@ -192,16 +193,46 @@ async fn arm(session: &dyn SessionOps, selector: BackgroundWake) -> Result<Strin
             BackgroundWake::AllOf(kind) | BackgroundWake::AnyOf(kind) => Some(kind),
             _ => None,
         };
-        said.push(format!(
-            "no {} are running",
-            match kind {
-                Some(BackgroundKind::Agent) => "agents",
-                Some(BackgroundKind::Command) => "background commands",
-                _ => "background jobs",
-            }
-        ));
+        said.push(match left_out(&background.entries(), kind) {
+            Some(excluded) => excluded,
+            None => format!(
+                "no {} are running",
+                match kind {
+                    Some(BackgroundKind::Agent) => "agents",
+                    Some(BackgroundKind::Command) => "background commands",
+                    _ => "background jobs",
+                }
+            ),
+        });
     }
     Ok(said.join("\n"))
+}
+
+/// What to say when the only jobs of `kind` that run are ones `all` and `any` leave out.
+fn left_out(entries: &[BackgroundEntry], kind: Option<BackgroundKind>) -> Option<String> {
+    let excluded: Vec<&BackgroundEntry> = entries
+        .iter()
+        .filter(|entry| entry.excluded && entry.is_running())
+        .filter(|entry| kind.is_none_or(|kind| kind == entry.kind))
+        .collect();
+    let ids: Vec<&str> = excluded.iter().map(|entry| entry.id.as_str()).collect();
+    Some(match excluded.as_slice() {
+        [] => return None,
+        [one] => {
+            let id = &one.id;
+            let called = one
+                .label
+                .as_deref()
+                .map(|label| format!(" ({})", crate::agents::name(label)))
+                .unwrap_or_default();
+            format!("nothing to wait for: job {id}{called} is excluded; wake {id} waits for it")
+        }
+        _ => format!(
+            "nothing to wait for: jobs {} are excluded; wake {} waits for them",
+            ids.join(", "),
+            ids.join(" ")
+        ),
+    })
 }
 
 /// One line for what is armed, and one for each job that needs none.

@@ -1344,7 +1344,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 ### `job` command
 
 ```text
-job start [--name N] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
+job start [--name N] [--wake | --exclude] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
 job list [--only agents|commands]     id, name, status, kind, age, log size, truncated/unverified notes
 job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
 job kill <id>                         SIGTERM group, configured grace, then SIGKILL; stops an agent as `agent stop` does
@@ -1353,7 +1353,8 @@ job kill <id>                         SIGTERM group, configured grace, then SIGK
 Planned (`F166`): `job start --port N`, up to 4 times, lets the job listen on that port of this computer once
 the owner allowed it ([executors](executors.md#listening-on-this-computer)).
 
-Waiting for a job is a command of core, [`wake`](wakes.md). Planned (`F187`): `job start` gets `--wake` and `--exclude`.
+Waiting for a job is a command of core, [`wake`](wakes.md), which `job start --wake` arms as the job starts. `--exclude`
+[keeps a job out](wakes.md#which-jobs-a-wake-covers) of a wake for all or for any.
 
 - The host background service, not the plugin, spawns through the session's selected
   executor after awaiting its prepare hook, with the session environment and
@@ -1368,7 +1369,7 @@ Waiting for a job is a command of core, [`wake`](wakes.md). Planned (`F187`): `j
   characters with a usage error; an unknown job id or an ID/log/guard collision is an
   ordinary error. It prints only the job id.
 - `job list` prints TSV rows (`id`, `name`, `status`, `kind`, `age`, `N bytes`) or
-  `no background jobs`. A row that a wake covers ends with `wake armed`. An unnamed job shows `-`; a truncated or unverified job adds a
+  `no background jobs`. A row ends with `excluded` or `wake armed` when that is so. An unnamed job shows `-`; a truncated or unverified job adds a
   note with the unverified reason. An agent's row has its label, its state, and the kind
   `agent`, and ends at its age, because it has no log. `job logs` refuses an agent and names
   `agent transcript`.
