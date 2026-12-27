@@ -2219,75 +2219,6 @@
       ],
       "type": "object"
     },
-    "DirectInput": {
-      "description": "Give a line that starts with a name to whoever has the name, in place of the session:\nsee [`SessionDriver::direct`](crate::SessionDriver::direct).",
-      "properties": {
-        "expand": {
-          "description": "As for [`SendInput::expand`].",
-          "items": {
-            "$ref": "#/$defs/Range_of_uint"
-          },
-          "type": "array"
-        },
-        "files": {
-          "description": "Whether files go with the line. They are not uploaded for this: an agent takes none.",
-          "type": "boolean"
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "text"
-      ],
-      "type": "object"
-    },
-    "DirectLine": {
-      "description": "The agent that took a line in place of the session.",
-      "properties": {
-        "id": {
-          "description": "As the session names it.",
-          "type": "string"
-        },
-        "label": {
-          "type": "string"
-        },
-        "notes": {
-          "description": "What the person has to know about how it started, such as that nothing holds it to\nreading.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "started": {
-          "description": "Whether the line started it, rather than being told to one at work.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "label",
-        "started"
-      ],
-      "type": "object"
-    },
-    "Directed": {
-      "description": "What became of a [`DirectInput`].",
-      "properties": {
-        "agent": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DirectLine"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The agent that took the line. Without one nothing was done, and the client sends the\nline to the session."
-        }
-      },
-      "type": "object"
-    },
     "DropQueued": {
       "description": "Drop a message that nobody has read yet, or that was not sent.",
       "properties": {
@@ -3051,13 +2982,6 @@
             },
             "label": {
               "type": "string"
-            },
-            "line": {
-              "description": "The whole line as the owner typed it, when it was one that starts with the\nagent's name.",
-              "type": [
-                "string",
-                "null"
-              ]
             },
             "started": {
               "description": "Whether it was started, rather than told something.",
@@ -11324,14 +11248,6 @@
         "$ref": "#/$defs/Data"
       }
     },
-    "direct": {
-      "params": {
-        "$ref": "#/$defs/DirectInput"
-      },
-      "reply": {
-        "$ref": "#/$defs/Directed"
-      }
-    },
     "event": {
       "for_agent": {
         "params": {
@@ -11689,5 +11605,5 @@
       }
     }
   },
-  "protocol": 3
+  "protocol": 2
 }

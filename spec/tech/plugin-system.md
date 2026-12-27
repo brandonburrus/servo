@@ -694,7 +694,7 @@ pub struct FrontendStart {
     ascending and then registration order, and the first that `holds` a name has it. A name that none holds
     is a file. No frontend installs one: it asks the session, so a terminal in another process has the same
     list and the same names.
-  - **`holds` answers from memory.** `complete` and `resolve` only read. `direct` is the one that acts.
+  - **`holds` answers from memory.** The other calls only read.
   - **What `resolve` gives follows the words of the message as one block**, when the turn that carries the message
     starts. The host writes the block, so its text cannot end it early. A name that cannot be read stays as typed, with a warning.
   - **`note` goes to the model as a developer message right after the message**, so it holds no words of the owner, a model, or a file.
@@ -707,12 +707,10 @@ pub struct FrontendStart {
       async fn complete(&self, typed: &str) -> Completions;  // asked with every key, so from what it has
       async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
       async fn note(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Option<String> { None }
-      /// Take a line that starts with a name of this source, in place of the session.
-      async fn direct(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Result<Option<DirectLine>> { Ok(None) }
   }
 
   #[non_exhaustive]
-  pub struct NamedLine { pub text: String, pub names: Vec<LineName>, pub files: bool }  // the names this source holds
+  pub struct NamedLine { pub text: String, pub names: Vec<LineName> }  // the names this source holds
 
   #[non_exhaustive]
   pub struct LineName { pub name: String, pub range: Range<usize> }  // without its sign and the sentence's punctuation

@@ -19,7 +19,7 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status line says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
+| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, it [acts on the selected row](#completion) first. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status line says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status line names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
@@ -202,6 +202,10 @@ prompt that starts with `!` is offered nothing, and neither is pasted text. The 
 8 rows at a time, or as many as
 [`tui.max_completions`](/reference/configuration/config-json/#tui) says.
 
+The list stays open while a longer name starts with what you typed, with a name you typed in
+full as its first row: `@echo` still offers `echo2`. When nothing longer is left it closes, and
+`Enter` sends the line.
+
 After some commands and a space, the list holds what can follow, and the edge
 says `Arguments`: the levels for `/effort`, branches for `/branch`, finished
 turns for `/fork`, sessions for `/sessions`, what to compare for `/diff`, and
@@ -210,9 +214,10 @@ the line as you typed it.
 
 | Key | Action |
 |---|---|
-| `Up` / `Down` | Move through the matching rows. |
-| `Tab` | Take the selected row, or the first when none is selected. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. An agent replaces the mention with `@<name>` and a space. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
-| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. An agent, skill, or file you spelled out in full closes the list, so `Enter` sends the line. |
+| `Tab` / `Shift+Tab`, `Down` / `Up` | Move to the next or previous row, round both ends. When there is only one row, `Tab` puts it in the line without sending it. |
+| `Enter` on an agent, skill, or file | Put the name in the line with a space after it, and close the list. Press `Enter` again to send. A path with whitespace is quoted, as in `@"my notes.txt"`. A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Enter` on a command | Run it. A command that cannot go without an argument, such as `/rename`, is put in the line with a space for you to finish. |
+| `Enter` on an argument | Run the command with it, once you have moved to a row. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
 ## Picker
@@ -801,9 +806,9 @@ changed: naming it in the file is a warning.
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
-| `previous` | `up` | | Move to the previous matching command. |
-| `next` | `down` | | Move to the next matching command. |
-| `complete` | `tab`, `enter` | | Complete the line with the selected command. |
+| `previous` | `up`, `shift+tab` | | Move to the previous row. |
+| `next` | `down`, `tab` | | Move to the next row. With only one row, `Tab` puts it in the line. |
+| `complete` | `enter` | | Take the selected row, and run it when it is a command. |
 | `close` | `esc` | Fixed | Close the list and keep the line. |
 
 #### `picker`

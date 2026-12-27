@@ -326,13 +326,6 @@ impl ChildHandle for FakeAgent {
         })
     }
 
-    async fn send_if_working(&self, message: &str) -> Result<Option<AgentSent>> {
-        match self.info().await.state.is_live() {
-            true => self.send(message).await.map(Some),
-            false => Ok(None),
-        }
-    }
-
     async fn stop(&self) -> Result<AgentInfo> {
         if self.info().await.state.is_live() {
             self.finish(AgentState::Stopped, None);

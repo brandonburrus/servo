@@ -920,10 +920,7 @@ impl Attended<'_> {
         // A session that was put away has nothing to say in the one that took its place,
         // but that it did not close: this is where anyone would look for it. A command is the
         // person's and not the session's, and so is a message that was taken from it.
-        let heard = matches!(
-            landed.came,
-            Came::Closed(_) | Came::Ran(_) | Came::Queue(_) | Came::Directed { .. }
-        );
+        let heard = matches!(landed.came, Came::Closed(_) | Came::Ran(_) | Came::Queue(_));
         let shown = Arc::ptr_eq(&landed.session, self.session);
         if !heard && !shown {
             return;
@@ -956,7 +953,6 @@ impl Attended<'_> {
                     self.refuse(ticket, &error, STEER_AGAIN);
                 }
             }
-            Came::Directed { taken, line } => self.directed(taken, *line, shown),
             Came::Queue(answer) => self.decided(answer, shown),
             Came::Done {
                 done: Err(error),
@@ -1020,11 +1016,11 @@ impl Attended<'_> {
             Action::None => self.dirty = true,
             Action::Send(line) => {
                 let (input, mentions) = self.shared.app().wire(&line);
-                self.send_typed(Outgoing::Prompt(input), mentions);
+                self.send_with(Outgoing::Prompt(input), mentions);
             }
             Action::Steer(line) => {
                 let (input, mentions) = self.shared.app().wire(&line);
-                self.send_typed(Outgoing::Steer(input), mentions);
+                self.send_with(Outgoing::Steer(input), mentions);
             }
             Action::Edit => {
                 edit_line(&self.shared).await;
@@ -1039,7 +1035,7 @@ impl Attended<'_> {
             Action::Inspect(call) => self.run_inspect(&call),
             Action::InlineSkills { line, steer } => {
                 let (input, mentions) = self.shared.app().wire(&line);
-                self.send_typed(Outgoing::Skills { input, steer }, mentions);
+                self.send_with(Outgoing::Skills { input, steer }, mentions);
             }
             Action::Interrupt => {
                 self.stopped = self.shared.app().is_undecided();
@@ -2116,7 +2112,6 @@ pub(crate) use choosing::put_up;
 pub(crate) mod command;
 mod contributed;
 mod dictation;
-pub(crate) mod directing;
 mod notifying;
 mod permission;
 pub(crate) use permission::settle;

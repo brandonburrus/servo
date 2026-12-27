@@ -1522,10 +1522,6 @@ event_payload! {
         started: bool,
         /// What the agent was told, redacted.
         text: String,
-        /// The whole line as the owner typed it, when it was one that starts with the
-        /// agent's name.
-        @serde(default, skip_serializing_if = "Option::is_none")
-        line: Option<String>,
     },
     /// What the owner told agents, read by the model right after the developer message
     /// that says which agents. The words are the owner's, but not to this session: it runs

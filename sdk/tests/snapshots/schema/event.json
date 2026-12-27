@@ -710,13 +710,6 @@
         "label": {
           "type": "string"
         },
-        "line": {
-          "description": "The whole line as the owner typed it, when it was one that starts with the\nagent's name.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "started": {
           "description": "Whether it was started, rather than told something.",
           "type": "boolean"

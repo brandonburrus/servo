@@ -283,7 +283,6 @@ pub trait NameSource: Send + Sync + 'static {
     async fn complete(&self, typed: &str) -> Completions;
     async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
     async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<String>;
-    async fn direct(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Result<Option<DirectLine>>;
 }
 ```
 
@@ -296,11 +295,8 @@ pub trait NameSource: Send + Sync + 'static {
   nothing to read. An error leaves the name as typed and shows a warning.
 - `note` (default `None`) tells the model something about the names, right after the message, as Servo's
   own words. Put no text in it that a person, a model, or a file wrote.
-- `direct` (default `None`) takes a line that starts with one of the source's names, in place of the session. `None`
-  leaves the line to the session. An error leaves it in the prompt.
 
-A `NamedLine` has the `text`, the `names` that this source holds in it, and whether
-`files` came with it. A `Reference` has a `tag`, `attributes`, and an optional `body`.
+A `NamedLine` has the `text` and the `names` that this source holds in it. A `Reference` has a `tag`, `attributes`, and an optional `body`.
 Servo writes them after the words of the message as one `<tag name="value">` block,
 and escapes them so that the text cannot end the block.
 

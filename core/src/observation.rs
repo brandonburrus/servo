@@ -344,7 +344,6 @@ impl<'a> Observation<'a> {
                 label,
                 started,
                 text,
-                ..
             } => new("agent.directed", LogLevel::Info)
                 .log("agent_id", id.as_str())
                 .content(Some("label"), None, || label.as_str())

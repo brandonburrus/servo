@@ -601,18 +601,6 @@ pub trait SessionDriver: SessionOps {
     async fn steer(&self, input: crate::Input) -> Result<Delivery> {
         self.send(input).await.map(Delivery::Queued)
     }
-    /// Give a line that starts with a name to whoever has the name, such as an agent, in
-    /// place of this session.
-    ///
-    /// `None` means that nothing was done: the line is this session's, and is sent with
-    /// [`send`](Self::send) or [`steer`](Self::steer). No turn is started, and one that
-    /// runs goes on. An error leaves the line with whoever typed it.
-    async fn direct(
-        &self,
-        _line: crate::protocol::connection::DirectInput,
-    ) -> Result<Option<crate::DirectLine>> {
-        Ok(None)
-    }
     /// A copy of this session as it has committed, kept in memory only.
     ///
     /// It is cut at the last point a new message can follow: a call still running,

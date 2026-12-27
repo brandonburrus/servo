@@ -698,27 +698,19 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     })
 }
 
-tokio::task_local! {
-    /// The line the owner typed, while it is given to an agent in place of the session.
-    pub(crate) static LINE: String;
-}
-
 /// Record that the owner started `agent` of `lineage`'s session or told it `text`, and
 /// leave it for the session's model to read.
 fn directed(lineage: &Lineage, agent: &Agent, started: bool, text: &str) {
     let redaction = lineage.hosting.redaction();
     let text = redaction.redact_text(text);
-    let line = LINE.try_with(|line| redaction.redact_text(line)).ok();
     let id = agent.number.to_string();
-    let words = line.clone().unwrap_or_else(|| text.clone());
     let seq = lineage
         .emitter
         .commit_numbered(CommittedPayload::AgentDirected {
             id: id.clone(),
             label: agent.label.clone(),
             started,
-            text,
-            line,
+            text: text.clone(),
         });
     // One that is not in the log ends the session, which then asks its model nothing.
     if let Some(seq) = seq {
@@ -727,7 +719,7 @@ fn directed(lineage: &Lineage, agent: &Agent, started: bool, text: &str) {
             id,
             label: name(&agent.label),
             started,
-            words,
+            words: text,
         });
     }
 }
@@ -1545,21 +1537,6 @@ impl ChildHandle for AgentHandle {
         };
         self.note_message(message);
         Ok(sent)
-    }
-
-    async fn send_if_working(&self, message: &str) -> Result<Option<AgentSent>> {
-        if message.trim().is_empty() {
-            return Err(Error::Invalid("there is nothing to send".to_owned()));
-        }
-        let asked = Moment::now();
-        let sent = match self.agent.take_message(message) {
-            Reached::Queued => AgentSent::Queued,
-            Reached::Open(open) if open.started.tell(message).await? => AgentSent::Delivered,
-            Reached::Open(_) | Reached::Closing | Reached::Ended => return Ok(None),
-        };
-        self.heard(asked);
-        self.note_message(message);
-        Ok(Some(sent))
     }
 
     async fn stop(&self) -> Result<AgentInfo> {

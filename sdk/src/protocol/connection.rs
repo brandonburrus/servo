@@ -51,7 +51,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 2;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -148,7 +148,6 @@ methods! {
         Place => "place" -> Settled,
         SendInput => "send" -> Sent,
         SteerInput => "steer" -> Steered,
-        DirectInput => "direct" -> Directed,
         TakeQueued => "queue.take" -> Taken,
         DropQueued => "queue.drop" -> EmptyResult,
         SendUnsent => "queue.send" -> Sent,
@@ -644,56 +643,6 @@ impl Steered {
     #[must_use]
     pub fn new(delivery: DeliveryKind, turn_id: TurnId) -> Self {
         Self { delivery, turn_id }
-    }
-}
-
-/// Give a line that starts with a name to whoever has the name, in place of the session:
-/// see [`SessionDriver::direct`](crate::SessionDriver::direct).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct DirectInput {
-    pub text: String,
-    /// As for [`SendInput::expand`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expand: Vec<Range<usize>>,
-    /// Whether files go with the line. They are not uploaded for this: an agent takes none.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub files: bool,
-}
-
-impl DirectInput {
-    /// A line that says `text`.
-    #[must_use]
-    pub fn new(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            expand: Vec::new(),
-            files: false,
-        }
-    }
-
-    with_fields!(
-        with_expand => expand: Vec<Range<usize>>,
-        with_files => files: bool,
-    );
-}
-
-/// What became of a [`DirectInput`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct Directed {
-    /// The agent that took the line. Without one nothing was done, and the client sends the
-    /// line to the session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<crate::DirectLine>,
-}
-
-impl Directed {
-    #[must_use]
-    pub fn new(agent: Option<crate::DirectLine>) -> Self {
-        Self { agent }
     }
 }
 

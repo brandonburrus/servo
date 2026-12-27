@@ -10,7 +10,6 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::frontend::Completions;
@@ -54,18 +53,6 @@ pub trait NameSource: Send + Sync + 'static {
     async fn note(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Option<String> {
         None
     }
-
-    /// Take `line`, which starts with a name it holds, in place of the session.
-    ///
-    /// `None` leaves the line to the session, and nothing was done. An error leaves it
-    /// with the person.
-    async fn direct(
-        &self,
-        _line: &NamedLine,
-        _session: Arc<dyn SessionOps>,
-    ) -> Result<Option<DirectLine>> {
-        Ok(None)
-    }
 }
 
 /// A line a person typed, with the names in it that one source holds.
@@ -76,8 +63,6 @@ pub struct NamedLine {
     pub text: String,
     /// In the order they come in it.
     pub names: Vec<LineName>,
-    /// Whether files came with it.
-    pub files: bool,
 }
 
 impl NamedLine {
@@ -86,11 +71,8 @@ impl NamedLine {
         Self {
             text: text.into(),
             names,
-            files: false,
         }
     }
-
-    with_fields!(with_files => files: bool);
 }
 
 /// A name in a [`NamedLine`].
@@ -112,36 +94,6 @@ impl LineName {
             range,
         }
     }
-}
-
-/// The agent that took a line in place of the session.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct DirectLine {
-    /// As the session names it.
-    pub id: String,
-    pub label: String,
-    /// Whether the line started it, rather than being told to one at work.
-    pub started: bool,
-    /// What the person has to know about how it started, such as that nothing holds it to
-    /// reading.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<String>,
-}
-
-impl DirectLine {
-    #[must_use]
-    pub fn new(id: impl Into<String>, label: impl Into<String>, started: bool) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            started,
-            notes: Vec::new(),
-        }
-    }
-
-    with_fields!(with_notes => notes: Vec<String>);
 }
 
 impl fmt::Debug for dyn NameSource {

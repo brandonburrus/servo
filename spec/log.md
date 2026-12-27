@@ -2,11 +2,12 @@
 
 ## 2026-12-27
 
-- A line that names the same agent twice goes to the main session, which starts two, as the owner expected when trying it
-  ([which lines go direct](tech/agent-mentions.md#which-lines-go-direct)). `/inspect` shows the note about the agents with the message it is for.
-- `@reviewer <task>` in the prompt field starts or messages an agent ([agent mentions](tech/agent-mentions.md), `F178`). `NameSource` takes
-  the place of `ReferenceSource`, the event log is version 10, and the session protocol version 3. Agents have a color role of their own, and
-  pasted text is a gray lavender, as the owner chose from a mock.
+- `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
+  ([agent mentions](tech/agent-mentions.md), `F178`). Two mentions of one agent ask for two. The owner dropped the line that went straight
+  to an agent after trying it, because the name alone, or a task that needs the conversation, is as common. `NameSource` takes
+  the place of `ReferenceSource`, and the event log is version 10. Agents have a color role of their own, and pasted text is a gray lavender.
+- In the [completion list](DESIGN.md#completion-list), `Tab` moves, `Enter` takes a name or runs a command, and a whole name that starts a longer one
+  keeps the list open, by owner decision.
 - `worktree_remove` hooks run outside a session too, for `servo worktree rm` and when a session is deleted (`F174`). A handler there gets
   no `session_id` ([ADR-0113](adr/0113-a-configured-hook-can-run-without-a-session.md)). The owner approved the line that `/sessions` shows when a hook keeps a worktree.
 - [Trust covers whole skills](tech/config.md) (`F177`, [ADR-0105](adr/0105-trust-covers-whole-skills.md)): changing a script or a

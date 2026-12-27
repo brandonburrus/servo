@@ -309,10 +309,9 @@ impl<'a> Page<'a> {
                 label,
                 started,
                 text,
-                line,
             } => {
                 self.by(Speaker::Asker);
-                self.text(line.as_ref().unwrap_or(text));
+                self.text(text);
                 let did = match started {
                     true => "Started",
                     false => "Told",

@@ -28,15 +28,14 @@ can be turned off with `tui.disabled`.
 - One completion list for slash commands and skills (after a leading `/`) and
   for agent definitions and workspace files (after a typed `@`), with its sources named on its top
   edge. After a command's name and a space it lists what the command offers for
-  its arguments, as `/sessions` and `/help` do: `Tab` takes a row, and `Enter`
-  sends the line as typed until you have moved to a row.
+  its arguments, as `/sessions` and `/help` do. `Tab` moves through the list, and
+  [`Enter`](/reference/configuration/keybinds/#completion) runs a command or puts a name in the line.
 - `@path` mentions: the text of each file you name is read when the turn for the
   line starts and follows it to the model, inside the project folder and outside
   the sandbox's protected paths.
-- `@agent` mentions: a line that starts with the name of an
-  [agent definition](/reference/built-in-plugins/agents/#mentions) goes to that agent. Before you
-  send a line that names an agent, the words before the arrow say where it goes: `Start reviewer`,
-  `Tell agent 3`, or `Main session`.
+- `@agent` mentions: the name of an
+  [agent definition](/reference/built-in-plugins/agents/#mentions) in a message asks your session to
+  give that agent its part.
 - `!command`: a line you type that starts with `!` runs as a shell command
   through the session's executor between turns, without a model turn, and the
   model reads it with your next message. Its line is shown like a message of

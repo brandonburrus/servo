@@ -7203,7 +7203,7 @@ fn one_list_completes_files_and_commands_and_names_where_its_rows_come_from() {
     surface.type_at("look at @sr");
     surface.wait_for("\u{2500} Files \u{2500}");
     surface.wait_for("@src/main.rs");
-    surface.type_at("\t");
+    surface.type_at("\r");
     surface.wait_for("look at @src/");
     surface.type_at("\u{1b}[B\t");
     surface.wait_for("look at @src/main.rs ");

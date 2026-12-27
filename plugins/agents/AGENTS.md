@@ -13,9 +13,8 @@
   `/agents start` all go through `Agents::start`, so they obey the same limits.
 - `definition(config, name, model)` at the crate root gives `servo run --agent` a
   definition as a `ChildSpec` with an empty task.
-- `mention.rs` is `@reviewer` in a message (`NameSource`): it starts through `Agents::start` too,
-  and messages with `send_if_working`, so a line never continues an agent that has ended. The
-  contract is `spec/tech/agent-mentions.md`. Its note is read with developer authority, so it
+- `mention.rs` is `@reviewer` in a message (`NameSource`). It starts nothing: the session's model does
+  the delegating, from the note that goes with the message. The contract is `spec/tech/agent-mentions.md`. Its note is read with developer authority, so it
   holds definition names, IDs, and fixed words only.
 - `/agents` is the text form. The terminal frontend draws its own screen for the
   bare command, so keep the name.

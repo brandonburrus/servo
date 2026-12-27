@@ -41,7 +41,7 @@ use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
 use crate::mention::{self, Mention};
-use crate::menu::{Candidate, Menu, Offered, Source};
+use crate::menu::{Candidate, Kind, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
 use crate::view::{Docked, WEDGE};
 use servo_agent_sdk::palette::{Palette, Role};
@@ -97,8 +97,6 @@ pub(crate) enum NoteKind {
     Compaction,
     /// The harness activated itself, such as when a background job settled.
     Wake,
-    /// The person's line went to an agent. Its name stands in parentheses at the end.
-    Agent,
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -1658,10 +1656,6 @@ pub(crate) struct App {
     pub(crate) front: bool,
     /// The message that waits and is open in the prompt, while one is.
     editing: Option<Editing>,
-    /// The line that an agent may take, until the session says.
-    asking_for_an_agent: Option<String>,
-    /// Why the line in the field was not sent, and the edit of the field it is about.
-    refused: Option<(u64, String)>,
     /// What is being read for the prompt.
     reads: Reads,
     /// Whether the person has sent a line with this on screen. One that was sent while the
@@ -1899,8 +1893,6 @@ impl App {
             reads: Reads::default(),
             front: false,
             editing: None,
-            asking_for_an_agent: None,
-            refused: None,
             seen: false,
             workspace: PathBuf::new(),
             walk: None,
@@ -2255,64 +2247,9 @@ impl App {
         self.naming().or_else(|| {
             let unsure =
                 !self.files.has_every_agent() && !self.input.text().starts_with(['/', '!']);
-            let names = || !mention::ranges(&self.input.draft()).is_empty();
+            let names = || !crate::mention::ranges(&self.input.draft()).is_empty();
             (unsure && names()).then(String::new)
         })
-    }
-
-    /// Where the line in the field goes when it names an agent, and whether it says anything
-    /// to that one. A message that waits stays the session's.
-    pub(crate) fn goes(&self) -> Option<(mention::Goes, bool)> {
-        if self.files.agents().is_empty() || self.open_message().is_some() {
-            return None;
-        }
-        mention::goes(&self.input.draft(), self.files.agents(), &self.working)
-    }
-
-    /// Why the line in the field was not sent, until it is changed.
-    pub(crate) fn refusal(&self) -> Option<&str> {
-        let (edits, why) = self.refused.as_ref()?;
-        (*edits == self.input.edits()).then_some(why)
-    }
-
-    /// Say why the line in the field cannot go to the agent it is for, when it cannot.
-    fn refuses_the_agent(&mut self) -> bool {
-        let why = match self.goes() {
-            Some((mention::Goes::Starts(name) | mention::Goes::Tells { name, .. }, false)) => {
-                format!("Say what {name} should do")
-            }
-            Some((mention::Goes::Starts(_) | mention::Goes::Tells { .. }, true))
-                if !self.input.draft().attachments().is_empty() =>
-            {
-                "An agent cannot be sent an attached file. Name its path instead".to_owned()
-            }
-            _ => return false,
-        };
-        self.refused = Some((self.input.edits(), why));
-        true
-    }
-
-    /// The session is asked whether an agent takes the line read last, which shows as `words`
-    /// meanwhile. Gives it as it was typed.
-    pub(crate) fn asks_for_an_agent(&mut self, words: &str) -> Option<Line> {
-        self.asking_for_an_agent = Some(words.to_owned());
-        self.sending.clone()
-    }
-
-    /// The session has said it, of the line `typed`.
-    pub(crate) fn has_asked_for_an_agent(&mut self, typed: Option<Line>) {
-        self.asking_for_an_agent = None;
-        self.sending = typed;
-    }
-
-    /// An agent has the line. What it was told is drawn from the log.
-    pub(crate) fn told_an_agent(&mut self, words: &str, notes: Vec<String>) {
-        self.sending = None;
-        self.recall(words);
-        self.put_startup_warnings_away();
-        for note in notes {
-            self.feedback(note);
-        }
     }
 
     /// The folder the session works in.
@@ -2894,7 +2831,7 @@ impl App {
             draft: self.input.draft(),
             alternate,
         };
-        if self.keeps_its_files(&line) || self.shows_in_full(&line) || self.refuses_the_agent() {
+        if self.keeps_its_files(&line) || self.shows_in_full(&line) {
             return Action::None;
         }
         let files = std::mem::take(&mut self.input.files);
@@ -3101,8 +3038,7 @@ impl App {
 
     /// The line that is sent once the session is where it belongs, for the dock.
     pub(crate) fn line_placed(&self) -> Option<Docked<'_>> {
-        let placing = self.placing.as_deref();
-        let placing = placing.or(self.asking_for_an_agent.as_deref())?;
+        let placing = self.placing.as_deref()?;
         let read = self.sending.as_ref().map(|line| &line.draft);
         let typed = read.filter(|draft| draft.words() == placing);
         Some(typed.map_or_else(|| Docked::from(placing), Docked::from))
@@ -4217,13 +4153,40 @@ impl App {
     }
 
     /// Take the row the list has picked: a command's name and the space its
-    /// arguments start after, or a path put where the mention was.
+    /// arguments start after, or a name put where the mention was. The list is done with it,
+    /// except for a directory, which is a place to go on from.
     fn complete(&mut self) {
-        let done = self
-            .list()
-            .and_then(|menu| menu.completed(self.input.text()));
-        if let Some(done) = done {
-            self.input.replace_range(done.range, &done.text);
+        let Some(menu) = self.list() else {
+            return;
+        };
+        let Some(done) = menu.completed(self.input.text()) else {
+            return;
+        };
+        self.input.replace_range(done.range, &done.text);
+        if menu.picked().is_some_and(|row| row.kind == Kind::Dir) {
+            return;
+        }
+        // The space that follows a name is there already in the middle of a line.
+        if self.input.text()[self.input.cursor()..].starts_with(' ') {
+            self.input.right();
+        }
+        if let Some(open) = self.list() {
+            self.closed = Some((self.input.edits(), open.range.start));
+        }
+    }
+
+    /// Take the row the list has picked and leave the line as it is to be sent: a command
+    /// that is named in full already, by whichever of its names, stays as it is typed.
+    fn finish(&mut self, menu: &Menu) {
+        let typed = menu.source == Source::Commands && menu.picked == 0 && menu.is_whole();
+        if typed {
+            return;
+        }
+        self.complete();
+        // No arguments follow the name of a command that runs now.
+        let named = self.input.text().trim_end().len();
+        if named < self.input.text().len() {
+            self.input.replace_range(named..self.input.text().len(), "");
         }
     }
 
@@ -4253,24 +4216,30 @@ impl App {
                     self.step(false);
                     return Action::None;
                 }
+                // With one row there is nowhere to go, and `Tab` is how a name is finished.
+                Some(KeyAction::CompletionNext)
+                    if menu.rows.len() == 1 && key.code == KeyCode::Tab =>
+                {
+                    self.complete();
+                    return Action::None;
+                }
                 Some(KeyAction::CompletionNext) if rows => {
                     self.step(true);
                     return Action::None;
                 }
-                // An open list only ever stands over a name that is not whole — a
-                // whole one closes it — so taking a row finishes the picked one. A
-                // line that already names its command has no list to take the key,
-                // and runs.
                 // A command's arguments may be what was meant as typed, so the
                 // key that sends a line sends it until a row has been moved to.
-                Some(KeyAction::Complete)
-                    if rows
-                        && !(menu.source == Source::Arguments
-                            && !self.walked()
-                            && keymap.focus(key) == Some(KeyAction::Submit)) =>
-                {
-                    self.complete();
-                    return Action::None;
+                Some(KeyAction::Complete) if rows => {
+                    let sends = keymap.focus(key) == Some(KeyAction::Submit);
+                    let as_typed = menu.source == Source::Arguments && !self.walked() && sends;
+                    match sends && menu.finishes() {
+                        _ if as_typed => {}
+                        true => self.finish(&menu),
+                        false => {
+                            self.complete();
+                            return Action::None;
+                        }
+                    }
                 }
                 _ => {}
             }

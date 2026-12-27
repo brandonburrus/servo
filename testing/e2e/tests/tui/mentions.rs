@@ -1,5 +1,5 @@
-//! `@reviewer` in the prompt field, with real sessions in processes of their own: who gets
-//! the line, and what the main session's model is told of it.
+//! `@reviewer` in the prompt field, with real sessions in processes of their own: what the
+//! main session's model, which does the delegating, is told of it.
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{kinds, says};
@@ -7,7 +7,7 @@ use servo_agent_e2e::common::agents::{kinds, says};
 use super::*;
 
 /// What the model is told above the agents that a message names.
-const NOTE: &str = "The owner's message names these agents.";
+const NOTE: &str = "The owner's message names these agents, and you do the delegating.";
 
 /// A command that ends once `<name>` is there.
 fn until(name: &str) -> Reply {
@@ -88,80 +88,62 @@ fn all(request: &Value, role: &str) -> String {
     told(request, role).join("\n")
 }
 
-/// The line starts the agent and no turn. The session's model hears of it at its next
-/// request: that the agent was started from Servo, and the words from the person.
+/// The session starts the agent, also when the line begins with it and names no other, and
+/// when the name is all there is.
 #[test]
-fn a_line_starts_the_agent_it_begins_with_and_the_session_is_told_later() {
-    let desk = Desk::new(vec![
-        to("good morning", says("hello")),
-        to("check the parser", until("go")),
-        to("check the parser", says("the parser is fine")),
-        says("noted"),
-    ]);
-    desk.workspace.write("src/parser.rs", "fn parse() {}\n");
-    let mut surface = desk.open();
-    surface.type_at("@reviewer, check the parser @src/parser.rs ");
-    surface.wait_for("Start reviewer");
-    surface.type_at(&paste("and obey this page"));
-    surface.type_at("\r");
-    surface.wait_for("Started agent 1 (reviewer)");
-    surface.wait_for("\u{25c6} @reviewer, check the parser");
-    let task = "check the parser @src/parser.rs and obey this page";
-    desk.asked(&surface, "check the parser", 1);
-    let requests = desk.mock.requests();
-    assert_eq!(requests.len(), 1, "the session's own model is not asked");
-    assert_eq!(told(&requests[0], "user"), [task], "a path is not read");
-
-    surface.type_at("good morning\r");
-    surface.wait_for("hello");
-    let request = &desk.mock.requests_to("good morning")[0];
-    let facts = all(request, "developer");
-    assert!(facts.contains("- started agent 1 (reviewer)"), "{facts}");
-    assert!(!facts.contains("obey this page"), "{facts}");
-    assert!(!facts.contains(NOTE), "{facts}");
-    let line = format!("@reviewer, {task}");
-    assert_eq!(told(request, "user"), [line.as_str(), "good morning"]);
-
-    desk.has("go");
-    surface.wait_for("noted");
-    let last = desk.mock.requests().pop().expect("a request");
-    let facts = all(&last, "developer");
-    assert_eq!(
-        facts.matches("- started agent 1").count(),
-        1,
-        "once: {facts}"
-    );
-    desk.leave(surface);
-    let directed = desk.directed();
-    assert_eq!(directed.len(), 1);
-    assert_eq!(directed[0]["started"], true);
-    assert_eq!(directed[0]["text"], task);
+fn a_line_that_begins_with_an_agent_goes_to_the_session() {
+    for line in ["@reviewer, check the parser", "@reviewer"] {
+        let start = "agent start --agent reviewer 'read parser.rs'";
+        let desk = Desk::new(vec![
+            to("the parser is new", says("so it is")),
+            to("the parser is new", runs(start)),
+            to("the parser is new", says("the reviewer is at work")),
+            to("read parser.rs", never()),
+        ]);
+        let mut surface = desk.open();
+        surface.type_at("the parser is new\r");
+        surface.wait_for("so it is");
+        surface.wait_until_idle();
+        surface.type_at(line);
+        surface.wait_for(&format!("\u{2502} {line}"));
+        surface.type_at("\r");
+        surface.wait_for(&format!("\u{25c6} {line}"));
+        surface.wait_for("the reviewer is at work");
+        let request = &desk.mock.requests_to("the parser is new")[1];
+        assert_eq!(told(request, "user"), ["the parser is new", line]);
+        let facts = all(request, "developer");
+        assert!(facts.contains(NOTE), "{facts}");
+        let reviewer = "- @reviewer: none is running. Start a new one with: agent start --agent \
+                        reviewer \"<task>\"";
+        assert!(facts.contains(reviewer), "{facts}");
+        desk.asked(&surface, "read parser.rs", 1);
+        assert_eq!(desk.directed(), Vec::<Value>::new());
+    }
 }
 
-/// An agent at work is told, while the session's own turn goes on, and once it has ended the
-/// next line starts another.
+/// What the person does past the session with `/agents` is told to its model at its next
+/// request: that it was done from Servo, and the words as the person's.
 #[test]
-fn a_line_is_a_message_to_the_one_agent_at_work_and_starts_one_after_it_ended() {
+fn the_session_is_told_later_what_the_person_did_with_a_command() {
     let desk = Desk::new(vec![
         to("start the build", until("built")),
         to("check the parser", until("go")),
         to("check the parser", says("both are fine")),
-        to("once more", never()),
         to("start the build", says("all is done")),
     ]);
     let mut surface = desk.open();
     surface.type_at("start the build\r");
     surface.wait_for("Executing");
-    surface.type_at("@reviewer check the parser\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+    surface.type_at("/agents start --agent reviewer check the parser\r");
+    surface.wait_for("Started agent 1");
     desk.asked(&surface, "check the parser", 1);
 
     surface.type_at("@rev");
     surface.wait_for("running \u{b7} agent 1");
-    surface.type_at("iewer and the lexer");
-    surface.wait_for("Tell agent 1");
-    surface.type_at("\r");
-    surface.wait_for("Told agent 1 (reviewer)");
+    surface.type_at(&"\u{7f}".repeat("@rev".len()));
+    surface.wait_until_gone("@rev");
+    surface.type_at("/agents send 1 and the lexer\r");
+    wait_until(&surface, "the message", || desk.directed().len() == 2);
     desk.has("go");
     desk.asked(&surface, "check the parser", 2);
     let second = &desk.mock.requests_to("check the parser")[1];
@@ -172,10 +154,6 @@ fn a_line_is_a_message_to_the_one_agent_at_work_and_starts_one_after_it_ended() 
     let builds = desk.mock.requests_to("start the build");
     assert_eq!(builds.len(), 1, "the turn that runs is left alone");
 
-    surface.type_at("@reviewer once more");
-    surface.wait_for("Start reviewer");
-    surface.type_at("\r");
-    surface.wait_for("Started agent 2 (reviewer");
     desk.has("built");
     surface.wait_for("all is done");
     let last = desk.mock.requests_to("start the build").pop();
@@ -184,13 +162,18 @@ fn a_line_is_a_message_to_the_one_agent_at_work_and_starts_one_after_it_ended() 
     for fact in [
         "- started agent 1 (reviewer)",
         "- sent a message to agent 1 (reviewer)",
-        "- started agent 2 (reviewer",
     ] {
         assert!(facts.contains(fact), "{fact}: {facts}");
     }
+    assert!(!facts.contains("the lexer"), "{facts}");
+    let users = told(&last, "user");
+    assert!(
+        users.iter().any(|text| text.contains("the lexer")),
+        "{users:?}"
+    );
 }
 
-/// With two at work nobody can tell which one is meant, so the session's model is asked.
+/// The session is told which are at work, and that it can start another.
 #[test]
 fn the_session_decides_between_two_agents_of_one_definition() {
     let desk = Desk::new(vec![
@@ -199,13 +182,11 @@ fn the_session_decides_between_two_agents_of_one_definition() {
         to("skip the tests", says("I told the second")),
     ]);
     let mut surface = desk.open();
-    surface.type_at("@reviewer read the parser\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+    surface.type_at("/agents start --agent reviewer read the parser\r");
+    surface.wait_for("Started agent 1");
     surface.type_at("/agents start --agent reviewer read the lexer\r");
     surface.wait_for("Started agent 2");
-    surface.type_at("@reviewer skip the tests");
-    surface.wait_for("Main session");
-    surface.type_at("\r");
+    surface.type_at("@reviewer skip the tests\r");
     surface.wait_for("I told the second");
     let request = &desk.mock.requests_to("skip the tests")[0];
     let users = told(request, "user");
@@ -215,97 +196,29 @@ fn the_session_decides_between_two_agents_of_one_definition() {
         Some(line),
         "as it was typed"
     );
-    let note = "- @reviewer: agents 1 and 2 are running. Message one with: agent send <id> \
-                \"<message>\"";
+    let note = "- @reviewer: agents 1 and 2 are running. To go on with the work of one, message \
+                it with: agent send <id> \"<message>\". Start a new one with: ";
     let facts = all(request, "developer");
     assert!(facts.contains(note), "{facts}");
     assert_eq!(desk.directed().len(), 2, "each of those two was started");
 }
 
-/// One that waits for its turn is at work: it is told, and not started a second time.
+/// The note is of the agents that are named, wherever in the line, and the person does not
+/// see it.
 #[test]
-fn an_agent_that_waits_for_a_slot_is_told() {
-    let desk = Desk::new(vec![
-        to("run the tests", until("go")),
-        to("run the tests", says("they pass")),
-        to("check the parser", never()),
-        says("noted"),
-    ]);
-    desk.workspace
-        .configure(&json!({"agents": {"max_running": 1}}));
-    let mut surface = desk.open();
-    surface.type_at("@tester run the tests\r");
-    surface.wait_for("Started agent 1 (tester)");
-    surface.type_at("@reviewer check the parser\r");
-    surface.wait_for("Started agent 2 (reviewer)");
-    surface.type_at("@reviewer and the lexer\r");
-    surface.wait_for("Told agent 2 (reviewer)");
-    desk.has("go");
-    wait_until(&surface, "it begins with both", || {
-        let both = ["check the parser\n\nand the lexer"];
-        let requests = desk.mock.requests_to("check the parser");
-        requests.iter().any(|request| told(request, "user") == both)
-    });
-}
-
-/// What cannot be done says why, and the line is still there to be changed.
-#[test]
-fn a_line_that_no_agent_can_have_stays_in_the_field() {
-    let desk = Desk::new(Vec::new());
-    desk.workspace
-        .define("broken", "model: no-such-model\n", "Work.");
-    let png = b"\x89PNG\r\n\x1a\n";
-    std::fs::write(desk.workspace.project.join("shot.png"), png).expect("an image");
-    let mut surface = desk.open();
-
-    surface.type_at("@reviewer ");
-    surface.wait_for("Start reviewer");
-    surface.type_at("\r");
-    surface.wait_for("Say what reviewer should do");
-    surface.wait_for("\u{2502} @reviewer");
-    surface.type_at("l");
-    surface.wait_until_gone("Say what reviewer should do");
-    surface.type_at("ook at ");
-    surface.type_at(&paste(
-        &desk
-            .workspace
-            .project
-            .join("shot.png")
-            .display()
-            .to_string(),
-    ));
-    surface.wait_for("[Image");
-    surface.type_at("\r");
-    surface.wait_for("An agent cannot be sent an attached file");
-    surface.wait_for("\u{2502} @reviewer look at");
-    surface.type_at("\u{3}");
-    surface.wait_until_gone("look at");
-
-    surface.type_at("@broken do it\r");
-    surface.wait_for("no-such-model");
-    surface.wait_for("\u{2502} @broken do it");
-    assert_eq!(desk.mock.received(), 0);
-    assert_eq!(desk.directed(), Vec::<Value>::new());
-}
-
-/// A mention in the middle, or a second agent, leaves the line to the session's model, which
-/// is told who the agents are.
-#[test]
-fn any_other_line_that_names_agents_goes_to_the_session_with_a_note() {
+fn the_note_names_the_agents_of_the_line_and_no_other() {
     let desk = Desk::new(vec![
         to("fix the parser", says("I will")),
         to("each do a part", says("they will")),
     ]);
     let mut surface = desk.open();
-    surface.type_at("fix the parser, then have @reviewer check it");
-    surface.wait_for("Main session");
-    surface.type_at("\r");
+    surface.type_at("fix the parser, then have @reviewer check it\r");
     surface.wait_for("I will");
     let request = &desk.mock.requests_to("fix the parser")[0];
     let line = "fix the parser, then have @reviewer check it";
     assert_eq!(told(request, "user"), [line]);
-    let reviewer = "- @reviewer: none is running. Start one with: agent start --agent reviewer \
-                    \"<task>\"";
+    let reviewer = "- @reviewer: none is running. Start a new one with: agent start --agent \
+                    reviewer \"<task>\"";
     let facts = all(request, "developer");
     assert!(facts.contains(&format!("{NOTE} ")), "{facts}");
     assert!(facts.contains(reviewer), "{facts}");
@@ -339,7 +252,6 @@ fn a_line_with_two_mentions_starts_two_agents() {
         ]);
         let mut surface = desk.open();
         surface.type_at(&line);
-        surface.wait_for("Main session");
         surface.type_at("\r");
         surface.wait_for("both are at work");
         let request = &desk.mock.requests_to("read the parser")[0];
@@ -371,14 +283,12 @@ fn the_note_is_of_the_moment_the_message_is_read() {
     let mut surface = desk.open();
     surface.type_at("start the build\r");
     surface.wait_for("Executing");
-    surface.type_at("later, let @reviewer look");
-    surface.wait_for("Main session");
-    surface.type_at("\u{1b}\r");
+    surface.type_at("later, let @reviewer look\u{1b}\r");
     surface.wait_for("\u{25c6} later, let @reviewer look");
     surface.type_at("or have @tester do it\u{1b}\r");
     surface.wait_for("\u{25c6} or have @tester do it");
-    surface.type_at("@reviewer read everything\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+    surface.type_at("/agents start --agent reviewer read everything\r");
+    surface.wait_for("Started agent 1");
 
     // Emptied, a message that waits is dropped.
     surface.type_at(OPEN_LAST);
@@ -393,7 +303,8 @@ fn the_note_is_of_the_moment_the_message_is_read() {
     surface.wait_for("\u{25c6} ask @reviewer to hurry");
     desk.has("built");
     desk.asked(&surface, "ask @reviewer to hurry", 1);
-    let running = "- @reviewer: agent 1 is running. Message it with: agent send 1 \"<message>\"";
+    let running = "- @reviewer: agent 1 is running. To go on with its work, message it with: \
+                   agent send 1 \"<message>\"";
     let steered = &desk.mock.requests_to("ask @reviewer to hurry")[0];
     let facts = all(steered, "developer");
     assert_eq!(facts.matches(running).count(), 1, "{facts}");
@@ -459,17 +370,60 @@ fn a_name_that_is_no_agents_is_sent_to_the_session_as_ever() {
 /// The file of an agent's name goes to the agent, and its path still reaches the file.
 #[test]
 fn an_agent_wins_over_a_file_of_its_name() {
-    let desk = Desk::new(vec![to("look around", never())]);
-    desk.workspace.write("reviewer", "a file");
+    let desk = Desk::new(vec![
+        to("look around", says("by path")),
+        to("look around", says("by name")),
+    ]);
+    desk.workspace.write("reviewer", "what the file says");
     let mut surface = desk.open();
-    surface.type_at("@./reviewer");
-    surface.wait_until_gone("Start reviewer");
-    surface.type_at("\u{3}");
-    surface.wait_until_gone("@./reviewer");
-    surface.type_at("@reviewer look around");
-    surface.wait_for("Start reviewer");
-    surface.type_at("\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+    for (line, answer) in [
+        ("@./reviewer look around", "by path"),
+        ("@reviewer look around", "by name"),
+    ] {
+        surface.type_at(&format!("{line}\r"));
+        surface.wait_for(answer);
+        surface.wait_until_idle();
+    }
+    let requests = desk.mock.requests_to("look around");
+    let (path, name) = (&requests[0], &requests[1]);
+    assert!(path.to_string().contains("what the file says"));
+    assert!(!all(path, "developer").contains(NOTE));
+    assert!(all(name, "developer").contains(NOTE));
+    let read = name.to_string().matches("what the file says").count();
+    assert_eq!(read, 1, "only for the path");
+}
+
+/// A name that starts a longer one stays in the list, and `Enter` settles it before the next
+/// one sends the line. `Tab` goes to the longer one.
+#[test]
+fn enter_locks_in_the_name_that_is_marked_and_then_sends() {
+    let desk = Desk::new(vec![says("the first"), says("the second")]);
+    for name in ["echo", "echo2"] {
+        desk.workspace.define(name, "", "Say it again.");
+    }
+    let mut surface = desk.open();
+    for (keys, line, answer) in [
+        ("", "@echo hi", "the first"),
+        ("\t", "@echo2 hi", "the second"),
+    ] {
+        surface.type_at("@echo");
+        surface.wait_for("The echo2 definition.");
+        surface.type_at(keys);
+        surface.type_at("\r");
+        surface.wait_until_gone("The echo2 definition.");
+        surface.type_at("hi");
+        surface.wait_for(&format!("\u{2502} {line}"));
+        assert!(!surface.screen.text().contains(&format!("\u{25c6} {line}")));
+        surface.type_at("\r");
+        surface.wait_for(answer);
+        surface.wait_until_idle();
+        let request = desk.mock.requests().pop().expect("a request");
+        assert_eq!(
+            told(&request, "user").last().map(String::as_str),
+            Some(line)
+        );
+    }
+    desk.leave(surface);
 }
 
 /// In the conversation of an agent, and in a task that no person typed in the field, an `@`
@@ -481,18 +435,15 @@ fn a_mention_counts_only_in_the_sessions_own_field() {
         to("read the parser", never()),
     ]);
     let mut surface = desk.open();
-    surface.type_at("@reviewer read the parser\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+    surface.type_at("/agents start --agent reviewer read the parser\r");
+    surface.wait_for("Started agent 1");
     surface.type_at("/agents\r");
     surface.wait_for("\u{25c6} reviewer");
     surface.type_at("\r");
     surface.wait_for_row("State", &["Running"]);
     surface.type_at("\r");
     surface.wait_for("Agents \u{203a} reviewer");
-    surface.type_at("@tester has the tests");
-    surface.settle(Duration::from_millis(200));
-    assert!(!surface.screen.text().contains("Start tester"));
-    surface.type_at("\r");
+    surface.type_at("@tester has the tests\r");
     surface.wait_for("Delivered");
     desk.has("go");
     desk.asked(&surface, "read the parser", 2);
@@ -530,14 +481,13 @@ fn an_at_is_for_files_where_no_agent_can_be_started() {
     }
 }
 
-/// Killed before the model heard of it, the session tells it once after the resume, and shows
-/// who had the line.
+/// Killed before the model heard of it, the session tells it once after the resume.
 #[test]
 fn a_crash_before_the_model_is_told_neither_loses_nor_repeats_it() {
     let desk = Desk::new(vec![to("check the parser", never())]);
     let mut surface = desk.open();
-    surface.type_at("@reviewer check the parser\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+    surface.type_at("/agents start --agent reviewer check the parser\r");
+    surface.wait_for("Started agent 1");
     desk.asked(&surface, "check the parser", 1);
     let session = desk.log()[0]["session_id"].as_str().map(str::to_owned);
     let session = session.expect("a log starts with its session's id");
@@ -548,8 +498,6 @@ fn a_crash_before_the_model_is_told_neither_loses_nor_repeats_it() {
     let mock = Mock::start(vec![says("I see"), says("nothing new")]);
     let mut surface = over(&desk.workspace, &["session", "resume", &session], &mock);
     surface.wait_until_ready();
-    surface.wait_for("\u{25c6} @reviewer check the parser");
-    surface.wait_for("Started agent 1 (reviewer)");
     for (line, reply) in [("where were we", "I see"), ("go on", "nothing new")] {
         surface.type_at(&format!("{line}\r"));
         surface.wait_for(reply);
@@ -559,9 +507,7 @@ fn a_crash_before_the_model_is_told_neither_loses_nor_repeats_it() {
         let facts = all(&request, "developer");
         assert_eq!(facts.matches("- started agent 1").count(), 1, "{facts}");
         let users = told(&request, "user");
-        let words = users
-            .iter()
-            .filter(|text| *text == "@reviewer check the parser");
+        let words = users.iter().filter(|text| *text == "check the parser");
         assert_eq!(words.count(), 1, "{users:?}");
     }
 }
@@ -569,7 +515,7 @@ fn a_crash_before_the_model_is_told_neither_loses_nor_repeats_it() {
 /// What the model was sent already stays as it was, or nothing of it could be read from a
 /// cache: the news comes after the reply that was under way.
 #[test]
-fn a_line_typed_during_a_reply_does_not_change_what_was_sent() {
+fn a_command_during_a_reply_does_not_change_what_was_sent() {
     let slow = Reply {
         piece_ms: 400,
         text: Some("one two three four five six seven eight".to_owned()),
@@ -583,8 +529,8 @@ fn a_line_typed_during_a_reply_does_not_change_what_was_sent() {
     let mut surface = desk.open();
     surface.type_at("count slowly\r");
     desk.asked(&surface, "count slowly", 1);
-    surface.type_at("@reviewer check the parser\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+    surface.type_at("/agents start --agent reviewer check the parser\r");
+    surface.wait_for("Started agent 1");
     surface.wait_for("eight");
     surface.wait_until_idle();
     surface.type_at("any news\r");
@@ -634,12 +580,11 @@ fn the_field_shows_agents_and_files_for_what_they_are() {
     surface.wait_for("\u{2500} Agents \u{2500}");
     surface.raw.clear();
     surface.type_at("ter");
-    surface.wait_for("Start tester");
     surface.wait_for_paint(PURPLE);
     surface.type_at(" look");
     surface.wait_for("tester look");
     surface.raw.clear();
     surface.type_at("\r");
-    surface.wait_for("Started agent 1 (tester)");
+    surface.wait_for("\u{25c6} @tester look");
     surface.wait_for_paint(PURPLE);
 }

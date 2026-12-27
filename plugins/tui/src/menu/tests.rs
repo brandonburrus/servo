@@ -459,7 +459,7 @@ fn there_is_no_list_without_a_space_after_the_name_and_something_left_to_choose(
     let offered = offered("help", &["jobs", "jobs logs"]);
     for line in [
         "/help",
-        "/help jobs",
+        "/help jobs logs",
         "/other jobs l",
         "/help jobs\nmore",
         "help jobs l",
@@ -467,6 +467,8 @@ fn there_is_no_list_without_a_space_after_the_name_and_something_left_to_choose(
         assert_eq!(Menu::arguments(&offered, line), None, "{line:?}");
     }
     assert_eq!(Menu::arguments(&Offered::default(), "/help j"), None);
+    let whole = Menu::arguments(&offered, "/help jobs").expect("a longer one is left");
+    assert_eq!((whole.rows.len(), whole.marked), (2, false));
     let all = Menu::arguments(&offered, "/help ").expect("a list");
     assert_eq!(all.rows.len(), 2, "all of it before anything is typed");
 }

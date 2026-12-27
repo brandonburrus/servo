@@ -862,7 +862,6 @@ type Making = (fn(&Desk), &'static str);
 fn holds_lines(kind: Kind) -> Option<Making> {
     match kind {
         Kind::Refresh | Kind::Ask | Kind::Command | Kind::Close => None,
-        Kind::Direct => Some((|desk| desk.sends("@reviewer look"), "direct @reviewer look")),
         Kind::Mode => Some((
             |desk| desk.press(KeyCode::Char('p'), KeyModifiers::CONTROL),
             "mode Auto",
@@ -877,7 +876,6 @@ async fn a_command_behind_a_call_that_is_refused_is_not_run() {
     for kind in [
         Kind::Refresh,
         Kind::Ask,
-        Kind::Direct,
         Kind::Mode,
         Kind::Shell,
         Kind::Close,
@@ -896,11 +894,7 @@ async fn a_command_behind_a_call_that_is_refused_is_not_run() {
         desk.until("waits", |desk| desk.waiting() == 1).await;
 
         session.answers(call, Err(Error::Other("the log is full".to_owned())));
-        match kind {
-            // A message comes back ahead of a command, which `Up` has.
-            Kind::Direct => desk.draft_is("@reviewer look").await,
-            _ => desk.draft_is("!deploy").await,
-        }
+        desk.draft_is("!deploy").await;
         settled().await;
         assert!(took(&session).is_empty(), "{kind:?}: {:?}", took(&session));
     }

@@ -597,8 +597,6 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   through the path, or `AGENT` purple when it is the whole name of an agent, and a paste is `PASTE` lavender as shown or held. A pasted
   slash, `!` or `@` is plain `PROSE`, and a mid-prompt path or unfinished slash
   word is plain `PROSE`.
-- **A line that names an agent says where it goes**, before the arrow and in every terminal: `Start reviewer` or `Tell agent 3` with an `AGENT` arrow, which
-  is `DIM` until the line has words for the agent, or `Main session`, with `Steer` or `Queue for` ahead of it while a turn runs.
 - **The `→` reports what Enter will do**: `DIM` on a field with neither text nor
   files, `STEER` blue when the line will start a turn, and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
@@ -694,11 +692,18 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **An argument row is what the command offers.** From the space after a
   command's name, the list is headed `╭─ Arguments ─╮` and each row shows the
   command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
-  and its detail at the right. A label takes up to two thirds of the row. `Tab`
-  takes a row. `Enter` runs the line as typed until a row has been moved to,
+  and its detail at the right. A label takes up to two thirds of the row.
+  `Enter` runs the line as typed until a row has been moved to,
   because what was typed may be what was meant, so no row is drawn as selected
-  before that and the first `Down` selects the first one. The list is gone when the command
-  offers nothing and when the line already holds a row whole.
+  before that and the first `Down` or `Tab` selects the first one. The list is gone when the command
+  offers nothing.
+- **It stays while a longer name starts with what is typed.** `@echo` keeps the list when there is an `echo2`, with
+  `echo` first and picked, because the name that is whole may not be the one meant. With nothing longer it closes.
+- **`Tab` moves and `Enter` takes**, as in an editor, by owner decision. `Tab` and `Shift+Tab` go round as `Down` and `Up` do. With
+  one row there is nowhere to go, so `Tab` puts it in the line.
+- **What `Enter` does depends on what comes next.** An agent, a skill, and a file are words of a message that goes on: the name
+  goes into the line with a space, the list closes, and the next `Enter` sends. A command runs, also with an argument that was picked. One
+  that needs an argument (its usage starts with `<`, as `/rename <name>`) goes into the line with a space instead.
 
 ### The reply's state mark and its thought
 
@@ -1810,7 +1815,7 @@ What the person has to act on comes first. It stands under a screen too, without
 - **The keys on the status line are chosen by focus.** Up to four
   key-and-verb pairs, each a bright key cap and a dim verb. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
-  (`↑/↓ Move`, `Tab Complete`, `Esc Close`); a bare field teaches the ones that
+  (`↑/↓ Move`, `Enter Run` or `Enter Select`, `Esc Close`); a bare field teaches the ones that
   are not obvious (`Shift+Enter Newline`, and `Ctrl+O Expand` while something can be opened) and adds `Ctrl+Enter`
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not

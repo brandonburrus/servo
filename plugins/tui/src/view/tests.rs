@@ -170,8 +170,6 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         prompt: "run the tests",
         cursor: "run the tests".len(),
         marks: Vec::new(),
-        goes: None,
-        refusal: None,
         shell: false,
         notice: None,
         model: "claude-sonnet-5",
@@ -1827,53 +1825,22 @@ fn rendered_tool(tool: Tool, width: usize, commands: CommandLevel) -> Vec<String
 #[test]
 fn the_field_is_as_tall_as_the_line_the_control_leaves() {
     let wide = "x".repeat(75);
-    assert_eq!(field_room(80, None), 74, "eighty columns, no control word");
+    assert_eq!(field_room(80, false), 74, "eighty columns, no control word");
+    assert_eq!(field_room(80, true), 68, "eighty columns, with the word");
     assert_eq!(
-        field_room(80, Some("Steer")),
-        68,
-        "eighty columns, with the word"
-    );
-    assert_eq!(
-        prompt_rows(&wide, 80, None, usize::MAX),
+        prompt_rows(&wide, 80, false, usize::MAX),
         2,
         "seventy-five cells wrap"
     );
     assert_eq!(
-        prompt_rows(&wide, 80, Some("Steer"), usize::MAX),
+        prompt_rows(&wide, 80, true, usize::MAX),
         2,
         "and wrap with the word before the arrow"
     );
-    assert_eq!(prompt_rows("run the tests", 80, None, usize::MAX), 1);
+    assert_eq!(prompt_rows("run the tests", 80, false, usize::MAX), 1);
     // A field is never laid out with nothing to draw on: the narrowest window
     // still gets one row and one cell.
-    assert_eq!(field_room(1, Some("Steer")), 1);
-}
-
-/// While a turn runs, the word before the arrow says what becomes of the line there and that
-/// no agent gets it, and the last row leaves room for all of it.
-#[test]
-fn a_line_that_names_an_agent_says_that_it_goes_to_the_main_session() {
-    let working = Status::Working;
-    let mut open = view(&[], &working);
-    open.goes = Some((crate::mention::Goes::Session, true));
-    for (mode, word) in [
-        (SubmitWhileRunning::Steer, "Steer main session →"),
-        (SubmitWhileRunning::Queue, "Queue for main session →"),
-    ] {
-        open.submit_while_running = mode;
-        let drawn = drawn_at(&open, 80, 12);
-        assert!(drawn.contains(word), "{drawn}");
-    }
-    let long = "word ".repeat(13);
-    open.prompt = &long;
-    open.cursor = long.len();
-    let drawn = drawn_at(&open, 80, 12);
-    let last = drawn.lines().find(|row| row.contains('→')).expect("a row");
-    assert!(last.contains("Queue for main session →"), "{drawn}");
-    assert!(
-        !last.contains("word word word word"),
-        "the line wraps: {drawn}"
-    );
+    assert_eq!(field_room(1, true), 1);
 }
 
 /// Every row of the field is the field's own width, and only the row with the

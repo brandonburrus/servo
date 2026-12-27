@@ -333,31 +333,27 @@ program's tools. Use `commands` and `read_only` to restrict an agent.
 In the terminal's prompt, `@` and the name of a definition mean that agent:
 
 ```text
-@reviewer check the parser
+fix the parser, then have @reviewer check it and @tester run the tests
 ```
 
-A line that starts with an agent and has no second mention goes to the agent, without a request
-to your session's model:
+The message goes to your session like any other, and your session does the delegating. With the
+message, its model gets a note from Servo that has a line for each agent you name:
 
-| Agents of that definition that this session started | What happens |
+- the IDs of the agents of that definition that this session started and that are queued or running
+  when the message is read, with the command that messages one
+- the command that starts a new one, or why none can start
+
+What you can write:
+
+| Message | What it asks for |
 |---|---|
-| None queued or running | One starts with the words after the name as its task, as with `/agents start --agent`. One that has ended is not continued. |
-| One queued or running | It gets the words as a message, as with `/agents send`. |
-| Two or more | The line goes to your session. |
+| `@reviewer check the parser` | A reviewer with that task. |
+| `@reviewer check the parser @reviewer check the lexer` | Two reviewers. The note says how often you named one. |
+| `@reviewer` | A reviewer, with a task your session takes from the conversation. |
 
-- Files in the line do not count as a second agent. Their paths stay in the task as you typed
-  them, and the agent can open them. An [attached file](/reference/built-in-plugins/tui/#attached-files)
-  cannot be sent to an agent.
-- When the line cannot be sent, because it has no words after the name or the start is refused, it
-  stays in the prompt with the reason.
-- The line does not wait for a running turn, runs no `user_message` hook, and does not name the session. The
-  transcript shows it with `Started agent 3 (reviewer)` or `Told agent 3 (reviewer)`.
-- The session's model learns of it at its next request. Servo says which agent was started or messaged, and your
-  line follows as your own words.
-
-Any other line that names agents goes to your session as you typed it. That includes a line with the same agent twice:
-`@reviewer check the parser @reviewer check the lexer` asks for two reviewers. The model also gets a note from Servo with
-each agent the line names, the IDs of those running when the message is read, and the command that starts or messages it.
+The agents your session starts follow every rule of the [`agent` command](#the-agent-command). To start or
+message one yourself, without a request to the model, use
+[`/agents`](/reference/slash-commands/agents/#starting-one).
 
 The name has to match in full and in the same case. Punctuation that ends the word is left out, so
 `@reviewer, check it` works. A name in quotes, or one with a `/` or a `.`, is always a file, so `@./reviewer` reaches a file of

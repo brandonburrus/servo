@@ -194,13 +194,12 @@ pub(crate) fn undelivered(events: &[Event]) -> Vec<Directed> {
                 label,
                 started,
                 text,
-                line,
             } => Some(Directed {
                 seq: event.seq().filter(|seq| !told.contains(seq))?,
                 id: id.clone(),
                 label: label.clone(),
                 started: *started,
-                words: line.as_ref().unwrap_or(text).clone(),
+                words: text.clone(),
             }),
             _ => None,
         })

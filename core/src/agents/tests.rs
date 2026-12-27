@@ -1363,22 +1363,6 @@ async fn a_resumed_session_is_told_once_what_the_owner_did() {
     assert_eq!(all[directed.len()..], [["hold:b"]]);
 }
 
-/// One that ended before the words arrived is left as it is, where `send` continues it.
-#[tokio::test]
-async fn words_for_an_agent_at_work_do_not_continue_one_that_ended() {
-    let top = Top::new().await;
-    let started = top.session.start_child(ChildSpec::new("hold:a")).await;
-    let started = started.expect("started");
-    in_state(&started, AgentState::Running).await;
-    let told = started.send_if_working("shorter").await.expect("sent");
-    assert_eq!(told, Some(AgentSent::Delivered));
-    started.stop().await.expect("stopped");
-    let told = started.send_if_working("still there?").await;
-    assert_eq!(told.expect("no fault"), None);
-    assert_eq!(started.info().await.state, AgentState::Stopped);
-    assert!(started.send_if_working(" ").await.is_err());
-}
-
 /// The owner reads the name above the command they are asked to allow, so a model may not
 /// speak to them there either.
 #[tokio::test]

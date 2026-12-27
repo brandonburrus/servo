@@ -66,34 +66,34 @@ Type the task after `/agents start`, with no quotes:
 To start one of your [custom agents](/docs/customize/agents/), you can also pick it in
 `/agents`, under **You can start**, and type its task there.
 
-With a custom agent, `@` and its name are quicker:
+The answer arrives in your conversation like any other. Options go before the task, such
+as `--worktree` and `--read-only` for the two setups below. The
+[`/agents` reference](/reference/slash-commands/agents/#starting-one) has the rest.
 
-<Prompt>
-  @reviewer Check the error handling in src/parser.rs
-</Prompt>
+## Name an agent in a message
 
-If no `reviewer` is working, this starts one with that task. If one is already
-working, it gets your words as a message instead. The words before the send arrow say
-which of the two happens before you press `Enter`. Your session goes on with what it was
-doing, and learns about the agent the next time it asks the model.
-
-The line goes straight to the agent only when it starts with the agent's name and has no
-second mention, of another agent or of the same one. Anything else is a request to your session, which starts or messages the agents
-when their part is due:
+Type `@` and pick one of your [custom agents](/docs/customize/agents/) to ask your session for
+that one:
 
 <Prompt>
   Fix the parser, then have @reviewer check it and @tester run the tests
 </Prompt>
 
-To start two agents of one kind, name it twice:
+Your session does the delegating. It writes each agent's task from your message and from the
+conversation, and starts the agent when its part is due. If a `reviewer` is already working, your
+session can message that one or start another.
+
+Because it knows the conversation, the name alone can be enough:
+
+<Prompt>
+  @reviewer
+</Prompt>
+
+To get two agents of one kind, name it twice:
 
 <Prompt>
   @reviewer Check the parser @reviewer Check the lexer
 </Prompt>
-
-The answer arrives in your conversation like any other. Options go before the task, such
-as `--worktree` and `--read-only` for the two setups below. The
-[`/agents` reference](/reference/slash-commands/agents/#starting-one) has the rest.
 
 ## Keep edits apart with worktrees
 

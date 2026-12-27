@@ -18,18 +18,18 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, Complete, Data, DeliveryKind,
-    DirectInput, DropQueued, History, Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews,
-    ReadChanges, ReadData, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals, Reload,
-    RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
+    DropQueued, History, Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges,
+    ReadData, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals, Reload, RunShell,
+    SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
-    Completions, ConfigApplied, Delivery, DirectLine, Error, Event, EventPayload, EventStream,
-    FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
-    PermissionCheck, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
-    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
-    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    Completions, ConfigApplied, Delivery, Error, Event, EventPayload, EventStream, FileDiff,
+    ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck,
+    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptAdornment,
+    PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result,
+    SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
     SlashCommandEntry, Spawned, SpendingReport, SpendingTotals, Standing, StatusContribution,
     StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome,
     TurnReason, WarnParams, WatchFrom, Watched,
@@ -840,10 +840,6 @@ impl SessionDriver for RemoteSession {
                 "the message went somewhere unknown".to_owned(),
             )),
         }
-    }
-
-    async fn direct(&self, line: DirectInput) -> Result<Option<DirectLine>> {
-        self.call(line).await.map(|directed| directed.agent)
     }
 
     async fn resolve_approval(&self, id: &ApprovalId, decision: ApprovalDecision) -> Result<()> {

@@ -745,12 +745,9 @@ impl Conversation {
             }
             EventPayload::Notice { message, .. } => Self::safe(message),
             EventPayload::AgentQueued { label, .. } => Self::safe(label),
-            EventPayload::AgentDirected {
-                label, text, line, ..
-            } => {
+            EventPayload::AgentDirected { label, text, .. } => {
                 Self::safe(label);
                 Self::safe(text);
-                Self::safe_option(line);
             }
             EventPayload::AgentReport { content, .. } => Self::safe(content),
             EventPayload::ApprovalRequested { detail, .. } => {
@@ -909,15 +906,6 @@ impl Conversation {
                 self.agent(id, Step::Queued { label, at });
                 false
             }
-            // One that the command said, when no line was typed for it.
-            EventPayload::AgentDirected { line: None, .. } => false,
-            EventPayload::AgentDirected {
-                id,
-                label,
-                started,
-                line: Some(line),
-                ..
-            } => self.agent_directed(&id, &label, started, line),
             // One whose end is reported already has no answer to come.
             EventPayload::AgentEnded {
                 id,
@@ -1321,31 +1309,6 @@ impl Conversation {
             None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
-        true
-    }
-
-    /// A line that went to an agent, and which.
-    fn agent_directed(&mut self, id: &str, label: &str, started: bool, line: String) -> bool {
-        let start = line.len() - line.trim_start().len();
-        let name = line[start..].split(char::is_whitespace).next();
-        let name = start..start + name.map_or(0, str::len);
-        self.push_block(Block::User {
-            text: line,
-            ran: true,
-            files: Vec::new(),
-            attachments: Vec::new(),
-            marks: Vec::new(),
-            agents: vec![name],
-        });
-        let did = match started {
-            true => "Started",
-            false => "Told",
-        };
-        self.push_block(Block::Note {
-            kind: NoteKind::Agent,
-            text: format!("{did} agent {id} ({label})"),
-        });
-        self.reply = None;
         true
     }
 

@@ -9,8 +9,7 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use futures::future::join_all;
 use servo_agent_sdk::{
-    CompletionKind, Completions, DirectLine, Error, LineName, NameSource, NamedLine, Reference,
-    Result, SessionOps,
+    CompletionKind, Completions, LineName, NameSource, NamedLine, Reference, SessionOps,
 };
 
 use super::Name;
@@ -98,33 +97,6 @@ impl Sources {
         });
         let notes = join_all(asked).await.into_iter();
         notes.filter_map(|note| note.ok()?.ok()?).collect()
-    }
-
-    /// Give a line to the source that holds the name it starts with.
-    pub(crate) async fn direct(
-        &self,
-        text: &str,
-        expand: &[Range<usize>],
-        files: bool,
-        session: Arc<dyn SessionOps>,
-    ) -> Result<Option<DirectLine>> {
-        let taken = self.named(text, expand).into_iter().find(|(_, line)| {
-            let first = line.names.first();
-            first.is_some_and(|name| text[..name.range.start].trim().is_empty())
-        });
-        let Some((source, line)) = taken else {
-            return Ok(None);
-        };
-        let line = line.with_files(files);
-        AssertUnwindSafe(source.direct(&line, session))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|_| {
-                Err(Error::Other(format!(
-                    "the {} plugin failed to take the line",
-                    source.id()
-                )))
-            })
     }
 
     /// Put what the sources have for `typed` around `files`, the files that finish it.

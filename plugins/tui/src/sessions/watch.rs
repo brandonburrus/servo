@@ -413,13 +413,6 @@ async fn sends(
         draft,
     } = send;
     let sent = async {
-        // An agent takes the line it starts with, as it does in the session itself.
-        if let Some(session) = &session
-            && let Some(asked) = crate::mention::for_an_agent(&input)
-            && session.direct(asked).await?.is_some()
-        {
-            return Ok(());
-        }
         match session {
             Some(session) if steer => session.steer(input).await.map(drop),
             Some(session) => session.send(input).await.map(drop),

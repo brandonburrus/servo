@@ -10,16 +10,15 @@ use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::protocol::ExecOutcome;
-use servo_agent_sdk::protocol::connection::DirectInput;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AgentOutcome, AgentSent, AgentState, ApprovalDecision,
     ApprovalId, BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
-    CommittedPayload, ContentPart, Delivery, DirectLine, Error, Event, EventStream, FileDiff,
-    HistoryPage, ModelInfo, Moment, MsgId, PermissionAnswer, PermissionId, PermissionMode,
-    PermissionReport, QuestionId, QuestionReply, QueueId, Result, SessionDriver, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, Spawned, SpendingReport, Standing, StoppedBy,
-    StreamItem, TransientPayload, TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
+    CommittedPayload, ContentPart, Delivery, Error, Event, EventStream, FileDiff, HistoryPage,
+    ModelInfo, Moment, MsgId, PermissionAnswer, PermissionId, PermissionMode, PermissionReport,
+    QuestionId, QuestionReply, QueueId, Result, SessionDriver, SessionId, SessionOps, SessionRef,
+    SessionSnapshot, Spawned, SpendingReport, Standing, StoppedBy, StreamItem, TransientPayload,
+    TurnId, TurnOutcome, TurnReason, WatchFrom, Watched, Withdrawal,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -230,8 +229,6 @@ pub(crate) struct FakeTree {
     /// The calls it sits on, each until the test says what it comes to.
     slow: Arc<Slow>,
     pub(crate) mode: Mutex<PermissionMode>,
-    /// The agent that takes each line that starts with a name.
-    pub(crate) directs: Mutex<Option<DirectLine>>,
     /// How many surfaces show it and what is left in it, for one that runs in a process of
     /// its own.
     pub(crate) hosted: Mutex<Option<(usize, Standing)>>,
@@ -307,7 +304,6 @@ impl FakeTree {
             heard: Arc::default(),
             slow: Arc::default(),
             mode: Mutex::default(),
-            directs: Mutex::default(),
             hosted: Mutex::default(),
             ended: AtomicBool::default(),
             queue: Mutex::default(),
@@ -668,21 +664,6 @@ impl SessionDriver for FakeTree {
         }
         self.accepts(input);
         Ok(TurnId::new("turn"))
-    }
-
-    async fn direct(&self, input: DirectInput) -> Result<Option<DirectLine>> {
-        self.hears(format!("direct {}", input.text)).await?;
-        let agent = lock(&self.directs).clone();
-        if let Some(agent) = &agent {
-            self.commit(CommittedPayload::AgentDirected {
-                id: agent.id.clone(),
-                label: agent.label.clone(),
-                started: agent.started,
-                text: "the words".to_owned(),
-                line: Some(input.text),
-            });
-        }
-        Ok(agent)
     }
 
     async fn steer(&self, input: servo_agent_sdk::Input) -> Result<Delivery> {
