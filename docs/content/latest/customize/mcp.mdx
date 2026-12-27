@@ -204,8 +204,8 @@ list them and `mcp-docs --read <address>` to read one.
 ## Give a slow tool more time
 
 A tool call is cut off after 120 seconds. For a slow server, raise `timeout_s`
-on its entry. Every command also has its own limit, 120 seconds by default, so
-raise `bash.default_timeout_s` to match.
+on its entry. A command that takes longer than 120 seconds goes on as a
+[background job](/docs/use/background-jobs/), so there is nothing else to raise.
 
 ## Answering a server question
 

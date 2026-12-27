@@ -225,6 +225,7 @@ fn a_rewritten_output_keeps_its_counts_honest() {
         output_bytes: 4,
         output_lines: 1,
         binary: false,
+        job: None,
     };
     output.set_text("one\ntwo\nthree");
     assert_eq!(output.output_bytes, 13);

@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
+  ([long commands](tech/long-commands.md), `F191`, [ADR-0118](adr/0118-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
+  that the terminal ends it with.
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`

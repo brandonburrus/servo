@@ -122,8 +122,12 @@ and `TERM=dumb`, strips configured credential variables, and adds the session's
 
 Limits apply per command:
 
-- A command runs with the session's timeout; `bash.default_timeout_s` is 120
-  seconds and `bash.max_timeout_s` is 3600 seconds.
+- The model can give a command a timeout of up to `bash.max_timeout_s` (3600
+  seconds). A command that reaches it is killed.
+- A command without a timeout goes on as a
+  [background job](/reference/built-in-plugins/jobs/#commands-that-become-jobs)
+  after `bash.default_timeout_s` (120 seconds). In a session without the `job`
+  command it is killed.
 - Output is shown inline up to `bash.inline_output_bytes` (16384) and
   `bash.inline_output_lines` (400). Beyond that, the output is streamed to
   `outputs/bash-<n>.txt` and the tool result points at the path. A spill saves at

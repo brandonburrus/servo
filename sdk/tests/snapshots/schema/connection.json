@@ -3576,6 +3576,13 @@
             "interrupted": {
               "type": "boolean"
             },
+            "job": {
+              "description": "The background job the command goes on as, when it reached the default time\nlimit. It has not ended, so it has neither an exit code nor a signal.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "output_bytes": {
               "format": "uint64",
               "minimum": 0,
@@ -3733,6 +3740,13 @@
             },
             "interrupted": {
               "type": "boolean"
+            },
+            "job": {
+              "description": "The background job the command goes on as, when it reached the default time\nlimit. It has not ended, so it has neither an exit code nor a signal.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "msg_id": {
               "$ref": "#/$defs/MsgId",

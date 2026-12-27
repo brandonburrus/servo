@@ -7,9 +7,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use servo_agent_sdk::{Denial, Error, ExecChild, ExitStatus, Signal};
+use servo_agent_sdk::{Denial, Error, ExecChild, ExitStatus, ProcessSignal, Signal};
 
 /// Ordinals handed out per guard directory.
 ///
@@ -184,6 +184,39 @@ impl Supervisor {
         }
         self.signal_group(Signal::Kill)?;
         self.wait().await
+    }
+
+    /// What signals the group for as long as it runs, whoever waits for it.
+    pub(crate) fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> {
+        self.child.as_ref().and_then(|child| child.signal_handle())
+    }
+
+    /// Keep the record of the group at `path` from here on.
+    ///
+    /// It is renamed, so there is one record at every moment, with the time that the
+    /// command started.
+    pub(crate) fn move_guard(&mut self, path: &Path) -> servo_agent_sdk::Result<()> {
+        match &self.guard {
+            Some(guard) => std::fs::rename(guard, path).map_err(|error| {
+                Error::Process(format!("its process record could not be moved: {error}"))
+            })?,
+            None => self
+                .child
+                .as_ref()
+                .expect("the supervisor still owns its child")
+                .guard(path)?,
+        }
+        self.guard = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    /// Let go of a running child, which whoever takes it has to wait for and whose
+    /// record is theirs to remove.
+    pub(crate) fn release(mut self) -> Box<dyn ExecChild> {
+        self.guard = None;
+        self.child
+            .take()
+            .expect("the supervisor still owns its child")
     }
 
     /// The command finished and was already waited on: remove its record and

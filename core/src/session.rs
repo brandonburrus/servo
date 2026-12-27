@@ -97,8 +97,8 @@ use crate::provider::{signs_text, takes_cache_key, thinking_rule};
 use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{
-    CallClocks, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError, ShellState,
-    Stop,
+    CallClocks, Handover, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError,
+    ShellState, Stop,
 };
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
@@ -3364,6 +3364,7 @@ impl Session {
         payload.exit_code = output.exit_code;
         payload.signal = output.signal;
         payload.timed_out = Some(output.timed_out);
+        payload.job = output.job.clone();
         payload.truncated = Some(output.truncated);
         payload.output_path = output
             .output_path
@@ -4890,7 +4891,9 @@ impl Session {
         // written twice.
         let pass = self.redaction.pass();
         let tap = RedactingTap::tool(&self.emitter, call_id.clone(), pass.clone());
+        let handover = self.handover(&args, scope.as_ref());
         let call = ShellCall {
+            soft: handover.as_ref(),
             dir: args.dir.as_deref(),
             timeout_s: args.timeout,
             files: Some(&files),
@@ -4928,6 +4931,17 @@ impl Session {
         self.finish_tool(payload);
         // A command inside the call can be the one nobody could answer for.
         self.permissions.unanswered().map(stopped_for)
+    }
+
+    /// What a call that sets no timeout goes on as at the default one, when the session
+    /// has the command that looks after jobs.
+    fn handover<'a>(&self, args: &BashArgs, scope: Option<&'a CallScope>) -> Option<Handover<'a>> {
+        let hosted = self.settings.dispatcher.as_ref()?.hosts("job");
+        (hosted && args.timeout.is_none()).then(|| Handover {
+            label: self.scrubbed(args.description.clone()),
+            line: self.scrubbed(args.command.clone()),
+            scope,
+        })
     }
 
     /// Hold what a command left for the next one in its named shell, and say so for
@@ -5224,7 +5238,8 @@ impl Session {
             )
             .with_output_bytes(output.output_bytes)
             .with_output_lines(output.output_lines)
-            .with_binary(output.binary),
+            .with_binary(output.binary)
+            .with_job(output.job),
             annotations,
         }
     }
@@ -5732,6 +5747,7 @@ fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
         outcome.output_lines,
         outcome.binary,
     )
+    .with_job(outcome.job.clone())
 }
 
 /// Report what background reconciliation found in the guard directory.
