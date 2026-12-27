@@ -23,7 +23,8 @@ use crate::app::{App, notch, plain};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::list;
 
-pub(crate) use draw::draw;
+pub(crate) use draw::{PRICING, draw, one_line, tokens};
+pub(crate) use sum::money;
 
 /// The rows a notch of the wheel moves by.
 const NOTCH: usize = 3;
@@ -119,6 +120,16 @@ impl Screen {
             room_beside: Cell::new(1),
             split: Cell::new(0),
         }
+    }
+
+    /// The screen, by model with the cursor on `model` when one is given.
+    pub(crate) fn on(names: ModelNames, model: Option<String>) -> Self {
+        let mut screen = Self::new(names);
+        if let Some(model) = model {
+            screen.view = View::Models;
+            screen.at = Place::Model(model);
+        }
+        screen
     }
 
     fn report(&self) -> Option<&SpendingReport> {

@@ -273,6 +273,31 @@ fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
+/// The published binary, with every plugin it ships, keeps the base prompt inside its
+/// budget, from a folder whose path is longer than the prompt has room for.
+#[test]
+fn the_shipped_base_prompt_fits_its_budget() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let folder = scratch.path().join("checkout-name/".repeat(18));
+    std::fs::create_dir_all(&folder).expect("a folder with a long path");
+    let mock = Mock::start(Vec::new());
+    let output = harness::command(scratch.path(), &mock.base_url())
+        .current_dir(&folder)
+        .args(["session", "inspect", "--system-prompt", "--json"])
+        .output()
+        .expect("the inspection runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr was {stderr:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
+    let tokens = |name: &str| report[name].as_u64().expect("a number of tokens");
+    let (base, budget) = (tokens("base_tokens"), tokens("base_budget_tokens"));
+    assert!(base > 0 && base <= budget, "{base} of {budget}: {report}");
+    assert!(
+        report["prompt"].to_string().contains("- cwd: …"),
+        "{report}"
+    );
+}
+
 /// A prompt over `budgets.system_prompt_warn_limit` says so once: the report
 /// carries the line, and a second copy on stderr shows up twice in a terminal.
 #[test]

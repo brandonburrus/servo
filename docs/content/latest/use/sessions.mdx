@@ -402,7 +402,7 @@ behavior.
 
 ## Limit what sessions take on disk
 
-Servo keeps your conversations for good. The files around them can go: restore
+Servo keeps your conversations unless you tell it not to. The files around them can go: restore
 points for `/undo`, long command output, and logs of background jobs. Servo
 removes those from sessions you have not used for 30 days, and sooner when all
 sessions together take more than 16 GiB.
@@ -441,6 +441,10 @@ Change the limits or the age in your own config:
 Set `"over_limit": "warn"` there and Servo removes nothing but temporary files by
 itself. It tells you when the sessions pass the limit, and you decide with
 [`servo storage trim`](/reference/commands/storage/#servo-storage-trim).
+
+Set it to `"delete"` and Servo also deletes the oldest conversations when removing
+other files is not enough. Sessions that you keep, or that
+[hold unfinished work](/reference/commands/storage/#deleting-whole-sessions), stay.
 
 ## Inspect what the model saw
 

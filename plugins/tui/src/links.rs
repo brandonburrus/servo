@@ -7,6 +7,7 @@
 //! the escape a terminal reads. The colour never reaches the terminal.
 
 use std::num::NonZeroU16;
+use std::ops::Range;
 use std::sync::Mutex;
 
 use ratatui::buffer::{Buffer, CellDiffOption};
@@ -67,6 +68,68 @@ fn target(url: &str) -> Option<String> {
         }
     }
     Some(target)
+}
+
+/// Where the bare `http` and `https` addresses in `text` are.
+///
+/// An address runs to the first character that ends one in prose: a space, a
+/// quote, an angle bracket, or anything outside ASCII that is no letter or
+/// digit. The punctuation of the sentence around it is left out, and so is a
+/// closing bracket that it does not open itself. One that continues a longer
+/// scheme, such as `git+https:`, is not a web address.
+pub(crate) fn addresses(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("://") {
+        let host = from + at + "://".len();
+        let before = &text[from..from + at];
+        from = host;
+        let scheme = before
+            .rfind(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '+' | '-' | '.'))
+            .map_or(before, |last| &before[last..])
+            .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+        if !["http", "https"]
+            .iter()
+            .any(|web| scheme.eq_ignore_ascii_case(web))
+            || !text[host..].starts_with(char::is_alphanumeric)
+        {
+            continue;
+        }
+        let end = text[host..]
+            .find(ends_an_address)
+            .map_or(text.len(), |length| host + length);
+        let end = host + without_punctuation(&text[host..end]).len();
+        found.push(host - "://".len() - scheme.len()..end);
+        from = end;
+    }
+    found
+}
+
+fn ends_an_address(c: char) -> bool {
+    match c.is_ascii() {
+        true => !c.is_ascii_graphic() || matches!(c, '<' | '>' | '"' | '`'),
+        false => !c.is_alphanumeric(),
+    }
+}
+
+/// `address` without the punctuation after it that belongs to the sentence.
+fn without_punctuation(mut address: &str) -> &str {
+    while let Some(last) = address.chars().next_back() {
+        let opening = match last {
+            '?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '~' | '\'' => None,
+            ')' => Some('('),
+            ']' => Some('['),
+            '}' => Some('{'),
+            _ => break,
+        };
+        if let Some(opening) = opening
+            && address.matches(opening).count() >= address.matches(last).count()
+        {
+            break;
+        }
+        address = &address[..address.len() - last.len_utf8()];
+    }
+    address
 }
 
 /// Turn every tag left in a drawn frame into a link around its cell.

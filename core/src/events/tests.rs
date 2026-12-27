@@ -1902,3 +1902,33 @@ fn a_snapshot_says_when_a_rerun_was_asked_for() {
         .collect();
     assert_eq!(when, [at, at]);
 }
+
+/// What is left can be folded and paged on its own, and goes on as before.
+#[tokio::test]
+async fn a_joined_session_lets_go_of_old_events() {
+    let host = fanout(8);
+    let emitter = emitter_over(&host);
+    commit_turns(&emitter, 1..=2);
+    let here = Fanout::joined(host.watch(WatchFrom::After(0)).expect("it is live").moment);
+    let mut given = 8;
+    let mut first = None;
+    for turn in 3..=2_000 {
+        commit_turns(&emitter, turn..=turn);
+        for event in host.committed_since(Some(given)) {
+            given += 1;
+            here.write(event).expect("it is kept");
+            first = here.let_go_of_old().or(first);
+        }
+        let held = here.committed().len();
+        assert!(held < 2 * JOINED_EVENTS, "{held}");
+    }
+    let first = first.expect("some went");
+    let held = here.committed();
+    assert!(held.len() >= JOINED_EVENTS);
+    assert_eq!(held, host.committed_since(Some(first - 1)));
+    assert!(matches!(held[0].payload, EventPayload::UserMessage { .. }));
+
+    here.restore_history(host.history(first, usize::MAX).events);
+    assert_eq!(here.committed(), host.committed());
+    assert_eq!(here.snapshot(), host.snapshot());
+}

@@ -21,6 +21,7 @@ impl World {
             kinds: kinds().expect("the shipped plugins"),
             config: StorageConfig::default(),
             worktrees: Some(dir.path().join("worktrees")),
+            given: Given::default(),
         };
         Self { _dir: dir, context }
     }
@@ -290,7 +291,7 @@ fn the_daily_cleanup_says_what_it_freed_once_and_what_is_over() {
     world.context.config.limit = Some(1024);
     world.context.config.trim.push("nonsense".to_owned());
 
-    let said = cleaned_up(&world.context);
+    let said = cleaned_up(&world.context, None);
 
     let [
         Said::Note(freed),
@@ -303,5 +304,62 @@ fn the_daily_cleanup_says_what_it_freed_once_and_what_is_over() {
     assert!(freed.contains("from 1 stored session"), "{freed}");
     assert!(over.contains("over the limit of 1.0 KiB"), "{over}");
     assert!(unknown.contains("nonsense"), "{unknown}");
-    assert_eq!(cleaned_up(&world.context), [], "not again today");
+    assert_eq!(cleaned_up(&world.context, None), [], "not again today");
+}
+
+/// Told to delete, a cleanup and a trim name each session that goes with its conversation.
+#[test]
+fn whole_sessions_are_named_when_they_go() {
+    let mut world = World::new();
+    let ids = [2020, 2021, 2022].map(|year| world.session(year));
+    world.context.config.over_limit = OverLimit::Delete;
+    world.context.config.limit = Some(1);
+    assert!(world.shown().contains("3 whole sessions deleted"));
+    let next = &Shown::read(&world.context)
+        .expect("a survey")
+        .json(&world.context)["next_trim"];
+    assert_eq!(next["deleted_sessions"], 3);
+
+    let dry = StorageTrimArgs {
+        dry_run: true,
+        ..StorageTrimArgs::default()
+    };
+    assert_eq!(world.trim(dry, None).0, Ok(0));
+    let (code, asked) = world.trim(StorageTrimArgs::default(), Some("n"));
+    assert_eq!(code, Ok(1));
+    assert!(
+        asked.contains("delete 3 sessions with their conversations"),
+        "{asked}"
+    );
+    // Whoever names what to trim is not asked about the rest.
+    let old = StorageTrimArgs {
+        older_than: Some(1),
+        yes: true,
+        ..StorageTrimArgs::default()
+    };
+    assert_eq!(world.trim(old, None).0, Ok(0));
+    let there = |id: &SessionId| world.context.store.dir(id).expect("a path").exists();
+    assert!(ids.iter().all(there));
+
+    let opens = Some(Resume::Id(ids[0].to_string()));
+    let said = cleaned_up(&world.context, opens);
+    let [Said::Note(deleted), Said::Warning(over)] = said.as_slice() else {
+        panic!("{said:?}");
+    };
+    assert!(
+        deleted.contains("2 sessions with their conversations"),
+        "{deleted}"
+    );
+    assert!(deleted.contains(ids[1].as_str()) && deleted.contains(ids[2].as_str()));
+    assert!(over.contains("over the limit"), "{over}");
+    assert!(there(&ids[0]), "it is about to be opened");
+    assert!(!there(&ids[1]) && !there(&ids[2]));
+
+    let (code, asked) = world.trim(StorageTrimArgs::default(), Some("y"));
+    assert_eq!(code, Ok(0));
+    assert!(
+        asked.starts_with("Delete 1 session with its conversation"),
+        "{asked}"
+    );
+    assert!(!there(&ids[0]));
 }

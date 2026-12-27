@@ -179,11 +179,15 @@ impl Changes {
         snapshot: String,
         way: Way,
     ) -> Result<Self, Refusal> {
-        let tree = |commit: &str| {
-            repo.git(&["rev-parse", "--verify", &format!("{commit}^{{tree}}")])
-                .map(|tree| tree.trim().to_owned())
-        };
-        let trees = (tree(&base)?, tree(&snapshot)?);
+        let printed = repo.git(&[
+            "rev-parse",
+            &format!("{base}^{{tree}}"),
+            &format!("{snapshot}^{{tree}}"),
+        ])?;
+        let trees = printed
+            .split_once('\n')
+            .map(|(base, snapshot)| (base.trim().to_owned(), snapshot.trim().to_owned()))
+            .ok_or_else(|| Refusal::new("git did not say what the commits hold"))?;
         let changed = compare::files(|args, stdin| repo.answer(args, stdin), &trees.0, &trees.1)
             .map_err(|problem| match problem {
                 Problem::Git(refusal) => refusal,
@@ -359,19 +363,37 @@ impl Changes {
         let mut copy = vec![format!("cd {top}")];
         let mut back = vec![format!("cd {top}"), "failed=0".to_owned()];
         let paths: BTreeSet<&str> = self.paths().collect();
-        for (number, path) in paths.into_iter().enumerate() {
+        // One `cp` copies as many files as it can: starting one for each is most of what a
+        // take of many files takes.
+        let mut folders: Vec<Together<'_>> = Vec::new();
+        for path in paths {
             let here = quoted(&format!("./{path}"));
-            let there = quoted(&was.join(number.to_string()).to_string_lossy());
             back.push(format!("rm -f {here} || failed=1"));
             // A link is copied as one, and what it leads to is not read.
-            if self.to.join(path).symlink_metadata().is_ok() {
-                copy.push(format!("cp -pP {here} {there} || exit 1"));
-                let folder = Path::new(path).parent().unwrap_or(Path::new(""));
-                let folder = quoted(&Path::new(".").join(folder).to_string_lossy());
-                back.push(format!(
-                    "{{ mkdir -p {folder} && cp -pP {there} {here}; }} || failed=1"
-                ));
+            if self.to.join(path).symlink_metadata().is_err() {
+                continue;
             }
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            let number = folders
+                .iter()
+                .position(|together| together.takes(name))
+                .unwrap_or_else(|| {
+                    folders.push(Together::default());
+                    folders.len() - 1
+                });
+            folders[number].add(name, here.clone());
+            let there = quoted(&was.join(number.to_string()).join(name).to_string_lossy());
+            let folder = quoted(&format!("./{folder}"));
+            back.push(format!(
+                "{{ mkdir -p {folder} && cp -pP {there} {here}; }} || failed=1"
+            ));
+        }
+        for (number, together) in folders.iter().enumerate() {
+            let to = was.join(number.to_string());
+            fs::create_dir(&to).map_err(unwritable)?;
+            let files = together.files.join(" ");
+            let to = quoted(&to.to_string_lossy());
+            copy.push(format!("cp -pP {files} {to}/ || exit 1"));
         }
         back.push("[ $failed = 0 ]".to_owned());
         // Written down, because the line could be longer than a command may be.
@@ -400,6 +422,39 @@ impl Changes {
             Way::Into => repo.write(&["update-ref", &reference, &self.snapshot], refs),
             Way::BackOut => repo.write(&["update-ref", "-d", &reference], refs),
         }
+    }
+}
+
+/// Files that one `cp` copies into one folder, so no two may have the same name.
+#[derive(Default)]
+struct Together<'a> {
+    names: BTreeSet<std::borrow::Cow<'a, str>>,
+    /// As words of a shell command.
+    files: Vec<String>,
+    bytes: usize,
+}
+
+impl<'a> Together<'a> {
+    /// How long their words may be together, well below what a command may be anywhere.
+    const MOST: usize = 64 * 1024;
+
+    /// What a file system may take for the same name. Which others are the same depends on
+    /// it, so two names that are not ASCII never go together.
+    fn key(name: &str) -> std::borrow::Cow<'_, str> {
+        match name.is_ascii() {
+            true => name.to_ascii_lowercase().into(),
+            false => "/".into(),
+        }
+    }
+
+    fn takes(&self, name: &str) -> bool {
+        self.bytes < Self::MOST && !self.names.contains(&Self::key(name))
+    }
+
+    fn add(&mut self, name: &'a str, word: String) {
+        self.names.insert(Self::key(name));
+        self.bytes += word.len();
+        self.files.push(word);
     }
 }
 

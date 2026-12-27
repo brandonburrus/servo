@@ -4,16 +4,24 @@
 //! stored sessions to hand it, from the session store the other session commands
 //! share, and prints what it returns. Nothing here asks a provider anything.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_core::{
     ConfigOverride, EVENTS_FILE, SESSION_ENV, SessionStore, Sources, StoreError,
 };
-use servo_agent_plugin_budgeting::usage::{Day, Query, Scope, SessionSource, Unreadable, report};
-use servo_agent_sdk::{PriceTable, Warning, resume};
+use servo_agent_plugin_budgeting::usage::{
+    Day, Query, Report, Row, Scope, SessionSource, Unreadable, report, report_while,
+};
+use servo_agent_sdk::{
+    PriceTable, Result as Answer, SessionId, Skipped, Usage, UsageNews, UsageReport, UsageRow,
+    Warning, resume,
+};
 
 use crate::app::sources_for;
 use crate::args::{Access, Fail, UsageArgs};
+use crate::manager::failed;
 use crate::out::Out;
 use crate::verbs::Verb;
 use crate::{sessions, table};
@@ -28,6 +36,8 @@ struct Gathered {
     warnings: Vec<Warning>,
     /// The sessions the store could not list, for the report to say it left out.
     skipped: Vec<Unreadable>,
+    /// How many sessions have no folder to tell their project by.
+    gone: usize,
 }
 
 /// The session to report on: the flag, else the session this command runs inside.
@@ -151,6 +161,7 @@ fn gather(
                     reason: skipped.error.to_string(),
                 })
                 .collect(),
+            gone,
         });
     };
     // A session asked for by name that cannot be read is the answer to the
@@ -160,6 +171,7 @@ fn gather(
             scope: Scope::Session(source),
             warnings: Vec::new(),
             skipped: Vec::new(),
+            gone: 0,
         });
     }
     match listed.skipped.into_iter().find(|skipped| skipped.id == id) {
@@ -240,6 +252,79 @@ fn say(
         report.render_text(table::render)
     };
     Ok(Said { stdout, warnings })
+}
+
+/// Add up for a surface what the sessions of `store` used, or those of the project that
+/// `project` is in, and tell of it until `stop` is set or `tell` says that nobody listens.
+pub(crate) fn stream(
+    store: &SessionStore,
+    prices: &PriceTable,
+    project: Option<&Path>,
+    stop: &AtomicBool,
+    tell: impl Fn(Answer<UsageNews>) -> bool,
+) {
+    let gathered = match gather(store, None, None, project) {
+        Ok(gathered) => gathered,
+        Err(error) => {
+            tell(Err(failed(error)));
+            return;
+        }
+    };
+    let of = match &gathered.scope {
+        Scope::Session(_) => 1,
+        Scope::All(sessions) | Scope::Here { sessions, .. } => sessions.len(),
+    };
+    // A person sees no more than the hundredths of it.
+    let step = (of / 100).max(1);
+    let goes_on = |done: usize| {
+        !stop.load(Ordering::Relaxed)
+            && (!done.is_multiple_of(step) || tell(Ok(UsageNews::Read { done, of })))
+    };
+    let query = Query {
+        scope: gathered.scope,
+        since: None,
+        cache_visible: true,
+    };
+    let read = report_while(&query, prices, goes_on).report;
+    let read = read.with_skipped(gathered.skipped);
+    if !stop.load(Ordering::Relaxed) {
+        tell(Ok(UsageNews::Report(
+            told(&read).with_unplaced(gathered.gone),
+        )));
+    }
+}
+
+/// `report` as a surface has it.
+fn told(report: &Report) -> UsageReport {
+    let priced: HashSet<&str> = report
+        .rows()
+        .iter()
+        .filter(|row| row.figures().cost_units().is_some())
+        .map(Row::model)
+        .collect();
+    let rows = report.rows().iter().map(|row| {
+        let figures = row.figures();
+        let mut usage = Usage::default();
+        usage.input_tokens = figures.input_tokens();
+        usage.output_tokens = figures.output_tokens();
+        usage.cached_tokens = figures.cached_tokens();
+        usage.cache_write_tokens = figures.cache_write_tokens();
+        // A provider that says itself what it charged says nothing of a request that failed.
+        // On a day with no other one that is no cost, which is not an unknown one.
+        let cost = figures
+            .cost_units()
+            .or_else(|| priced.contains(row.model()).then_some(0));
+        UsageRow::new(row.day(), row.model())
+            .with_turns(figures.turns())
+            .with_requests(figures.requests())
+            .with_usage(usage)
+            .with_cost(cost)
+    });
+    let unread = report
+        .skipped()
+        .iter()
+        .map(|unread| Skipped::new(SessionId::from(unread.id.clone()), unread.reason.clone()));
+    UsageReport::new(report.sessions(), rows.collect()).with_unread(unread.collect())
 }
 
 /// The servo home a session command was started under, read from the session's own

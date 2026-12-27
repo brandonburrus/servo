@@ -518,6 +518,7 @@ fn executor_with_broker() -> MacosExecutor {
         read_only: false,
         home: None,
         watcher: Arc::new(watcher(None).expect("watcher")),
+        reads_denials: true,
         grants: AtomicU32::new(0),
     }
 }
@@ -5553,6 +5554,27 @@ fn write_to(path: &Path) -> Option<Grant> {
         vec![path.to_str().expect("utf-8").to_owned()],
         None,
     )))
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn an_executor_nobody_asks_for_refusals_refuses_the_same_and_reports_none() {
+    let root = home_scratch("unread-denials");
+    let workspace = root.path().join("workspace");
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    std::fs::write(&outside, "kept").expect("file");
+    let refused = format!("echo x > {}", shell_quote(&outside));
+    for reads in [true, false] {
+        let (context, _) = session_context(root.path(), &workspace);
+        let executor = MacosExecutorFactory
+            .create(&context.with_reads_denials(reads))
+            .expect("executor");
+        let (status, denials) = run_granted(&executor, &workspace, &refused, None).await;
+        assert!(!status.success());
+        assert_eq!(!denials.is_empty(), reads);
+        assert_eq!(std::fs::read_to_string(&outside).expect("kept"), "kept");
+    }
 }
 
 #[test]
