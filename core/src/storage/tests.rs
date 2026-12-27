@@ -7,6 +7,7 @@ use super::*;
 use crate::store::NewSession;
 
 mod deleting;
+mod over;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const CHECKPOINTS: &str = "plugins/checkpoints/repo/objects/pack";
@@ -117,7 +118,15 @@ impl Home {
     }
 
     fn daily_for(&self, config: &StorageConfig, work: Duration) -> Option<Daily> {
-        daily_at(&self.store, &self.kinds, config, self.now, work).expect("a pass")
+        daily_at(
+            &self.store,
+            &self.kinds,
+            config,
+            &NeverDeletes,
+            None,
+            (self.now, work),
+        )
+        .expect("a pass")
     }
 
     /// Leave 32 KiB in the temporary folder of `id`, some of it where nothing can be
@@ -137,7 +146,20 @@ impl Home {
 
     /// Trim everything that may go, whatever its age.
     fn trim_all(&self) -> Trimmed {
-        trim(&self.store, &self.kinds, &everything()).expect("a trim")
+        trim(&self.store, &self.kinds, &everything(), &NeverDeletes).expect("a trim")
+    }
+}
+
+/// For what must not come to deleting a session.
+struct NeverDeletes;
+
+impl Deletes for NeverDeletes {
+    fn plan(&self, contents: Contents) -> Plan {
+        panic!("{:?} was to be deleted", contents.sessions)
+    }
+
+    fn carry_out(&self, _: &Deleting<'_>, going: Going) -> Vec<String> {
+        panic!("{:?} was deleted", going.sessions)
     }
 }
 
@@ -253,7 +275,7 @@ fn over_the_limit_the_least_recently_used_go_first_and_only_as_far_as_needed() {
 
 impl Home {
     fn trim_with(&self, config: &StorageConfig) -> Trimmed {
-        trim(&self.store, &self.kinds, &Trim::by(config)).expect("a trim")
+        trim(&self.store, &self.kinds, &Trim::by(config), &NeverDeletes).expect("a trim")
     }
 }
 
@@ -367,7 +389,7 @@ fn a_dry_run_says_what_would_go_and_changes_nothing() {
         dry_run: true,
         ..everything()
     };
-    let would = trim(&home.store, &home.kinds, &dry).expect("a trim");
+    let would = trim(&home.store, &home.kinds, &dry, &NeverDeletes).expect("a trim");
     assert!(home.has(&id, "outputs/bash-1.txt"));
     assert!(!home.has(&id, STORAGE_FILE));
     let did = home.trim_all();
@@ -385,7 +407,7 @@ fn one_session_can_be_named_unless_it_is_not_to_be_touched() {
             only: Some(id.clone()),
             ..Trim::by(&StorageConfig::default())
         };
-        trim(&home.store, &home.kinds, &only)
+        trim(&home.store, &home.kinds, &only, &NeverDeletes)
     };
     let refused = |id: &SessionId| only(id).expect_err("a refusal").to_string();
 
@@ -413,7 +435,7 @@ fn only_one_pass_runs_at_a_time() {
         .expect("the lock")
         .expect("free");
     assert!(home.daily(&aged()).is_none());
-    let busy = trim(&home.store, &home.kinds, &everything()).expect_err("busy");
+    let busy = trim(&home.store, &home.kinds, &everything(), &NeverDeletes).expect_err("busy");
     assert!(matches!(busy, TrimRefusal::Busy), "{busy}");
     drop(pass);
     assert_eq!(home.trim_all().freed.len(), 1);
@@ -629,7 +651,7 @@ fn what_is_due_is_what_a_pass_removes() {
         };
         let survey = survey(&home.store, &home.kinds).expect("a survey");
         let due = survey.due_at(&trim_by, home.now);
-        let done = trim(&home.store, &home.kinds, &trim_by).expect("a dry run");
+        let done = trim(&home.store, &home.kinds, &trim_by, &NeverDeletes).expect("a dry run");
         assert_eq!(
             (due.sessions, due.bytes),
             (done.freed.len(), done.bytes()),
@@ -653,10 +675,7 @@ fn a_pass_empties_the_temporary_folders_of_closed_sessions_whatever_their_age() 
             over_limit,
             ..aged()
         };
-        let trim = match over_limit {
-            OverLimit::Trim => Trim::by(&config),
-            OverLimit::Warn => Trim::temporary(),
-        };
+        let trim = Trim::by_itself(&config);
         let due = survey(&home.store, &home.kinds)
             .expect("a survey")
             .due_at(&trim, home.now);

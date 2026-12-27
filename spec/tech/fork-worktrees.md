@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22. Built, with the [performance targets](#performance-targets) still to be met (`S840`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
 `/fork` copies a conversation, and a copy that edited the same files would get in the way of its
@@ -229,14 +229,27 @@ of a fork counts only those after its own `session.moved`.
 
 ## Performance targets
 
-A debug build in a cloud container, measured once on 2026-12-26, took about 520 ms for the first and 670 ms for the
-last. A release build has not been measured (`S840`).
+Measured with `scripts/fork-bench.py` (`task bench:forks`), which runs the real binary in a generated repository.
+The targets are for the medians on macOS, where the sandbox runs. The owner set them on 2026-12-27, just above what was
+measured, so that a change that makes one slower shows. A busy Mac can miss them.
 
-| Metric | Target | Measured by |
-|---|---|---|
-| Forking a repository of 10,000 files, beyond `git worktree add` | At most 300 ms | End-to-end test |
-| A turn snapshot in it, with 20 files changed | At most 150 ms | End-to-end test |
-| `take` of 100 files | At most 500 ms | End-to-end test |
+| Metric, in a repository of 10,000 files | Target | macOS, median | Linux container without a sandbox, median |
+|---|---|---|---|
+| Forking, beyond `git worktree add` | At most 700 ms | 687 ms | 98 ms |
+| A turn snapshot, with 20 files changed | At most 300 ms | 299 ms | 55 ms |
+| `take` of 100 files | At most 850 ms | 831 ms | 294 ms |
+
+The macOS numbers are 20 runs of a `dist` build on 2026-12-27, the slower of two rounds, on an Apple M1 Pro with macOS
+26.6, while other work ran on it. A plain `git worktree add` took about 1050 ms there, and 118 ms in the container.
+
+What is left on macOS:
+
+- **The sandbox** adds about 250 ms to a fork and 80 ms to a `take`. Without one they take 431 and 747 ms. Most of it
+  is the checkout, which the profile's rules slow by about 150 ms. They protect git's config and hooks.
+- **Some twenty git commands run one after the other** in a fork, about 8 ms each. On macOS Servo looks up once which git
+  `/usr/bin/git` starts, because starting it through that one takes 5 ms more.
+- **Recording the fork's files** is the largest part of a `take`, about 350 ms.
+- **A turn snapshot** takes 254 ms without a sandbox. It runs in the background.
 
 ## Testing
 

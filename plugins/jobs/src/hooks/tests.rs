@@ -54,12 +54,26 @@ async fn start_applies_the_cap_reconciles_and_warns_once_for_unverified_jobs() {
     );
     let work = temp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    manager::start(&host, &["echo".to_owned()], None, &work, None, 10)
-        .await
-        .unwrap();
-    manager::start(&host, &["echo".to_owned()], None, &work, None, 10)
-        .await
-        .unwrap();
+    manager::start(
+        &host,
+        &["echo".to_owned()],
+        None,
+        &work,
+        crate::manager::Asked::default(),
+        10,
+    )
+    .await
+    .unwrap();
+    manager::start(
+        &host,
+        &["echo".to_owned()],
+        None,
+        &work,
+        crate::manager::Asked::default(),
+        10,
+    )
+    .await
+    .unwrap();
 
     fake.put(running("1", Some("host reason")));
     fake.jobs.lock().unwrap().remove("2");
@@ -114,9 +128,16 @@ async fn end_only_stops_and_reports_when_the_session_is_ending() {
     );
     let work = temp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
-    manager::start(&host, &["echo".to_owned()], None, &work, None, 10)
-        .await
-        .unwrap();
+    manager::start(
+        &host,
+        &["echo".to_owned()],
+        None,
+        &work,
+        crate::manager::Asked::default(),
+        10,
+    )
+    .await
+    .unwrap();
 
     let ending = End;
     let (reload, _) = context(&session, &fake, false);
@@ -138,9 +159,16 @@ async fn end_only_stops_and_reports_when_the_session_is_ending() {
         Some(session2.clone()),
         Some(Arc::clone(&fake2) as Arc<dyn BackgroundProcesses>),
     );
-    manager::start(&host2, &["echo".to_owned()], None, &work, None, 10)
-        .await
-        .unwrap();
+    manager::start(
+        &host2,
+        &["echo".to_owned()],
+        None,
+        &work,
+        crate::manager::Asked::default(),
+        10,
+    )
+    .await
+    .unwrap();
     fake2.jobs.lock().unwrap().remove("1");
     fake2
         .stop_all_fails

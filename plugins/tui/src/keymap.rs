@@ -61,6 +61,8 @@ pub(crate) enum Context {
     Diff,
     /// What was spent, which `/cost` opens.
     Cost,
+    /// What was used over time, which `/usage` opens.
+    Usage,
     /// The list of sessions `/sessions` opens, with a line to search in.
     Sessions,
 }
@@ -80,6 +82,7 @@ impl Context {
             Self::Agents => "agents",
             Self::Diff => "diff",
             Self::Cost => "cost",
+            Self::Usage => "usage",
             Self::Sessions => "sessions",
         }
     }
@@ -98,6 +101,7 @@ impl Context {
             Self::Agents => "Agents",
             Self::Diff => "Diff",
             Self::Cost => "Cost",
+            Self::Usage => "Usage",
             Self::Sessions => "Sessions",
         }
     }
@@ -115,6 +119,7 @@ impl Context {
             Self::Agents,
             Self::Diff,
             Self::Cost,
+            Self::Usage,
             Self::Sessions,
         ]
         .into_iter()
@@ -148,6 +153,7 @@ impl Context {
                 | Self::Agents
                 | Self::Diff
                 | Self::Cost
+                | Self::Usage
                 | Self::Sessions
         )
     }
@@ -287,6 +293,14 @@ actions! {
     CostNextView, Cost, "next_view", "Next view", ["tab"], false;
     CostPreviousView, Cost, "previous_view", "Previous view", ["shift+tab"], false;
     CostClose, Cost, "close", "Close", ["esc", "ctrl+c"], true;
+    UsagePrevious, Usage, "previous", "Previous row", ["up", "k"], false;
+    UsageNext, Usage, "next", "Next row", ["down", "j"], false;
+    UsageOpen, Usage, "open", "Show the days of a model, the models of a day, or /cost", ["enter"], true;
+    UsageNextScope, Usage, "next_scope", "Next of this session, this project, and all", ["tab"], false;
+    UsagePreviousScope, Usage, "previous_scope", "Previous of these", ["shift+tab"], false;
+    UsageShorter, Usage, "shorter", "Shorter period", ["left"], false;
+    UsageLonger, Usage, "longer", "Longer period", ["right"], false;
+    UsageClose, Usage, "close", "Close", ["esc", "ctrl+c"], true;
     SessionsPrevious, Sessions, "previous", "Previous session", ["up", "k"], false;
     SessionsNext, Sessions, "next", "Next session", ["down", "j"], false;
     SessionsOpen, Sessions, "open", "Open session", ["enter"], true;
@@ -866,6 +880,11 @@ impl Keymap {
     /// What a key does to what was spent, which has nothing to type into.
     pub(crate) fn cost(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Cost], Key::of(event), false)
+    }
+
+    /// What a key does to what was used over time, which has nothing to type into.
+    pub(crate) fn usage(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::Usage], Key::of(event), false)
     }
 
     /// What a key does to the list of sessions: exactly the key, since what is held

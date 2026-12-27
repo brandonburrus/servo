@@ -2147,6 +2147,17 @@ pub(crate) fn warm_syntaxes() {
     let _ = crate::highlight::lines(set, "rust", &["fn main() {}".to_owned()]);
 }
 
+/// The same on a thread of its own, the first time it is asked for: a reply may have a
+/// fenced block, and comes some time after the turn starts.
+pub(crate) fn warm_soon() {
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| {
+        let name = "servo-syntaxes".to_owned();
+        // Without the thread the first block builds what it needs.
+        let _ = std::thread::Builder::new().name(name).spawn(warm_syntaxes);
+    });
+}
+
 /// A growing markdown document rendered incrementally.
 ///
 /// The prefix up to the last blank line followed by a top-level block is

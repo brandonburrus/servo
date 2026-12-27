@@ -10,9 +10,16 @@ async fn agents_are_listed_without_the_processes_beside_them() {
     let host = Host::for_session(session.as_ref());
     assert!(list(&host).is_empty());
 
-    crate::manager::start(&host, &["echo".to_owned()], None, temp.path(), None, 10)
-        .await
-        .unwrap();
+    crate::manager::start(
+        &host,
+        &["echo".to_owned()],
+        None,
+        temp.path(),
+        crate::manager::Asked::default(),
+        10,
+    )
+    .await
+    .unwrap();
     fake.put_agent("parser", AgentState::Running);
     let listed: Vec<_> = list(&host)
         .into_iter()

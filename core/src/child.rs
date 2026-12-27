@@ -447,7 +447,7 @@ struct Published {
     surroundings: Mutex<Option<(Surroundings, HostedWeakly)>>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
-    transcript: Mutex<Vec<TranscriptEntry>>,
+    transcript: Mutex<Vec<Arc<TranscriptEntry>>>,
     /// Who answers the session's side requests now, for a handle that asks one.
     summarizer: Mutex<Option<Summarizer>>,
 }
@@ -540,7 +540,7 @@ impl SharedContext {
 
     /// Bring the published transcript up to `transcript`: append what is new, or
     /// start over when `transcript` does not extend what was published.
-    pub fn sync_transcript(&self, transcript: &[TranscriptEntry]) {
+    pub fn sync_transcript(&self, transcript: &[Arc<TranscriptEntry>]) {
         let mut held = self
             .0
             .transcript
@@ -590,7 +590,8 @@ impl SharedContext {
         }
         let mut text = String::new();
         let mut reading = false;
-        for TranscriptEntry { id, message, .. } in held.iter() {
+        for entry in held.iter() {
+            let TranscriptEntry { id, message, .. } = &**entry;
             match message {
                 Message::Tool { .. } => {
                     if reading {
@@ -1940,7 +1941,7 @@ pub(crate) fn answered(
 /// the message the turn asked: whoever wrote it, or a developer wake, since both
 /// open turns. A turn a hook stopped asked nothing, so it has no answer -- and
 /// one it does not have must not be taken from an earlier turn.
-pub(crate) fn answer_since(entries: &[TranscriptEntry], before: usize) -> Option<String> {
+pub(crate) fn answer_since(entries: &[Arc<TranscriptEntry>], before: usize) -> Option<String> {
     let asked = entries.get(before..)?.iter().rposition(|entry| {
         matches!(
             entry.message,

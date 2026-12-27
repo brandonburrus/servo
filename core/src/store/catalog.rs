@@ -338,7 +338,7 @@ impl SessionStore {
     /// `run/` written when the child is made.
     pub fn children_of(&self, id: &SessionId) -> Result<Vec<SessionId>, StoreError> {
         let path = self.dir(id)?.join(EVENTS_FILE);
-        let log = match open_bounded(&path) {
+        let log = match open_log(&path) {
             Ok(log) => log,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(StoreError::io(&path, error)),
@@ -741,8 +741,15 @@ fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreE
         _ => {
             // The entry stays in memory: a listing holds no lock,
             // and the session may be one another process is writing to.
-            let events = read_log(dir)?.events;
-            Ok(is_initialized(&events).then(|| rebuild_meta(id, &events).0))
+            let path = dir.join(EVENTS_FILE);
+            let log = open_log(&path).map_err(|error| StoreError::io(&path, error))?;
+            let mut created = false;
+            let mut rebuilt = Rebuilt::new(id);
+            each_event(&path, BufReader::new(log), |event, _| {
+                created |= is_initialized(std::slice::from_ref(&event));
+                rebuilt.apply(&event);
+            })?;
+            Ok(created.then(|| rebuilt.finish().0))
         }
     }
 }

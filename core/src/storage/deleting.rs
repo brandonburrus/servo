@@ -62,9 +62,20 @@ pub struct Contents {
 ///
 /// There is no such session, it is an agent's, or the store does not read.
 pub fn contents(store: &SessionStore, id: &SessionId) -> Result<Contents, TrimRefusal> {
+    let title = store.listed(id).ok().flatten().and_then(|meta| meta.title);
+    Ok(contents_of(store, whole(store, id)?, title)?)
+}
+
+/// What `sessions` hold, a session and then its agents, which a listing calls `title`.
+pub(super) fn contents_of(
+    store: &SessionStore,
+    sessions: Vec<SessionId>,
+    title: Option<String>,
+) -> Result<Contents, StoreError> {
+    let top = sessions.first().cloned();
     let mut all = Contents {
-        sessions: whole(store, id)?,
-        title: store.listed(id).ok().flatten().and_then(|meta| meta.title),
+        sessions,
+        title,
         ..Contents::default()
     };
     for member in all.sessions.clone() {
@@ -78,7 +89,7 @@ pub fn contents(store: &SessionStore, id: &SessionId) -> Result<Contents, TrimRe
         match store.committed(&member) {
             Ok(events) => {
                 for event in events {
-                    all.add(event.payload, member == *id);
+                    all.add(event.payload, Some(&member) == top.as_ref());
                 }
             }
             Err(_) => all.unreadable = true,
@@ -201,13 +212,21 @@ impl<'a> Deleting<'a> {
     ///
     /// The other process takes too long, or the home of Servo cannot be written to.
     pub fn begin(store: &'a SessionStore) -> Result<Self, StoreError> {
+        Self::begin_within(store, PATIENCE)
+    }
+
+    /// [`Deleting::begin`], waiting no longer than `patience`.
+    pub(super) fn begin_within(
+        store: &'a SessionStore,
+        patience: Duration,
+    ) -> Result<Self, StoreError> {
         let folder = folder_of(store);
         let failed = |source| StoreError::Io {
             path: folder.join(LOCK),
             source,
         };
         let file = Self::open(&folder).map_err(failed)?;
-        let lock = durable::lock_exclusive(file, PATIENCE).map_err(failed)?;
+        let lock = durable::lock_exclusive(file, patience).map_err(failed)?;
         Ok(Self {
             store,
             folder,

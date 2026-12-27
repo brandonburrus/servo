@@ -16,6 +16,7 @@ use std::fs;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::SystemTime;
 use std::time::{Duration, Instant};
@@ -43,8 +44,11 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// listed file by file; this caps everything else a huge checkout can print.
 const STATUS_OUTPUT_LIMIT: usize = 1024 * 1024;
 
-/// How often a running git process is checked against [`GIT_TIMEOUT`].
-const GIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// How long to wait before looking again whether a git process has ended: this long at
+/// first, and twice as long each time, up to [`LONGEST_PAUSE`]. Most of them take a
+/// millisecond, and a fork runs some twenty, one after the other.
+const FIRST_PAUSE: Duration = Duration::from_micros(200);
+const LONGEST_PAUSE: Duration = Duration::from_millis(10);
 
 /// Adjectives a drawn name's first word is chosen from. Exactly 64 words, the
 /// same count as [`NOUNS`], so a byte mod the list length picks with no bias:
@@ -490,6 +494,7 @@ fn run_command_limited(
     let stdout_reader = thread::spawn(move || read_output(stdout, stdout_limit));
     let stderr_reader = thread::spawn(move || read_output(stderr, None));
     let deadline = Instant::now() + timeout;
+    let mut pause = FIRST_PAUSE;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -500,7 +505,8 @@ fn run_command_limited(
                     let _ = child.wait();
                     return Ok(RunOutcome::TimedOut);
                 }
-                thread::sleep((deadline - now).min(GIT_POLL_INTERVAL));
+                thread::sleep((deadline - now).min(pause));
+                pause = (pause * 2).min(LONGEST_PAUSE);
             }
             Err(error) => {
                 let _ = child.kill();
@@ -519,6 +525,37 @@ fn run_command_limited(
         },
         truncated,
     })
+}
+
+/// The git to run. The one macOS has in `/usr/bin` only looks up the real one and starts
+/// it, which takes as long again as git does, so there it is looked up once.
+fn program() -> &'static str {
+    static PROGRAM: OnceLock<String> = OnceLock::new();
+    PROGRAM.get_or_init(|| {
+        let found = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|folder| folder.join("git"))
+                .find(|git| git.is_file())
+        });
+        found
+            .filter(|git| cfg!(target_os = "macos") && git == Path::new("/usr/bin/git"))
+            .and_then(|shim| behind(&shim))
+            .unwrap_or_else(|| "git".to_owned())
+    })
+}
+
+/// The git that `shim` starts: git has a copy of itself in the folder of its commands.
+fn behind(shim: &Path) -> Option<String> {
+    let asked = Command::new(shim)
+        .arg("--exec-path")
+        .env_remove("GIT_EXEC_PATH")
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|asked| asked.status.success())?;
+    let folder = String::from_utf8(asked.stdout).ok()?;
+    let git = Path::new(folder.trim_end_matches('\n')).join("git");
+    (git.is_absolute() && git.is_file()).then(|| git.to_str().map(str::to_owned))?
 }
 
 /// What a git invocation runs with besides its arguments.
@@ -549,7 +586,7 @@ fn run_git_with(
     args: &[&str],
     with: With<'_>,
 ) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
-    let mut command = Command::new("git");
+    let mut command = Command::new(program());
     command
         .arg("-C")
         .arg(dir)

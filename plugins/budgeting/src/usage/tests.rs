@@ -1416,6 +1416,7 @@ fn figures(turns: u64, requests: u64, input: u64, output: u64, cost: Option<f64>
         cache_write_tokens: None,
         cache_hit_rate: None,
         cost_usd: cost,
+        cost_units: cost.map(|usd| (usd * servo_agent_sdk::COST_UNITS_PER_USD) as u128),
     }
 }
 
@@ -2081,4 +2082,45 @@ fn a_projects_report_names_its_folder_in_the_first_line_and_the_json() {
     assert_eq!(scope["kind"], "here");
     assert_eq!(scope["root"], "/work/servo\u{1b}");
     assert_eq!(scope["session"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_report_says_how_far_it_is_and_stops_when_it_is_told_to() {
+    let sessions = Sessions::new();
+    let sources = ["a", "b", "c"].map(|id| {
+        let log = round(
+            Log::default(),
+            "turn_1",
+            "req_1",
+            "gpt",
+            "2026-12-18T10:00:00.000Z",
+            (10, 2),
+        );
+        sessions.source(id, None, &log)
+    });
+    let query = all(sources.to_vec(), None);
+    let mut told = Vec::new();
+    let whole = report_while(&query, &priced(), |done| {
+        told.push(done);
+        true
+    });
+    assert_eq!(told, [0, 1, 2]);
+    assert_eq!(whole.report.sessions(), 3);
+
+    let part = report_while(&query, &priced(), |done| done < 1);
+    assert_eq!(part.report.sessions(), 1, "the rest is not read");
+}
+
+#[test]
+fn the_exact_cost_is_known_when_the_one_in_dollars_is() {
+    let sessions = Sessions::new();
+    let query = one_round(&sessions, 1_000, 0, (0, 0));
+    let priced = report(&query, &priced()).report;
+    let figures = priced.rows()[0].figures();
+    let units = figures.cost_units().expect("it has a price");
+    let dollars = units as f64 / servo_agent_sdk::COST_UNITS_PER_USD;
+    assert!((dollars - figures.cost_usd().expect("a price")).abs() < 1e-9);
+
+    let unpriced = report(&query, &PriceTable::new()).report;
+    assert_eq!(unpriced.rows()[0].figures().cost_units(), None);
 }

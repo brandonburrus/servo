@@ -555,6 +555,10 @@ pub struct ExecutorContext {
     /// history a linked worktree can otherwise write. Only an executor whose factory
     /// [`enforces_read_only`](ExecutorFactory::enforces_read_only) holds to it.
     pub read_only: bool,
+    /// Whether anything asks what commands were refused, which is so by default. When
+    /// nothing does, an executor can leave out what it needs to know that. It refuses
+    /// the same things either way.
+    pub reads_denials: bool,
 }
 
 impl fmt::Debug for ExecutorContext {
@@ -574,6 +578,7 @@ impl fmt::Debug for ExecutorContext {
             .field("audit", &self.audit.as_ref().map(|_| "<sink>"))
             .field("redactor", &self.redactor.as_ref().map(|_| "<redactor>"))
             .field("read_only", &self.read_only)
+            .field("reads_denials", &self.reads_denials)
             .finish()
     }
 }
@@ -609,6 +614,7 @@ impl ExecutorContext {
             audit: None,
             redactor: None,
             read_only: false,
+            reads_denials: true,
         }
     }
 
@@ -622,6 +628,7 @@ impl ExecutorContext {
         with_audit => audit: Option<Arc<dyn AuditSink>>,
         with_redactor => redactor: Option<Arc<dyn TextRedactor>>,
         with_read_only => read_only: bool,
+        with_reads_denials => reads_denials: bool,
     );
 }
 
