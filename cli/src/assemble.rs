@@ -485,7 +485,7 @@ pub(crate) fn resolve(
         Resume::Id(id) => store.resolve(id).map_err(missing),
         Resume::Latest => {
             let (id, bypassed) = store.latest_in(here).map_err(missing)?;
-            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
+            skipped.extend(sessions::skipped_warnings(&bypassed));
             Ok(id)
         }
     }
@@ -1072,9 +1072,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Some(spec) => Some(RunAs::of(spec, &prepared)?),
         None => None,
     };
-    for problem in run_as_role.iter().flat_map(|run_as| &run_as.missing) {
+    let missing = run_as_role.as_ref().map_or(&[][..], |it| &it.missing);
+    if !missing.is_empty() {
+        let it = if missing.len() == 1 { "it" } else { "them" };
         warnings.push(Warning::new(
-            format!("{problem}, so the session works without it"),
+            format!("{}, so the session works without {it}", missing.join("; ")),
             "fix the skills in the agent definition, or add the skill",
         ));
     }

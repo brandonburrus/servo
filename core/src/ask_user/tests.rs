@@ -128,7 +128,7 @@ fn help_names_the_surface_and_the_answer_is_never_permission() {
     assert!(spec.help.contains("-m, --multiple"));
     assert!(spec.help.contains("optional additional context"));
     assert!(spec.help.contains("never permission"));
-    assert!(spec.summary.contains("never permission"));
+    assert!(spec.summary.contains("not permission"));
     assert!(AskUser.requires_owner());
 }
 

@@ -188,8 +188,8 @@ fn the_index_line_and_help_explain_the_window_and_the_meter_to_a_cold_reader() {
     let spec = ContextCommand.spec();
     for needed in [
         "context window",
-        "[context %]",
-        "context usage",
+        "[context N%]",
+        "list messages",
         "drop, summarize, or pin",
     ] {
         assert!(spec.summary.contains(needed), "summary lacks {needed:?}");

@@ -450,6 +450,65 @@ impl Command for Starter {
     }
 }
 
+/// What `line` leaves behind, where `job` is a command.
+fn leaves_a_process(line: &str) -> bool {
+    let hosted = BTreeMap::from([("job".to_owned(), Arc::new(Starter) as Arc<dyn Command>)]);
+    crate::permissions::leaves_a_process(
+        line,
+        &Surroundings {
+            hosted: Arc::new(hosted),
+            ..around()
+        },
+    )
+}
+
+#[test]
+fn a_line_that_leaves_a_process_behind_is_told_from_one_that_does_not() {
+    for line in [
+        "nohup server",
+        "nohup server > log 2>&1 &",
+        "nohup $BIN &",
+        "nohup a & wait",
+        "server &",
+        "cd web && server >log 2>&1 & sleep 1; curl localhost",
+        "a & b & wait; c &",
+        "(server &)",
+        "{ server & } 2>/dev/null",
+        "bash -c 'server &'",
+        "for i in 1 2; do server $i & done",
+        "server & kill -0 $!",
+        "server & echo wait",
+        "job start -- a; server &",
+        "start() { server & }; start",
+    ] {
+        assert!(leaves_a_process(line), "{line}");
+    }
+    for line in [
+        "echo a && echo b",
+        "make 2>&1 | tail",
+        "make &> log",
+        "echo 'a & b'",
+        "grep nohup file",
+        "command -v nohup",
+        "curl 'http://localhost/?a=1&b=2'",
+        "cat <<'EOF'\nserver &\nEOF",
+        "a & b & wait",
+        "a & wait $!",
+        "server & pid=$!; sleep 1; curl localhost; kill $pid",
+        "server & sleep 1; pkill server",
+        "for i in 1 2; do a $i & done; wait",
+        "trap 'kill $(jobs -p)' EXIT; server & curl localhost",
+        "stop() { kill $pid; }; trap stop EXIT; server & pid=$!; curl localhost",
+        "job start -- server",
+        "job start -- bash -c 'a & b'",
+        "job start -- nohup server",
+        "server & eval \"$STOP\"",
+        "if then &",
+    ] {
+        assert!(!leaves_a_process(line), "{line}");
+    }
+}
+
 #[test]
 fn what_a_servo_command_starts_is_found_too() {
     let hosted: BTreeMap<String, Arc<dyn Command>> =

@@ -27,6 +27,7 @@ use crate::frontend::{
     CommandLevel, EditingMode, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
     ThinkingVerbosity, TranscriptVerbosity,
 };
+use crate::library::Skipped;
 use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, SpendLimits, TurnReason,
 };
@@ -89,10 +90,13 @@ pub struct Listing {
     pub entries: Vec<SessionMeta>,
     /// Problems that did not stop the listing.
     ///
-    /// A stored session that cannot be read is one line here, naming it, rather
-    /// than a failed listing or a session that silently disappeared from the
-    /// frontend's history. Shown the same way as [`Opened::warnings`].
+    /// Stored sessions that cannot be read are told of here, rather than by a failed
+    /// listing or by sessions that silently disappear from the frontend's history. One
+    /// warning can stand for many sessions, and [`Listing::unread`] has each. Shown the
+    /// same way as [`Opened::warnings`].
     pub warnings: Vec<Warning>,
+    /// The stored sessions that could not be read, each with why.
+    pub unread: Vec<Skipped>,
     /// The sessions of runs that are deleted when they end, which
     /// [`CreateOpts::unsaved`] asks for, whatever the filter's limit is.
     ///
@@ -106,6 +110,7 @@ impl Listing {
     with_fields!(
         with_entries => entries: Vec<SessionMeta>,
         with_warnings => warnings: Vec<Warning>,
+        with_unread => unread: Vec<Skipped>,
         with_unsaved => unsaved: Vec<SessionMeta>,
     );
 }
@@ -967,7 +972,7 @@ pub trait Sessions: Send + Sync + 'static {
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     /// The stored sessions that match, newest first.
     ///
-    /// A session whose log cannot be read is named in [`Listing::warnings`] and
+    /// A session whose log cannot be read is named in [`Listing::unread`] and
     /// left out of the entries, because one unreadable session is not a reason to
     /// withhold the others or to fail the listing.
     async fn list(&self, filter: ListFilter) -> Result<Listing>;

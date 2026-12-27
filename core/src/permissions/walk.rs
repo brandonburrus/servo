@@ -141,6 +141,13 @@ pub(super) struct Walker<'a> {
     /// file, by their place in the reading.
     opened: Vec<usize>,
     spent: usize,
+    /// How many Servo commands are starting what is read, which keep track of it.
+    pub(super) tracked: usize,
+    /// How many functions and traps are around what is read. They run later than they
+    /// are read.
+    pub(super) later: usize,
+    /// One of those waits for what runs in the background, or kills it.
+    ends_later: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -190,6 +197,9 @@ impl<'a> Walker<'a> {
             servo_env: false,
             opened: Vec::new(),
             spent: 0,
+            tracked: 0,
+            later: 0,
+            ends_later: false,
         };
         walk(
             &mut walker,
@@ -203,6 +213,7 @@ impl<'a> Walker<'a> {
                 sh: false,
             },
         );
+        walker.reading.left_running &= !walker.ends_later;
         if walker.servo_env {
             for command in &mut walker.reading.commands {
                 command.servo_env = true;
@@ -298,9 +309,17 @@ impl<'a> Walker<'a> {
             if matches!(separator, ast::SeparatorOperator::Sequence) {
                 places = union(after.done.clone(), after.failed.clone());
                 flow = after;
+            } else if self.tracked == 0 {
+                self.reading.left_running = true;
             }
         }
         flow
+    }
+
+    /// Something waits for what runs in the background, or kills it.
+    pub(super) fn end_background(&mut self) {
+        self.reading.left_running = false;
+        self.ends_later |= self.later > 0;
     }
 
     fn and_or(&mut self, list: &ast::AndOrList, scope: &Scope) -> Flow {
@@ -396,7 +415,9 @@ impl<'a> Walker<'a> {
         for redirect in redirects.iter().flat_map(|list| &list.0) {
             self.redirect(redirect, &mut scope);
         }
+        self.later += 1;
         self.compound(body, &scope);
+        self.later -= 1;
     }
 
     fn compound(&mut self, compound: &ast::CompoundCommand, scope: &Scope) -> Flow {

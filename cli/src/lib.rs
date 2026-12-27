@@ -394,9 +394,19 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         // Settled above, before anything was refused.
         Command::Session(SessionArgs::Browse) => ExitCode::SUCCESS,
         Command::Session(SessionArgs::Ls {
+            unreadable: true,
+            json,
+            limit,
+            ..
+        }) => match sessions::ls_unreadable(json, limit) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Ls {
             all,
             running,
             archived,
+            unreadable: false,
             json,
             limit,
         }) => match sessions::ls(all, running, archived, json, limit, access) {
@@ -567,9 +577,13 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
-    let app::Rendered { prompt, plugins } = rendered;
+    let app::Rendered {
+        prompt,
+        plugins,
+        default_timeout_s,
+    } = rendered;
     let commands = app::with_program(plugins.index());
-    let tools = vec![servo_agent_sdk::bash_tool_schema()];
+    let tools = servo_agent_sdk::ToolDefinition::bash_with_timeout(default_timeout_s);
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.
     if json {

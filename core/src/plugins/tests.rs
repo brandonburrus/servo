@@ -3662,3 +3662,31 @@ fn a_reply_without_a_secret_is_left_as_it_is() {
     let plain = redacted_reply(&["pattern-secret"]).expect("changed");
     assert!(plain[0].starts_with("[redacted]"), "{plain:?}");
 }
+
+/// Commands that lose their names to one plugin are one warning, and those that lose them to
+/// another are a second.
+#[test]
+fn yielding_slash_commands_are_told_of_by_the_plugin_they_yield_to() {
+    let diagnosis = diagnose(
+        vec![
+            TestPlugin::new("alpha").with_slash("wave", &["hello"]),
+            TestPlugin::new("gamma").with_slash("bow", &[]),
+            TestPlugin::new("beta")
+                .with_yielding_slash("wave")
+                .with_yielding_slash("hello")
+                .with_yielding_slash("bow"),
+        ],
+        "{}",
+        &[],
+    );
+
+    let said: Vec<_> = diagnosis.warnings.iter().map(|it| &*it.message).collect();
+    let yielded: Vec<_> = said.iter().filter(|it| it.contains("yield")).collect();
+    assert_eq!(yielded.len(), 2, "{said:?}");
+    assert_eq!(
+        *yielded[0],
+        "/wave and /hello from the beta plugin yield to the alpha plugin's commands of those \
+         names, so they are not available as slash commands"
+    );
+    assert!(yielded[1].starts_with("/bow from the beta plugin yields to the gamma"));
+}

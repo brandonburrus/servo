@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     CommandDoc, Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle, SessionId,
     SlashCommand, StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest,
-    TrimmedSession, Warning, readable_size as size,
+    TrimmedSession, Warning, grouped, joined, readable_size as size,
 };
 
 use crate::text::{cell, first_word, plain};
@@ -383,18 +383,42 @@ fn sessions(count: usize) -> String {
 }
 
 fn say_failed(services: &dyn FrontendServices, report: &TrimReport) -> Result<()> {
-    for (id, why) in &report.failed {
+    for (ids, why) in grouped(report.failed.iter().map(|(id, why)| (id, why))) {
+        let (sessions, hint) = match ids.len() {
+            1 => (
+                "session",
+                "check that its folder is writable, then try again",
+            ),
+            _ => (
+                "sessions",
+                "check that their folders are writable, then try again",
+            ),
+        };
         services.warn(&Warning::new(
-            format!("session {id} could not be trimmed: {why}"),
-            "check that its folder is writable, then try again",
+            format!("{sessions} {} could not be trimmed: {why}", joined(&ids)),
+            hint,
         ));
     }
-    for (id, what) in report.holding.iter().take(NAMED) {
-        services.warn(&Warning::new(
-            format!("session {id} was not deleted because it holds work: {what}"),
-            "merge or remove that work, or raise session.storage.limit",
-        ));
-    }
+    let said = match report.holding.as_slice() {
+        [] => return Ok(()),
+        [(id, what)] => format!("session {id} was not deleted because it holds work: {what}"),
+        many => {
+            let named = many.iter().take(NAMED);
+            let mut named: Vec<String> = named.map(|(id, what)| format!("{id}: {what}")).collect();
+            if many.len() > NAMED {
+                named.push(format!("and {} more", many.len() - NAMED));
+            }
+            format!(
+                "{} sessions were not deleted because they hold work: {}",
+                many.len(),
+                named.join("; ")
+            )
+        }
+    };
+    services.warn(&Warning::new(
+        said,
+        "merge or remove that work, or raise session.storage.limit",
+    ));
     Ok(())
 }
 

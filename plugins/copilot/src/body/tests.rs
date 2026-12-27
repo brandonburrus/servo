@@ -10,13 +10,13 @@ fn part(text: &str) -> ContentPart {
 }
 
 #[test]
-fn the_bytes_of_version_1() {
+fn the_bytes_of_version_2() {
     let mut request = asks(vec![Message::user("Hi"), Message::assistant("Hello.")]);
     request.reasoning_effort = Some(ReasoningEffort::parse("high").expect("a level"));
     let bytes = encode("m", &request).expect("encodes");
     assert_eq!(
         String::from_utf8(bytes).expect("text"),
-        r#"{"model":"m","effort":"high","system":"You are Servo.","tools":[{"name":"bash","description":"Run a command.","parameters":{"properties":{"command":{"type":"string"}},"type":"object"}}],"turns":[{"role":"user","text":"Hi"},{"role":"assistant","text":"Hello."}]}"#
+        r#"{"model":"m","effort":"high","system":"You are Servo.","tools":[{"name":"bash","description":"Run a command.","parameters":{"type":"object","properties":{"command":{"type":"string"}}}}],"turns":[{"role":"user","text":"Hi"},{"role":"assistant","text":"Hello."}]}"#
     );
 }
 

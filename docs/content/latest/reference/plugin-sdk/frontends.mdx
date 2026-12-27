@@ -717,6 +717,7 @@ pub trait SessionDriver: SessionOps {
     async fn drop_queued(&self, id: &QueueId) -> Result<()>;
     async fn send_unsent(&self, id: &QueueId) -> Result<TurnId>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
+    async fn context_use(&self) -> Result<ContextUse>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
     async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo>;

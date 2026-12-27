@@ -113,6 +113,9 @@
       "expected": {
         "1": {
           "body": "{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"max_tokens\":64000,\"messages\":[{\"content\":[{\"text\":\"look\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"signature\":\"s1\",\"thinking\":\"hm\",\"type\":\"thinking\"},{\"text\":\"Looking.\",\"type\":\"text\"},{\"id\":\"toolu_1\",\"input\":{\"command\":\"ls\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"content\":[{\"text\":\"a.txt\",\"type\":\"text\"}],\"tool_use_id\":\"toolu_1\",\"type\":\"tool_result\"}],\"role\":\"user\"},{\"content\":[{\"data\":\"xyz\",\"type\":\"redacted_thinking\"},{\"id\":\"toolu_2\",\"input\":{\"command\":\"cat a.txt\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"no such file\",\"type\":\"text\"}],\"is_error\":true,\"tool_use_id\":\"toolu_2\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"claude-opus-5-6\",\"output_config\":{\"effort\":\"high\"},\"stream\":true,\"system\":[{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"text\":\"You are servo.\",\"type\":\"text\"}],\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"},\"tools\":[{\"description\":\"Run a command.\",\"input_schema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"},\"name\":\"bash\"}]}"
+        },
+        "2": {
+          "body": "{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"max_tokens\":64000,\"messages\":[{\"content\":[{\"text\":\"look\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"signature\":\"s1\",\"thinking\":\"hm\",\"type\":\"thinking\"},{\"text\":\"Looking.\",\"type\":\"text\"},{\"id\":\"toolu_1\",\"input\":{\"command\":\"ls\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"content\":[{\"text\":\"a.txt\",\"type\":\"text\"}],\"tool_use_id\":\"toolu_1\",\"type\":\"tool_result\"}],\"role\":\"user\"},{\"content\":[{\"data\":\"xyz\",\"type\":\"redacted_thinking\"},{\"id\":\"toolu_2\",\"input\":{\"command\":\"cat a.txt\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"no such file\",\"type\":\"text\"}],\"is_error\":true,\"tool_use_id\":\"toolu_2\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"claude-opus-5-6\",\"output_config\":{\"effort\":\"high\"},\"stream\":true,\"system\":[{\"cache_control\":{\"ttl\":\"1h\",\"type\":\"ephemeral\"},\"text\":\"You are servo.\",\"type\":\"text\"}],\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"},\"tools\":[{\"description\":\"Run a command.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"]},\"name\":\"bash\"}]}"
         }
       }
     },
@@ -163,6 +166,9 @@
       },
       "expected": {
         "1": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"one\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"text\":\"done\",\"type\":\"text\"}],\"role\":\"assistant\"},{\"content\":[{\"text\":\"two\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"claude-opus-5-6\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"}}"
+        },
+        "2": {
           "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"one\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"text\":\"done\",\"type\":\"text\"}],\"role\":\"assistant\"},{\"content\":[{\"text\":\"two\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"claude-opus-5-6\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"}}"
         }
       }
@@ -235,6 +241,9 @@
       "expected": {
         "1": {
           "body": "{\"max_tokens\":4000,\"messages\":[{\"content\":[{\"text\":\"hi\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-4-5\",\"output_config\":{\"format\":{\"schema\":{\"type\":\"object\"},\"type\":\"json_schema\"},\"task_budget\":5},\"service_tier\":\"auto\",\"stream\":false,\"system\":\"You are servo.\",\"thinking\":{\"budget_tokens\":2000,\"type\":\"enabled\"},\"tool_choice\":{\"disable_parallel_tool_use\":true,\"type\":\"any\"},\"tools\":[{\"description\":\"Run a command.\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"},\"name\":\"bash\",\"strict\":true}]}"
+        },
+        "2": {
+          "body": "{\"max_tokens\":4000,\"messages\":[{\"content\":[{\"text\":\"hi\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"claude-haiku-4-5\",\"output_config\":{\"format\":{\"schema\":{\"type\":\"object\"},\"type\":\"json_schema\"},\"task_budget\":5},\"service_tier\":\"auto\",\"stream\":false,\"system\":\"You are servo.\",\"thinking\":{\"budget_tokens\":2000,\"type\":\"enabled\"},\"tool_choice\":{\"disable_parallel_tool_use\":true,\"type\":\"any\"},\"tools\":[{\"description\":\"Run a command.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"additionalProperties\":false},\"name\":\"bash\",\"strict\":true}]}"
         }
       }
     },
@@ -354,6 +363,9 @@
       "expected": {
         "1": {
           "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"go\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"functions_bash_0\",\"input\":{\"invalid_arguments\":\"{\\\"command\\\":\\\"l\"},\"name\":\"bash\",\"type\":\"tool_use\"},{\"id\":\"functions_bash_0_2\",\"input\":{},\"name\":\"my_tool\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"one\",\"type\":\"text\"}],\"tool_use_id\":\"functions_bash_0\",\"type\":\"tool_result\"},{\"tool_use_id\":\"functions_bash_0_2\",\"type\":\"tool_result\"},{\"text\":\"also this\",\"type\":\"text\"},{\"text\":\"The following message comes from Servo, the program running this session, not from the user.\\n\\na job finished\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"functions_bash_0_3\",\"input\":{\"invalid_arguments\":\"[1]\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"three\",\"type\":\"text\"}],\"tool_use_id\":\"functions_bash_0_3\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"claude-opus-4-20250514\",\"stream\":true,\"system\":\"You are servo.\"}"
+        },
+        "2": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"go\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"functions_bash_0\",\"input\":{\"invalid_arguments\":\"{\\\"command\\\":\\\"l\"},\"name\":\"bash\",\"type\":\"tool_use\"},{\"id\":\"functions_bash_0_2\",\"input\":{},\"name\":\"my_tool\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"one\",\"type\":\"text\"}],\"tool_use_id\":\"functions_bash_0\",\"type\":\"tool_result\"},{\"tool_use_id\":\"functions_bash_0_2\",\"type\":\"tool_result\"},{\"text\":\"also this\",\"type\":\"text\"},{\"text\":\"The following message comes from Servo, the program running this session, not from the user.\\n\\na job finished\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"functions_bash_0_3\",\"input\":{\"invalid_arguments\":\"[1]\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"three\",\"type\":\"text\"}],\"tool_use_id\":\"functions_bash_0_3\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"claude-opus-4-20250514\",\"stream\":true,\"system\":\"You are servo.\"}"
         }
       }
     },
@@ -422,6 +434,9 @@
       "expected": {
         "1": {
           "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"see\",\"type\":\"text\"},{\"source\":{\"data\":\"cG5nIGJ5dGVz\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"},{\"source\":{\"data\":\"cGRmIGJ5dGVz\",\"media_type\":\"application/pdf\",\"type\":\"base64\"},\"title\":\"spec.pdf\",\"type\":\"document\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"a\",\"input\":{},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"source\":{\"data\":\"cG5nIGJ5dGVz\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}],\"tool_use_id\":\"a\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"}}"
+        },
+        "2": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"see\",\"type\":\"text\"},{\"source\":{\"data\":\"cG5nIGJ5dGVz\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"},{\"source\":{\"data\":\"cGRmIGJ5dGVz\",\"media_type\":\"application/pdf\",\"type\":\"base64\"},\"title\":\"spec.pdf\",\"type\":\"document\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"a\",\"input\":{},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"source\":{\"data\":\"cG5nIGJ5dGVz\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}],\"tool_use_id\":\"a\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"}}"
         }
       }
     },
@@ -446,6 +461,9 @@
       },
       "expected": {
         "1": {
+          "error": "Invalid: the bytes of attachment sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e were not supplied with the request"
+        },
+        "2": {
           "error": "Invalid: the bytes of attachment sha256:d013614dc14a37ee20fe92005737ab7d3427e7e93580ad56ef8a42205e7f7a4e were not supplied with the request"
         }
       }
@@ -483,6 +501,9 @@
       "expected": {
         "1": {
           "error": "Invalid: text/csv documents are not supported by this encoder; it sends application/pdf only"
+        },
+        "2": {
+          "error": "Invalid: text/csv documents are not supported by this encoder; it sends application/pdf only"
         }
       }
     },
@@ -519,6 +540,180 @@
       "expected": {
         "1": {
           "error": "Invalid: audio is not supported by this encoder; use a model whose endpoint takes it"
+        },
+        "2": {
+          "error": "Invalid: audio is not supported by this encoder; use a model whose endpoint takes it"
+        }
+      }
+    },
+    {
+      "name": "parameters and arguments out of alphabetical order",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "go"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "call_id": "call_1",
+                "name": "bash",
+                "arguments_raw": "{\"why\":\"List\",\"limits\":{\"time\":1,\"lines\":2},\"command\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Runs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "why": {
+                    "type": "string",
+                    "description": "Why."
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "limits": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "type": "integer"
+                      },
+                      "lines": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "why",
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {}
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"go\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"call_1\",\"input\":{\"command\":\"ls\",\"limits\":{\"lines\":2,\"time\":1},\"why\":\"List\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"a\",\"type\":\"text\"}],\"tool_use_id\":\"call_1\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"},\"tools\":[{\"description\":\"Runs.\",\"input_schema\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"},\"name\":\"bash\"}]}"
+        },
+        "2": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"go\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"call_1\",\"input\":{\"why\":\"List\",\"limits\":{\"time\":1,\"lines\":2},\"command\":\"ls\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"a\",\"type\":\"text\"}],\"tool_use_id\":\"call_1\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"},\"tools\":[{\"description\":\"Runs.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"why\":{\"type\":\"string\",\"description\":\"Why.\"},\"command\":{\"type\":\"string\"},\"limits\":{\"type\":\"object\",\"properties\":{\"time\":{\"type\":\"integer\"},\"lines\":{\"type\":\"integer\"}}}},\"required\":[\"why\",\"command\"]},\"name\":\"bash\"}]}"
+        }
+      }
+    },
+    {
+      "name": "the same with strict tools",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "go"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "call_id": "call_1",
+                "name": "bash",
+                "arguments_raw": "{\"why\":\"List\",\"limits\":{\"time\":1,\"lines\":2},\"command\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_1",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Runs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "why": {
+                    "type": "string",
+                    "description": "Why."
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "limits": {
+                    "type": "object",
+                    "properties": {
+                      "time": {
+                        "type": "integer"
+                      },
+                      "lines": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "why",
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {},
+        "dialect": {
+          "strict_tools": true
+        }
+      },
+      "media": [],
+      "expected": {
+        "1": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"go\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"call_1\",\"input\":{\"command\":\"ls\",\"limits\":{\"lines\":2,\"time\":1},\"why\":\"List\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"a\",\"type\":\"text\"}],\"tool_use_id\":\"call_1\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"},\"tools\":[{\"description\":\"Runs.\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"},\"name\":\"bash\",\"strict\":true}]}"
+        },
+        "2": {
+          "body": "{\"max_tokens\":8192,\"messages\":[{\"content\":[{\"text\":\"go\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"call_1\",\"input\":{\"why\":\"List\",\"limits\":{\"time\":1,\"lines\":2},\"command\":\"ls\"},\"name\":\"bash\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":[{\"text\":\"a\",\"type\":\"text\"}],\"tool_use_id\":\"call_1\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"system\":\"You are servo.\",\"thinking\":{\"display\":\"summarized\",\"type\":\"adaptive\"},\"tools\":[{\"description\":\"Runs.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"why\":{\"type\":\"string\",\"description\":\"Why.\"},\"command\":{\"type\":\"string\"},\"limits\":{\"type\":\"object\",\"properties\":{\"time\":{\"type\":\"integer\"},\"lines\":{\"type\":\"integer\"}}}},\"required\":[\"why\",\"command\"],\"additionalProperties\":false},\"name\":\"bash\",\"strict\":true}]}"
         }
       }
     }

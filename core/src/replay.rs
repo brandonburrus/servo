@@ -6,8 +6,9 @@
 //! stored. The inputs are the prompt the blob store holds under
 //! `system_prompt_sha256`, the messages (the transcript the record names, with the
 //! changes `messages_blob` cites when what was sent differs from it), the tool
-//! list `tools_blob` cites or else the built-in `bash` schema, and the `params`
-//! the event carries.
+//! list `tools_blob` cites, and the `params` the event carries. A record that cites
+//! no tool list is from before every request did, and carried the `bash` schema of
+//! that time.
 //!
 //! Everything here reads without the writer's lock. A session someone is running
 //! right now is exactly the one worth inspecting, and the log is append-only with
@@ -33,6 +34,14 @@ use crate::hash::sha256_hex;
 use crate::provider::{EncodeError, FrozenEncoders, frozen_encoders};
 use crate::session::thinking::{Recipient, ThinkingMemory};
 use crate::store::{self, SessionStore, StoreError};
+
+/// The tools of a request that cites no list. Requests cited one only where it was not
+/// the built-in `bash` schema, until that schema changed. This is the last one they
+/// left out, so it never changes.
+pub(crate) fn uncited_tools() -> Vec<ToolDefinition> {
+    serde_json::from_str(include_str!("replay/uncited-tools.json"))
+        .expect("the file is a tool list, which a test reads")
+}
 
 /// One request, re-encoded and checked against the fingerprint the log kept.
 ///
@@ -614,7 +623,7 @@ impl<'a> Recipe<'a> {
         let messages = self.messages(dir, events, seq)?;
         let tools = match self.tools_blob {
             Some(blob) => blob_json(dir, blob, seq, "tools")?,
-            None => ToolDefinition::bash(),
+            None => uncited_tools(),
         };
         // The files a person attached are cited by hash and read the same way the
         // prompt is: a blob that is gone, or that no longer hashes to its name, is not
