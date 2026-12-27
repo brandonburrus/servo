@@ -135,6 +135,7 @@ fn only_what_needs_the_terminal_is_for_the_surface() {
             "theme",
             "diff",
             "cost",
+            "usage",
             "keybinds",
             "changelog",
             "help",
@@ -266,7 +267,7 @@ fn a_plugin_lists_its_own_contributions() {
     assert!(core.required);
     assert_eq!(core.state(), "on (required)");
     assert_eq!(core.prompts, [("base".to_owned(), 0)]);
-    assert_eq!(core.commands, ["ask-user"]);
+    assert_eq!(core.commands, ["ask-user", "wake"]);
 }
 
 #[test]
@@ -370,7 +371,7 @@ fn the_json_line_carries_what_a_script_needs() {
     assert_eq!(value["id"], "core");
     assert_eq!(value["enabled"], true);
     assert_eq!(value["required"], true);
-    assert_eq!(value["commands"], serde_json::json!(["ask-user"]));
+    assert_eq!(value["commands"], serde_json::json!(["ask-user", "wake"]));
     assert_eq!(
         value["prompts"],
         serde_json::json!([{ "id": "base", "order": 0 }])

@@ -16,6 +16,9 @@ disabled.
   on every `bash` call, after `tool_before` hooks and before anything starts. In
   `auto` mode it picks the reviewing model, gathers what the
   [reviewer](/reference/built-in-plugins/reviewer/) sees, and acts on the result.
+- The [`wake`](/reference/built-in-plugins/jobs/#wakes) command, which waits for
+  background jobs and agents. It is listed only in a session that has `job` or
+  `agent`.
 - The owner-only `ask-user` command:
   `ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...` asks the
   person at the session one question and prints the answer as ordinary output.

@@ -222,7 +222,7 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
    python3 scripts/release-assets.py immutable && gh release edit "v$VERSION" --draft=false
    ```
 
-   This locks the files and the tag, and triggers `.github/workflows/docs-pages.yml`. Report the release URL and, when asked to verify deployment, check the resulting docs workflow run.
+   This locks the files and the tag, and triggers `.github/workflows/docs-pages.yml`, which skips a prerelease. Report the release URL and, when asked to verify deployment, check the resulting docs workflow run.
 
 ## Recovery
 

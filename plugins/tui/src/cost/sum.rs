@@ -52,7 +52,7 @@ impl Sum {
 }
 
 /// `units` as the budget and `servo usage` write an amount.
-pub(super) fn money(units: Option<u64>) -> String {
+pub(crate) fn money(units: Option<u64>) -> String {
     units.map_or_else(
         || "Unknown".to_owned(),
         |units| format_usd(units as f64 / COST_UNITS_PER_USD),

@@ -9,7 +9,9 @@ use servo_agent_sdk::{
 };
 
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
-use crate::permissions::{Inherited, Permissions, Policy, Remembered, Surroundings, sort_refused};
+use crate::permissions::{
+    Inherited, Lineage, Permissions, Policy, Remembered, Surroundings, sort_refused,
+};
 use crate::plugins::RedactionBoundary;
 use crate::session::Identity;
 use crate::{Emitter, EventSink};
@@ -232,6 +234,137 @@ fn forgetting_takes_back_one_spelling_or_all_and_says_how_many() {
             .remember(&[PermissionPattern::command("")])
             .is_err()
     );
+}
+
+/// The log of a session that works in `cwd`, which `parent` started, and which holds
+/// `modes` after what it copied through `copied`.
+fn log_above(
+    cwd: &str,
+    parent: Option<&str>,
+    copied: Option<u64>,
+    modes: &[PermissionMode],
+) -> Vec<Event> {
+    let mut started = created(copied);
+    if let CommittedPayload::SessionCreated {
+        cwd: folder,
+        parent_id,
+        ..
+    } = &mut started
+    {
+        *folder = cwd.to_owned();
+        *parent_id = parent.map(SessionId::from);
+    }
+    let modes = modes.iter().copied();
+    let chosen = modes.map(|mode| CommittedPayload::PermissionModeChanged { mode });
+    numbered(std::iter::once(started).chain(chosen).collect())
+}
+
+fn above(logs: &[Vec<Event>]) -> Lineage {
+    let mut lineage = Lineage::default();
+    for log in logs {
+        lineage.add(log);
+    }
+    lineage
+}
+
+fn guarded(rules: &[FileRule]) -> Vec<&str> {
+    rules.iter().map(|rule| rule.pattern.as_str()).collect()
+}
+
+#[test]
+fn an_agents_session_that_is_opened_is_held_to_the_mode_above_it() {
+    let (all, manual) = (PermissionMode::All, PermissionMode::Manual);
+    let config = PermissionsConfig::default();
+    let permissions = Permissions::new(&config);
+    let lineage = above(&[log_above("/owner", None, None, &[manual])]);
+    permissions
+        .hold_to(&lineage, "/owner".as_ref())
+        .expect("held");
+
+    let own = log_above("/owner", Some("sess_0"), None, &[all]);
+    permissions.restore(Remembered::from_events(&own));
+    let report = permissions.report(false);
+    assert_eq!(report.mode, manual, "its own log does not loosen it");
+    assert_eq!(report.mode_source, PermissionModeSource::Parent);
+    let refused = permissions.choose(all).expect_err("looser").to_string();
+    assert!(
+        refused.contains("in manual, and this one cannot be looser"),
+        "{refused}"
+    );
+    permissions.configure(&config);
+    assert_eq!(permissions.report(false).mode, manual, "nor does a reload");
+    permissions.choose(manual).expect("as strict");
+}
+
+#[test]
+fn an_agents_session_that_is_opened_can_be_stricter_than_what_is_above_it() {
+    let permissions = Permissions::default();
+    let lineage = above(&[log_above("/owner", None, None, &[])]);
+    permissions
+        .hold_to(&lineage, "/owner".as_ref())
+        .expect("held");
+
+    permissions
+        .choose(PermissionMode::Manual)
+        .expect("stricter");
+    assert_eq!(permissions.report(false).mode, PermissionMode::Manual);
+    permissions
+        .choose(PermissionMode::All)
+        .expect("nothing above says otherwise");
+}
+
+/// The mode of each session above counts, as it was chosen there last. One an agent only
+/// has in its copy of the conversation above was never its own.
+#[test]
+fn the_strictest_mode_of_a_lineage_leaves_out_the_copied_ones() {
+    let (all, manual) = (PermissionMode::All, PermissionMode::Manual);
+    let mode = |logs: &[Vec<Event>]| {
+        let permissions = Permissions::default();
+        permissions
+            .hold_to(&above(logs), "/owner".as_ref())
+            .expect("held");
+        permissions.report(false).mode
+    };
+    let top = log_above("/owner", None, None, &[manual, all]);
+    assert_eq!(mode(std::slice::from_ref(&top)), all, "the last one counts");
+    let agent = |copied| log_above("/owner", Some("sess_0"), copied, &[manual]);
+    assert_eq!(mode(&[agent(None), top.clone()]), manual);
+    assert_eq!(mode(&[agent(Some(2)), top]), all, "it was copied");
+    let fork = log_above("/owner", None, Some(2), &[manual]);
+    assert_eq!(mode(&[fork]), manual, "a fork keeps its source's");
+}
+
+#[test]
+fn an_agents_session_that_is_opened_guards_the_checkouts_above_it() {
+    let (read, deny) = (PermissionAccess::Read, PermissionVerdict::Deny);
+    let config = PermissionsConfig {
+        files: vec![
+            file("secrets/**", read, deny),
+            file("/abs/**", read, deny),
+            file("docs/**", read, PermissionVerdict::Allow),
+        ],
+        ..PermissionsConfig::default()
+    };
+    let lineage = above(&[
+        log_above("/agent", Some("sess_0"), None, &[]),
+        log_above("/middle", Some("sess_0"), None, &[]),
+        log_above("/owner", None, None, &[]),
+    ]);
+    assert_eq!(lineage.top_folder(), Some("/owner".as_ref()));
+
+    let permissions = Permissions::new(&PermissionsConfig::default());
+    permissions
+        .hold_to(&lineage, "/agent".as_ref())
+        .expect("held");
+    let wanted = [
+        "secrets/**",
+        "/abs/**",
+        "/middle/secrets/**",
+        "/owner/secrets/**",
+    ];
+    assert_eq!(guarded(&permissions.file_rules(&config)), wanted);
+    permissions.configure(&config);
+    assert_eq!(guarded(&permissions.current_file_rules()), wanted);
 }
 
 #[test]

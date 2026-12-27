@@ -26,6 +26,7 @@ mod inspect;
 mod logging;
 mod manager;
 mod mcp;
+mod memory;
 mod out;
 mod permissions_cmd;
 mod plan;
@@ -415,7 +416,7 @@ fn run_task(
     // Not for the model: what a sweep stops and deletes is not part of its task.
     let daily = (access == Access::Human).then(|| {
         unsaved::sweep();
-        storage::Daily::start(overrides.clone())
+        storage::Daily::start(overrides.clone(), args.resume.clone())
     });
     let quiet = args.quiet;
     let runtime = match runtime(needs) {
@@ -771,7 +772,12 @@ fn surface(
             ..assemble::First::default()
         }),
     );
-    let daily = storage::Daily::start(manager.given().overrides.clone());
+    let opens = start.resume.as_ref().and_then(|target| match target {
+        ResumeTarget::Latest => Some(args::Resume::Latest),
+        ResumeTarget::Id(id) => Some(args::Resume::Id(id.clone())),
+        _ => None,
+    });
+    let daily = storage::Daily::start(manager.given().overrides.clone(), opens);
     let frontend = chosen.frontend.as_ref();
     let ran = attend(runtime, &manager, frontend, own, start);
     daily.say(false);

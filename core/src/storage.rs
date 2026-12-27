@@ -1,8 +1,9 @@
 //! Keeping stored sessions within the space they may take.
 //!
 //! A session is a small conversation and large extras beside it, so what goes is the
-//! extras, from the sessions used longest ago, and never the conversation. A session
-//! and the agents it started are one unit: they are used, kept, and trimmed together.
+//! extras, from the sessions used longest ago. A conversation goes only when the person
+//! has set that, and extras alone do not make enough room. A session and the agents it
+//! started are one unit: they are used, kept, trimmed, and deleted together.
 //!
 //! Nothing here touches a session that is open, that the person keeps, or that a crash
 //! left with commands that may still run. See `spec/tech/storage.md`.
@@ -11,6 +12,7 @@ mod archiving;
 mod deleting;
 mod index;
 mod kinds;
+mod over;
 mod record;
 mod room;
 
@@ -35,6 +37,7 @@ pub(crate) use index::trimming;
 pub use kinds::{Kinds, remove, space};
 pub(crate) use kinds::{OUTPUTS, hold_output_number, output_number};
 use kinds::{empty_temporary, temporary};
+pub use over::{Deletes, Gone, Holding, Plan};
 pub(crate) use record::Record;
 pub use room::Room;
 
@@ -121,10 +124,29 @@ impl Survey {
         for unit in by_age {
             left = take(unit, None);
         }
-        if let Some(limit) = trim.limit.filter(|limit| left > *limit) {
-            for unit in by_size {
-                take(unit, Some(enough(limit)));
+        let Some(limit) = trim.limit.filter(|limit| left > *limit) else {
+            return due;
+        };
+        for unit in by_size {
+            left = take(unit, Some(enough(limit)));
+        }
+        if left <= limit {
+            return due;
+        }
+        for unit in &self.units {
+            if left <= enough(limit) {
+                break;
             }
+            if unit.open || !trim.may_delete(unit) {
+                continue;
+            }
+            // All that may be trimmed is gone from every session by then.
+            let trimmed = trim.kinds.iter().map(|kind| unit.sizes.kind(kind));
+            let gone = trimmed.sum::<u64>() + unit.sizes.temporary;
+            let rest = unit.sizes.total().saturating_sub(gone);
+            due.deleted += 1;
+            due.deleted_bytes += rest;
+            left = left.saturating_sub(rest);
         }
         due
     }
@@ -139,6 +161,10 @@ pub struct Due {
     pub bytes: u64,
     /// About how much there is in the temporary folders that are emptied.
     pub temporary: u64,
+    /// How many whole sessions go when that is not enough, if none of them holds work.
+    pub deleted: usize,
+    /// About how much more that frees.
+    pub deleted_bytes: u64,
 }
 
 /// Where a pass over `limit` stops: below it, so that the next few kilobytes do not
@@ -159,6 +185,17 @@ pub enum Temporary {
     Every,
 }
 
+/// Which sessions may be deleted whole, with their conversations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Whole {
+    /// None.
+    None,
+    /// Those used longest ago, as many as it takes.
+    Any,
+    /// The same, among these, which the person has agreed to.
+    Of(Vec<SessionId>),
+}
+
 /// Which sessions to trim, and of what.
 #[derive(Clone, Debug)]
 pub struct Trim {
@@ -172,6 +209,10 @@ pub struct Trim {
     pub only: Option<SessionId>,
     /// Whose temporary folder to empty.
     pub temporary: Temporary,
+    /// What to delete when the rest is not enough to stay under `limit`.
+    pub whole: Whole,
+    /// A session that is about to be opened, which is not deleted.
+    pub spare: Option<SessionId>,
     /// Remove nothing, and answer what would go.
     pub dry_run: bool,
 }
@@ -186,7 +227,21 @@ impl Trim {
             after_days: config.trim_after_days,
             only: None,
             temporary: Temporary::Every,
+            whole: match config.over_limit {
+                OverLimit::Delete => Whole::Any,
+                OverLimit::Trim | OverLimit::Warn => Whole::None,
+            },
+            spare: None,
             dry_run: false,
+        }
+    }
+
+    /// What a pass that nobody asked for does.
+    #[must_use]
+    pub fn by_itself(config: &StorageConfig) -> Self {
+        match config.over_limit {
+            OverLimit::Trim | OverLimit::Delete => Self::by(config),
+            OverLimit::Warn => Self::temporary(),
         }
     }
 
@@ -199,8 +254,21 @@ impl Trim {
             after_days: None,
             only: None,
             temporary: Temporary::Every,
+            whole: Whole::None,
+            spare: None,
             dry_run: false,
         }
+    }
+
+    /// Whether `unit` may be deleted whole, going by this alone.
+    fn may_delete(&self, unit: &Unit) -> bool {
+        let spared = self.spare.as_ref();
+        let named = match &self.whole {
+            Whole::None => false,
+            Whole::Any => true,
+            Whole::Of(agreed) => agreed.contains(&unit.top.id),
+        };
+        named && !unit.kept && !spared.is_some_and(|id| unit.members.contains(id))
     }
 
     /// Whether `unit` has gone unused for long enough at `now`, in milliseconds.
@@ -220,6 +288,12 @@ pub struct Trimmed {
     pub freed: Vec<Freed>,
     /// Sessions something could not be removed from, and why.
     pub failed: Vec<(SessionId, String)>,
+    /// The sessions that were deleted whole, or would be.
+    pub deleted: Vec<Gone>,
+    /// Sessions that were not deleted, because work would go with them or be forgotten.
+    pub holding: Vec<Holding>,
+    /// What is still there of a session that was deleted, which the next start removes.
+    pub left: Vec<String>,
     /// The space all sessions take after it.
     pub total: u64,
     /// Whether it ran out of time before it was through.
@@ -238,13 +312,19 @@ pub struct Freed {
 }
 
 impl Trimmed {
-    /// The space that was freed.
+    /// The space that trimming freed, without the sessions that were deleted.
     #[must_use]
     pub fn bytes(&self) -> u64 {
         self.freed
             .iter()
             .flat_map(|freed| freed.kinds.values())
             .sum()
+    }
+
+    /// Whether nothing was removed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.freed.is_empty() && self.deleted.is_empty()
     }
 }
 
@@ -420,20 +500,27 @@ impl Family {
 ///
 /// Another process is trimming, the store does not read, or the one session it is for
 /// is not to be touched.
-pub fn trim(store: &SessionStore, kinds: &Kinds, trim: &Trim) -> Result<Trimmed, TrimRefusal> {
+pub fn trim(
+    store: &SessionStore,
+    kinds: &Kinds,
+    trim: &Trim,
+    deletes: &dyn Deletes,
+) -> Result<Trimmed, TrimRefusal> {
     let pass = index::Pass::begin(store)
         .map_err(TrimRefusal::Store)?
         .ok_or(TrimRefusal::Busy)?;
     let mut index = Index::read(store);
     let survey = survey_with(store, kinds, &mut index)?;
-    let done = run(
+    let timing = Timing::new(SystemTime::now(), None);
+    let mut done = run(store, kinds, &pass, &survey, trim, timing)?;
+    over::Over {
         store,
-        kinds,
-        &pass,
-        &survey,
+        pass: &pass,
         trim,
-        Timing::new(SystemTime::now(), None),
-    )?;
+        deletes,
+        until: None,
+    }
+    .delete(&survey, &mut done, None);
     if !trim.dry_run {
         remember(index, &survey, &done);
     }
@@ -450,16 +537,20 @@ pub fn daily(
     store: &SessionStore,
     kinds: &Kinds,
     config: &StorageConfig,
+    deletes: &dyn Deletes,
+    spare: Option<SessionId>,
 ) -> Result<Option<Daily>, StoreError> {
-    daily_at(store, kinds, config, SystemTime::now(), DAILY_WORK)
+    let timing = (SystemTime::now(), DAILY_WORK);
+    daily_at(store, kinds, config, deletes, spare, timing)
 }
 
 fn daily_at(
     store: &SessionStore,
     kinds: &Kinds,
     config: &StorageConfig,
-    now: SystemTime,
-    work: Duration,
+    deletes: &dyn Deletes,
+    spare: Option<SessionId>,
+    (now, work): (SystemTime, Duration),
 ) -> Result<Option<Daily>, StoreError> {
     if !store.root().is_dir() || !Index::read(store).due(now, EVERY) {
         return Ok(None);
@@ -474,12 +565,11 @@ fn daily_at(
         return Ok(None);
     }
     let survey = survey_with(store, kinds, &mut index)?;
-    let trim = match config.over_limit {
-        OverLimit::Trim => Trim::by(config),
-        OverLimit::Warn => Trim::temporary(),
-    };
-    let timing = Timing::new(now, Some(started + work));
-    let trimmed =
+    let mut trim = Trim::by_itself(config);
+    trim.spare = spare;
+    let until = Some(started + work);
+    let timing = Timing::new(now, until);
+    let mut trimmed =
         run(store, kinds, &pass, &survey, &trim, timing).map_err(|refusal| match refusal {
             TrimRefusal::Store(error) => error,
             // The rest are about one session that was named.
@@ -488,11 +578,24 @@ fn daily_at(
                 reason: other.to_string(),
             },
         })?;
+    over::Over {
+        store,
+        pass: &pass,
+        trim: &trim,
+        deletes,
+        until,
+    }
+    .delete(&survey, &mut trimmed, Some(&mut index));
     index.passed(now, trimmed.unfinished);
+    let gone: HashSet<SessionId> = trimmed.deleted.iter().map(|gone| gone.id.clone()).collect();
+    // With those of a pass that was cut short, which nobody was told of.
+    let told = index.tell();
     remember(index, &survey, &trimmed);
+    trimmed.deleted = told;
     let mut over = Vec::new();
     if !trimmed.unfinished && config.limit.is_some_and(|limit| trimmed.total > limit) {
         over = survey.units;
+        over.retain(|unit| !gone.contains(&unit.top.id));
         over.sort_by_key(|unit| std::cmp::Reverse(unit.sizes.total()));
         over.truncate(3);
     }
@@ -506,6 +609,7 @@ fn remember(mut index: Index, survey: &Survey, done: &Trimmed) {
         .iter()
         .map(|freed| &freed.id)
         .chain(done.failed.iter().map(|(id, _)| id))
+        .chain(done.deleted.iter().map(|gone| &gone.id))
         .collect();
     for unit in &survey.units {
         if unit.members.iter().any(|id| changed.contains(id)) {

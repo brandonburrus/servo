@@ -242,7 +242,7 @@ that feature is delivered.
   - `testing/e2e/tests/scenarios.rs::background_jobs_start_wake_log_list_and_stop_with_the_session`
 - "The model can list jobs"
   - `testing/e2e/tests/scenarios.rs::background_jobs_start_wake_log_list_and_stop_with_the_session`
-  - `plugins/jobs/src/manager/tests.rs::start_list_logs_wake_and_kill_reconcile_through_the_host`
+  - `plugins/jobs/src/manager/tests.rs::start_list_logs_and_kill_reconcile_through_the_host`
 - "Jobs still running when the session ends"
   - `testing/e2e/tests/scenarios.rs::background_jobs_start_wake_log_list_and_stop_with_the_session`
 - "Edge cases"

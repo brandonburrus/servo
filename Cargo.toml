@@ -9,21 +9,26 @@ members = [
   "plugins/automations",
   "plugins/budgeting",
   "plugins/btw",
+  "plugins/canvas",
   "plugins/checkpoints",
   "plugins/commands",
   "plugins/compaction",
   "plugins/context",
   "plugins/context-files",
   "plugins/copilot",
+  "plugins/github",
   "plugins/hooks",
   "plugins/jobs",
   "plugins/mcp",
+  "plugins/memory",
+  "plugins/reflection",
   "plugins/reviewer",
   "plugins/sandbox",
   "plugins/secrets",
   "plugins/skills",
   "plugins/tui",
   "plugins/voice",
+  "plugins/web",
   "plugins/workflows",
   "plugins/worktree",
   "sdk",
@@ -193,7 +198,7 @@ regex = "1"
 # `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
 sha2 = "0.11"
 strsim = "0.11"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # Derives JSON Schema for the public protocol types behind the SDK `schema`
 # feature, so the committed contract snapshot is generated from the same types

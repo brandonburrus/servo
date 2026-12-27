@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/usage/tests.rs
+expression: "surface.frame(80, 24)"
+---
+ ~/src/shop
+ ╭ Usage · $27.90 ────────────────────────────────────────────────────────────╮
+ │ Usage › All sessions                                                       │
+ │ ────────────────────────────────────────────────────────────────────────── │
+ │ This session  This project  All sessions                                   │
+ │ 12 sessions, agents included                                  Last 30 days │
+ │                                                                            │
+ │ Model                         Requests   Input  Output  Cached        Cost │
+ │ ≡ Total                          1,274  50.96M    892k     77%      $27.90 │
+ │                                                                            │
+ │   Sonnet 5                          70   2.80M   49.0k     77%      $24.50 │
+ │   Haiku 5                        1,204  48.16M    843k     77%       $3.40 │
+ │                                                                            │
+ │ Day (UTC)                                            Requests         Cost │
+ │   Sun Dec 27        ██████████████                      1,210        $6.50 │
+ │   Mon Dec 21        ████████████████                       20        $7.00 │
+ │   Sun Dec 20        ███████████████████████████████        40       $14.00 │
+ │   Sat Nov 28        █                                       4      $0.4000 │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ a/model                                       ← → Period  Tab Scope  Esc Close

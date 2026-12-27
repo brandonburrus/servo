@@ -1351,6 +1351,7 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
             "copy",
             "diff",
             "cost",
+            "usage",
             "model",
             "inspect",
             "effort",

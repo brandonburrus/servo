@@ -1223,7 +1223,7 @@ const UPDATE: Node = Node::Object(&[entry(
 
 /// What a storage pass does over the limit, held to
 /// [`OverLimit`](super::OverLimit) by a test.
-pub(super) const OVER_LIMIT: &[&str] = &["trim", "warn"];
+pub(super) const OVER_LIMIT: &[&str] = &["trim", "delete", "warn"];
 
 const SESSION: Node = Node::Object(&[
     entry(
@@ -1246,7 +1246,7 @@ const SESSION: Node = Node::Object(&[
         doc(
             Unset,
             "How much disk space stored sessions may take, and what Servo removes to stay \
-             under it. Conversations are never removed.",
+             under it. Conversations stay unless `over_limit` is `delete`.",
         ),
         Node::Object(&[
             entry(
@@ -1281,7 +1281,10 @@ const SESSION: Node = Node::Object(&[
                 doc(
                     Json(r#""trim""#),
                     "`trim` removes what `trim` lists, first by age and then from the least \
-                     recently used sessions until the total is under `limit`. `warn` removes \
+                     recently used sessions until the total is under `limit`. `delete` does the same, \
+                     and when that is not enough deletes whole sessions with their \
+                     conversations, the least recently used first, but none that you keep or \
+                     that holds unmerged or uncommitted work. `warn` removes \
                      none of it by itself, whatever its age, and says when the total is over.",
                 ),
                 Node::OneOf(OVER_LIMIT),

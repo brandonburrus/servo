@@ -9,14 +9,14 @@ reply:
   - tool_calls:
       - name: bash
         arguments:
-          command: "job start --name pulse -- sh -c 'echo began; i=0; while [ $i -lt 205 ]; do echo line$i; i=$((i+1)); done; sleep 0.5; echo ended' && job wake 1 && echo armed-after-wake && job start --name forever -- sh -c 'while :; do echo beat >> beats.txt; sleep 0.1; done' && job list"
+          command: "job start --name pulse -- sh -c 'echo began; i=0; while [ $i -lt 205 ]; do echo line$i; i=$((i+1)); done; sleep 0.5; echo ended' && wake 1 && echo armed-after-wake && job start --name forever -- sh -c 'while :; do echo beat >> beats.txt; sleep 0.1; done' && job list"
           description: "Start jobs and arm a wake"
   - assert:
       last_tool_result: '(?s)wake armed for 1.*armed-after-wake.*1\tpulse\trunning.*2\tforever\trunning'
     delay_ms: 1000
     text: "wake armed and the first turn finished"
   - assert:
-      body: '(?s)"content":"Background jobs you asked to wake on settled:.*- 1: exited 0.*"role":"developer"'
+      body: '(?s)"content":"Background jobs you asked to wake on ended:.*- 1 \(pulse\): exited 0 after .*"role":"developer"'
     tool_calls:
       - name: bash
         arguments:
@@ -26,7 +26,7 @@ reply:
       last_tool_result: '(?s)tail-lines=200.*ended.*1\tpulse\texited 0.*2\tforever\trunning'
     text: "the wake arrived and job 1 logged its exit"
 actions:
-  - run: ["run", "--json", "arm a job wake"]
+  - run: ["run", "--json", "arm a wake"]
     wait_ms: 15000
 expect:
   requests: 4

@@ -7,8 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::connection::{ForAgent, History, Interrupt, Open, SendInput};
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, ChildHandle, Event, EventSink as _, EventStream,
-    HistoryPage, Moment, Result, StreamItem, WatchFrom, Watched,
+    AgentInfo, AgentOutcome, AgentSent, ChildHandle, Event, EventStream, HistoryPage, Moment,
+    Result, StreamItem, WatchFrom, Watched,
 };
 
 use super::log::{Log, PAGE, earlier};
@@ -92,8 +92,7 @@ impl Agents {
 /// Pass `told` on to whoever reads `log`, and say whether more can follow it.
 fn tell(log: &Log, told: Told) -> bool {
     match told {
-        // It is written nowhere but there, so there is nothing to fail.
-        Told::Item(StreamItem::Event { event, .. }) => drop(log.fanout.write(*event)),
+        Told::Item(StreamItem::Event { event, .. }) => log.write(*event),
         Told::Item(StreamItem::Lagged { dropped }) => log.fanout.lost(dropped),
         Told::Item(_) => {}
         Told::Closed => {
@@ -148,20 +147,10 @@ impl Agent {
         ForAgent::new(self.info.id.clone(), call)
     }
 
-    /// Its events from the one after `since` on, or from now. One that is open already is
-    /// not opened again.
+    /// Its events, with those after `since` when it is opened by this. One that is open
+    /// already is not opened again.
     async fn log(&self, session: &RemoteSession, since: Option<u64>) -> Result<Arc<Log>> {
-        let log = self
-            .open(session, Open::default().with_after(since))
-            .await?;
-        if let Some(since) = since {
-            let ask = |asked: History| self.about(asked);
-            log.read_back(&session.client, since, ask).await?;
-        }
-        Ok(log)
-    }
-
-    async fn open(&self, session: &RemoteSession, open: Open) -> Result<Arc<Log>> {
+        let open = Open::default().with_after(since);
         let agents = &session.agents;
         let _one = agents.opening.lock().await;
         if let Some(Opened::Open(log)) = agents.open().get(&self.info.id) {
@@ -230,7 +219,9 @@ impl ChildHandle for Agent {
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
         let session = self.session()?;
-        Ok(self.log(&session, since).await?.subscribe(since))
+        let log = self.log(&session, since).await?;
+        let ask = |asked: History| self.about(asked);
+        log.subscribe(&session.client, since, ask).await
     }
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
@@ -239,7 +230,9 @@ impl ChildHandle for Agent {
             WatchFrom::After(since) => Some(since),
             _ => None,
         };
-        self.log(&session, since).await?.watch(from).await
+        let log = self.log(&session, since).await?;
+        let ask = |asked: History| self.about(asked);
+        log.watch(&session.client, from, ask).await
     }
 
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {

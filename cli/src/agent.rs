@@ -19,13 +19,14 @@ use async_trait::async_trait;
 use servo_agent_core::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, DiscardEvents, Emitter, FANOUT_CAPACITY,
     Fanout, HostBlock, LOGGING_WARNING_CODE, LockedDir, OpenSession, OpenedAgent, PluginSet,
-    ProjectConfigPolicy, ResumeFindings, SandboxConfig, SessionStore, StoreError,
+    ProjectConfigPolicy, ResumeFindings, SandboxConfig, SessionStore, StoreError, StoredLog,
     TELEMETRY_WARNING_CODE,
 };
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
     ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo, CommandSpec,
-    Error, EventPayload, Invocation, RegisteredCommand, Result as PluginResult, SessionId, Warning,
+    Error, Event, EventPayload, Invocation, RegisteredCommand, Result as PluginResult, SessionId,
+    Warning,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -375,6 +376,7 @@ impl ChildSessions {
                     .map_err(sessions::fail)?;
                 return Ok(Stored {
                     open: Arc::new(made),
+                    log: StoredLog::default(),
                     findings: None,
                 });
             }
@@ -385,13 +387,15 @@ impl ChildSessions {
             // read, as they are for a session a person resumes.
             let locked = lock(&store, &copied)?;
             let (left_behind, _, unsettled, _) = crate::run::reconcile(&locked);
-            let open = locked
+            let mut open = locked
                 .into_session()
                 .and_then(OpenSession::scan)
                 .map_err(sessions::fail)?;
             open.forget_reaped();
+            let log = open.take_log();
             Ok(Stored {
                 open: Arc::new(open),
+                log,
                 findings: Some(ResumeFindings {
                     left_behind,
                     unsettled,
@@ -443,6 +447,7 @@ impl ChildSessions {
         let prepared = self.prepare_in(request, &place.dir)?;
         let Stored {
             open: stored,
+            log,
             findings,
         } = self.agent_session(&open, &prepared, &cwd).await?;
         let id = stored.meta().id;
@@ -458,10 +463,9 @@ impl ChildSessions {
         let emitter = Emitter::new(fanout.clone());
         let mut warnings = self.attach(&prepared, &emitter, &id);
 
-        let log = stored.log();
         let prompt = if recorded.fork {
             AgentPrompt {
-                verbatim: Some(sent_prompt(&stored)?),
+                verbatim: Some(sent_prompt(&stored, &log.events)?),
                 ..AgentPrompt::default()
             }
         } else {
@@ -515,6 +519,7 @@ impl ChildSessions {
             permissions: crate::plan::SharedPermissions {
                 held: Arc::clone(&self.permissions),
                 own: false,
+                above: None,
                 hooks: self.hooks.clone(),
             },
             sandbox: Arc::clone(&self.sandbox),
@@ -543,7 +548,7 @@ impl ChildSessions {
         let session = match findings {
             Some(findings) => {
                 let session = plan.resume(&log, findings);
-                fanout.restore_history(log.events);
+                fanout.restore_history_of(log.events, session.entries());
                 session
             }
             None => plan.start(),
@@ -625,6 +630,8 @@ impl ChildSessions {
 /// A session of an agent, read and locked.
 struct Stored {
     open: Arc<OpenSession>,
+    /// What it had said, moved out of `open`, which would hold it as long as the agent runs.
+    log: StoredLog,
     /// What was found of it, when it had said something before.
     findings: Option<ResumeFindings>,
 }
@@ -650,9 +657,8 @@ pub(crate) fn lock(store: &SessionStore, session: &SessionId) -> Result<LockedDi
 }
 
 /// The system prompt the last run of `open`'s session sent.
-fn sent_prompt(open: &OpenSession) -> Result<String, Fail> {
-    let blob = open
-        .events()
+fn sent_prompt(open: &OpenSession, events: &[Event]) -> Result<String, Fail> {
+    let blob = events
         .iter()
         .rev()
         .find_map(|event| match &event.payload {

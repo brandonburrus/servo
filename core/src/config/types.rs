@@ -1239,6 +1239,9 @@ pub enum OverLimit {
     /// Remove what may go, by age and then by size.
     #[default]
     Trim,
+    /// The same, and when that is not enough delete whole sessions, those used longest
+    /// ago first.
+    Delete,
     /// Remove nothing, and say when the limit is passed.
     Warn,
 }

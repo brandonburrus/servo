@@ -24,7 +24,8 @@ use servo_agent_core::{
 };
 
 use crate::args::Fail;
-use crate::storage::{Health, size};
+use crate::memory;
+use crate::storage::{Health, counted, size};
 use crate::update::daily::Looked;
 
 use super::report::{CheckResult, Status, check};
@@ -1328,6 +1329,8 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
         "limit_bytes": health.limit,
         "free_bytes": health.free,
         "least_bytes": health.least,
+        "running_sessions": health.memory.running,
+        "running_memory_bytes": health.memory.bytes,
     });
     let limit = health.limit.map_or_else(
         || "with no limit".to_owned(),
@@ -1336,6 +1339,17 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
     let free = health.free.map_or_else(String::new, |free| {
         format!("; {} free on the disk", size(free))
     });
+    let memory = match health.memory {
+        memory::Sessions {
+            running: running @ 1..,
+            bytes: Some(bytes),
+        } => format!(
+            "; {} running, using {} of memory",
+            counted(running, "session"),
+            size(bytes)
+        ),
+        _ => String::new(),
+    };
     let line = format!("stored sessions take {} {limit}{free}", size(health.total));
     if let Some((name, kinds)) = &health.unknown {
         return check(
@@ -1367,7 +1381,7 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
             data,
         );
     }
-    check("storage", Status::Pass, line, None, data)
+    check("storage", Status::Pass, line + &memory, None, data)
 }
 
 /// `log`: the active log file's path, size, and next rotation, without creating

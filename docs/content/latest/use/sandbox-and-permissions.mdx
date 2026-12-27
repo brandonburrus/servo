@@ -464,6 +464,13 @@ agent, so one answer also settles the other waiting questions it covers. `Ctrl+C
 refuses the agent's command and leaves your own turn running. Stopping an agent
 withdraws its question.
 
+### When you open an agent's session
+
+Opening an agent's session yourself, such as with `servo session resume`, does not
+loosen it. It keeps the mode you chose in the session that started it when that one is
+stricter, and refuses a looser one. That session's project rules still hold, and so do
+your file entries in its checkout. The answers you gave there do not go with it.
+
 ## Runs with nobody to answer
 
 A session that no terminal shows [keeps its question](/docs/use/detach/#do-not-wait-for-an-answer)
@@ -515,7 +522,8 @@ sandbox. It does not cover:
   sandbox and can touch a file you guard.
 - A guarded file that is in git history, which can be read from there.
 - Lines you type with `!`. They are yours, so neither command nor file entries
-  apply, though they still run in the sandbox.
+  apply, though they still run in the sandbox. The same goes for a job such a line
+  starts, for as long as it runs.
 
 ## What the sandbox allows
 
