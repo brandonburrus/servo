@@ -267,3 +267,22 @@ fn what_a_check_leaves_open_is_said() {
     let open = note(&checked(KeyVerdict::NotChecked)).expect("said");
     assert!(open.contains("was not checked"), "{open}");
 }
+
+#[test]
+fn an_address_that_only_starts_like_this_machine_is_not_private() {
+    for url in [
+        "https://api.example.test/v1",
+        "http://127.0.0.1:11434/v1",
+        "http://[::1]:8080",
+        "${BASE}/v1",
+    ] {
+        assert!(super::is_private(url), "{url}");
+    }
+    for url in [
+        "http://127.0.0.1:80@example.test/v1",
+        "http://localhost:80@example.test/v1",
+        "http://api.example.test/v1",
+    ] {
+        assert!(!super::is_private(url), "{url}");
+    }
+}

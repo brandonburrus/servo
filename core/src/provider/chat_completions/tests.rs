@@ -5119,3 +5119,107 @@ fn an_error_of_any_kind_is_cleared_of_the_endpoint_key_before_it_leaves() {
         assert!(!text.contains("sk-test"), "{text}");
     }
 }
+
+async fn refused(response: String) -> Error {
+    let (base_url, _server) = serve_once(response).await;
+    let provider = served(&base_url);
+    let wire = provider.encode(&request()).expect("encodes");
+    expect_error(
+        provider
+            .send(wire, CancellationToken::new())
+            .await
+            .map(drop),
+    )
+}
+
+#[tokio::test]
+async fn only_the_start_of_a_long_error_body_is_read() {
+    // The endpoint announces far more than it sends, so reading to the end fails.
+    let sent = "x".repeat((1 << 20) + 1);
+    let error = refused(format!(
+        "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sent}",
+        64 << 20
+    ))
+    .await;
+
+    assert!(
+        matches!(error, Error::Status { status: 400, .. }),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_whole_reply_longer_than_servo_reads_is_refused() {
+    let body = format!(
+        r#"{{"choices":[{{"message":{{"content":"{}"}},"finish_reason":"stop"}}]}}"#,
+        "x".repeat(16 << 20)
+    );
+    let (base_url, _server) = serve_once(post(&body)).await;
+    let provider = served(&base_url);
+    let mut unstreamed = request();
+    unstreamed.params.insert("stream".to_owned(), json!(false));
+    let wanted = provider.encode(&unstreamed).expect("encodes");
+
+    let error = expect_error(
+        provider
+            .send(wanted, CancellationToken::new())
+            .await
+            .map(drop),
+    );
+
+    assert!(error.to_string().contains("longer than"), "{error}");
+    assert!(!error.is_retryable(), "{error}");
+}
+
+#[tokio::test]
+async fn a_stream_that_never_stops_sending_is_cut() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let base_url = format!("http://{}", listener.local_addr().expect("has an address"));
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accepts");
+        let mut asked = [0_u8; 4_096];
+        let _ = socket.read(&mut asked).await;
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
+        let _ = socket.write_all(head.as_bytes()).await;
+        // Comments, which decode to nothing, a little past the limit.
+        let comment = format!(": {}\n\n", "x".repeat(32 << 10));
+        for _ in 0..=(257 << 20) / comment.len() {
+            if socket.write_all(comment.as_bytes()).await.is_err() {
+                return;
+            }
+        }
+        let _ = socket.write_all(b"data: [DONE]\n\n").await;
+    });
+    let provider = served(&base_url);
+    let wire = provider.encode(&request()).expect("encodes");
+    let mut stream = provider
+        .send(wire, CancellationToken::new())
+        .await
+        .expect("sends");
+
+    let error = expect_error(
+        futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an outcome"),
+    );
+
+    assert!(error.to_string().contains("sent more than"), "{error}");
+}
+
+#[tokio::test]
+async fn a_character_a_terminal_drops_does_not_hide_a_key_from_redaction() {
+    let body = r#"{"error":{"message":"bad key sk-\u0007te\u200est"}}"#;
+    let error = refused(format!(
+        "HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    ))
+    .await;
+
+    let shown: String = error
+        .to_string()
+        .chars()
+        .filter(|c| !c.is_control() && *c != '\u{200e}')
+        .collect();
+    assert!(shown.contains("bad key"), "{shown}");
+    assert!(!shown.contains("sk-test"), "{shown}");
+}

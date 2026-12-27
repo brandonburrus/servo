@@ -70,7 +70,7 @@ impl Interactions {
             ),
             api_key,
             extra_body: endpoint.extra_body.clone(),
-            client: crate::provider::shared_http_client().map_err(|error| {
+            client: crate::provider::shared_http_client(&endpoint.base_url).map_err(|error| {
                 Error::Other(format!("could not build the http client: {error}"))
             })?,
         })

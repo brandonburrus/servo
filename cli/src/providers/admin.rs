@@ -152,13 +152,9 @@ fn keeps_keys(plugins: &PluginSet) -> bool {
 /// Whether nobody on the way to `url`, which is from the catalog, can read a key that is
 /// sent there.
 fn is_private(url: &str) -> bool {
-    let here = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
     url.starts_with("https://")
         || url.starts_with("${")
-        || here.iter().any(|host| {
-            url.strip_prefix(host)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
-        })
+        || (url.starts_with("http://") && servo_agent_core::is_loopback_url(url))
 }
 
 /// Fetch the public catalog when this machine has none.

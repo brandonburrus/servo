@@ -9,6 +9,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::config::ReasoningProfile;
+use crate::plugins::RedactionBoundary;
 use crate::session::{ModelChoice, ResolvedProvider};
 
 /// A provider that answers with what it was given, once, and keeps what it
@@ -152,9 +153,13 @@ fn the_instructions_open_the_way_the_e2e_mock_looks_for() {
 async fn the_summarizer_is_asked_for_a_title_with_no_tools() {
     let provider = Scripted::saying("Parser rewrite");
 
-    let title = generate(&host(&provider), "please rewrite the parser to be lazy")
-        .await
-        .expect("a title");
+    let title = generate(
+        &host(&provider),
+        &RedactionBoundary::default(),
+        "please rewrite the parser to be lazy",
+    )
+    .await
+    .expect("a title");
 
     assert_eq!(title, "Parser rewrite");
     let asked = provider.asked();
@@ -188,7 +193,9 @@ async fn the_title_request_uses_the_summarizers_system_role_and_nothing_else_of_
         None,
     );
 
-    generate(&host, "hello").await.expect("a title");
+    generate(&host, &RedactionBoundary::default(), "hello")
+        .await
+        .expect("a title");
 
     let asked = provider.asked();
     assert_eq!(
@@ -203,14 +210,18 @@ async fn the_title_request_carries_the_summarizers_output_limit() {
     let provider = Scripted::saying("A title");
     let mut host = host(&provider);
     host.2 = Some(4_096);
-    generate(&host, "hello").await.expect("a title");
+    generate(&host, &RedactionBoundary::default(), "hello")
+        .await
+        .expect("a title");
     assert_eq!(provider.asked()[0].max_output_tokens, Some(4_096));
 }
 
 #[tokio::test]
 async fn the_default_summarizer_is_asked_in_the_default_dialect() {
     let provider = Scripted::saying("A title");
-    generate(&host(&provider), "hello").await.expect("a title");
+    generate(&host(&provider), &RedactionBoundary::default(), "hello")
+        .await
+        .expect("a title");
     assert!(provider.asked()[0].dialect.is_default());
 }
 
@@ -219,7 +230,9 @@ async fn a_long_first_request_is_cut_before_it_is_sent() {
     let provider = Scripted::saying("A title");
     let long = "x".repeat(PROMPT_CHARS * 3);
 
-    generate(&host(&provider), &long).await.expect("a title");
+    generate(&host(&provider), &RedactionBoundary::default(), &long)
+        .await
+        .expect("a title");
 
     let asked = provider.asked();
     let Message::User { content, .. } = &asked[0].messages[0] else {
@@ -258,7 +271,9 @@ fn a_title_longer_than_a_listing_shows_is_cut() {
 #[tokio::test]
 async fn a_reply_with_nothing_in_it_is_not_a_title() {
     let provider = Scripted::saying("   ");
-    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    let error = generate(&host(&provider), &RedactionBoundary::default(), "hello")
+        .await
+        .unwrap_err();
     assert_eq!(error, "the summarizer did not give a title");
 }
 
@@ -268,7 +283,9 @@ async fn a_stream_that_breaks_is_an_error() {
         Ok(ModelDelta::Text(TextDelta::new("Half a ti"))),
         Err(Error::Other("the connection dropped".to_owned())),
     ]);
-    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    let error = generate(&host(&provider), &RedactionBoundary::default(), "hello")
+        .await
+        .unwrap_err();
     assert!(error.contains("the connection dropped"), "{error}");
 }
 
@@ -276,6 +293,7 @@ async fn a_stream_that_breaks_is_an_error() {
 async fn a_host_with_no_summarizer_gives_no_title() {
     let error = generate(
         &Host(None, servo_agent_sdk::Dialect::default(), None),
+        &RedactionBoundary::default(),
         "hello",
     )
     .await
@@ -286,9 +304,14 @@ async fn a_host_with_no_summarizer_gives_no_title() {
 #[tokio::test]
 async fn a_summarizer_that_never_answers_is_given_up_on() {
     let provider = Scripted::silent();
-    let error = generate_within(&host(&provider), "hello", Duration::from_millis(50))
-        .await
-        .unwrap_err();
+    let error = generate_within(
+        &host(&provider),
+        &RedactionBoundary::default(),
+        "hello",
+        Duration::from_millis(50),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error, "the summarizer did not answer in time");
 }
 
@@ -297,7 +320,9 @@ async fn a_summarizer_that_never_answers_is_given_up_on() {
 #[tokio::test]
 async fn the_title_request_asks_for_no_response_format() {
     let provider = Scripted::saying("A title");
-    generate(&host(&provider), "hello").await.expect("a title");
+    generate(&host(&provider), &RedactionBoundary::default(), "hello")
+        .await
+        .expect("a title");
     let asked = provider.asked();
     assert_eq!(
         asked[0].params.get("response_format"),
@@ -314,7 +339,9 @@ async fn a_refusal_is_not_a_title() {
             usage: Usage::default(),
         }),
     ]);
-    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    let error = generate(&host(&provider), &RedactionBoundary::default(), "hello")
+        .await
+        .unwrap_err();
     assert_eq!(error, "the summarizer declined to give a title");
 }
 
@@ -329,7 +356,9 @@ async fn an_answer_the_content_filter_cut_is_not_a_title() {
             usage: Usage::default(),
         }),
     ]);
-    let error = generate(&host(&provider), "hello").await.unwrap_err();
+    let error = generate(&host(&provider), &RedactionBoundary::default(), "hello")
+        .await
+        .unwrap_err();
     assert_eq!(error, "the summarizer declined to give a title");
 }
 
@@ -345,7 +374,9 @@ async fn an_answer_cut_at_the_token_limit_is_still_a_title() {
         }),
     ]);
     assert_eq!(
-        generate(&host(&provider), "hello").await.as_deref(),
+        generate(&host(&provider), &RedactionBoundary::default(), "hello")
+            .await
+            .as_deref(),
         Ok("Fix the parser")
     );
 }
@@ -367,7 +398,37 @@ async fn reasoning_and_tool_calls_are_not_the_title() {
         Ok(finish()),
     ]);
     assert_eq!(
-        generate(&host(&provider), "hello").await.as_deref(),
+        generate(&host(&provider), &RedactionBoundary::default(), "hello")
+            .await
+            .as_deref(),
         Ok("The title")
     );
+}
+
+struct Hides;
+
+impl servo_agent_sdk::Redactor for Hides {
+    fn id(&self) -> &str {
+        "hides"
+    }
+
+    fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
+        servo_agent_sdk::Redaction::new(
+            text.replace("made-up-key", "[redacted]"),
+            text.matches("made-up-key").count(),
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_secret_the_summarizer_repeats_is_not_in_the_title() {
+    // Long enough to be cut: what is left of a secret would no longer match.
+    let provider = Scripted::saying(&format!("{} made-up-key", "x".repeat(52)));
+    let redaction = RedactionBoundary::new(Some(std::sync::Arc::new(Hides)), None);
+
+    let title = generate(&host(&provider), &redaction, "hello")
+        .await
+        .expect("a title");
+
+    assert!(!title.contains("made"), "{title}");
 }
