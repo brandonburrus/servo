@@ -69,6 +69,8 @@ pub const META_FILE: &str = "meta.json";
 pub const EVENTS_FILE: &str = "events.jsonl";
 /// Session writer lock.
 pub const LOCK_FILE: &str = "lock";
+/// Held while a session runs a turn, and by whoever changes its files from outside.
+pub const TURN_LOCK_FILE: &str = "turn.lock";
 /// Dropped-log accounting sidecar.
 pub const DROPPED_FILE: &str = "dropped";
 /// Pending reap accounting sidecar.
@@ -120,6 +122,7 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     EVENTS_FILE,
     "events.jsonl.tmp",
     LOCK_FILE,
+    TURN_LOCK_FILE,
     DROPPED_FILE,
     "dropped.tmp",
     REAPED_FILE,

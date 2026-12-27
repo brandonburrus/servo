@@ -338,6 +338,7 @@ use. `chat_completions` does the same, by the words gateways copy from the APIs 
 | Area | Cases, for each API |
 |---|---|
 | Encoding | Recorded request bodies as snapshots; the same bytes after a resume; every block kind; several calls in one reply |
+| One session through every API | Each request comes out of a copy of the log byte for byte, holds the whole conversation, and names none that a server kept; the same conversation is recorded the same whichever API carried it |
 | Thinking | Sent back unchanged; several blocks in a row; a switch and back; a reply that broke off or was redacted; a switch that leaves some out warns once, and one that keeps it all, or has none, does not; a resume on another model says the same |
 | Thinking on `messages` | Left out after each cause listed above, with older and newer blocks kept; a rejection recovers and the next request does too, also after a resume |
 | Thinking on Google | `context drop` in the middle of a turn; a call from another provider's model |

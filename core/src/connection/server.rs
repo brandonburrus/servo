@@ -24,9 +24,9 @@ use servo_agent_sdk::protocol::connection::{
     StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
-    Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, FrontendHost,
-    Input, Moment, Result, RpcError, SessionHandle, SessionId, StoredSession, StreamItem, SwitchTo,
-    WarnParams, WatchFrom, Watched,
+    Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, ForkTake,
+    FrontendHost, Input, Moment, Result, RpcError, SessionHandle, SessionId, StoredSession,
+    StreamItem, SwitchTo, WarnParams, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -1010,6 +1010,11 @@ impl Served {
                 let Turn { ready, line } = shared.turn(turnstile).await;
                 let setting = change(&*ready.host.session, set);
                 asked_first(setting, line).await?;
+                Ok(EmptyResult::new())
+            }),
+            ForkTake::METHOD => self.run(id, params, |take: ForkTake| async move {
+                // Not in turn: a message before it can wait for the take to be over.
+                session.record_take(take).await?;
                 Ok(EmptyResult::new())
             }),
             Reload::METHOD => self.run(id, params, |_: Reload| async move {

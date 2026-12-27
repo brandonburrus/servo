@@ -18,7 +18,9 @@ use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::protocol::OnAsk;
-use servo_agent_sdk::{CommandGlob, CommandLevel, ReasoningEffort, SpendLimits};
+use servo_agent_sdk::{
+    CommandGlob, CommandLevel, ForkFiles, ForkOpts, ReasoningEffort, SpendLimits,
+};
 
 use crate::answer::SchemaSource;
 use crate::completions::Shell;
@@ -337,6 +339,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
             "--worktree is not available from a bash tool call",
             "drop the flag; the run works in this directory",
         )),
+        // It makes a worktree too.
+        RunArgs { fork: true, .. } => Some(Fail::new(
+            "--fork is not available from a bash tool call",
+            "drop the flag; -r alone goes on in the session itself",
+        )),
         // It would leave the limits and the permissions of the session behind.
         RunArgs { detach: true, .. } => Some(Fail::new(
             "--detach is not available from a bash tool call",
@@ -394,9 +401,11 @@ pub(crate) enum SessionArgs {
     /// Wait until a session is finished.
     Wait(WaitArgs),
     /// Copy a session up to a finished turn into a new one.
-    Fork {
+    Fork(ForkOpts),
+    /// Bring what is new in a fork into the files of the session it was forked from.
+    Take {
         id: String,
-        at: Option<u32>,
+        how: TakeHow,
     },
     /// Give a stored session a name.
     Rename {
@@ -408,6 +417,17 @@ pub(crate) enum SessionArgs {
         name: String,
     },
     Inspect(InspectArgs),
+}
+
+/// What `servo session take` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TakeHow {
+    /// Show the files and ask.
+    Ask,
+    /// Take them without asking.
+    Yes,
+    /// Reverse the last take.
+    Undo,
 }
 
 /// `servo session send`: one message for one session.
@@ -769,6 +789,7 @@ pub(crate) enum HelpTopic {
     SessionSend,
     SessionWait,
     SessionFork,
+    SessionTake,
     SessionRename,
     SessionMove,
     SessionKeep,
@@ -988,6 +1009,10 @@ impl Fail {
     /// plugin asking for a child session, say — instead of printing it.
     pub(crate) fn message(&self) -> String {
         format!("{} ({})", self.problem, self.hint)
+    }
+
+    pub(crate) fn problem(&self) -> &str {
+        &self.problem
     }
 
     pub(crate) fn hint(&self) -> &str {
@@ -2454,14 +2479,26 @@ pub(crate) fn session_wait(line: &mut Line<'_>) -> Result<Command, Fail> {
     })))
 }
 
-/// `servo session fork <id> [--at <turn>]`.
+/// `servo session fork <id> [--at <turn>] [--here] [--files turn|now]`.
 pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
     let mut at = None;
+    let mut here = false;
+    let mut files = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionFork)),
+            Long("here") => here = true,
+            Long("files") => {
+                let value = parser.value()?;
+                files = Some(value.to_str().and_then(ForkFiles::parse).ok_or_else(|| {
+                    Fail::new(
+                        format!("--files {} is not known", value.to_string_lossy()),
+                        "use turn for the files as the turn left them, or now",
+                    )
+                })?);
+            }
             Long("at") => {
                 let value = parser.value()?;
                 let turn = value
@@ -2496,7 +2533,17 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
             "the id is what servo session ls prints",
         )
     })?;
-    Ok(Command::Session(SessionArgs::Fork { id, at }))
+    if here && files == Some(ForkFiles::Turn) {
+        return Err(Fail::new(
+            "--files turn does not go with --here",
+            "the fork would rewrite files that its source is using, so leave one of them out",
+        ));
+    }
+    let opts = ForkOpts::new(id).with_here(here).with_files(files);
+    Ok(Command::Session(SessionArgs::Fork(match at {
+        Some(turn) => opts.at(turn),
+        None => opts,
+    })))
 }
 
 /// `servo session move <id> <dir>`.
@@ -2551,6 +2598,47 @@ pub(crate) fn session_keep(line: &mut Line<'_>) -> Result<Command, Fail> {
 ///
 /// The words after the id are the name, joined by one space, so a name does not
 /// have to be quoted. A name that starts with a dash follows `--`.
+/// `servo session take <id> [--yes | --undo]`.
+pub(crate) fn session_take(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let parser = &mut *line.parser;
+    let mut id = None;
+    let mut how = TakeHow::Ask;
+    while let Some(arg) = parser.next()? {
+        let asked = match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionTake)),
+            Long("yes") => TakeHow::Yes,
+            Long("undo") => TakeHow::Undo,
+            Value(value) if id.is_none() => {
+                id = Some(value.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see servo session ls")
+                })?);
+                continue;
+            }
+            Value(_) => {
+                return Err(Fail::new(
+                    "session take takes one session id",
+                    "the id is the one of the fork, as servo session ls prints it",
+                ));
+            }
+            other => return Err(other.unexpected().into()),
+        };
+        if how != TakeHow::Ask && how != asked {
+            return Err(Fail::new(
+                "--yes and --undo cannot be combined",
+                "--undo does not ask, so leave out --yes",
+            ));
+        }
+        how = asked;
+    }
+    let id = id.ok_or_else(|| {
+        Fail::new(
+            "session take needs the fork to take from",
+            "the id is what servo session ls prints",
+        )
+    })?;
+    Ok(Command::Session(SessionArgs::Take { id, how }))
+}
+
 pub(crate) fn session_rename(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut id = None;
@@ -3443,11 +3531,12 @@ const ROOT_FOR_A_PERSON: [&str; 17] = [
 ];
 
 /// The options of `servo run` that only a person can use.
-const RUN_FOR_A_PERSON: [&str; 8] = [
+const RUN_FOR_A_PERSON: [&str; 9] = [
     "--cwd",
     "--worktree",
     "--no-worktree",
     "--base",
+    "--fork",
     "--simple",
     "--trust",
     "--allow",
@@ -3539,7 +3628,7 @@ Options:
                          commit, which git has to know here already, in place of
                          HEAD
       --fork             With -r: go on in a copy of the session, up to its last
-                         finished turn, and leave the original as it is
+                         finished turn, in a git worktree of its own
       --agent <name>     With no command: work as an agent definition, as `run`
                          does
       --attach <path>    With no command: put a file in the prompt field, to send
@@ -3729,7 +3818,7 @@ Options:
       --name <name>     Call the session this in place of a generated title. With
                         --resume it renames the session
       --fork            With -r: go on in a copy of the session, up to its last
-                        finished turn, and leave the original as it is
+                        finished turn, in a git worktree of its own
       --no-session      Delete the session and those of its agents when the run
                         ends, so that it is never listed or resumed
       --worktree[=<name>]
@@ -3786,8 +3875,10 @@ Sub-commands:
   send <id> <message|->
                      Send a session a message, and go on without it
   wait <id>          Wait until a session is finished, and print its last answer
-  fork <id> [--at <turn>]
+  fork <id> [--at <turn>] [--here] [--files turn|now]
                      Copy a session up to a finished turn into a new one
+  take <id> [--yes | --undo]
+                     Bring the changes of a fork back to where it was forked from
   rename <id> <name>
                      Give a session a name
   move <id> <dir>    Give a closed session another folder
@@ -3832,7 +3923,7 @@ Options:
                           `manual`
   -p, --prompt <text>     Send this once the session is open, as if typed there
       --fork              Go on in a copy of the session, up to its last finished
-                          turn, and leave the original as it is
+                          turn, in a git worktree of its own
       --agent <name>      Continue as an agent definition
       --attach <path>     Put a file in the prompt field; repeatable
       --read-only         Let no command write to the project from now on
@@ -3919,10 +4010,17 @@ for.
 ";
 
 pub(crate) const SESSION_FORK_HELP: &str = "\
-Usage: servo session fork <id> [--at <turn>]
+Usage: servo session fork <id> [--at <turn>] [--here] [--files turn|now]
 
-Copy a session up to the end of a finished turn into a new session in the same
-directory. The session is left as it was, and may be running.
+Copy a session up to the end of a finished turn into a new session. The session is
+left as it was, and may be running.
+
+The copy gets a git worktree on a branch of its own, with the files as they are now,
+uncommitted ones too. Files that git ignores are not copied. Outside a git checkout, it
+works in the same directory and says why.
+
+If the session went on after the turn and files changed since, --files has to say which
+ones the copy gets.
 
 Arguments:
   <id>         A session id, or enough of one to name it, as `servo session ls`
@@ -3930,8 +4028,30 @@ Arguments:
 
 Options:
   --at <turn>  The turn to end on, counted from 1 (default: the latest finished)
+  --here       Work in the session's own directory, and make no worktree
+  --files turn|now
+               Start with the files as the turn left them, or as they are now
 
-Prints the new session's id and how to resume it.
+Prints the new session's id, its worktree and branch, and how to resume it.
+";
+
+pub(crate) const SESSION_TAKE_HELP: &str = "\
+Usage: servo session take <id> [--yes | --undo]
+
+Bring what is new in a fork into the checkout it was forked from, committed or not. It
+shows the files and asks, and then writes all of them, or none if one does not fit. They
+are left uncommitted there. Taking again brings what is new since.
+
+Arguments:
+  <id>     The fork's session id, or enough of one to name it, as `servo session ls`
+           prints it
+
+Options:
+  --yes    Do not ask
+  --undo   Reverse the last take. Its changes can be taken again
+
+A fork that is open has to be closed first, and the session it was forked from cannot be
+running a turn. Submodules and `.servo.json` files are not taken.
 ";
 
 pub(crate) const SESSION_RENAME_HELP: &str = "\

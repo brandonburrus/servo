@@ -9,11 +9,11 @@ use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::host::HostState;
 use servo_agent_core::{OnDisconnect, StoreError};
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, ModelNames, Opened,
-    Placed, Presentation, PromptAdornment, ReasoningEffort, Result, ResumeOpts, ResumeTarget,
-    SessionControl, SessionHandle, SessionId, SessionLibrary as _, SessionRef as _,
-    SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep, StatusContribution,
-    Warning,
+    CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked, ListFilter,
+    Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment, ReasoningEffort, Result,
+    ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId, SessionLibrary as _,
+    SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupStep,
+    StatusContribution, Taken, Warning,
 };
 
 use super::news::Told;
@@ -227,6 +227,26 @@ impl Sessions for Hosted {
 
     async fn fork(&self, opts: ForkOpts) -> Result<Forked> {
         self.manager.fork(opts).await
+    }
+
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart> {
+        self.manager.fork_start(opts).await
+    }
+
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
+        self.manager.fork_changes(session).await
+    }
+
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
+        self.manager.fork_file(changes, file).await
+    }
+
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken> {
+        self.manager.fork_take(session, seen).await
+    }
+
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken> {
+        self.manager.fork_untake(session).await
     }
 
     fn models(&self) -> Vec<String> {
