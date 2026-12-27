@@ -109,7 +109,7 @@ finding a repository is not an error and warns nothing.
 
 ## Signing in
 
-*Proposed*, asked for by the owner, since not everybody has `gh`. The owner can sign in to GitHub from the [Mac
+*Proposed*, asked for by the owner, since not everybody has `gh`. They chose a GitHub App that can only read. The rest of this section waits for them. The owner can sign in to GitHub from the [Mac
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
 
 **Which login is used.** For `github.com` it is Servo's own sign-in, and `gh`'s login where there is none. For any other host it is `gh`'s, as

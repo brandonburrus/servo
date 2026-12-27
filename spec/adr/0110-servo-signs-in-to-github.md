@@ -29,7 +29,7 @@ secret, also with PKCE. The device flow needs none.
 
 1. **Signing in is optional**, and Servo is complete without it. `gh`'s login still works, for whoever has it and for hosts other than
    `github.com`.
-2. **Servo is a GitHub App that can read** metadata, pull requests, and issues, and nothing else.
+2. **Servo is a GitHub App that can read** metadata, pull requests, and issues, and nothing else. The owner chose this over an OAuth app.
 3. **It signs in with the device flow.** Servo's source is public, and a secret in it would be none.
 4. **The tokens are in the keychain, and only the `github` plugin on the host uses them.** They reach no command, model, log, or file.
 5. **The sign-in comes before `gh`** for `github.com`, for everything that the plugin reads.
