@@ -67,7 +67,8 @@ frontend and so takes a new session to turn on.
 ## `servo plugin enable <name>` and `servo plugin disable <name>`
 
 `enable` removes `<name>.disabled` from your user config; `disable` sets it to
-`true`. The write is a surgical JSONC edit: comments, formatting, trailing
+`true`. When [`experimental`](/reference/configuration/config-json/#experimental)
+turns the plugin off, `enable` sets `<name>.disabled` to `false` instead. The write is a surgical JSONC edit: comments, formatting, trailing
 commas, and unrelated settings are preserved. An object that gains a key is laid
 out one property per line, and a comment on a removed key's line moves to a line
 of its own. A symlinked config stays a link:

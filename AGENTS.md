@@ -70,6 +70,11 @@ Load the skill before the work, not after it goes wrong.
 - **Breaking changes are fine until 1.0**, to anything. Mark them (`!`,
   `BREAKING CHANGE:`) and add no compatibility code only to avoid one. From 1.0, follow
   semver, avoid breaking changes, and stay backward compatible where possible.
+- **A new setting is experimental until its feature is released.** Add its key to
+  `UNRELEASED` in `core/src/config/experimental.rs`, and it works only under
+  `experimental` in the user config, where builds that do not know it ignore it. Take
+  it out of the list in the change that releases the feature
+  ([ADR-0117](spec/adr/0117-experimental-mirrors-the-config.md)).
 - **The spec is the source of truth, not a history.** Update it in the same change
   that makes it false, and fix a stale line where you find it, whoever caused it.
   If the right resolution of a drift is unclear, stop and ask the owner.

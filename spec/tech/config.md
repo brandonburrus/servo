@@ -449,9 +449,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   whole; active layers append user handlers then project handlers, read from
   the per-file `SettingsLayer`s. Handler ids are `command#<index>` and `http#<index>`.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (first use of a provider that needs one fails with an error naming the plugin), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. The local diagnostic log, telemetry, and provider error scrubbing continue through the same SDK pattern engine seeded with configured endpoint and environment credentials; the host boundary itself remains inert without a contributed redactor.
-- **Experimental and planned keys.** `experimental` is an opaque object accepted
-  only in user config and ignored by validation; no known key names inside it
-  produce hints. Every planned core root is reserved now so a plugin cannot claim
+- **Planned keys.** Every planned core root is reserved now so a plugin cannot claim
   it. Unknown `session` keys get a hint with the ones that are read,
   and capabilities beyond the ones above, and planned plugin blocks are rejected with
   hints until the code that reads them ships. `sandbox`, `sandbox.network`,
@@ -544,6 +542,22 @@ committed as `docs/public/config.json` and deploys with the docs site at a relea
   Servo's own checks. `logging.level` is listed in lower case, though any case loads.
 - **`$schema`.** A file Servo creates names the schema first. Servo adds it to no
   file that exists.
+
+## Experimental settings
+
+`experimental` holds the same settings as the root of the file, for a config that several builds share (`F190`,
+[ADR-0117](../adr/0117-experimental-mirrors-the-config.md)). It is user-only.
+
+- **What applies.** Each setting in it applies as if it were at the root of its layer, which is the user config or `-c`. The root
+  wins, key by key. A source names it as `<file> (experimental)`, in `servo config ls --resolved`, `/config`, and errors.
+- **What is ignored.** A key this build does not know, a value it refuses, and another `experimental`. The block is checked as a
+  config write is, core's settings and every plugin's, first whole and then key by key. A provider whose `api` or `preset` is
+  refused is ignored whole. A block that is not an object is an error.
+- **Where it shows.** `servo doctor` lists the ignored keys, and its JSON has them as `ignored_keys` of the layer. The check still passes.
+- **Unreleased settings.** `UNRELEASED` in `core/src/config/experimental.rs` names the settings of features that are not
+  released. Each is refused at the root, with a hint that names its place under `experimental`, and is left out of the
+  published schema.
+- **Turning a plugin on.** `servo plugin enable` writes `"disabled": false` at the root when `experimental` disables the plugin.
 
 ## Editing from a session
 
@@ -1004,7 +1018,8 @@ Future domains, owned by existing roadmap slices, are:
   `next session` for what a session reads when it opens (`model.default`, `tui`
   presentation, `logging`, `telemetry.otlp.include_content`), and `restart` for
   what a process reads once (`telemetry` exporter settings, `theme`, `trust`,
-  `experimental`, and a root nothing reads; a key the tree does not name takes its
+  `experimental` as a whole, and a root nothing reads; a key under `experimental` takes the
+  timing of the setting it stands for, and a key the tree does not name takes its
   block's timing). Plugin enable/disable writes only `<id>.disabled` in the
   user config: disable writes `"disabled": true`, enable removes that key, and every
   other key, comment, trailing comma, and formatting decision is left intact. The

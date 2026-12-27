@@ -40,7 +40,7 @@ pub fn config_json_schema(plugins: &[Arc<dyn Plugin>]) -> Value {
             properties.insert(manifest.id.into_owned(), block);
         }
     }
-    sorted(json!({
+    let mut schema = json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "$id": SCHEMA_URL,
         "title": "Servo configuration",
@@ -53,7 +53,9 @@ pub fn config_json_schema(plugins: &[Arc<dyn Plugin>]) -> Value {
         "properties": properties,
         // A plugin this build does not ship.
         "additionalProperties": block_schema("The block of the plugin with this id.", None),
-    }))
+    });
+    super::super::experimental::leave_out_unreleased(&mut schema);
+    sorted(schema)
 }
 
 /// A plugin's block: the keys the host owns, beside the plugin's own.

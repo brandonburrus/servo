@@ -369,6 +369,20 @@ fn enabling_removes_only_the_disabled_key_and_its_comma() {
 }
 
 #[test]
+fn enabling_overrides_a_plugin_that_is_disabled_under_experimental() {
+    let text = r#"{"experimental": {"jobs": {"disabled": true}}}"#;
+    let enabled = parse_jsonc(&edited(text, "jobs", false)).expect("JSONC");
+    assert_eq!(
+        enabled,
+        Some(json!({
+            "experimental": { "jobs": { "disabled": true } },
+            "jobs": { "disabled": false }
+        }))
+    );
+    assert_eq!(edited(text, "agents", false), text);
+}
+
+#[test]
 fn enabling_removes_a_disabled_key_whose_comma_is_on_a_later_line() {
     let later =
         "{\n  \"jobs\": {\n    \"disabled\": true\n    ,\n    \"hook_timeout_s\": 4\n  }\n}\n";

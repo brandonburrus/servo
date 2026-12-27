@@ -92,9 +92,12 @@ pub(super) fn owners(layers: &[files::LayerSource]) -> (Value, Origins) {
     let mut origins = Origins::new();
     for layer in layers {
         if layer.scope == ConfigScope::User {
-            let mut from = Origins::new();
-            files::collect_origins(&layer.value, &mut Vec::new(), &layer.path, &mut from);
-            files::merge_origins(&mut owners, layer.value.clone(), &mut origins, &from);
+            files::merge_origins(
+                &mut owners,
+                layer.value.clone(),
+                &mut origins,
+                &layer.origins,
+            );
         }
     }
     (owners, origins)

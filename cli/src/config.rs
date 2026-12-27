@@ -54,7 +54,7 @@ pub(crate) fn run(
         } => return list_resolved(&app::sources_for(needs, overrides)?, json),
         _ => {}
     }
-    let sources = Sources::from_process()?;
+    let sources = app::process_sources()?;
     let toggle = |id: &str, enabled: bool| plugins::toggle(id, enabled);
     let mut out = Out::stdout();
     match args {

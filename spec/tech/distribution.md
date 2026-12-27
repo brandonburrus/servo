@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Distribution and updates
 
-**Status**: Approved by the owner on 2026-12-24. All of it exists but the parts marked planned, and no release has used it yet · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24. All of it exists but the parts marked planned. Used since 0.20.0-rc.1 · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
 
 `cargo install servo-agent` needs a Rust toolchain and takes minutes to compile. So each release also
