@@ -560,32 +560,45 @@ body:has(.docs-shell) .topography {
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: 14px;
-  color: #f7fafa;
-  /* Colors measured from the rendered brand/servo.icon, with the light a little stronger
-     so the glass still reads at this size. */
-  background:
-    radial-gradient(120% 70% at 50% -12%, rgba(214, 250, 243, 0.42), transparent 72%),
-    radial-gradient(90% 45% at 50% 112%, rgba(150, 226, 213, 0.26), transparent 70%),
-    linear-gradient(180deg, #4a7f76 0%, #356a62 52%, #2c5a54 100%);
-  box-shadow:
-    inset 0 0 0 0.5px rgba(158, 226, 215, 0.3),
-    inset 0 0.5px 0.5px rgba(226, 255, 250, 0.6),
-    inset 0 -0.5px 0.5px rgba(170, 232, 222, 0.32),
-    inset 0 0 5px rgba(158, 226, 215, 0.34),
-    0 1px 2px rgba(0, 0, 0, 0.28),
-    0 5px 12px -5px rgba(0, 0, 0, 0.45);
+  border-radius: 12px;
+  color: var(--on-accent);
+  background-color: color-mix(in srgb, var(--accent) 93%, var(--prose));
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.18),
+    rgba(255, 255, 255, 0.02) 48%,
+    rgba(0, 0, 0, 0.06)
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  border: 1px solid color-mix(in srgb, var(--accent) 80%, var(--prose));
+  border-top-color: color-mix(in srgb, var(--accent) 70%, white);
   transition:
-    filter var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
     transform var(--dur-fast) ease;
 }
 
+[data-theme='dark'] .wordmark-mark {
+  color: var(--prose);
+  background-color: color-mix(in srgb, var(--accent) 28%, #0a4742);
+  border-color: color-mix(in srgb, var(--accent) 47%, #0a4742);
+  border-top-color: color-mix(in srgb, var(--accent) 86%, white);
+}
+
 .wordmark:hover .wordmark-mark {
-  filter: brightness(1.08);
+  background-color: color-mix(in srgb, var(--accent) 89%, var(--prose));
+  border-color: color-mix(in srgb, var(--accent) 76%, var(--prose));
+  border-top-color: color-mix(in srgb, var(--accent) 66%, white);
+}
+
+[data-theme='dark'] .wordmark:hover .wordmark-mark {
+  background-color: color-mix(in srgb, var(--accent) 31%, #0a4742);
+  border-color: color-mix(in srgb, var(--accent) 52%, #0a4742);
+  border-top-color: color-mix(in srgb, var(--accent) 88%, white);
 }
 
 .wordmark-mark svg {
-  filter: drop-shadow(0 1px 1px rgba(9, 32, 29, 0.5));
   transition: transform 600ms var(--ease-out);
 }
 
