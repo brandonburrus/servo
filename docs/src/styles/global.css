@@ -3005,7 +3005,9 @@ details[open] > summary .ft-icon--open {
 }
 
 .tui-mock-usage {
+  display: flex;
   flex: none;
+  gap: 2ch;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -3028,7 +3030,7 @@ details[open] > summary .ft-icon--open {
   grid-template-columns: 1ch minmax(0, 1fr);
   column-gap: 1ch;
   margin: 6px 0;
-  padding: 4px 12px 4px calc(6px + 1ch);
+  padding: 4px 18px 4px 18px;
   background: var(--tui-turn-bg);
   color: var(--prose);
 }
@@ -3046,15 +3048,54 @@ details[open] > summary .ft-icon--open {
   display: grid;
   grid-template-columns: 1ch minmax(0, 1fr);
   column-gap: 1ch;
-  padding: 8px 12px 10px calc(6px + 1ch);
+  padding: 8px 18px 10px 18px;
 }
 
 .tui-reply-mark {
   color: var(--accent);
 }
 
+.tui-summary {
+  display: grid;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  column-gap: 1ch;
+  padding: 7px 18px 8px 18px;
+  color: var(--code-dim);
+  font-style: italic;
+}
+
+.tui-summary-mark {
+  font-style: normal;
+}
+
+.tui-summary-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tui-end {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1ch;
+  padding: 7px 18px 8px 18px;
+  color: var(--code-dim);
+}
+
+/* Two empty rows follow a finished turn, one more than between other blocks. */
+.tui-end:not(:last-child) {
+  margin-bottom: 1.58em;
+}
+
+.tui-end-mark {
+  color: var(--user);
+}
+
+.tui-end-cost {
+  margin-left: 2ch;
+}
+
 .tui-output {
-  padding: 8px 12px 10px calc(6px + 3ch);
+  padding: 8px 18px 10px calc(18px + 2ch);
 }
 
 .tui-markdown-body {
@@ -3254,7 +3295,7 @@ details[open] > summary .ft-icon--open {
 }
 
 .tui-command {
-  padding: 7px 12px 8px calc(6px + 1ch);
+  padding: 7px 18px 8px 18px;
 }
 
 .tui-command-row {
@@ -3326,7 +3367,7 @@ details[open] > summary .ft-icon--open {
 }
 
 .tui-mock-queue-label {
-  padding: 6px 12px 4px 6px;
+  padding: 6px 18px 4px;
   color: var(--queued);
   font-weight: 600;
 }
@@ -3335,7 +3376,7 @@ details[open] > summary .ft-icon--open {
   display: grid;
   grid-template-columns: 1ch minmax(0, 1fr);
   column-gap: 1ch;
-  padding: 4px 12px 4px calc(6px + 1ch);
+  padding: 4px 18px 4px 18px;
   background: var(--tui-turn-bg);
   color: var(--prose);
 }
@@ -3345,7 +3386,7 @@ details[open] > summary .ft-icon--open {
 }
 
 .tui-mock-more {
-  padding: 3px 12px 0 6px;
+  padding: 3px 18px 0;
   color: var(--code-dim);
 }
 
@@ -3392,6 +3433,10 @@ details[open] > summary .ft-icon--open {
   animation: tui-caret 1.15s steps(1) infinite;
 }
 
+.tui-mock-placeholder {
+  color: var(--faint);
+}
+
 .tui-mock-action {
   display: inline-flex;
   align-items: center;
@@ -3431,6 +3476,11 @@ details[open] > summary .ft-icon--open {
 .tui-mock-model {
   color: var(--prose);
   white-space: nowrap;
+}
+
+.tui-mock-effort {
+  margin-left: 2ch;
+  color: var(--code-dim);
 }
 
 .tui-mock-hints {
@@ -3520,60 +3570,23 @@ details[open] > summary .ft-icon--open {
   display: none;
 }
 
-.tui-demo .tui-summary {
+.tui-demo .tui-thought {
   display: grid;
   grid-template-columns: 1ch minmax(0, 1fr);
   column-gap: 1ch;
-  padding: 7px 12px 8px calc(6px + 1ch);
+  padding: 7px 18px 8px 18px;
   color: var(--code-dim);
-  font-style: italic;
 }
 
-.tui-demo .tui-summary-mark {
-  font-style: normal;
-}
-
-.tui-demo .tui-summary-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.tui-demo .tui-thought {
-  padding: 7px 12px 8px calc(6px + 1ch);
-}
-
-.tui-demo .tui-thought-heading {
-  display: grid;
-  grid-template-columns: 1ch minmax(0, 1fr) auto;
-  column-gap: 1ch;
-  align-items: baseline;
-  color: var(--code-dim);
-  font-style: italic;
-}
-
-.tui-demo .tui-thought-mark {
-  font-style: normal;
-}
-
-.tui-demo .tui-thought-title {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.tui-demo .tui-thought-clock {
-  margin-left: auto;
-  color: var(--code-dim);
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
+.tui-demo .tui-thought-row {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tui-demo .tui-mock-transcript .tui-thought-body {
-  margin: 0;
-  padding: 0 0 0 2ch;
-  color: var(--dim);
+.tui-demo .tui-thought-title {
+  margin-right: 1ch;
   font-style: italic;
-  overflow-wrap: anywhere;
 }
 
 .tui-demo .tui-mock-transcript,
@@ -5258,25 +5271,24 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
   }
 
   .tui-turn {
-    padding: 4px 14px 4px calc(8px + 1ch);
+    padding: 4px 14px 4px 14px;
   }
 
   .tui-reply {
-    padding: 7px 14px 9px calc(8px + 1ch);
+    padding: 7px 14px 9px 14px;
   }
 
-  .tui-command {
-    padding: 6px 14px 8px calc(8px + 1ch);
+  .tui-command,
+  .tui-summary,
+  .tui-demo .tui-thought,
+  .tui-end {
+    padding: 6px 14px 8px 14px;
   }
 
   .tui-mock-queue-label,
-  .tui-mock-more {
-    padding-left: 8px;
-    padding-right: 14px;
-  }
-
+  .tui-mock-more,
   .tui-mock-queued-turn {
-    padding-left: calc(8px + 1ch);
+    padding-left: 14px;
     padding-right: 14px;
   }
 
