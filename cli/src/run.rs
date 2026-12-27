@@ -256,7 +256,7 @@ pub(crate) async fn run(
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
 
-    // A background job armed with `job wake` can wake this headless run into a
+    // A background job armed with `wake` can wake this headless run into a
     // developer turn too, and so can an agent's answer. The run takes both listeners
     // over from the session, so each is heard only between the turns the run is
     // printing, and none after a turn that ends the run. They are installed before the

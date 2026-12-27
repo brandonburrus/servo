@@ -617,6 +617,9 @@ impl PluginSet {
             )
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        if !crate::has_something_to_wake_on(entries.iter().map(|(_, entry)| entry.name.as_str())) {
+            entries.retain(|(_, entry)| entry.name != "wake");
+        }
         entries.into_iter().map(|(_, entry)| entry).collect()
     }
 }
@@ -2638,6 +2641,7 @@ impl Plugin for CorePlugin {
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
+        registry.command(std::sync::Arc::new(crate::wake::Wake));
         Ok(())
     }
 
