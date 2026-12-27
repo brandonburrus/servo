@@ -97,6 +97,24 @@ class CoverageTest(unittest.TestCase):
         self.assertIn("| `servo-agent-core` | 10 | 10 | 100.00% | 95% |", rendered)
         self.assertIn("| `servo-agent-fixture-plugin` | 10 | 5 | 50.00% | not gated |", rendered)
 
+    def test_only_the_named_crates_are_held_to_their_floor(self) -> None:
+        crates = {
+            "servo-agent-core": checker.Crate("servo-agent-core", total=100, covered=10),
+            "servo-agent-tui": checker.Crate("servo-agent-tui", total=100, covered=90),
+        }
+        for only, code in ((None, 1), ("servo-agent-tui", 0), ("servo-agent-core", 1)):
+            arguments = [str(SCRIPT), str(SCRIPT), *(["--only", only] if only else [])]
+            said = io.StringIO()
+            with (
+                self.subTest(only=only),
+                mock.patch.object(sys, "argv", arguments),
+                mock.patch.object(checker, "read_lcov", return_value=crates),
+                contextlib.redirect_stdout(said),
+                contextlib.redirect_stderr(said),
+            ):
+                self.assertEqual(checker.main(), code)
+                self.assertEqual("servo-agent-core" in said.getvalue(), code == 1)
+
 
 if __name__ == "__main__":
     unittest.main()

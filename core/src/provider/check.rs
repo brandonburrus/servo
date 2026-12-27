@@ -130,7 +130,7 @@ fn key_question(base_url: &str) -> Option<String> {
 
 async fn ask_about_key(url: &str, keyed: &ProviderEndpoint) -> Result<KeyVerdict> {
     let secrets = EndpointSecrets::from_endpoint(keyed);
-    let client = super::shared_http_client()
+    let client = super::shared_http_client(url)
         .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
     let request = client
         .get(url)

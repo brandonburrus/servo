@@ -87,7 +87,7 @@ impl ChatCompletions {
         let headers = build_headers(&endpoint.headers)?;
         refuse_discarded_answers(&endpoint.extra_body)?;
         let timeouts = Timeouts::default();
-        let client = crate::provider::shared_http_client()
+        let client = crate::provider::shared_http_client(&endpoint.base_url)
             .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
         let api_key = api_key.into();
         let secrets = servo_agent_sdk::EndpointSecrets::derive(

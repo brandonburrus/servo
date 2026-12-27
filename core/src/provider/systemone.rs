@@ -52,9 +52,10 @@ impl DecisionFactory for SystemOneFactory {
             model: model.to_owned(),
             api_key,
             extra_body: endpoint.extra_body.clone(),
-            client: super::shared_http_client().map_err(|error| {
-                Error::Other(format!("could not build the http client: {error}"))
-            })?,
+            client: super::shared_http_client(endpoint.base_url.as_deref().unwrap_or_default())
+                .map_err(|error| {
+                    Error::Other(format!("could not build the http client: {error}"))
+                })?,
         }))
     }
 }

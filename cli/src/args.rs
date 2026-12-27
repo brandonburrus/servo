@@ -293,12 +293,13 @@ impl Access {
         if self != Self::AgentBash || !matches!(command, Command::Run(_)) {
             return None;
         }
-        const DENIED: [&str; 7] = [
+        const DENIED: [&str; 8] = [
             "SERVO_BASE_URL",
             "SERVO_CONFIG",
             "SERVO_HOME",
             "SERVO_MODEL",
             "SERVO_API_KEY_ENV",
+            "SERVO_MODELS_DEV_URL",
             "SERVO_LOG_LEVEL",
             "SERVO_THEME",
         ];
