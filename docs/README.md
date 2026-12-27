@@ -34,7 +34,7 @@ npm run release    # node scripts/release.mjs (see Versioning)
 | `PROSE.md` | Docs prose profile: guide and reference registers, readability rules, checklists |
 | `src/pages/` | `/`, `/docs/`, `/reference/`, `/v/[version]/...`, `/changelog/`, 404 |
 | `scripts/` | Archive/release tooling, site verification, and Node tests |
-| `brand/` | Master SVGs of the Servo mark and icon; `DESIGN.md` says which one to use where |
+| `brand/` | Master SVGs of the Servo mark and icon, and a filled PNG; `DESIGN.md` says which one to use where |
 | `public/` | `CNAME`, favicons, OG image, robots, small static scripts |
 
 Content lives in two sections under `content/latest/`, with release notes kept
