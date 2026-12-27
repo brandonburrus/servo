@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Servo has its own [icon](tech/docs-site.md), a cog with three spokes and nine teeth that the owner chose, in place of the
+  Lucide `cog`. The master SVGs are in `docs/brand/`.
 - The [system prompt](tech/agent-loop.md#system-prompt) closes with what a reply may be written in, GFM markdown with
   `mermaid`, in place of asking for a summary. The owner wants structure rather than paragraphs.
 - The main view of the terminal is a [column](DESIGN.md#layout) of at most 120 cells with a margin (`F186`), from a mock that the
