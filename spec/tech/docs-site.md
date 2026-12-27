@@ -53,10 +53,10 @@ reading path inside each group: Get started moves from what Servo is through
 installation, provider setup, and a first session; Use Servo covers prompting,
 steering, sessions, models, worktrees, checkpoints, context management,
 background jobs, budgets, and the sandbox; Customize Servo covers choosing an
-approach, skills, MCP servers, instructions, hooks, plugins, secrets, and
-configuration and trust; Understand Servo covers turns, session memory,
+approach, skills, custom agents, MCP servers, instructions, hooks, secrets,
+themes, keybinds, the TUI, Harness Built-ins, and configuration and trust; Understand Servo covers turns, session memory,
 sandboxing and trust, and plugins. Reference orders Architecture, Configuration,
-Built-in Plugins, CLI Commands, Slash Commands, Plugin SDK, Help, Session
+Harness Built-ins, CLI Commands, Slash Commands, Plugin SDK, Help, Session
 Files, Servo Protocol, and Servo Events. Frozen editions under
 `docs/content/versions/` are never edited after archiving. Changelog entries carry the release
 version and date. The inventory is whatever `docs/content/` holds, and the
@@ -171,7 +171,9 @@ release lacks archived pages.
 - a missing `llms.txt`, or a link in it to a page that was not built;
 - an archived page that is not `noindex`, or one listed in the sitemap;
 - two indexable pages with the same `<title>`. A nested page's `<title>` carries
-  its parent's title, which tells the Hooks plugin page from the SDK's.
+  its parent's title, which tells the Hooks plugin page from the SDK's, and a
+  top-level reference page's carries `Reference`, which tells it from a guide of
+  the same name.
 
 `docs/scripts/*.test.mjs` cover the pure versioning rules and the archive,
 release, and verification tools under Node's test runner.
