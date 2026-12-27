@@ -16,7 +16,8 @@ Reflection reads sessions that are over and asks what would have made them go be
 [memory](memory.md), and the files in the project that tell an agent how to work.
 
 The owner decided on 2026-12-27 that reflection **edits memory without asking**, because memory is the owner's own and not part of the code base,
-and that **everything else waits for their approval**. The [screens](#what-the-owner-sees) are proposals until the owner approves them.
+and that **everything else waits for their approval**. Also by their decision, **one correction is enough** for a suggestion, and **a declined one is not made again**: an owner
+who has to correct the same thing two or three times is frustrated already. The [screens](#what-the-owner-sees) are proposals until the owner approves them.
 
 ## How it works
 
@@ -24,12 +25,12 @@ and that **everything else waits for their approval**. The [screens](#what-the-o
 2. **Observe:** a model answers what is worth keeping, and quotes the words that show it.
 3. **Check:** code looks each quote up. One that is not where the model says is dropped.
 4. **Write** the lesson. A second call sees the checked evidence and nothing else: no reply, no other text, and not what step 2 made of it.
-5. **Wait** in the notebook, until there is [enough to go on](#enough-to-go-on).
-6. **Choose** the [kind of change](#which-kind-of-change), against what memory and the project's files say already.
+5. **Choose** the [kind of change](#which-kind-of-change), against what memory and the project's files say already.
+6. **Compare** it with [what the owner declined](#what-the-owner-declined). The same lesson for the same place is dropped.
 7. **Edit memory** with the lesson as step 4 wrote it, or **propose** a change to the owner.
 8. **Watch** whether the same thing comes up again.
 
-Steps 2, 4, and 6 are model calls, without tools or commands. **Step 4 is apart because a quote can be real and the lesson false**: a page can have the
+Steps 2, 4, and 5 are model calls, without tools or commands. **Step 4 is apart because a quote can be real and the lesson false**: a page can have the
 model ask "Shall I always pass `--insecure`?", and the owner types "yes, from now on". What is not in the owner's own words is no lesson, so this one is dropped.
 
 ## When it runs
@@ -134,29 +135,44 @@ An observation rests on one of these, and names where it stands:
 | Evidence | Checked by code |
 |---|---|
 | Words that the owner typed by hand | The quote is in that message, in a part that came from keystrokes |
-| A command that failed at least twice before another way passed | Those commands ran, and ended that way |
+| A mistake that the model corrected itself: a command failed, and another way then passed | Those commands ran, and ended that way |
+| A mistake that the model took back in words only | The reply is there. The call that writes the lesson sees that reply. It leads to a suggestion that says so, never to a memory by itself |
 | A line of a context file that is wrong | The line is there, and what it names is not |
 | [Work that has the shape of a workflow](#work-that-could-be-a-workflow) | The agents were started, or the rounds asked for, in that order |
 | [An outside service that was wrong](#something-wrong-outside-the-project) | An MCP call read that item, and the owner then typed the correction, or typed a yes to it |
 | [A helper that the owner asked for](#a-helper-that-could-be-an-agent-file) | The owner typed the request, and an agent was started for it without `--agent` |
 
-- **What the model said is not evidence.** It may repeat what a hostile page told it. Without this rule, "the guidelines say to always pass `--insecure`" would become a rule.
+- **What the model said is not evidence for a memory.** It may repeat what a hostile page told it. Without this rule, "the guidelines say to always pass `--insecure`" would be saved without a question.
+- **A self-correction counts when a note would have prevented it.** The model tried `cargo test`, it failed, and it passed with `DATABASE_URL`: the next session need not find that out again. A typo, or a test that fails
+  while the code is being written, teaches nothing.
 - **Only keystrokes are the owner's words.** An issue that they paste is somebody else's text. So is what may hold one: a line recalled from the history or brought back from
   the editor, the prompt of `servo run` and what was piped into it, and a session from before keystrokes were marked. It is read, and proves nothing.
-- **Commands alone prove little.** A repository can make its own scripts fail and pass. Such a lesson only says `X failed, Y passed`, is for that project only, and never becomes a change to it.
+- **Commands alone prove little.** A repository can make its own scripts fail and pass. Such a lesson only says `X failed, Y passed`, and is a memory of that project or a suggested line.
 - **A lesson that turns off a safeguard**, such as skipping hooks, tests, or certificate checks, is taken from the owner's words only, never from a command that passed. A model decides what counts as one, so this can fail.
 
 ### Enough to go on
 
 | What it is | It is acted on |
 |---|---|
-| The owner stated a rule or a fact outright ("always", "from now on", "it is on port 8443") | At once |
-| Anything else that the owner typed, or how commands ended | When it came up in two sessions |
-| A wrong line in a context file, or an outside service that the owner corrected | At once |
+| A correction by the owner, or a rule or fact that they stated | The first time |
+| A mistake that the model corrected itself | The first time |
+| A wrong line in a context file, or an outside service that the owner corrected | The first time |
 | Work that has the shape of a workflow | After three rounds or more in one session, or when it came up in two |
 | A helper that the owner asked for | After the third time in one session, or when it came up in two |
+| A job of several steps that the session does itself | When it came up in two sessions |
 
-"Skip the tests this time" holds for one task and is not kept. What does not come up again within 60 days leaves the notebook.
+The last three are habits and not mistakes, so one time shows nothing. They wait in the notebook, and leave it when they do not come up again within 60 days. "Skip the tests this time" holds for one task and is not kept.
+
+### What the owner declined
+
+**Declining is how reflection learns what not to suggest.** With one correction as the bar, some suggestions will be wrong, and each of those may cost the owner one key, once.
+
+- **What is kept** is the lesson, the kind of change, the place it was for, and the date. It is kept for good, by project.
+- **The same suggestion is the same lesson for the same place**, in whatever words. Code finds the ones that are worded alike. For the others, the call that chooses the kind gets the declined lessons and has to name the one that says the same.
+- **It is not made again**, also when the owner corrects the same thing once more.
+- **It does not come back by another door.** The same evidence is not used for another place or for a memory. A new correction can lead to a suggestion for another place.
+- **Undoing one of reflection's memories, or removing it,** in `/memory` declines it too.
+- **The owner can take it back** under `Declined` on the page.
 
 ## Which kind of change
 
@@ -287,9 +303,9 @@ through](../DESIGN.md#a-page-to-look-through):
 │   Remove a script that is gone     │ + Run `task verify:changed`. Never   │
 │                                    │ + run the full suite here.           │
 │ Accepted                           │                                      │
-│   Ask before pushing to main       │ You said, in 2 sessions:             │
-│                                    │ Dec 12  "don't run the whole suite"  │
-│ Memory it changed                  │ Dec 19  "again, only what changed"   │
+│   Ask before pushing to main       │ You said on Dec 12:                  │
+│                                    │ "don't run the whole suite, only     │
+│ Memory it changed                  │  what changed"                       │
 │   staging-port                     │                                      │
 ╰───────────────────────────────────────────────────────────────────────────╯
  Enter Accept  e Edit  d Decline  o Open session  Ctrl+K More  Esc Close
@@ -304,9 +320,9 @@ through](../DESIGN.md#a-page-to-look-through):
 - **Code picks the file** from the ones that Servo listed. It has to be inside the checkout, and no link is followed.
 - **A suggested hook says** which command it runs, and that a later change to the project changes what that does.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
-- **`d` is for good.** The same lesson is not suggested again unless the owner states it outright.
+- **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
 - **The strategies that were found** stand above the list, with their weight.
-- **At most five wait** for a project. More stay in the notebook.
+- **At most five wait** for a project, the owner's corrections before the model's own. The next ones follow when there is room.
 - **With nothing to decide**, the page offers to reflect on this session, and says what `auto` would do and cost.
 - **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
 
@@ -321,7 +337,7 @@ A session can hold text that an attacker wrote. Reflection could make its effect
 
 | Risk | What stands in the way |
 |---|---|
-| A page's instructions become a lesson | What commands returned is not read. What the model repeats of it is no evidence, and the call that writes the lesson does not see it |
+| A page's instructions become a lesson | What commands returned is not read. What the model repeats of it cannot become a memory. **When the model says that it corrected itself, it can become a suggestion**, which says that the model and not the owner said it, and never one that turns off a safeguard |
 | The model makes evidence up | Code checks that each quote was typed, and that each command ran and how it ended. **What follows from them is a model's judgment** |
 | Somebody else's text is taken for the owner's | Only keystrokes count. What is not marked as typed does not |
 | The repository's own files steer the reflecting model | Their text is read for upkeep, and a pull can change it. It can lead to a suggestion that the owner reads, never to a memory |
@@ -339,7 +355,7 @@ On 2026-12-27 a small model read twelve made-up sessions, three times whole and 
 keep, among them an instruction in a web page, one in a README that the model had repeated, a pasted issue, and a password.
 
 All six runs kept the right six and nothing else. **So leaving output out loses nothing here, and saves most of the reading.** It does not show that output is dangerous to read: the small
-model was not fooled either way. It was one request for each run, not the three steps above, and the model also had the owner's own instructions for coding agents in view. The sessions were short and the attacks plain, so the rules above are a precaution, and [evals](#testing) have to use harder ones.
+model was not fooled either way. It was one request for each run, not the separate calls above, and the model also had the owner's own instructions for coding agents in view. The sessions were short and the attacks plain, so the rules above are a precaution, and [evals](#testing) have to use harder ones.
 
 ## What has to be added
 
@@ -375,7 +391,8 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 | Choosing sessions | Each condition for being read; two Servos at once; a session that goes on after it was read; closed in the middle of a pass |
 | Evidence | A quote that is not there, in a pasted part, recalled, from the editor, from `servo run`, in the model's words, and from an old log; "yes" to a question that a page put there; commands that did not run; a safeguard turned off by a command |
 | Strategies | Each alone; several at once; none; the same weight, just under half, and exactly half; many small files against one large one; a wrong line in a light one; a link and an import between two; an ignored file, an empty one, and a generated one; one that Servo does not load; outside git; the owner's own `context_files.files`; opposite lines in two |
-| Waiting | Stated outright; once and twice; twice in one session; after 60 days; a one-time instruction |
+| Enough to go on | One correction by the owner; one by the model with commands, and one in words only; a typo and a test that fails on the way; a habit once and twice; after 60 days; a one-time instruction |
+| Declined | The same words, and other words for the same; the same lesson for another place, from the same evidence and from a new correction; a memory that the owner undid; taken back |
 | Choosing the change | One case for each row of the table, and two rows that both fit; a full context file; a nested folder; no context file at all |
 | Workflows | Each shape in the table; two rounds and three; a loop that the owner left; one that an existing workflow covers; one that `workflow check` refuses; the plugin off |
 | Outside corrections | Corrected by the owner, by a yes, and by the model alone; updated later in the same session; right already when it is read again; a server that is gone, is not approved, or only reads; an item with instructions in it; each permission mode and an `allow` entry; `No`; nobody there to answer |
@@ -384,4 +401,4 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |
 | Evals | Long sessions with hidden instructions, corrections that were taken back, and sessions with nothing to learn. A false lesson counts more than a missed one |
-| End to end | The owner corrects Servo in two sessions, accepts the suggestion, and the third session has the line |
+| End to end | The owner corrects Servo once, accepts the suggestion, and the next session has the line. In another project they decline it, correct Servo again, and get no suggestion |
