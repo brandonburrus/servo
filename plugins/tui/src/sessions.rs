@@ -12,6 +12,7 @@ mod draw;
 #[cfg(test)]
 pub(crate) mod fake;
 mod looking;
+mod place;
 mod preview;
 mod rows;
 mod watch;
@@ -21,21 +22,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
-use servo_agent_sdk::{Ended, Error, PickItem, Result, RunningSession, SessionId, SessionMeta};
+use servo_agent_sdk::{
+    Ended, Error, FoundSession, PickItem, Result, RunningSession, SearchItem, SessionId,
+    SessionMeta,
+};
 
 use crate::app::{App, notch, plain, shorten};
 use crate::input::Input;
 use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::list;
 use crate::picker::{self, Picker};
+use crate::words::Words;
 
 use compose::Compose;
 pub(crate) use compose::Starting;
 pub(crate) use drafts::Drafts;
 pub(crate) use draw::draw;
+pub(crate) use place::{Place, Places};
 pub(crate) use preview::{Answer, Foot, Sending};
 use preview::{Did, Look, Preview};
-use rows::{Group, Row};
+use rows::{Mark, Row};
 use watch::Project;
 pub(crate) use watch::{Told, Watch};
 
@@ -43,6 +49,8 @@ pub(crate) use watch::{Told, Watch};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
     Open(Chosen),
+    /// Go to a place in the session that is open here.
+    Go(Place),
     Stop {
         id: SessionId,
         title: String,
@@ -69,6 +77,8 @@ pub(crate) struct Chosen {
     /// The folder it works in, unless it runs already. Its project may have to be trusted
     /// first, which one that runs has settled.
     pub(crate) dir: Option<PathBuf>,
+    /// What was found in it, when that is why it is opened.
+    pub(crate) place: Option<Place>,
 }
 
 /// What a keypress did to the screen.
@@ -84,8 +94,8 @@ pub(crate) enum Outcome {
 pub(crate) enum Mode {
     /// The list, and whether there is a session in it to act on.
     List { any: bool },
-    /// The search, and whether it has found a session.
-    Search { any: bool },
+    /// The search, and what is under the cursor.
+    Search(Hit),
     /// The question whether to stop a session.
     Confirm,
     /// The list of everything else that can be done.
@@ -102,6 +112,16 @@ pub(crate) enum Mode {
     Starting,
     /// A session is being opened, and whether that can be left.
     Opening { left: bool },
+}
+
+/// What the cursor is on in a search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hit {
+    Nothing,
+    /// A session that is found by its title.
+    Title,
+    /// Something that was said in one.
+    Said,
 }
 
 /// What `Ctrl+K` lists.
@@ -150,6 +170,31 @@ pub(crate) struct Stored {
     pub(crate) projects: Vec<PathBuf>,
 }
 
+/// What the host found.
+#[derive(Default)]
+struct Found {
+    sessions: Vec<FoundSession>,
+    /// Whether these are of a search before the one that goes on, which has found nothing
+    /// yet. They are shown until it does, or the list would flash with each letter.
+    stale: bool,
+    /// How many sessions could not be read.
+    unread: usize,
+    /// Whether that was all.
+    ended: bool,
+}
+
+impl Found {
+    /// Leave out what is shown of the sessions that does not have `words`.
+    fn narrow(&mut self, words: &Words) {
+        self.stale = true;
+        self.ended = false;
+        self.sessions.retain_mut(|session| {
+            session.matches.retain(|line| words.are_in(&line.text));
+            !session.matches.is_empty()
+        });
+    }
+}
+
 pub(crate) struct Saved {
     pub(crate) meta: SessionMeta,
     pub(crate) here: bool,
@@ -167,6 +212,9 @@ pub(crate) struct Screen {
     search: Input,
     /// Whether what is typed goes to the search. The search is empty otherwise.
     searching: bool,
+    /// Whether a search looks only through the sessions of this project.
+    only: bool,
+    found: Found,
     /// Whether the stored sessions of every project are listed.
     everywhere: bool,
     /// What the list shows now, in its order.
@@ -208,6 +256,8 @@ impl Screen {
             stored: None,
             search: Input::default(),
             searching: false,
+            only: false,
+            found: Found::default(),
             everywhere: false,
             rows: Vec::new(),
             picked: 0,
@@ -243,7 +293,11 @@ impl Screen {
             return Mode::Preview(preview.foot());
         }
         match &self.over {
-            None if self.searching => Mode::Search { any },
+            None if self.searching => Mode::Search(match self.selected() {
+                None => Hit::Nothing,
+                Some(row) if row.said.is_some() => Hit::Said,
+                Some(_) => Hit::Title,
+            }),
             None => Mode::List { any },
             Some(Over::Confirm { .. }) => Mode::Confirm,
             Some(Over::More { .. }) => Mode::More,
@@ -276,6 +330,65 @@ impl Screen {
         }
         self.selected()
             .map_or_else(String::new, |row| row.place.clone())
+    }
+
+    /// Where a search looks once the key for that is pressed.
+    pub(crate) fn other_scope(&self) -> &'static str {
+        match self.only {
+            true => "Every project",
+            false => "This project",
+        }
+    }
+
+    fn words(&self) -> Words {
+        Words::parse(self.search.text())
+    }
+
+    /// Start with a search for `text`.
+    pub(crate) fn search_for(&mut self, text: &str) {
+        self.searching = true;
+        self.search.insert(text);
+        self.searched();
+    }
+
+    /// What the host is to look for, and whether only in this project.
+    fn wanted(&self) -> Option<(&str, bool)> {
+        (!self.words().is_empty()).then(|| (self.search.text(), self.only))
+    }
+
+    /// The host begins to look for what is wanted now.
+    fn seeks(&mut self) {
+        self.found.stale = true;
+        self.found.unread = 0;
+        self.found.ended = false;
+    }
+
+    /// Take what the host found, or `None` once that was all.
+    fn sought(&mut self, item: Option<Result<SearchItem>>) {
+        if std::mem::take(&mut self.found.stale) {
+            self.found.sessions.clear();
+        }
+        match item {
+            Some(Ok(SearchItem::Found(session))) => self.found.sessions.push(session),
+            Some(Ok(SearchItem::Unread(_))) => self.found.unread += 1,
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                self.found.ended = true;
+                self.refuse(&format!("The search did not work: {}", why(&error)));
+            }
+            None => self.found.ended = true,
+        }
+        self.arrange();
+    }
+
+    /// What was found in the session of `row`, to go to.
+    fn place_of(&self, row: &Row) -> Option<Place> {
+        let said = row.said.as_ref()?;
+        Some(Place {
+            agent: (said.session != row.id).then(|| said.session.clone()),
+            seq: said.seq,
+            words: self.words(),
+        })
     }
 
     fn selected(&self) -> Option<&Row> {
@@ -433,17 +546,20 @@ impl Screen {
         let Some(row) = self.selected() else {
             return;
         };
-        if self.is_current(&row.id) {
+        let place = self.place_of(row);
+        if self.is_current(&row.id) && place.is_none() {
             return self.refuse("This session is open in this terminal. Press Enter to go to it");
         }
-        self.preview = Some(Box::new(Preview::new(
+        let mut preview = Preview::new(
             row.id.clone(),
             row.title.clone(),
             (row.cwd.clone(), row.place.clone()),
             row.runs,
             self.look.clone(),
             self.drafts.clone(),
-        )));
+        );
+        preview.found = place;
+        self.preview = Some(Box::new(preview));
         // Going back is to the same session.
         self.moved = true;
     }
@@ -482,6 +598,7 @@ impl Screen {
         let did = preview.key(keymap, key);
         let (id, title) = (preview.id.clone(), preview.title.clone());
         let dir = (!preview.runs()).then(|| preview.cwd.clone());
+        let place = preview.found.clone();
         match did {
             Did::Stay => Outcome::Stay,
             Did::Back => {
@@ -492,7 +609,15 @@ impl Screen {
                 self.refuse(why);
                 Outcome::Stay
             }
-            Did::Open => self.opens(Chosen { id, title, dir }),
+            Did::Open => match place {
+                Some(place) if self.is_current(&id) => Outcome::Ask(Ask::Go(place)),
+                place => self.opens(Chosen {
+                    id,
+                    title,
+                    dir,
+                    place,
+                }),
+            },
             Did::Send {
                 input,
                 steer,
@@ -533,6 +658,8 @@ impl Screen {
     /// Go back to the whole list, with the cursor on the session it is on now.
     fn ends_search(&mut self) {
         self.searching = false;
+        self.only = false;
+        self.found = Found::default();
         if !self.search.is_empty() {
             self.search.clear();
             self.moved = self.selected().is_some();
@@ -543,6 +670,7 @@ impl Screen {
     /// What was found for other words is another list, with its own first row.
     fn searched(&mut self) {
         self.moved = false;
+        self.found.narrow(&self.words());
         self.arrange();
     }
 
@@ -550,10 +678,15 @@ impl Screen {
         let Some(row) = self.selected() else {
             return Outcome::Stay;
         };
+        let place = self.place_of(row);
         if self.is_current(&row.id) {
-            return Outcome::Close;
+            return match place {
+                Some(place) => Outcome::Ask(Ask::Go(place)),
+                None => Outcome::Close,
+            };
         }
         let chosen = Chosen {
+            place,
             id: row.id.clone(),
             title: row.title.clone(),
             dir: (!row.runs).then(|| row.cwd.clone()),
@@ -573,7 +706,7 @@ impl Screen {
         if row.is_some_and(|row| row.runs && !self.is_current(&row.id)) {
             acts.push(Act::Stop);
         }
-        if row.is_some_and(|row| row.group == Group::Finished) {
+        if row.is_some_and(|row| matches!(row.mark, Mark::Done | Mark::Failed)) {
             acts.push(Act::Seen);
         }
         if row.is_some() {
@@ -587,6 +720,12 @@ impl Screen {
         let acts = self.acts();
         let items = acts.iter().map(|act| {
             let (label, key) = match act {
+                Act::Scope if self.searching && self.only => {
+                    ("Search every project", Some(KeyAction::SessionsScope))
+                }
+                Act::Scope if self.searching => {
+                    ("Search only this project", Some(KeyAction::SessionsScope))
+                }
                 Act::Stop => ("Stop", Some(KeyAction::SessionsStop)),
                 Act::Seen => ("Mark as seen", None),
                 Act::Rename => ("Rename", None),
@@ -608,8 +747,16 @@ impl Screen {
 
     fn act(&mut self, act: Act) -> Outcome {
         if act == Act::Scope {
-            self.everywhere = !self.everywhere;
-            self.arrange();
+            match self.searching {
+                true => {
+                    self.only = !self.only;
+                    self.searched();
+                }
+                false => {
+                    self.everywhere = !self.everywhere;
+                    self.arrange();
+                }
+            }
             return Outcome::Stay;
         }
         let Some(row) = self.selected() else {
@@ -846,7 +993,12 @@ impl Screen {
         if waits && starting.open {
             self.over = Some(Over::Opening(title.clone()));
             let dir = None;
-            return Some(Chosen { id, title, dir });
+            return Some(Chosen {
+                id,
+                title,
+                dir,
+                place: None,
+            });
         }
         self.say(format!("Started {title}"));
         None

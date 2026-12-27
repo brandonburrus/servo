@@ -6,12 +6,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 use servo_agent_core::host::HostState;
 use servo_agent_core::search::{Found, Kind, Line, Query, search};
-use servo_agent_core::{LoadedConfig, SessionStore, Skipped};
-use servo_agent_sdk::{SessionId, SessionMeta, SessionStatus};
+use servo_agent_core::{LoadedConfig, SessionStore, Skipped, Sources};
+use servo_agent_sdk::{
+    FoundKind, FoundLine, FoundSession, Result as Answer, SearchItem, SessionId, SessionMeta,
+    SessionQuery, SessionStatus,
+};
 
 use super::running::{self, Running};
 use super::{fail, sources, stamp, status_text, store_in, warn, warn_skipped};
 use crate::args::{Fail, SearchArgs};
+use crate::manager::failed;
 use crate::out::Out;
 use crate::table::{printable, printable_json};
 use crate::usage::Project;
@@ -37,11 +41,7 @@ pub(crate) fn run(args: &SearchArgs) -> Result<u8, Fail> {
     if !args.json {
         query.lines = LINES;
     }
-    // A config that does not read is no reason to find nothing: the variables that are
-    // named like secrets and the patterns are taken out all the same.
-    if let Ok(config) = LoadedConfig::read(&sources).and_then(|loaded| loaded.config(None)) {
-        query = query.with_secrets(config.credential_values_from_env(&sources.env));
-    }
+    query = without_secrets(query, &sources);
     let home = super::home_in(&sources)?;
     let running = Running::read(&home).unwrap_or_else(|error| {
         warn(format_args!("{}", running::unread(&error)));
@@ -52,6 +52,76 @@ pub(crate) fn run(args: &SearchArgs) -> Result<u8, Fail> {
         warn_skipped(skipped);
     }
     Ok(0)
+}
+
+/// `query` with the secrets taken out that `sources` name.
+///
+/// A config that does not read is no reason to find nothing: the variables that are named
+/// like secrets and the patterns are taken out all the same.
+fn without_secrets(query: Query, sources: &Sources) -> Query {
+    match LoadedConfig::read(sources).and_then(|loaded| loaded.config(None)) {
+        Ok(config) => query.with_secrets(config.credential_values_from_env(&sources.env)),
+        Err(_) => query,
+    }
+}
+
+/// Look in `store` for what a surface asks for, and hand each thing over until `stop` is
+/// set or `tell` says that nobody takes it any more. It reads files for as long as it runs.
+pub(crate) fn stream(
+    store: &SessionStore,
+    asked: &SessionQuery,
+    stop: &AtomicBool,
+    tell: impl Fn(Answer<SearchItem>) -> bool,
+) {
+    // Nothing is looked for, so nothing is found.
+    let Some(mut query) = Query::new(&asked.text) else {
+        return;
+    };
+    query.since.clone_from(&asked.since);
+    query.limit = asked.limit;
+    query.lines = LINES;
+    if let Ok(sources) = sources() {
+        query = without_secrets(query, &sources);
+    }
+    let dir = asked
+        .project
+        .clone()
+        .or_else(|| std::env::current_dir().ok());
+    let project = dir.as_deref().map(Project::of);
+    let here = |dir: &Path| project.as_ref().is_some_and(|project| project.holds(dir));
+    let took = |item| {
+        if !tell(item) {
+            stop.store(true, Ordering::Relaxed);
+        }
+    };
+    let only_here = asked.project.is_some();
+    let done = search(store, &query, here, only_here, stop, |found| {
+        took(Ok(SearchItem::Found(told(found))));
+    });
+    match done {
+        Ok(skipped) => {
+            for Skipped { id, error } in skipped {
+                let unread = servo_agent_sdk::Skipped::new(id, error.to_string());
+                took(Ok(SearchItem::Unread(unread)));
+            }
+        }
+        Err(error) => took(Err(failed(fail(error)))),
+    }
+}
+
+/// `found` as a surface has it.
+fn told(found: Found) -> FoundSession {
+    let lines = found.lines.into_iter().map(|line| {
+        let kind = match line.kind {
+            Kind::Title => FoundKind::Title,
+            Kind::Prompt => FoundKind::Prompt,
+            Kind::Reply => FoundKind::Reply,
+            Kind::Command => FoundKind::Command,
+        };
+        let seq = line.seq.unwrap_or_default();
+        FoundLine::new(line.session, seq, line.at, kind, line.text)
+    });
+    FoundSession::new(found.meta, lines.collect(), found.more)
 }
 
 fn show<W: std::io::Write>(

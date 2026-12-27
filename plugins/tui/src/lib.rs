@@ -69,5 +69,6 @@ mod tips;
 mod trace;
 mod upkeep;
 mod view;
+mod words;
 
 pub use plugin::plugin;

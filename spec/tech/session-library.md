@@ -9,10 +9,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Session library
 
-**Status**: Approved by the owner on 2026-12-22. `servo session search` is built, and the rest is planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. [Finding a session](#finding-a-session) is built, except for archived ones, and the rest is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-Sessions pile up, and today they can be searched only from the shell, and not exported, archived, or deleted. This spec
+Sessions pile up, and today they can be searched, but not exported, archived, or deleted. This spec
 adds finding one by what was said in it, writing one to a file, hiding it, and deleting it. Limits
 on space are in [storage](storage.md).
 
@@ -39,24 +39,35 @@ works on one agent alone, and the message names its parent.
 
 ## Finding a session
 
-**[`/sessions`](sessions-screen.md) is the one place to look.** Typing there searches:
+**[`/sessions`](sessions-screen.md) is the one place to look.** `/` begins a search there:
 
 ```
-Sessions                                                     All projects
-
- > token bucket
-
- Titles
- > Rate limiter for the API          2 days ago    working
- In the conversation
-   Fix flaky login test              last week     ~/api
-     "...swap the token bucket for a sliding window..."
-   Billing spike                     Nov 3         ~/billing    archived
-     $ rg "token bucket" src/
+╭ Sessions ────────────────────────────────────────────────────────────────╮
+│                                                                          │
+│ token bucket                                               Every project │
+│                                                                          │
+│ Titles                                                                   │
+│ ◜ Token bucket limiter                                               12m │
+│                                                                          │
+│ In conversations                                                         │
+│   Fix flaky login test                                            Dec 19 │
+│   Swap the token bucket for a sliding window                     +2 more │
+│   Billing spike            ~/billing                               Nov 3 │
+│   $ rg "token bucket" src/                                               │
+│                                                                          │
+╰──────────────────────────────────────────────────────────────────────────╯
+ ~/api   Enter Open  → Preview  Tab This project  Ctrl+K More  Esc Clear
 ```
 
-- **Titles match at once**, and the conversations follow as they are found. `/sessions search <text>`
+- **Titles match at once**, and the conversations follow as they are found, in one group each. A
+  session whose title matches is only in the first. `/sessions search <text>`
   opens the same screen with the text filled in.
+- **A search covers every project**, whatever the list shows. `Tab` narrows it to this one, and the
+  field says which it is. Words that match are highlighted.
+- **`→` shows what is around the match** in the [preview](sessions-screen.md#preview), and `Enter` opens
+  the session there too.
+- **The host is asked 80 ms after the last key.** Until it answers, what it found before stays for as
+  long as it still matches.
 - **What is searched**: titles, what the owner typed, the model's replies, and commands with their
   descriptions, in every project. Command output and thinking are not, since they are long and mostly
   noise, and neither are the contents of files, skills, and references that a prompt brought in. `user.message`
@@ -73,8 +84,12 @@ Sessions                                                     All projects
 - **A fork repeats nothing.** It holds a copy of its source's messages, and those count only when the
   source is gone.
 - **`Enter` opens the session at the match.** A running one is joined, and a match in an agent
-  opens the agent's page.
-- Archived sessions are found too, and marked.
+  opens the agent's page. In the session that is open already, the view goes there. Pages of the
+  conversation load until the match is there, and whoever scrolls first is left where they are.
+- Archived sessions are found too, and marked, once there are any.
+- **A surface asks `SessionLibrary::search`**, a stream that gives each session as it is found and what
+  could not be read at the end. Dropping it ends the search. `SessionLibrary::around` gives the
+  part of a stored log around one event, at most about 4,000 of them.
 - **What is shown is redacted again** and has control characters removed, as is everything exported.
   Servo uses the secrets it can know without unlocking the keychain: variables, patterns, and any it
   has already read.

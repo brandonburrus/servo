@@ -60,7 +60,7 @@ use crate::models::{self, Models};
 use crate::notify::{Known, Presence};
 use crate::picker::{self, Picker};
 use crate::seen;
-use crate::sessions::Drafts;
+use crate::sessions::{Drafts, Places};
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
@@ -287,6 +287,8 @@ pub(crate) struct Shared {
     host: FrontendHost,
     /// What was written and not sent in the sessions that are not on screen.
     drafts: Drafts,
+    /// Where the session that is being opened is to be shown.
+    places: Places,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Set while `switch_to` waits for the manager.
     opening: AtomicBool,
@@ -339,6 +341,7 @@ impl Shared {
             level: Mutex::new(level),
             host,
             drafts: Drafts::default(),
+            places: Places::default(),
             switched: Mutex::new(None),
             opening: AtomicBool::new(false),
             warned: AtomicBool::new(false),
@@ -982,6 +985,11 @@ impl Shared {
     /// What was written and not sent in the sessions that are not on screen.
     pub(crate) fn drafts(&self) -> Drafts {
         self.drafts.clone()
+    }
+
+    /// Where the session that is being opened is to be shown.
+    pub(crate) fn places(&self) -> &Places {
+        &self.places
     }
 
     /// Every session there is, when the host can say.

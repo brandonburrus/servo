@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- Searching is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`): `servo session
+  search`, and `/` or `/sessions search` in the [sessions screen](tech/sessions-screen.md), which opens a session at the match. The
+  owner approved a mock of all of the library's screens, with the shapes it adds to `SessionLibrary` and what `--json` prints.
 - `servo session search` is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`).
   Searching in `/sessions` waits for the owner's review of a mock.
 - [GitHub Copilot](tech/copilot.md) is a provider (`F185`, [ADR-0106](adr/0106-github-copilot-through-its-own-runtime.md)), Copilot

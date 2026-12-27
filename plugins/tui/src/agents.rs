@@ -30,7 +30,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
     AgentInfo, AgentSent, AgentState, BrowserSource as _, CommandLevel, Error, Event, EventPayload,
     HelpEntry, ModelNames, PageAct, PageAnswer, PageChoice, PageField, PagePart, PageQuestion,
-    Result, StreamItem, TranscriptVerbosity, read_only_mark,
+    Result, SessionId, StreamItem, TranscriptVerbosity, read_only_mark,
 };
 use tokio::sync::oneshot;
 
@@ -47,6 +47,7 @@ use crate::pager::{self, Control, Pager};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
 use crate::view::{self, Settled};
+use crate::words::Words;
 
 pub(crate) use watch::{Told, Watch, due};
 
@@ -136,6 +137,8 @@ pub(crate) struct Screen {
     /// key on.
     opening: u8,
     opened: Option<Opened>,
+    /// What to show as soon as the agents are known: a place in what one of them said.
+    wants: Option<(SessionId, u64, Words)>,
     notice: Option<Notice>,
     now_ms: u64,
     palette: Palette,
@@ -170,6 +173,7 @@ impl Screen {
             before_start: None,
             opening: 3,
             opened: None,
+            wants: None,
             notice: None,
             now_ms: now_ms(),
             palette: app.palette.clone(),
@@ -179,6 +183,40 @@ impl Screen {
             transcript: app.transcript,
             look: app.look.clone(),
             names: app.names.clone(),
+        }
+    }
+
+    /// The screen with the agent open whose session is `session`, at its event `seq` with
+    /// `words` marked.
+    pub(crate) fn at(
+        app: &App,
+        starts: Vec<HelpEntry>,
+        session: SessionId,
+        seq: u64,
+        words: Words,
+    ) -> Self {
+        Self {
+            wants: Some((session, seq, words)),
+            ..Self::new(app, starts)
+        }
+    }
+
+    /// Open the agent that is wanted, now that all are known.
+    fn goes(&mut self) {
+        let Some((session, seq, words)) = self.wants.take() else {
+            return;
+        };
+        let is_it = |agent: &&AgentInfo| agent.session_id.as_ref() == Some(&session);
+        let found = self.agents().iter().find(is_it);
+        let Some(row) = found.and_then(|agent| self.listed.row_of(&agent.id)) else {
+            return self.refuse("The agent that said it is not listed any more".to_owned());
+        };
+        // The cursor is on it when the person comes back to the list, and stays there.
+        self.list.show(self.listed.page(row), 0);
+        self.opening = 0;
+        self.open();
+        if let Some(opened) = &mut self.opened {
+            opened.app.aim_at(seq, words);
         }
     }
 
@@ -633,6 +671,7 @@ impl Screen {
         }
         self.refresh();
         self.opening = self.opening.saturating_sub(1);
+        self.goes();
         true
     }
 
@@ -664,6 +703,7 @@ impl Screen {
             }
         }
         opened.app.replaying = false;
+        opened.app.nears_aim();
         // A log cut off in the middle of a turn has no more to say about it.
         if !watched && !live && opened.app.status.busy() {
             opened.app.unreported();
