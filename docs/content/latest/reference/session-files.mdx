@@ -237,8 +237,9 @@ Stored requests and replies are hashed so `servo session inspect` can tell an
 intact record from an edited one.
 
 - `model.request` carries `body_sha256` over the encoded request body, the
-  post-hook canonical `reasoning_effort` when one was asked for, and blobs for
-  the messages and the tool list when the log alone does not give what was sent.
+  post-hook canonical `reasoning_effort` when one was asked for, a blob
+  for the tool list, and one for the messages when the log alone does not give what
+  was sent.
   The message blob, `messages_blob`, holds only the messages that differ and their
   places. Older logs hold the whole list there, which is still read. `inspect request`
   re-encodes the stored request from the canonical transcript and recipe, checks

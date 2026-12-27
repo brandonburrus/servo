@@ -98,7 +98,7 @@ use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{
     CallClocks, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError, ShellState,
-    Stop,
+    Stop, applied_timeout,
 };
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
@@ -2162,7 +2162,12 @@ impl Session {
         if self.tools_disabled {
             Vec::new()
         } else {
-            ToolDefinition::bash()
+            let settings = self.shell.settings();
+            ToolDefinition::bash_with_timeout(applied_timeout(
+                None,
+                settings.default_timeout_s,
+                settings.max_timeout_s,
+            ))
         }
     }
 

@@ -37,7 +37,10 @@ impl PromptContribution for RootFiles {
         if found.is_empty() && !nested {
             return None;
         }
-        let mut out = String::from("# Repository context files\n");
+        let mut out = String::from(
+            "# Repository context files\n\nInstructions for working in this repository. The user's \
+             own request wins where they differ.\n",
+        );
         let mut loaded = Vec::new();
         for (label, excerpt) in &found {
             loaded.push(

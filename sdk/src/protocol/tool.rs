@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 /// The one name the model can call. See ADR-0001.
 pub const BASH_TOOL_NAME: &str = "bash";
 
-/// The default `timeout`, in seconds, also stated in the tool description.
+/// The default `timeout`, in seconds, unless `bash.default_timeout_s` sets another.
 pub const DEFAULT_TIMEOUT_S: u64 = 120;
 
 /// The arguments a `bash` call carries, as [`bash_tool_schema`] declares them.
@@ -124,43 +124,40 @@ pub struct FunctionDefinition {
 
 /// The `description` parameter's guidance, kept apart so the schema and the test
 /// that pins it read the same text.
-const DESCRIPTION_PARAM: &str = "Required. One plain sentence, in the user's language, saying what this command \
-does: active voice, and no echo of the command's text, flags or paths. The person often reads this without \
-seeing the command, so it has to stand alone. Keep simple commands short (about 5-10 words), for example ls \
--> \"List files in this directory\" and git status -> \"Show working tree status\". Add context for commands \
-that are hard to read at a glance, for example find . -name \"*.tmp\" -delete -> \"Find and delete temporary \
-files recursively\".";
+const DESCRIPTION_PARAM: &str = "What the command does, in one plain sentence of about 5-10 words in the \
+user's language, who often reads it without the command. Active voice, no flags or paths. For example, git \
+status -> \"Show working tree status\".";
 
 /// The `dir` parameter's guidance, kept apart so the schema and the test that
 /// pins it read the same text.
-const DIR_PARAM: &str = "Directory to run the command in. A path starting with / is absolute, `~` is your home \
-directory, and anything else is relative to the session cwd. It must exist and be a directory, or the command is \
-not run.";
+const DIR_PARAM: &str = "Existing directory to run in: absolute, `~`, or relative to the session cwd. \
+Default: the session cwd.";
 
 /// The `shell` parameter's guidance.
-const SHELL_PARAM: &str = "Name of a shell. Commands with the same name share a folder and exported variables. \
+const SHELL_PARAM: &str = "Name of a shell to share, such as `py`: lower-case letters, digits, `-`, `_`. \
 Omit to start clean.";
 
 /// How the tool works. The system prompt states none of this: the tool definition
 /// is what the model reads when it decides how to call it.
 #[must_use]
 pub fn bash_tool_description() -> &'static str {
-    "Run a bash command and return its combined stdout and stderr, then the exit code.\n\n\
-Each call is a fresh `bash -c` at the session cwd: nothing persists between calls, so chain dependent steps \
-with `&&`. Pass `dir` to run somewhere else. Only calls that share a `shell` name keep their folder and \
-exported variables, and never functions or aliases, such as the `deactivate` of a virtual environment. \
-Commands run as the user who started servo. The process group is \
-killed after `timeout` seconds. Output over the inline limit is truncated in the middle and the full text is \
-saved to a file whose path the truncation marker names; read that file with bash. A long job survives the call \
-if you detach it: `nohup CMD > LOG 2>&1 &`, then read LOG."
+    "Run a bash command. Returns `exit=<code> <duration>`, then stdout and stderr merged.\n\n\
+Each call is a fresh `bash -c` in the session cwd, with no stdin: nothing persists between calls, so chain \
+dependent steps with `&&`. Calls that share a `shell` name keep their folder and exported variables, but not \
+functions or aliases. The command's process group is killed after `timeout` seconds. Long output is cut in the \
+middle, and the marker there names the file that holds all of it."
 }
 
 /// The only tool the model sees (`spec/tech/agent-loop.md`, "Bash tool").
 ///
 /// `description` is required because the person often reads it without the
-/// command, and it is recorded in `tool.started` for exactly that reason.
+/// command, and it is recorded in `tool.started` for exactly that reason. It comes
+/// first because a model writes the arguments in the order they are listed in, so the
+/// person can read it while the command is still being written.
+///
+/// `default_timeout_s` is what a call without a `timeout` gets.
 #[must_use]
-pub fn bash_tool_schema() -> ToolDefinition {
+pub fn bash_tool_schema(default_timeout_s: u64) -> ToolDefinition {
     ToolDefinition {
         kind: ToolKind::Function,
         function: FunctionDefinition {
@@ -169,13 +166,13 @@ pub fn bash_tool_schema() -> ToolDefinition {
             parameters: json!({
                 "type": "object",
                 "properties": {
-                    "command": {
-                        "type": "string",
-                        "description": "Bash command to run."
-                    },
                     "description": {
                         "type": "string",
                         "description": DESCRIPTION_PARAM
+                    },
+                    "command": {
+                        "type": "string",
+                        "description": "Bash command to run."
                     },
                     "dir": {
                         "type": "string",
@@ -183,14 +180,14 @@ pub fn bash_tool_schema() -> ToolDefinition {
                     },
                     "timeout": {
                         "type": "integer",
-                        "description": format!("Seconds before the command is killed. Default {DEFAULT_TIMEOUT_S}.")
+                        "description": format!("Seconds before the command is killed. Default {default_timeout_s}.")
                     },
                     "shell": {
                         "type": "string",
                         "description": SHELL_PARAM
                     }
                 },
-                "required": ["command", "description"]
+                "required": ["description", "command"]
             }),
         },
     }
@@ -220,11 +217,17 @@ pub fn resolve_dir(cwd: &Path, dir: Option<&str>, home: Option<&Path>) -> PathBu
 }
 
 impl ToolDefinition {
-    /// The tool list every request in this slice carries: exactly one tool.
-    /// Adding a second one is a design change (ADR-0001).
+    /// The tool list a request carries: exactly one tool. Adding a second one is a
+    /// design change (ADR-0001).
     #[must_use]
     pub fn bash() -> Vec<Self> {
-        vec![bash_tool_schema()]
+        Self::bash_with_timeout(DEFAULT_TIMEOUT_S)
+    }
+
+    /// The same, stating another default `timeout`.
+    #[must_use]
+    pub fn bash_with_timeout(default_timeout_s: u64) -> Vec<Self> {
+        vec![bash_tool_schema(default_timeout_s)]
     }
 }
 

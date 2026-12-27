@@ -2575,6 +2575,8 @@ pub struct PromptSetup {
     pub pricing: PriceTable,
     /// The terminal surface settings, read from the same layers.
     pub tui: TuiConfig,
+    /// What a `bash` call without a `timeout` gets, in seconds, which the tool states.
+    pub default_timeout_s: u64,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.

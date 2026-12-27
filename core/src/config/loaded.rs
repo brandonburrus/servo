@@ -8,6 +8,8 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use serde_json::Value;
 use servo_agent_sdk::{ConfigScope, PermissionMode};
 
+use crate::shell::applied_timeout;
+
 use super::extract::{self, Settings};
 use super::facts;
 use super::files::{self, FileStamp, Origins};
@@ -587,6 +589,11 @@ impl LoadedConfig {
             runtime,
             pricing,
             tui: settings.tui.clone(),
+            default_timeout_s: applied_timeout(
+                None,
+                settings.bash.default_timeout_s,
+                settings.bash.max_timeout_s,
+            ),
         }
     }
 
