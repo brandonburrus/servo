@@ -2302,7 +2302,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
     let captured = sheet.anchor(top);
     let near_first = view.above != Above::Nothing && !sheet.reaches(top, height * SCREENS_AHEAD);
-    // Numbered last, when everything this draw lays out has been.
+    if follow && !freeze {
+        sheet.rendered.let_go(view.blocks, top.unit);
+    }
+    // Numbered last, when everything this draw lays out has been, and what it lets go of.
     let top_row = sheet.row_of(top);
     sheet.kept = None;
     let bottom_row = sheet.row_of(live_bottom);
