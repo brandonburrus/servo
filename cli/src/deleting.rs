@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use servo_agent_core::storage::{self, Contents, Deleting, Going, TrimRefusal};
+use servo_agent_core::storage::{self, Contents, Deletes, Deleting, Going, Plan, TrimRefusal};
 use servo_agent_core::{LockedDir, SessionStore, StoreError};
 use servo_agent_sdk::{Deletion, SessionId};
 
@@ -69,6 +69,33 @@ pub(crate) fn delete(
     drop(held);
     left.extend(carry_out(store, &deleting, going, overrides));
     Ok(left)
+}
+
+/// Deletes sessions to free disk space, when the person has set that. One whose work would
+/// go with it, or be forgotten, stays.
+pub(crate) struct ForSpace<'a> {
+    pub(crate) store: &'a SessionStore,
+    pub(crate) overrides: &'a Given,
+}
+
+impl Deletes for ForSpace<'_> {
+    fn plan(&self, contents: Contents) -> Plan {
+        let (deletion, going, work) = match found(self.store, contents, self.overrides) {
+            Ok(found) => found,
+            Err(fail) => return Plan::Holds(fail.message()),
+        };
+        if deletion.only_copy {
+            return Plan::Holds("the only copy of uncommitted work, or maybe".to_owned());
+        }
+        match work {
+            Some(work) => Plan::Holds(work),
+            None => Plan::Goes(going),
+        }
+    }
+
+    fn carry_out(&self, deleting: &Deleting<'_>, going: Going) -> Vec<String> {
+        carry_out(self.store, deleting, going, self.overrides)
+    }
 }
 
 /// Finish the deletions that a crash or an error cut short, and say what still is not.
@@ -145,6 +172,15 @@ fn planned(
     contents: Contents,
     overrides: &Given,
 ) -> Result<(Deletion, Going), Fail> {
+    found(store, contents, overrides).map(|(deletion, going, _)| (deletion, going))
+}
+
+/// [`planned`], and what of the session's work is in what stays.
+fn found(
+    store: &SessionStore,
+    contents: Contents,
+    overrides: &Given,
+) -> Result<(Deletion, Going, Option<String>), Fail> {
     let id = contents.sessions[0].clone();
     let others = outside::folders(store, &contents.sessions).map_err(|why| {
         Fail::new(
@@ -169,7 +205,7 @@ fn planned(
         branches: found.branches,
         prompts: contents.prompts,
     };
-    Ok((deletion, going))
+    Ok((deletion, going, found.work))
 }
 
 #[cfg(test)]

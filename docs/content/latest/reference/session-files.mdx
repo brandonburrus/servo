@@ -46,7 +46,8 @@ are mode `0700` and files `0600`. Each session directory is created exclusively,
 so an id collision is refused rather than adopted. `$SERVO_HOME` belongs on a
 local filesystem with reliable `flock`; network mounts cannot enforce
 single-writer exclusion. Session-owned reads refuse symlinks and non-regular
-files and are bounded at 256 MiB.
+files, and files over 256 MiB. The event log can be of any length, but not one
+of its lines.
 
 A session of a run that is [not kept](/reference/commands/run/#run-without-keeping-a-session)
 has a file `unsaved` and is in no list. Servo deletes a session by moving its directory to

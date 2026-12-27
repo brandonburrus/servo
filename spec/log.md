@@ -2,6 +2,10 @@
 
 ## 2026-12-27
 
+- `session.storage.over_limit` can be `delete`: whole sessions go when trimming is not enough, except those that
+  hold work ([storage](tech/storage.md#everything-else), `S443`). `TrimRequest` and `TrimReport` name them, so a surface deletes only what the owner saw.
+- [Memory](tech/storage.md#memory) holds the conversation and not the rest of the log (`S569`, which completes `F135`): old events are read from the disk, a
+  conversation is held once, attachments go with their turn, and the terminal lets go of rows far from the screen. A log can be of any length.
 - The owner dropped editing what the model sees from `/inspect` (`S332`, `S333`), and with it the same in the Mac app's
   inspector (`S875`). `/inspect` stays read-only. The model's own [`context` command](tech/plugin-system.md#context-command) and compaction
   are unchanged.
