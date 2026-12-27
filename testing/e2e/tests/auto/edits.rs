@@ -96,7 +96,7 @@ fn an_edit_that_leads_out_or_cannot_be_undone_is_reviewed() {
     let world = furnished(World::running(&lines, [])).sandboxed();
     world.goes();
     assert_eq!(world.reviewed(), lines);
-    let fact = "No checkpoint is known to hold ignored.log";
+    let fact = r#"Their names, as the agent wrote them: \"ignored.log\"."#;
     assert!(
         world.reviews()[4].shown.contains(fact),
         "{}",
@@ -158,6 +158,6 @@ fn a_shell_that_was_changed_has_no_plain_edits() {
     let after = usize::from(world.reviewed()[0] == "touch first");
     assert_eq!(world.reviewed()[after..], lines);
     let shown = &reviews[after + 1].shown;
-    let fact = "Earlier commands in the same shell changed ANY.";
+    let fact = r#"named here as the agent wrote them: \"ANY\"."#;
     assert!(shown.contains(fact), "{shown}");
 }
