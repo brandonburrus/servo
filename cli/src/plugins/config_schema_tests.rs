@@ -146,6 +146,45 @@ fn the_sample_user_and_project_configs_load_and_pass_the_schema() {
     }
 }
 
+/// Every block a plugin of this build has works under `experimental`, beside settings
+/// that only another build knows.
+#[test]
+fn the_plugins_say_what_this_build_takes_under_experimental() {
+    let mut block = parsed(USER);
+    block
+        .as_object_mut()
+        .expect("a block")
+        .remove("experimental");
+    let known = json!({ "experimental": block });
+    let unknown = with(known.clone(), "experimental/jobs/new", json!(1));
+    let unknown = with(unknown, "experimental/new_plugin/key", json!(1));
+    let unknown = with(unknown, "experimental/providers/new/api", json!("new_api"));
+    for (config, ignored) in [
+        (known, &[][..]),
+        (
+            unknown,
+            &[
+                "experimental.jobs.new",
+                "experimental.new_plugin",
+                "experimental.providers.new",
+            ][..],
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, config.to_string()).expect("write");
+        let mut sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("HOME", dir.path().to_str().expect("utf8"))
+            .with_plugins_check(takes);
+
+        let (setup, _) = load_validated(&sources, false).expect("every plugin takes it");
+        assert_eq!(setup.plugins["jobs"]["max_log_bytes"], 1_048_576);
+        let diagnosis = servo_agent_core::diagnose_config(&mut sources);
+        assert_eq!(diagnosis.layers[0].ignored_keys, ignored);
+    }
+}
+
 /// Each sample holds a block for every plugin that reads one, so a plugin added
 /// without settings in them is noticed.
 #[test]
