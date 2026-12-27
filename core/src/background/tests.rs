@@ -1620,8 +1620,7 @@ fn the_wake_prompt_leaves_agents_to_their_own_answers() {
     let agents = vec![("3".to_owned(), AgentState::Finished)];
     assert_eq!(
         wake_prompt(&BackgroundWakeEvent::new(Vec::new()).with_agents(agents)),
-        "Background jobs you asked to wake on ended:\n\
-         Use job logs <id> for the output, then continue."
+        "Background jobs you asked to wake on ended:"
     );
 }
 

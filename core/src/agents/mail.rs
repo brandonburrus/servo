@@ -171,6 +171,15 @@ impl Mail {
         drop(Posted(doorbell.filter(|doorbell| doorbell.hold())));
     }
 
+    /// Stop holding answers for the agents `ids`, and ring nobody: the caller is about
+    /// to start the turn that reads what is there.
+    pub(crate) fn let_go(&self, ids: &[String]) {
+        let mut held = self.held();
+        for id in ids {
+            held.until.remove(id);
+        }
+    }
+
     /// Whether agent `id` is one that answers wait for.
     pub(crate) fn waits_on(&self, id: &str) -> bool {
         self.held().until.contains(id)

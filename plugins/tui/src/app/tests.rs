@@ -10098,3 +10098,16 @@ fn a_command_that_sends_a_turn_shows_its_line() {
     app.sent_by_command("/demo fix the bug", &"and its notes".into());
     assert_eq!(shown(&app), 1, "it is one line however much it sends");
 }
+
+#[test]
+fn a_wake_whose_time_was_up_says_what_still_runs() {
+    let trigger = WakeTrigger::WakeTime { count: 2 };
+    assert_eq!(
+        wake_caption(&trigger),
+        "Servo activated with 2 background jobs still running"
+    );
+    assert_eq!(
+        ended_caption(&trigger).as_deref(),
+        Some("2 background jobs still running")
+    );
+}

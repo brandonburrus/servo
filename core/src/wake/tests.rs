@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundEntry, BackgroundProcesses as _, BackgroundStart, BackgroundState, BackgroundStatus,
-    BackgroundWakeEvent, ChildSpec, Command, CommandEffect, CommandIo, Invocation, Result,
-    SessionId, SessionOps, SessionRef, Spawned,
+    BackgroundEntry, BackgroundKill, BackgroundProcesses as _, BackgroundStart, BackgroundState,
+    BackgroundStatus, BackgroundWakeEvent, CallId, ChildSpec, Command, CommandEffect, CommandIo,
+    Invocation, Result, SessionId, SessionOps, SessionRef, Spawned,
 };
 use tokio::io::AsyncWrite;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -403,4 +403,93 @@ async fn a_start_that_cannot_arm_its_wake_starts_nothing() {
 
     assert!(error.to_string().contains("no session is listening"));
     assert!(running.background.entries().is_empty());
+}
+
+#[tokio::test]
+async fn a_wake_whose_time_is_up_names_what_ended_and_what_still_runs() {
+    let mut running = Running::start(&[ENDS_SOON, (Some("wait pr"), "exec sleep 30")]).await;
+
+    let (_, out, _) = running.wake("1 2 --within 1s").await;
+
+    assert_eq!(out, "wake armed for 1, 2\n");
+    assert_eq!(
+        running.message().await,
+        "1s is up. Still running:\n\
+         - 2 (wait-pr): running for 1s\n\
+         Ended:\n\
+         - 1: exited 0 after 0s\n\
+         Nothing was stopped. This wake is used up: run wake again to keep waiting.\n\
+         Use job logs <id> for the output, then continue."
+    );
+    assert!(!running.background.has_pending_wake());
+    assert!(running.armed().is_empty());
+    // Nothing was stopped, and the wake can be armed again.
+    assert_eq!(running.background.active_ids(), ["2"]);
+    assert_eq!(running.wake("2").await.1, "wake armed for 2\n");
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_wake_that_fires_first_forgets_its_time() {
+    let mut running = Running::start(&[ENDS_SOON]).await;
+    running.wake("--within=1s").await;
+    assert!(running.message().await.contains("ended:\n- 1: exited 0"));
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert!(running.events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_time_limit_says_nothing_when_the_model_stopped_everything() {
+    let mut running = Running::start(&[RUNS_ON]).await;
+    running.wake("1 --within 1s").await;
+    running.background.set_passes(Arc::new(AllModel));
+    let kill = BackgroundKill::new("1").with_origin(Some(CallId::new("c")));
+    running.background.kill_for(&kill).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert!(running.events.try_recv().is_err());
+    assert!(!running.background.has_pending_wake());
+}
+
+struct AllModel;
+
+impl crate::background::Passes for AllModel {
+    fn issue(&self, _: Option<&CallId>) -> crate::background::JobPass {
+        crate::background::JobPass::default()
+    }
+
+    fn by_model(&self, _: &CallId) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_time_is_a_number_of_seconds_minutes_or_hours() {
+    for (typed, seconds) in [("90s", 90), ("20m", 1200), ("1h", 3600)] {
+        assert_eq!(
+            super::time(typed),
+            Some(Duration::from_secs(seconds)),
+            "{typed}"
+        );
+    }
+    for typed in ["", "s", "0s", "1d", "1.5h", "-1s", "10", "1 h", "é"] {
+        assert_eq!(super::time(typed), None, "{typed}");
+    }
+    assert_eq!(super::time("18446744073709551615h"), None);
+}
+
+#[tokio::test]
+async fn a_time_that_cannot_be_read_is_refused() {
+    let running = Running::start(&[]).await;
+    for (line, said) in [
+        ("--within", "--within takes a time such as 90s, 20m, or 1h"),
+        (
+            "--within soon",
+            "--within takes a time such as 90s, 20m, or 1h",
+        ),
+        ("--within 1s --within 2s", "--within was given twice"),
+    ] {
+        let (code, _, err) = running.wake(line).await;
+        assert_eq!(code, 2, "{line}");
+        assert!(err.starts_with(&format!("wake: {said}\n")), "{err}");
+    }
 }

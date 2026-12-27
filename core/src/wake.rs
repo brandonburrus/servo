@@ -1,10 +1,12 @@
 //! The core-owned `wake` command: have this session woken when its background jobs or
 //! agents end.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundWake, Command, CommandEffect,
-    CommandIo, CommandSpec, Invocation, Result, SessionOps, without_escapes,
+    CommandIo, CommandSpec, Invocation, Result, SessionOps, WakeRequest, without_escapes,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -15,8 +17,8 @@ const NAME: &str = "wake";
 const STARTS_JOBS: [&str; 2] = ["job", "agent"];
 const SUMMARY: &str = "Use when you have to wait for background jobs or agents: arms a wake and \
      returns, so you can safely end your turn and be woken when they end (prefer it over `sleep`).";
-const USAGE: &str = "usage: wake [all | any | <id>...] [--only agents|commands]";
-const HELP: &str = "usage: wake [all | any | <id>...] [--only agents|commands]
+const USAGE: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]";
+const HELP: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]
 
 Have this session woken when background jobs or agents end. Prefer it over `sleep`
 whenever you have to wait.
@@ -35,6 +37,8 @@ started after the wake was armed are not part of it.
 
 Options:
   --only agents|commands   narrow all or any to one kind; not with an id
+  --within TIME            also wake after TIME, such as 90s, 20m, or 1h, if the wake
+                           has not fired by then; nothing is stopped
 
 A job that has already ended has its status printed, and no wake is armed for it. Each
 ended job wakes you once, however many wakes cover it. A job you stop with `job kill`
@@ -79,14 +83,14 @@ impl Command for Wake {
             return Ok(1);
         };
         let redact = |text: &str| session.redact_text(&without_escapes(text));
-        let selector = match parse(&invocation.argv) {
-            Ok(selector) => selector,
+        let request = match parse(&invocation.argv) {
+            Ok(request) => request,
             Err(problem) => {
                 say(io.stderr(), &format!("wake: {}\n{USAGE}", redact(&problem))).await;
                 return Ok(2);
             }
         };
-        match arm(session.as_ref(), selector).await {
+        match arm(session.as_ref(), request).await {
             Ok(said) => {
                 say(io.stdout(), &redact(&said)).await;
                 Ok(0)
@@ -107,11 +111,41 @@ async fn say<W: tokio::io::AsyncWrite + Unpin + ?Sized>(writer: &mut W, message:
     let _ = writer.write_all(format!("{message}\n").as_bytes()).await;
 }
 
-fn parse(argv: &[String]) -> std::result::Result<BackgroundWake, String> {
+/// A time as `--within` takes it: a whole number of seconds, minutes, or hours.
+fn time(value: &str) -> Option<Duration> {
+    let number = value.get(..value.len().checked_sub(1)?)?;
+    let seconds = match value.chars().last()? {
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        _ => return None,
+    };
+    let number: u64 = number.parse().ok()?;
+    (number > 0)
+        .then(|| number.checked_mul(seconds))?
+        .map(Duration::from_secs)
+}
+
+fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
     let mut only = None;
+    let mut within = None;
     let mut words: Vec<&str> = Vec::new();
     let mut rest = argv.iter();
     while let Some(token) = rest.next() {
+        let timed = match token.strip_prefix("--within") {
+            Some("") => Some(rest.next().map(String::as_str).unwrap_or_default()),
+            Some(joined) => joined.strip_prefix('='),
+            None => None,
+        };
+        if let Some(value) = timed {
+            let Some(time) = time(value) else {
+                return Err("--within takes a time such as 90s, 20m, or 1h".to_owned());
+            };
+            if within.replace(time).is_some() {
+                return Err("--within was given twice".to_owned());
+            }
+            continue;
+        }
         let value = match token.strip_prefix("--only") {
             Some("") => Some(rest.next().map(String::as_str).unwrap_or_default()),
             Some(joined) => joined.strip_prefix('='),
@@ -149,23 +183,25 @@ fn parse(argv: &[String]) -> std::result::Result<BackgroundWake, String> {
                     unique.push((*id).to_owned());
                 }
             }
-            return Ok(BackgroundWake::Jobs(unique));
+            return Ok(WakeRequest::new(BackgroundWake::Jobs(unique)).with_within(within));
         }
     };
-    Ok(match (every, only) {
+    let on = match (every, only) {
         (true, None) => BackgroundWake::All,
         (false, None) => BackgroundWake::Any,
         (true, Some(kind)) => BackgroundWake::AllOf(kind),
         (false, Some(kind)) => BackgroundWake::AnyOf(kind),
-    })
+    };
+    Ok(WakeRequest::new(on).with_within(within))
 }
 
 /// Arm the wake, and say what it covers.
-async fn arm(session: &dyn SessionOps, selector: BackgroundWake) -> Result<String> {
+async fn arm(session: &dyn SessionOps, request: WakeRequest) -> Result<String> {
+    let selector = &request.on;
     let background = session.background().ok_or_else(|| {
         servo_agent_sdk::Error::Other("this session has no host that could wake it".to_owned())
     })?;
-    let named = match &selector {
+    let named = match selector {
         BackgroundWake::Jobs(ids) => ids.clone(),
         _ => Vec::new(),
     };
@@ -178,7 +214,7 @@ async fn arm(session: &dyn SessionOps, selector: BackgroundWake) -> Result<Strin
              session"
         )));
     }
-    let entries = background.wake_entries(selector.clone()).await?;
+    let entries = background.arm(&request).await?;
     let mut said = report(&entries, !named.is_empty())?;
     // One that was asked for by id and that the host has no entry for is from an
     // earlier run of the session.
@@ -190,7 +226,7 @@ async fn arm(session: &dyn SessionOps, selector: BackgroundWake) -> Result<Strin
     );
     if said.is_empty() {
         let kind = match selector {
-            BackgroundWake::AllOf(kind) | BackgroundWake::AnyOf(kind) => Some(kind),
+            BackgroundWake::AllOf(kind) | BackgroundWake::AnyOf(kind) => Some(*kind),
             _ => None,
         };
         said.push(match left_out(&background.entries(), kind) {

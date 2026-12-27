@@ -782,6 +782,26 @@ fn a_command_that_never_ends_does_not_hold_the_answers_of_a_wake() {
 }
 
 #[test]
+fn a_time_limit_on_agents_alone_starts_a_turn_that_names_them() {
+    let mock = Mock::start(vec![
+        runs("agent start --name slow 'stay busy'\nwake --within 2s"),
+        says("waiting"),
+        runs("agent stop 1"),
+        says("done"),
+        to("stay busy", never()),
+    ]);
+    servo(&mock, &["run", "greet me", "--max-time", "30s"]);
+
+    let said = told(&last_of_the_parent(&mock), "developer").join("\n");
+    assert!(
+        said.contains("2s is up. Still running:\n- agent 1 (slow): running for "),
+        "{said}"
+    );
+    assert!(said.contains("This wake is used up"), "{said}");
+    assert!(!said.contains("job logs"), "{said}");
+}
+
+#[test]
 fn agents_work_with_the_jobs_plugin_disabled() {
     let mock = Mock::start(vec![
         runs("agent start --name one 'say hi'\nagent start --name two 'stay busy'\nagent stop 2"),

@@ -1479,3 +1479,15 @@ fn a_model_change_says_why_only_when_it_was_not_the_owner() {
         Some("a/m is not answering, back on b/n")
     );
 }
+
+#[test]
+fn a_time_limit_wake_trigger_keeps_its_wire_shape() {
+    let trigger = WakeTrigger::WakeTime { count: 2 };
+    let written = r#"{"kind":"wake_time","count":2}"#;
+    assert_eq!(serde_json::to_string(&trigger).unwrap(), written);
+    assert_eq!(
+        serde_json::from_str::<WakeTrigger>(written).unwrap(),
+        trigger
+    );
+    assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"wake_time"}"#).is_err());
+}

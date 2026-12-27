@@ -132,6 +132,37 @@ pub enum BackgroundWake {
     AnyOf(BackgroundKind),
 }
 
+/// One wake to arm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WakeRequest {
+    pub on: BackgroundWake,
+    /// Also wake after this long, naming what still runs, if the wake has not fired
+    /// by then. Nothing is stopped.
+    pub within: Option<Duration>,
+}
+
+impl WakeRequest {
+    /// A wake on `on`, with no limit on how long it waits.
+    #[must_use]
+    pub fn new(on: BackgroundWake) -> Self {
+        Self { on, within: None }
+    }
+
+    with_fields!(with_within => within: Option<Duration>);
+}
+
+/// Why a wake fired.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WakeReason {
+    /// What it waited for ended.
+    #[default]
+    Ended,
+    /// The time it was given was up.
+    TimeUp(Duration),
+}
+
 /// What a background job is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -271,14 +302,23 @@ pub struct BackgroundWakeEvent {
     /// The excluded jobs that have ended since the model last heard of any, which no
     /// wake waited for.
     pub also_ended: Vec<(String, BackgroundStatus)>,
+    pub why: WakeReason,
+    /// What the wake waited for that had not ended when its time was up, and how long
+    /// each had been at work.
+    pub still_running: Vec<(String, BackgroundKind, Duration)>,
 }
 
 impl BackgroundWakeEvent {
     /// What activated this wake, for the transcript that shows it.
     #[must_use]
     pub fn trigger(&self) -> crate::WakeTrigger {
-        crate::WakeTrigger::BackgroundJobs {
-            count: self.jobs.len() + self.agents.len() + self.also_ended.len(),
+        match self.why {
+            WakeReason::TimeUp(_) => crate::WakeTrigger::WakeTime {
+                count: self.still_running.len(),
+            },
+            WakeReason::Ended => crate::WakeTrigger::BackgroundJobs {
+                count: self.jobs.len() + self.agents.len() + self.also_ended.len(),
+            },
         }
     }
 
@@ -290,6 +330,8 @@ impl BackgroundWakeEvent {
             agents: Vec::new(),
             names: Vec::new(),
             also_ended: Vec::new(),
+            why: WakeReason::Ended,
+            still_running: Vec::new(),
         }
     }
 
@@ -297,6 +339,8 @@ impl BackgroundWakeEvent {
         with_agents => agents: Vec<(String, AgentState)>,
         with_names => names: Vec<(String, String)>,
         with_also_ended => also_ended: Vec<(String, BackgroundStatus)>,
+        with_why => why: WakeReason,
+        with_still_running => still_running: Vec<(String, BackgroundKind, Duration)>,
     );
 }
 
@@ -455,6 +499,22 @@ pub trait BackgroundProcesses: Send + Sync {
             .into_iter()
             .map(|(id, status)| BackgroundEntry::command(id, status))
             .collect())
+    }
+
+    /// Arm the wake `request` describes, and report what was selected as
+    /// [`wake_entries`](Self::wake_entries) does.
+    ///
+    /// The default refuses what only a service that keeps time, or waits for several
+    /// ids, can do.
+    async fn arm(&self, request: &WakeRequest) -> Result<Vec<BackgroundEntry>> {
+        if request.within.is_some()
+            || matches!(&request.on, BackgroundWake::Jobs(ids) if ids.len() > 1)
+        {
+            return Err(crate::Error::Invalid(
+                "this background service cannot arm that wake".to_owned(),
+            ));
+        }
+        self.wake_entries(request.on.clone()).await
     }
 
     /// Install the one listener woke requests notify, or clear it.

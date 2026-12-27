@@ -174,7 +174,8 @@ pub use attention::{
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,
     BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
+    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP, WakeReason,
+    WakeRequest,
 };
 #[cfg(feature = "plugin")]
 pub use browser::{

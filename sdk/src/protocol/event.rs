@@ -665,6 +665,11 @@ pub enum WakeTrigger {
         /// How many ended.
         count: usize,
     },
+    /// The time a wake was given was up.
+    WakeTime {
+        /// How many jobs it waited for were still running.
+        count: usize,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -690,6 +695,12 @@ impl Serialize for WakeTrigger {
             Self::Agents { count } => {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "agents")?;
+                map.serialize_entry("count", count)?;
+                map.end()
+            }
+            Self::WakeTime { count } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "wake_time")?;
                 map.serialize_entry("count", count)?;
                 map.end()
             }
@@ -720,13 +731,14 @@ impl<'de> Deserialize<'de> for WakeTrigger {
             .as_str()
             .ok_or_else(|| D::Error::custom("wake trigger kind must be a string"))?
             .to_owned();
-        if matches!(kind.as_str(), "background_jobs" | "agents") {
+        if matches!(kind.as_str(), "background_jobs" | "agents" | "wake_time") {
             let count = map
                 .remove("count")
                 .ok_or_else(|| D::Error::missing_field("count"))?;
             let count = serde_json::from_value::<usize>(count).map_err(D::Error::custom)?;
             return Ok(match kind.as_str() {
                 "agents" => Self::Agents { count },
+                "wake_time" => Self::WakeTime { count },
                 _ => Self::BackgroundJobs { count },
             });
         }
