@@ -11,6 +11,7 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use servo_agent_core::connection::{Client, Connected, FromHost, HostSaid};
+use servo_agent_e2e::common::agents::Workspace;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
@@ -734,4 +735,26 @@ async fn a_sandboxed_command_runs_once_another_process_has_allowed_it() {
     let kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
     assert_eq!(kept["permissions"]["commands"]["touch"], "allow", "{kept}");
+}
+
+#[test]
+fn a_server_on_this_machine_is_reached_without_the_proxy() {
+    let mock = Mock::start(vec![says("answered")]);
+    let work = Workspace::new();
+    work.configure(&serde_json::json!({
+        "sandbox": {"mode": "none"},
+        "session": {"auto_title": false},
+    }));
+
+    // Nothing listens where the proxy is said to be.
+    let ran = work
+        .command(&mock)
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .args(["run", "hello"])
+        .output()
+        .expect("servo runs");
+
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+    assert_eq!(mock.received(), 1);
 }
