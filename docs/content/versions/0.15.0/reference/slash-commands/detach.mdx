@@ -1,0 +1,43 @@
+---
+title: /detach
+description: "Leave the session running and close the terminal interface."
+order: 15
+---
+
+`/detach` closes the terminal interface and leaves the session running. A turn, its agents,
+and background jobs go on, and queued messages are still sent.
+
+<Prompt>
+  /detach
+</Prompt>
+
+You are back in your shell with the command that brings you back:
+
+```text
+Detached. Come back with: servo session resume 01K3TA5V7W9XACDEFGHJKMNPQR
+```
+
+It works at any moment, also while a turn runs or a question waits, and never asks. The command
+exits `0`. `/detach help` shows its help page.
+
+A session in which nothing was sent yet ends instead, because there is nothing to come back to.
+
+## What is still in the terminal
+
+- A message you sent goes to the session first. Servo waits up to 5 seconds for that.
+- A line that still [waits in the terminal](/reference/built-in-plugins/tui/#lines-that-wait)
+  is not sent. It is in the input history the next time.
+
+## Other ways to leave
+
+| What you do | The session |
+|---|---|
+| Close the window, lose the connection, or kill the terminal | Goes on, as after `/detach`. [`session.on_disconnect`](/reference/configuration/config-json/#session) changes that. |
+| `/quit` | [Asks first](/reference/configuration/keybinds/#question-before-leaving) while something is going, with `Detach` as the first choice. Otherwise it ends the session. |
+| `/new`, `/resume`, `/fork`, `/worktree new` | Goes on, and the terminal shows another session. |
+
+## See also
+
+- [Leaving a Session Running](/docs/use/detach/)
+- [`servo session`](/reference/commands/session/), to list, open, and stop running sessions
+- [Slash commands](/reference/slash-commands/)

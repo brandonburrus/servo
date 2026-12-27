@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-19T00:00:00Z" }
 **Date**: 2026-12-19
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md) · [ADR-0029](0029-publish-the-budgeting-plugin.md)
+**Amended by**: [ADR-0100](0100-a-side-question-outlives-its-sidebar.md)
 
 ## Context
 

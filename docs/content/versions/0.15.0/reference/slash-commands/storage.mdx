@@ -1,0 +1,50 @@
+---
+title: /storage
+description: "Show the disk space stored sessions take, trim old files, and keep a session from being trimmed."
+order: 46
+---
+
+`/storage` shows how much disk space your stored sessions take and what the next
+cleanup removes. It prints the same rows as
+[`servo storage`](/reference/commands/storage/#what-is-stored), which explains
+each one, and changes nothing.
+
+```text
+/storage
+/storage sessions
+/storage trim [--older-than <days>] [<kind>...]
+```
+
+## `/storage sessions`
+
+Lists the ten largest sessions. Each row shows what the session takes with its agents, how much of that can be
+removed, and when it was last used. Pick one to choose what happens to it:
+
+| Choice | What it does |
+|---|---|
+| Keep it | Nothing is ever removed from the session or its agents. |
+| Stop keeping it | The cleanup may trim it again. |
+| Trim it | Shows what goes, asks, and removes it. The conversation stays. |
+
+**Trim it** is offered only for a session that has something to remove and is
+neither kept nor the one on screen. A session open in another Servo process is
+refused. `Esc` closes the list and changes nothing.
+
+## `/storage trim`
+
+Removes old files now. With no arguments it does what
+[the daily cleanup](/reference/commands/storage/#the-daily-cleanup) does. It shows
+which sessions lose what, then asks, and removes nothing until you pick
+**Remove**. What is removed cannot be brought back.
+
+- `<kind>...` removes only these kinds: `checkpoints`, `outputs`, or `jobs`.
+- `--older-than <days>` trims every session unused for that many days, whatever
+  the settings say about age and size.
+
+`/storage` works while a turn is running, and nothing it prints goes to the model.
+
+## Related
+
+- [`servo storage`](/reference/commands/storage/)
+- [`/sessions`](/reference/slash-commands/sessions/)
+- [`session.storage` settings](/reference/configuration/config-json/#session)

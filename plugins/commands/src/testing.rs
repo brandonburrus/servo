@@ -1,18 +1,22 @@
 //! The session, managers, and surface the commands are tested against.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, CreateOpts, EndReason, Error, Event, EventPayload,
-    EventStream, ForkOpts, FrontendServices, HistoryPage, Inspection, ListFilter, ModelInfo,
-    ModelOffers, ModelPick, NoticeKind, Page, PickItem, PluginAdmin, PriceTable, PromptAdornment,
-    PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport, Result, ResumeOpts,
-    ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SessionSurfaces, Sessions, SlashCommand, SlashCommandEntry, Spawned, StatusContribution,
-    SwitchTo, Switched, TurnId, TurnOutcome, TurnReason, Warning,
+    ApprovalRecord, ApprovalReport, ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, CreateOpts,
+    EndReason, Error, Event, EventPayload, EventStream, FileDiff, ForkChanges, ForkOpts,
+    FrontendServices, HistoryPage, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick,
+    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion,
+    PermissionCheck, PermissionMode, PermissionReport, PickItem, PluginAdmin, PriceTable,
+    PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport,
+    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionMeta,
+    SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, Sheet, SlashCommand,
+    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, Taken, TurnId, TurnOutcome,
+    TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -48,7 +52,7 @@ pub(crate) async fn does_its_work(
 /// Busy is "`wait_idle` is pending", which is the question `running` asks and
 /// the one a startup hook turn answers the same way: the turn has started as
 /// far as the session is concerned, whether or not `turn.started` is logged.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Fake {
     pub(crate) busy: bool,
     /// How many surfaces show it, when it does not end with the one it is in.
@@ -73,72 +77,36 @@ pub(crate) struct Fake {
     pub(crate) log: Vec<Event>,
     /// The models it offers.
     pub(crate) offers: Option<ModelOffers>,
+    /// What decides its commands, which can be changed.
+    pub(crate) deciding: Option<servo_agent_sdk::testing::FakeSession>,
+    /// What it says would become of any command.
+    pub(crate) check: Option<PermissionCheck>,
+    pub(crate) approvals: Vec<ApprovalRecord>,
+    pub(crate) reruns: Option<ApprovalReport>,
+    /// How often it was told to go by the config again, and whether it refuses to.
+    pub(crate) applied: AtomicUsize,
+    pub(crate) refuse_config: bool,
 }
 
 impl Fake {
     pub(crate) fn ready() -> Arc<Self> {
-        Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            log: Vec::new(),
-            offers: None,
-        })
+        Arc::new(Self::default())
     }
 
     /// An idle session that would ask a model and has sent no turn yet,
     /// which is what `/model` with nothing after it reports.
     pub(crate) fn showing(provider: &str, model: &str) -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
             current: Some((provider.to_owned(), model.to_owned())),
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            log: Vec::new(),
-            offers: None,
+            ..Self::default()
         })
     }
 
     /// An idle session with a turn behind it, so there is something to fork.
     pub(crate) fn worked() -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
             finished: true,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            log: Vec::new(),
-            offers: None,
+            ..Self::default()
         })
     }
 
@@ -156,21 +124,7 @@ impl Fake {
     pub(crate) fn mid_turn() -> Arc<Self> {
         Arc::new(Self {
             busy: true,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            log: Vec::new(),
-            offers: None,
+            ..Self::default()
         })
     }
 
@@ -178,29 +132,9 @@ impl Fake {
     /// do with the name it was given.
     pub(crate) fn refusing() -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
             refuse: true,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
-            reload_error: false,
-            reasoning: Mutex::new(ReasoningInfo::default()),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            log: Vec::new(),
-            offers: None,
+            ..Self::default()
         })
-    }
-
-    pub(crate) fn postured(posture: servo_agent_sdk::SandboxPosture) -> Arc<Self> {
-        let mut session = Self::ready();
-        Arc::get_mut(&mut session).expect("unique fake").posture = Some(posture);
-        session
     }
 
     pub(crate) fn reload_failing() -> Arc<Self> {
@@ -214,26 +148,12 @@ impl Fake {
     /// when one is given.
     pub(crate) fn effort(effort: Option<&str>, supported: &[&str]) -> Arc<Self> {
         Arc::new(Self {
-            busy: false,
-            surfaces: None,
-            current: None,
-            refuse: false,
-            switches: Mutex::new(Vec::new()),
-            posture: None,
             reasoning: Mutex::new(
                 ReasoningInfo::default()
                     .with_effort(effort.map(str::to_owned))
                     .with_supported(supported.iter().map(|level| (*level).to_owned()).collect()),
             ),
-            refuse_reasoning: false,
-            efforts: Mutex::new(Vec::new()),
-            finished: false,
-            renames: Mutex::new(Vec::new()),
-            prompt: None,
-            inspection: None,
-            log: Vec::new(),
-            offers: None,
-            reload_error: false,
+            ..Self::default()
         })
     }
 
@@ -301,6 +221,10 @@ impl SessionRef for Fake {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.posture.clone()
+    }
+
+    fn approval_report(&self) -> Option<ApprovalReport> {
+        self.reruns.clone()
     }
 
     // A session that will not take a model is one whose log will not take a
@@ -371,6 +295,7 @@ impl SessionDriver for Fake {
     }
     async fn snapshot(&self) -> Result<SessionSnapshot> {
         let mut snapshot = SessionSnapshot::default();
+        snapshot.approvals.clone_from(&self.approvals);
         if self.finished {
             snapshot.turns.push(servo_agent_sdk::TurnRecord::new(
                 TurnId::new("turn_1"),
@@ -390,6 +315,44 @@ impl SessionDriver for Fake {
             }
         }
         Ok(snapshot)
+    }
+
+    async fn permissions(&self) -> Result<PermissionReport> {
+        match &self.deciding {
+            Some(session) => session.permissions().await,
+            None => Err(Error::Other("this session has no permissions".into())),
+        }
+    }
+
+    async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
+        match &self.deciding {
+            Some(session) => session.set_permission_mode(mode).await,
+            None => Err(Error::Other("this session has no permissions".into())),
+        }
+    }
+
+    async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
+        match &self.deciding {
+            Some(session) => session.forget_permission(pattern).await,
+            None => Ok(0),
+        }
+    }
+
+    async fn check_permissions(&self, _line: &str) -> Result<PermissionCheck> {
+        self.check
+            .clone()
+            .ok_or_else(|| Error::Invalid("this session checks nothing".into()))
+    }
+
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        if self.refuse_config {
+            return Err(Error::Invalid("model.default is not set".into()));
+        }
+        self.applied.fetch_add(1, Ordering::SeqCst);
+        if self.busy {
+            return Ok(ConfigApplied::AfterTurn);
+        }
+        self.reload().await.map(ConfigApplied::Now)
     }
 
     /// Three events at most, so that every test reads more than one page.
@@ -524,6 +487,19 @@ pub(crate) struct Manager {
     pub(crate) forked: Mutex<Vec<ForkOpts>>,
     /// What a fork answers with when it fails; `None` forks.
     pub(crate) fork_fails: Option<String>,
+    /// Where a fork says it works, and what else it says.
+    pub(crate) fork_place: Option<(servo_agent_sdk::protocol::ForkWorkspace, Vec<String>)>,
+    /// What there is to choose before a fork that names no files.
+    pub(crate) fork_start: servo_agent_sdk::ForkStart,
+    /// The sessions it lists.
+    pub(crate) stored: Vec<SessionMeta>,
+    /// What it says is new in a fork, the next answer first; the last one stays.
+    pub(crate) changes: Mutex<Vec<ForkChanges>>,
+    /// Why a take fails, one refusal each.
+    pub(crate) refusals: Mutex<Vec<String>>,
+    /// What was taken, as the fork and what was seen of it, and what was put back.
+    pub(crate) taken: Mutex<Vec<(SessionId, String)>>,
+    pub(crate) untaken: Mutex<Vec<SessionId>>,
 }
 
 /// What a manager's next call hands back.
@@ -566,6 +542,13 @@ impl Manager {
             resumed: Mutex::new(Vec::new()),
             forked: Mutex::new(Vec::new()),
             fork_fails: None,
+            fork_place: None,
+            fork_start: servo_agent_sdk::ForkStart::default(),
+            stored: Vec::new(),
+            changes: Mutex::default(),
+            refusals: Mutex::default(),
+            taken: Mutex::default(),
+            untaken: Mutex::default(),
         }
     }
 
@@ -616,11 +599,54 @@ impl Sessions for Manager {
     }
 
     async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
-        Ok(servo_agent_sdk::Listing::default())
+        Ok(servo_agent_sdk::Listing::default().with_entries(self.stored.clone()))
     }
 
     fn models(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
+        let mut changes = self.changes.lock().expect("the record is not poisoned");
+        let place = changes.iter().position(|new| new.session == *session);
+        let place = place.ok_or_else(|| Error::Other("the folder is gone".into()))?;
+        let more = changes.iter().skip(place + 1);
+        Ok(match more.into_iter().any(|new| new.session == *session) {
+            true => changes.remove(place),
+            false => changes[place].clone(),
+        })
+    }
+
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
+        match changes.files[file].status {
+            servo_agent_sdk::ChangeStatus::Deleted => Err(Error::Other("no lines".into())),
+            _ => Ok(FileDiff::Binary),
+        }
+    }
+
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken> {
+        let refusal = self.refusals.lock().expect("not poisoned").pop();
+        if let Some(why) = refusal {
+            return Err(Error::Other(why));
+        }
+        let taken = (session.clone(), seen.to_owned());
+        self.taken.lock().expect("not poisoned").push(taken);
+        let new = self.fork_changes(session).await?;
+        let files = new.files.into_iter().map(|file| file.path).collect();
+        Ok(Taken::new(new.branch, new.to, files))
+    }
+
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken> {
+        let mut untaken = self.untaken.lock().expect("not poisoned");
+        untaken.push(session.clone());
+        Ok(Taken::new("otter", "/work", vec!["a.rs".to_owned()]))
+    }
+
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<servo_agent_sdk::ForkStart> {
+        Ok(match opts.files.is_some() || opts.here {
+            true => servo_agent_sdk::ForkStart::default(),
+            false => self.fork_start.clone(),
+        })
     }
 
     async fn fork(&self, opts: ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -631,19 +657,22 @@ impl Sessions for Manager {
         if let Some(error) = &self.fork_fails {
             return Err(Error::Other(error.clone()));
         }
+        let (place, notes) = self.fork_place.clone().unzip();
         Ok(servo_agent_sdk::Forked::new(
             SessionId::new("forked"),
             servo_agent_sdk::ForkedFrom::new(
                 SessionId::new(opts.source),
                 opts.turn.unwrap_or(2),
                 9,
-            ),
+            )
+            .with_workspace(place),
             if opts.turn == Some(1) {
                 TurnReason::Interrupted
             } else {
                 TurnReason::Completed
             },
-        ))
+        )
+        .with_notes(notes.unwrap_or_default()))
     }
 
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
@@ -652,6 +681,117 @@ impl Sessions for Manager {
 }
 
 impl SessionSurfaces for Manager {}
+
+/// What the person does on a page that is kept open.
+#[derive(Clone, Debug)]
+pub(crate) enum Does {
+    Act(PageAct),
+    /// An answer to what it asks, or none by going back.
+    Answer(Option<PageAnswer>),
+}
+
+/// What a page that is kept open did.
+#[derive(Clone, Debug)]
+pub(crate) enum Seen {
+    Page(Page),
+    Asked(PageQuestion),
+    Said(String),
+}
+
+/// A page on which the person does what the test says and then closes it.
+struct Opened {
+    does: Arc<Mutex<VecDeque<Does>>>,
+    acts: Arc<Mutex<VecDeque<Option<PageAct>>>>,
+    answers: Arc<Mutex<VecDeque<Option<PageAnswer>>>>,
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Opened {
+    fn saw(&self, what: Seen) {
+        let mut seen = self.seen.lock().expect("the record is not poisoned");
+        seen.push(what);
+    }
+
+    fn does(&self) -> Option<Does> {
+        let mut does = self.does.lock().expect("the script is not poisoned");
+        does.pop_front()
+    }
+}
+
+#[async_trait]
+impl OpenPage for Opened {
+    async fn next(&self) -> Option<PageAct> {
+        // Whatever the command does beside the page is done before the person moves.
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        match self.does() {
+            Some(Does::Act(act)) => Some(act),
+            Some(Does::Answer(answer)) => panic!("nothing was asked for {answer:?}"),
+            None => self.acts.lock().unwrap().pop_front().flatten(),
+        }
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        self.saw(Seen::Asked(question.clone()));
+        match self.does() {
+            Some(Does::Answer(answer)) => answer,
+            Some(Does::Act(act)) => panic!("{question:?} was still asked at {act:?}"),
+            None => self.answers.lock().unwrap().pop_front().flatten(),
+        }
+    }
+
+    fn show(&self, page: Page) {
+        self.saw(Seen::Page(page));
+    }
+
+    fn say(&self, text: &str) {
+        self.saw(Seen::Said(text.to_owned()));
+    }
+}
+
+/// What a page that takes actions shows: its title, each row with its cells, and what there
+/// is to read of the row, one line a part.
+pub(crate) fn shown(page: &Page) -> (String, Vec<String>, Vec<Vec<String>>) {
+    let PageContent::Browser { browser, sheets } = &page.content else {
+        panic!("not a list: {}", page.title);
+    };
+    let rows = browser.rows.iter().map(|row| {
+        let cells = row.cells.iter().map(|cell| cell.text.as_str());
+        let said: Vec<&str> = [row.mark.text.as_str(), &row.text]
+            .into_iter()
+            .chain(cells)
+            .filter(|said| !said.is_empty())
+            .collect();
+        said.join(" | ")
+    });
+    // A page is read on a thread that can wait.
+    let read = std::thread::scope(|threads| {
+        let reading = threads.spawn(|| {
+            let read = (0..browser.rows.len()).map(|row| {
+                let parts = sheets.read(row, Sheet::Details).into_iter();
+                parts.map(|part| line(&part)).collect()
+            });
+            read.collect()
+        });
+        reading.join().expect("the page is read")
+    });
+    (page.title.clone(), rows.collect(), read)
+}
+
+/// `part` as a line of text.
+fn line(part: &PagePart) -> String {
+    match part {
+        PagePart::Text { text, .. }
+        | PagePart::Note { text }
+        | PagePart::Command { text }
+        | PagePart::Heading { text, .. } => text.clone(),
+        PagePart::Field { name, value, .. } => format!("{name}: {value}"),
+        PagePart::Diff { path, .. } => format!("The lines of {path}"),
+        PagePart::File { path, note, .. } => format!("{note}: {path}"),
+        part => format!("{part:?}"),
+    }
+}
 
 /// A surface that only remembers what it was told.
 pub(crate) struct Said {
@@ -681,6 +821,15 @@ pub(crate) struct Said {
     /// The row the person takes of a list, and what the lists were called.
     pub(crate) takes: Option<usize>,
     pub(crate) offered: Mutex<Vec<String>>,
+    /// The rows of those, each its label and its second line.
+    pub(crate) rows: Mutex<Vec<(String, Option<String>)>>,
+    /// What the person does on a page that is kept open, in order.
+    pub(crate) does: Arc<Mutex<VecDeque<Does>>>,
+    /// What they do after that, a `None` closing the page, and what they answer meanwhile.
+    acts: Arc<Mutex<VecDeque<Option<PageAct>>>>,
+    answers: Arc<Mutex<VecDeque<Option<PageAnswer>>>>,
+    /// What such a page showed, asked, and said.
+    pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
     /// How often a command said that it did its work.
     done: AtomicUsize,
 }
@@ -710,8 +859,60 @@ impl Said {
             set_up: None,
             takes: None,
             offered: Mutex::new(Vec::new()),
+            rows: Mutex::default(),
+            does: Arc::default(),
+            acts: Arc::default(),
+            answers: Arc::default(),
+            seen: Arc::default(),
             done: AtomicUsize::new(0),
         }
+    }
+
+    /// The same surface, where the person does each action on the row it names, and
+    /// closes the page where there is a `None`.
+    pub(crate) fn acting(self, acts: &[Option<(&str, &str)>]) -> Self {
+        let acts = acts
+            .iter()
+            .map(|act| act.map(|(action, row)| PageAct::new(action, vec![row.to_owned()])));
+        self.acts.lock().unwrap().extend(acts);
+        self
+    }
+
+    /// The same surface, where what is asked on a page is answered with these in turn, and
+    /// the person goes back from anything after them.
+    pub(crate) fn answering(self, answers: Vec<PageAnswer>) -> Self {
+        let answers = answers.into_iter().map(Some);
+        self.answers.lock().unwrap().extend(answers);
+        self
+    }
+
+    pub(crate) fn asked(&self) -> Vec<PageQuestion> {
+        let seen = self.seen.lock().expect("the record is not poisoned");
+        let picked = seen.iter().filter_map(|seen| match seen {
+            Seen::Asked(it) => Some(it.clone()),
+            _ => None,
+        });
+        picked.collect()
+    }
+
+    /// Every page that was opened or shown in place of one, in order.
+    pub(crate) fn shown(&self) -> Vec<Page> {
+        let seen = self.seen.lock().expect("the record is not poisoned");
+        let picked = seen.iter().filter_map(|seen| match seen {
+            Seen::Page(it) => Some(it.clone()),
+            _ => None,
+        });
+        picked.collect()
+    }
+
+    /// What was said on the pages.
+    pub(crate) fn told(&self) -> Vec<String> {
+        let seen = self.seen.lock().expect("the record is not poisoned");
+        let picked = seen.iter().filter_map(|seen| match seen {
+            Seen::Said(it) => Some(it.clone()),
+            _ => None,
+        });
+        picked.collect()
     }
 
     pub(crate) fn config<M: Sessions + ConfigAdmin + 'static>(manager: Arc<M>) -> Self {
@@ -840,7 +1041,12 @@ impl FrontendServices for Said {
         Ok(String::new())
     }
 
-    async fn pick(&self, title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        let rows = items.into_iter().map(|item| (item.label, item.detail));
+        self.rows
+            .lock()
+            .expect("the record is not poisoned")
+            .extend(rows);
         self.offered
             .lock()
             .expect("the record is not poisoned")
@@ -871,6 +1077,18 @@ impl FrontendServices for Said {
             .expect("the record is not poisoned")
             .push(page);
         Ok(())
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        self.page(page.clone()).await?;
+        let up = Opened {
+            does: Arc::clone(&self.does),
+            acts: Arc::clone(&self.acts),
+            answers: Arc::clone(&self.answers),
+            seen: Arc::clone(&self.seen),
+        };
+        up.saw(Seen::Page(page));
+        Ok(Box::new(up))
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {

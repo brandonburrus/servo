@@ -20,6 +20,7 @@ sessions/<ulid>/
   meta.json              # index cache: what `session ls` reads
   events.jsonl           # append-only event log, the source of truth
   lock                   # flock held by the one process allowed to write: its host, or servo run
+  turn.lock              # flock held while a turn runs, or while a fork's changes are taken
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
   unsaved                # only with `servo run --no-session`: the run's first session id
@@ -107,6 +108,10 @@ there: a plugin makes its own directory, mode `0700`, when it first writes.
 Under the `macos` executor, commands the model runs cannot write, rename, or
 remove anything in `plugins/`, so what a plugin finds there is what it left.
 
+The [worktree plugin](/reference/built-in-plugins/worktree/#the-files-of-each-turn) keeps
+the files at the end of each turn as git objects in `plugins/worktree/turns/`, and which
+turn has which in `plugins/worktree/turns.json`. A fork gets those of the turns it keeps.
+
 The jobs plugin keeps per-job metadata in `plugins/jobs/<id>.json`, while the
 host-owned job logs and guards stay under `jobs/`. Both directories go with the
 session when the session is removed, and a fork does not copy either.
@@ -126,10 +131,27 @@ Sizes are cached in `$SERVO_HOME/cache/storage.json`, which can be deleted.
 ## Forks
 
 A fork made by `servo session fork` is an ordinary session directory beside its
-source's, in the same working directory. Its `events.jsonl` is the source's log
+source's. Its `events.jsonl` is the source's log
 up to the turn it was cut at, with the first record, `session.created`, carrying
 the fork's own id and `forked_from` (the source's id, the turn, and the `seq` of
 the last record copied).
+
+`forked_from.workspace` says where the fork works:
+
+| Field | Meaning |
+|---|---|
+| `source` | The folder the source worked in. |
+| `worktree` | The top of the fork's own worktree. Absent, with the next two, when it has none. |
+| `branch` | The branch of that worktree. |
+| `start` | The commit the branch started at, which holds what was uncommitted in the source. |
+| `files` | `turn`: a copy of the source's files as the turn it was forked at left them. `now`: a copy of the source's files as they were when the fork was made. `here`: none of its own, because it works in `source`. |
+
+A fork with a worktree also has a `session.moved` record, whose `to` is its folder.
+The ref `refs/servo/forks/<session>/start` in the repository keeps the starting commit,
+from which a removed worktree is made again. Refs under `refs/servo/forks/<session>/taken/`
+keep what [`servo session take`](/reference/commands/session/#servo-session-take-id---yes----undo)
+brought back. They go when the session is deleted.
+Forks made by earlier versions of Servo have no `workspace`.
 
 Every other record keeps its `seq` and `ts`, except that
 `tool.finished.output_path` and `shell.finished.output_path` name the fork's own
@@ -140,7 +162,8 @@ The fork holds its own copies of every blob and saved output its log cites, so
 `servo session inspect` verifies copied records. An output that was trimmed from
 the source is missing in the fork too. `run/`, `jobs/`, `plugins/`,
 `dropped`, and `reaped` are not copied, so a fork starts with none of its
-source's plugin state, background jobs, or restore points. The source directory
+source's background jobs, restore points, or other plugin state, apart from the files of
+the turns it keeps. The source directory
 is never written, and the log is written whole, so a crash leaves either no fork
 or a complete one.
 
@@ -204,7 +227,9 @@ intact record from an edited one.
 
 - `model.request` carries `body_sha256` over the encoded request body, the
   post-hook canonical `reasoning_effort` when one was asked for, and blobs for
-  the message list and tool schema when they are large. `inspect request`
+  the messages and the tool list when the log alone does not give what was sent.
+  The message blob, `messages_blob`, holds only the messages that differ and their
+  places. Older logs hold the whole list there, which is still read. `inspect request`
   re-encodes the stored request from the canonical transcript and recipe, checks
   the hash, and reports a mismatch as a failure.
 

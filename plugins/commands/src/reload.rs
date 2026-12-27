@@ -63,7 +63,7 @@ impl SlashCommand for Reload {
 
 /// Put what the reloaded session's plugins contribute on the surface, leaving in place
 /// whatever the host cannot say.
-fn install_surfaces(
+pub(crate) fn install_surfaces(
     services: &dyn FrontendServices,
     surfaces: &dyn SessionSurfaces,
     session: &Arc<dyn SessionHandle>,
@@ -85,7 +85,7 @@ fn install_surfaces(
 /// What the reload wanted said, as the warnings they are. They are bare text, so
 /// printing them as Markdown would show them in the plain voice of a command's output
 /// instead of the surface's own.
-fn say_warnings(services: &dyn FrontendServices, warnings: &[Warning]) {
+pub(crate) fn say_warnings(services: &dyn FrontendServices, warnings: &[Warning]) {
     for warning in warnings {
         services.warn(warning);
     }

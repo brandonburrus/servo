@@ -329,6 +329,18 @@ impl Worktrees {
         }
     }
 
+    /// Whether the plugin is on.
+    pub(crate) fn enabled(&self) -> bool {
+        self.settings.is_some()
+    }
+
+    /// The leading path segment of a new worktree's name.
+    pub(crate) fn prefix(&self) -> &str {
+        self.settings
+            .as_ref()
+            .map_or("", |settings| settings.default_prefix.as_str())
+    }
+
     /// Whether new sessions get a worktree: the setting is on and the plugin is.
     pub(crate) fn auto(&self) -> bool {
         self.settings.as_ref().is_some_and(|settings| settings.auto)
@@ -359,11 +371,7 @@ impl Worktrees {
         self.trust.roots().map_err(trust_fail)?;
         // The plugin is known enabled here: `self.root()` above already refused
         // a disabled one, so the settings this falls back from are never read.
-        let prefix = self
-            .settings
-            .as_ref()
-            .map_or("", |settings| settings.default_prefix.as_str());
-        let created = git::add_from(source, &root, name, prefix, base).map_err(refused)?;
+        let created = git::add_from(source, &root, name, self.prefix(), base).map_err(refused)?;
         match self.settle_trust(source, &created.path) {
             Ok(why) => {
                 let untrusted = why.map(|why| {

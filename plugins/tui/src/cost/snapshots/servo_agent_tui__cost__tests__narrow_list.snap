@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/cost/tests.rs
+expression: surface.narrow()
+---
+~/src/shop
+╭ Cost · $1.00 of $5.00 ───────────────────────────────────────────────────────╮
+│ Cost › By agent                                                              │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ By agent  By message  By model                                               │
+│                                                                              │
+│ ≡ Whole session                                                        $1.00 │
+│                                                                              │
+│ ● This session only                                                  $0.7200 │
+│   ◇ money types                                                      $0.1200 │
+│     ◇ rounding                                                       $0.0600 │
+│   ◇ Write tests for the invoice total                                $0.1000 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+a/model                                       Enter Details  Tab View  Esc Close

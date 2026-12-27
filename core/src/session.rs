@@ -21,9 +21,9 @@ use servo_agent_sdk::{
     CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
     ModelReply, ModelRequest, MsgId, OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport,
     PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort, ReasoningField,
-    ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind, StoppedBy,
-    ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry, TransientPayload, TurnId,
-    TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    ReasoningInfo, ReferenceSource, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord,
+    StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -34,6 +34,7 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod backup;
 mod elicit;
 mod escalation;
 mod model_round;
@@ -48,9 +49,10 @@ mod run;
 pub(crate) mod thinking;
 mod turn_state;
 
+use backup::Cause;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
-use model_round::ModelRound;
+use model_round::Sent;
 #[cfg(test)]
 pub(crate) use owner::waiting::tests::nobody_at;
 pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
@@ -69,6 +71,7 @@ pub use turn_state::LastReply;
 use turn_state::TurnState;
 
 use crate::Attachment;
+use crate::accounts::SpendingSources;
 use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
@@ -77,6 +80,7 @@ use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
+    ResolvedModel,
 };
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
@@ -99,6 +103,7 @@ use crate::shell::{
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
 use crate::steer::{Accepted, Steering};
+use crate::store::TurnLock;
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
@@ -269,6 +274,15 @@ struct PreparedModelSwitch {
     withdrawn: bool,
 }
 
+/// What the hooks around a model switch are told.
+struct SwitchHooks {
+    /// Whether the log names the session. No hook runs before.
+    started: bool,
+    from: serde_json::Value,
+    to: serde_json::Value,
+    reasoning_changed: bool,
+}
+
 /// A provider resolved for a model spec, with the model choice and its reasoning
 /// capability.
 pub(crate) type ResolvedProvider = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
@@ -310,6 +324,24 @@ pub trait Providers: Send + Sync + fmt::Debug {
         Ok((provider, choice, reasoning, values))
     }
 
+    /// The models to go on with, in order, when `model` cannot be reached.
+    fn backups(&self, model: &ModelChoice) -> Vec<ResolvedModel> {
+        let _ = model;
+        Vec::new()
+    }
+
+    /// Whether the owner is asked before the first of them is tried.
+    fn asks_before_backup(&self) -> bool {
+        false
+    }
+
+    /// [`resolve_with_redaction`](Self::resolve_with_redaction) for a backup, which is
+    /// served from its own provider's endpoint whatever the environment says of the
+    /// default one.
+    fn resolve_backup(&self, model: &ResolvedModel) -> Result<ResolvedProviderWithRedaction> {
+        self.resolve_with_redaction(&format!("{}/{}", model.provider, model.id))
+    }
+
     /// The models a session could switch to, as `asked` says it stands. A host that
     /// has none to offer refuses.
     fn offers(&self, asked: OffersAsked) -> futures::future::BoxFuture<'_, Result<ModelOffers>> {
@@ -330,12 +362,20 @@ pub trait Providers: Send + Sync + fmt::Debug {
         ))
     }
 
+    /// The models to ask, in order, when the summarizer cannot be reached.
+    fn backup_summarizers(&self) -> Vec<BackupSummarizer> {
+        Vec::new()
+    }
+
     /// The context window of the model [`resolve_summarizer`](Self::resolve_summarizer)
     /// asks, in tokens, when it is known.
     fn summarizer_window(&self) -> Option<u64> {
         None
     }
 }
+
+/// A backup of the summarizer: its name as `provider/model`, and what serves it.
+pub type BackupSummarizer = (String, Result<ResolvedProvider>);
 
 /// What the models a session is offered depend on.
 #[derive(Clone, Debug, Default)]
@@ -376,6 +416,8 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<SlashCommandEntry>>,
+    /// What a message can name after an `@` besides files.
+    pub reference_sources: Vec<Arc<dyn ReferenceSource>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -476,10 +518,27 @@ fn policy_line(network: &NetworkPolicy) -> String {
     text
 }
 
+/// What config says about permissions, read again by itself.
+#[derive(Debug)]
+pub struct RefreshedPermissions {
+    pub rules: crate::config::PermissionsConfig,
+    /// Where the reviewer of the permission mode `auto` comes from.
+    pub review: crate::review::ReviewSource,
+}
+
 /// Rebuilds the host-owned parts of a session for an explicit reload.
 pub trait SessionRefresher: Send + Sync {
     /// Re-read config and environment and build everything `settings` still names.
     fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
+
+    /// Re-read only what config says about permissions, for a session that asks `model`
+    /// and cannot take the rest before its turn ends. `None` when it follows its parent's.
+    ///
+    /// It fails where a refresh would, for a config that does not load.
+    fn permissions(&self, model: &str) -> Result<Option<RefreshedPermissions>> {
+        let _ = model;
+        Ok(None)
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -865,6 +924,8 @@ pub struct Session {
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
     provider: Arc<dyn Provider>,
+    /// The model the owner chose, while the session is on a backup of it.
+    main_model: Option<ModelChoice>,
     shell: Shell,
     /// What each named shell left for its next command. In memory only, since an
     /// exported variable can be a secret.
@@ -926,6 +987,8 @@ pub struct Session {
     context_share: Option<SharedContext>,
     /// Who can say what changed in the files. Empty without a plugin that does.
     change_sources: ChangeSources,
+    /// Who can say what was spent. Empty without a plugin that keeps count.
+    spending_sources: SpendingSources,
     /// The usage the last reply that counted its input reported: the size of the
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
@@ -1062,7 +1125,7 @@ impl Session {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
         Self {
-            hooks: chain_for(&settings, emitter.clone()),
+            hooks: chain_for(&settings, &shell, emitter.clone()),
             approvals: Arc::default(),
             permissions: Arc::default(),
             past: Vec::new(),
@@ -1078,6 +1141,7 @@ impl Session {
             prompt,
             prompt_sha256,
             provider,
+            main_model: None,
             shell,
             shells: NamedShells::default(),
             emitter,
@@ -1100,6 +1164,7 @@ impl Session {
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
             change_sources: ChangeSources::default(),
+            spending_sources: SpendingSources::default(),
             last_usage: None,
             measured_edits: 0,
             rejected_for_length: false,
@@ -1592,8 +1657,36 @@ impl Session {
             ));
         }
         let Some(prepared) = self.prepare_model_switch(spec)? else {
+            self.adopt_backup()?;
             return Ok(self.model_choice());
         };
+        let hooks = self.ask_switch_hooks(&prepared, cancel).await?;
+        self.commit_switch(prepared, &Cause::Owner)?;
+        self.tell_switch_hooks(hooks, cancel).await;
+        Ok(self.model_choice())
+    }
+
+    /// Make the backup model in use the main one, because the owner has chosen it.
+    fn adopt_backup(&mut self) -> Result<()> {
+        if self.main_model.is_none() {
+            return Ok(());
+        }
+        let choice = self.model_choice();
+        self.emitter
+            .commit(backup::changed(&choice, &Cause::Owner, &choice));
+        if let Some(error) = self.emitter.failure() {
+            return Err(store_error(error));
+        }
+        self.main_model = None;
+        Ok(())
+    }
+
+    /// Let the hooks refuse a switch before it is made.
+    async fn ask_switch_hooks(
+        &self,
+        prepared: &PreparedModelSwitch,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<SwitchHooks> {
         let started = self.identity.written();
         let from = serde_json::json!({
             "provider": self.settings.provider,
@@ -1626,6 +1719,30 @@ impl Session {
             };
             return Err(Error::Invalid(message));
         }
+        Ok(SwitchHooks {
+            started,
+            from,
+            to,
+            reasoning_changed,
+        })
+    }
+
+    /// Tell the hooks that a switch was made.
+    async fn tell_switch_hooks(&self, hooks: SwitchHooks, cancel: Option<&CancellationToken>) {
+        if !hooks.started {
+            return;
+        }
+        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
+        payload.from = Some(hooks.from);
+        payload.to = Some(hooks.to);
+        payload.reasoning_changed = Some(hooks.reasoning_changed);
+        let _ = self.hooks.observe(payload, cancel).await;
+    }
+
+    /// Record a switch and make it.
+    fn commit_switch(&mut self, prepared: PreparedModelSwitch, cause: &Cause) -> Result<()> {
+        let started = self.identity.written();
+        let left = self.model_choice();
         let PreparedModelSwitch {
             provider,
             choice,
@@ -1666,11 +1783,7 @@ impl Session {
             let identity = self.identity.clone();
             let _settling = identity.settling();
             if self.identity.written() {
-                self.emitter.commit(CommittedPayload::ModelChanged {
-                    provider: choice.provider.clone(),
-                    model: choice.model.clone(),
-                    api: choice.api.clone(),
-                });
+                self.emitter.commit(backup::changed(&choice, cause, &left));
                 if effort_changed || withdrawn {
                     self.emitter.commit(CommittedPayload::ReasoningChanged {
                         reasoning_effort: retained.clone(),
@@ -1694,6 +1807,13 @@ impl Session {
                 self.settings.reasoning_effort = retained;
             }
             self.provider = provider;
+            self.main_model = match cause {
+                Cause::Owner => None,
+                Cause::Backup(_) => {
+                    let main = self.main_model.take().unwrap_or(left);
+                    (main != choice).then_some(main)
+                }
+            };
             // Another model answers from another backend.
             self.last_fingerprint = None;
             self.untried_effort = None;
@@ -1713,14 +1833,7 @@ impl Session {
         }
         self.sync_reasoning();
         self.publish_aside();
-        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
-        payload.from = Some(from);
-        payload.to = Some(to);
-        payload.reasoning_changed = Some(reasoning_changed);
-        if started {
-            let _ = self.hooks.observe(payload, cancel).await;
-        }
-        Ok(choice)
+        Ok(())
     }
 
     /// Resolve, validate, and detect a no-op switch without changing the session.
@@ -1728,8 +1841,9 @@ impl Session {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
-        let (provider, choice, reasoning, redaction) = providers.resolve_with_redaction(spec)?;
-        if choice == self.model_choice() {
+        let resolved = providers.resolve_with_redaction(spec)?;
+        let (provider, choice, reasoning, _) = &resolved;
+        if *choice == self.model_choice() {
             return Ok(None);
         }
         let target = (choice.provider.clone(), choice.model.clone());
@@ -1747,18 +1861,28 @@ impl Session {
                 .accepts_reasoning_effort(effort)
                 .map_err(|error| Error::Invalid(error.to_string()))?;
         }
-        let effort_changed = self.settings.reasoning_effort != retained;
         let withdrawn = remembered.is_some() && retained.is_none();
-        Ok(Some(PreparedModelSwitch {
+        Ok(Some(self.prepared_switch(resolved, retained, withdrawn)))
+    }
+
+    /// A switch to `resolved` with the effort `retained`. `withdrawn` says that the level
+    /// remembered for the model is one it no longer takes.
+    fn prepared_switch(
+        &self,
+        (provider, choice, reasoning, redaction): ResolvedProviderWithRedaction,
+        retained: Option<ReasoningEffort>,
+        withdrawn: bool,
+    ) -> PreparedModelSwitch {
+        PreparedModelSwitch {
+            target: (choice.provider.clone(), choice.model.clone()),
+            effort_changed: self.settings.reasoning_effort != retained,
             provider,
             choice,
             reasoning,
             redaction,
-            target,
             retained,
-            effort_changed,
             withdrawn,
-        }))
+        }
     }
 
     /// Who offers this session other models, and what that depends on.
@@ -1771,13 +1895,24 @@ impl Session {
         if let Some(effort) = &self.settings.reasoning_effort {
             efforts.insert(current.clone(), effort.clone());
         }
+        let asked = OffersAsked {
+            current,
+            efforts,
+            conversation_tokens: self.conversation_tokens(),
+            refresh: false,
+        };
+        Ok((providers, asked))
+    }
+
+    /// About how many tokens a request carries now.
+    fn conversation_tokens(&self) -> u64 {
         let snapshot = self.context_snapshot();
         // What a reply counted stands until an edit changes what is sent. After one, and
         // before the first reply, the size is worked out from what would be sent.
         let counted = self
             .last_usage
             .filter(|_| snapshot.edits.len() <= self.measured_edits);
-        let conversation_tokens = counted.map_or_else(
+        counted.map_or_else(
             || {
                 let bytes: usize = self
                     .context_policy
@@ -1789,14 +1924,7 @@ impl Session {
                 estimate_tokens(bytes) + self.prompt.total_tokens()
             },
             |usage| usage.input_tokens,
-        );
-        let asked = OffersAsked {
-            current,
-            efforts,
-            conversation_tokens,
-            refresh: false,
-        };
-        Ok((providers, asked))
+        )
     }
 
     /// The reasoning effort the next turn will ask for, and the levels the
@@ -1949,6 +2077,15 @@ impl Session {
         self.context_share = Some(shared.clone());
         self.sync_context();
         self.publish_prompt();
+        self.publish_surroundings();
+    }
+
+    /// Publish where a line of the session runs. Called when the cell is shared and
+    /// whenever what decides about a line is put in place anew.
+    fn publish_surroundings(&self) {
+        if let Some(shared) = &self.context_share {
+            shared.set_surroundings(self.surroundings(None, None));
+        }
     }
 
     /// Hand the session the sources that its handle asks what changed in the files.
@@ -1959,6 +2096,16 @@ impl Session {
     /// The sources this session was handed.
     pub(crate) fn change_sources(&self) -> ChangeSources {
         self.change_sources.clone()
+    }
+
+    /// Hand the session the sources that its handle asks what was spent.
+    pub fn share_spending_sources(&mut self, sources: &SpendingSources) {
+        self.spending_sources = sources.clone();
+    }
+
+    /// The sources of what was spent that this session was handed.
+    pub(crate) fn spending_sources(&self) -> SpendingSources {
+        self.spending_sources.clone()
     }
 
     /// Publish the prompt the next request carries and what it costs, for a surface
@@ -2342,6 +2489,7 @@ impl Session {
     /// Hold what a script invokes, and what a job is given, to the same
     /// permissions as a line. Again on a reload, because all of it can change.
     fn install_checkpoint(&self) {
+        self.publish_surroundings();
         let Some(dispatcher) = &self.settings.dispatcher else {
             return;
         };
@@ -2472,6 +2620,7 @@ impl Session {
             dispatcher.set_redaction(redaction.clone());
         }
         self.shell.withhold(redaction.withheld());
+        self.hooks.set_confinement(&self.shell);
         self.hooks.set_redaction(&redaction);
         self.redaction = redaction;
         self.redact_job_logs();
@@ -2482,6 +2631,11 @@ impl Session {
     /// them. A reload replaces them.
     pub fn set_slash_commands(&mut self, commands: Vec<Arc<SlashCommandEntry>>) {
         self.names.skills.replace(commands);
+    }
+
+    /// Install what a message can name after an `@` besides files.
+    pub fn set_reference_sources(&mut self, sources: Vec<Arc<dyn ReferenceSource>>) {
+        self.names.references.replace(sources);
     }
 
     /// Read the names in the first message this session is sent as `first` says, for a
@@ -2556,6 +2710,11 @@ impl Session {
     pub fn set_context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.context_policy = policy;
         self.publish_aside();
+    }
+
+    /// The host's explicit reload entry point, when one was installed.
+    pub(crate) fn refresher(&self) -> Option<Arc<dyn SessionRefresher>> {
+        self.refresher.clone()
     }
 
     /// Install the host's explicit reload entry point.
@@ -2662,6 +2821,7 @@ impl Session {
             refresh.shell.set_room(room);
         }
         self.shell = refresh.shell;
+        self.hooks.set_confinement(&self.shell);
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
@@ -2692,6 +2852,7 @@ impl Session {
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
         self.names.skills.replace(refresh.slash_commands);
+        self.names.references.replace(refresh.reference_sources);
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
@@ -3055,6 +3216,14 @@ impl Session {
         // The task that drives the session closes it when the turn is over.
         self.turn.steering.open(turn_id.clone());
         self.announce_start().await;
+        // Whoever changes the files from outside is let finish first.
+        let _files = match &self.settings.session_dir {
+            Some(dir) => tokio::select! {
+                lock = TurnLock::wait(dir) => lock,
+                () = cancel.cancelled() => None,
+            },
+            None => None,
+        };
         let outcome = self
             .run_turn(turn_id, input, attachments, origin, cancel)
             .await;
@@ -3271,12 +3440,14 @@ impl Session {
             Ok(loaded) => loaded,
             Err(unsent) => return Some(Err(unsent)),
         };
+        let read = async {
+            let referred = self.names.references.read(&text, &expand).await;
+            blocking(move || Ok(names::read(text, &loaded, &expand, referred, &folder))).await
+        };
         tokio::select! {
             biased;
             () = cancel.cancelled() => None,
-            read = blocking(move || Ok(names::read(text, &loaded, &expand, &folder))) => {
-                read.ok().map(Ok)
-            }
+            read = read => read.ok().map(Ok),
         }
     }
 
@@ -3285,6 +3456,20 @@ impl Session {
         if let Some(unread) = unread {
             self.warn_of_names("mention_unread", unread);
         }
+    }
+
+    /// Say that a changed config was left alone, once nobody waits for the answer.
+    pub(crate) fn config_not_applied(&self, error: &Error) {
+        self.warn_of_names(
+            "config_not_applied",
+            Warning::new(
+                format!(
+                    "the changed config was not applied: {}",
+                    crate::permissions::plain_error(error)
+                ),
+                "the session keeps its settings; fix the config, then run /reload",
+            ),
+        );
     }
 
     fn warn_of_names(&self, code: &str, mut warning: Warning) {
@@ -4110,10 +4295,8 @@ impl Session {
                 return Err(self.fail_unprepared(&turn_id, error).await);
             }
 
-            let reply = match ModelRound::new(self, &turn_id)
-                .run(cancel, std::mem::take(&mut opening))
-                .await
-            {
+            let first = std::mem::take(&mut opening);
+            let reply = match self.ask_model(&turn_id, cancel, first).await {
                 Round::Reply(reply) => {
                     self.untried_effort = None;
                     reply
@@ -4121,7 +4304,7 @@ impl Session {
                 Round::Interrupted(reply) => {
                     return self.interrupt_round(&turn_id, reply, cancel).await;
                 }
-                Round::Failed { error, said } => {
+                Round::Failed { error, said, .. } => {
                     return self.fail_round(&turn_id, error, said, cancel).await;
                 }
                 Round::Stopped(verdict) => {
@@ -5413,7 +5596,7 @@ fn named_well(args: &BashArgs) -> std::result::Result<(), String> {
 ///
 /// The chain is built once, before the first hook can run, so a point that is never
 /// reached costs nothing and the per-plugin state a hook keeps is the session's own.
-fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
+fn chain_for(settings: &SessionSettings, shell: &Shell, emitter: Emitter) -> HookChain {
     let chain = HookChain::new(
         &settings.hooks,
         &settings.hook_timeouts,
@@ -5432,6 +5615,7 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
             .with_depth(settings.depth),
     );
     chain.set_session_dir(settings.session_dir.clone());
+    chain.set_confinement(shell);
     chain
 }
 
@@ -6269,6 +6453,9 @@ enum Round {
     Failed {
         error: Error,
         said: Reply,
+        /// The request, while its failure is not in the log yet. `None` when nothing
+        /// was sent.
+        sent: Option<Sent>,
     },
     /// A `ModelRequest` hook ended the turn before the model was asked.
     Stopped(Verdict),
@@ -6476,6 +6663,11 @@ impl ToolCallSlots {
 }
 
 impl Reply {
+    /// Whether nothing of it arrived.
+    fn is_empty(&self) -> bool {
+        self.blocks.is_empty() && self.calls.is_empty()
+    }
+
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
             ModelDelta::Reasoning(ReasoningDelta {

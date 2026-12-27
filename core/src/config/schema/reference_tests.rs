@@ -210,6 +210,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         sandbox,
         bash,
         model_roles,
+        backups,
         budgets,
         tui,
         telemetry,
@@ -233,6 +234,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         && *sandbox == other.sandbox
         && *bash == other.bash
         && *model_roles == other.model_roles
+        && *backups == other.backups
         && *reviewer == other.reviewer
         && *owner_extra_body == other.owner_extra_body
         && *budgets == other.budgets
@@ -443,6 +445,12 @@ fn a_field_with_no_row_in_its_own_section_is_named() {
     let model = fields_of(&find(ROOTS, "model").expect("a core root").node);
     assert_eq!(
         undocumented(page, "## `model`", model),
-        vec!["summarizer", "decision", "permissions"]
+        vec![
+            "summarizer",
+            "decision",
+            "permissions",
+            "backup",
+            "backup_switch"
+        ]
     );
 }
