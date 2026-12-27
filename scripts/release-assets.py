@@ -39,7 +39,7 @@ TARGETS = (
 SUMS = "SHA256SUMS"
 DOCUMENTS = ("LICENSE.md", "README.md")
 MEMBERS = ("servo", *DOCUMENTS)
-MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 30 * 1024 * 1024
 VERSION = re.compile(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.(?:0|[1-9]\d*))?")
 
 

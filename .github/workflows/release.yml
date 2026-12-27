@@ -26,11 +26,19 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
 
+# Named, because only a named `bash` runs with `pipefail`. Without it an archive over
+# the size limit passes, since the step reports what `tee` returned.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    # The owner's exception to the 10 minute cap of every other job: a hosted Mac needs
+    # about 10 to build Servo from nothing.
+    timeout-minutes: 15
     strategy:
       # One target's failure must not hide another's.
       fail-fast: false

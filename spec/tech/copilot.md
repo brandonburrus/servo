@@ -78,12 +78,19 @@ as for a title, it is `standard`. Any other level is refused.
 
 | From the runtime | In Servo |
 |---|---|
-| The pattern chosen, and each step with its model | A line of thinking |
+| The pattern chosen, with Copilot's own words for it | A `session.notice`: `Fusion is using Single: one solver will work on your request.` |
+| The models planned for it | Another: `Fusion picked GPT-5.5`, or for more than one what each is for |
+| Each step with its model | A line of thinking |
 | Text of a step that is not the answer yet | Thinking |
 | The answer the turn settled on | The reply, once |
 | A command that any step wants to run | A `bash` call, under Servo's permissions |
-| A model that answers because Fusion could not choose | `served.model`, which warns |
+| The models of the steps | `served.routed`, each once, which the turn's [closing row](../DESIGN.md) names |
+| A model that answers because Fusion could not choose | A `session.notice`, and `served.model`, which warns, and no `served.routed` for the rest of the turn |
 | The credits of every step | `usage.charged_nano_usd` |
+
+The notices are told before the first step and are no part of the conversation. They are a plan: a repair may not be
+needed, so what was used is on the closing row. Copilot does not promise its words for a pattern, so without them
+the pattern is only named.
 
 A turn that goes to one model streams as any other does. A step that reviews the work can ask for
 a command without a message of its own, and Servo then gets one reply per command. Token counts are
@@ -103,7 +110,11 @@ limit then stops after the reply that crosses it.
 
 `models.list` gives the models the account can use, with their windows, efforts, and image input. One
 that an organization disabled is left out. `fusion` is added when the list has none, because the list is
-of models and Fusion is on every plan.
+of models and Fusion is on every plan. The provider is called `Copilot`, `fusion` is `Fusion`, and `auto` is `Auto`.
+The others have the catalog's name, and before that has one the name in Copilot's own list
+([display names](config.md#display-names)).
+
+`auto` leaves the choice of a model to Copilot, so what it chose is `served.routed` too, under `Auto`, and does not warn.
 
 ## Failure modes
 
@@ -128,10 +139,13 @@ machine, which needs no account:
 COPILOT_CLI_PATH=/path/to/copilot cargo test -p servo-agent-plugin-copilot -- --ignored
 ```
 
-None of these can run Fusion, which exists only on GitHub's side. `S857` is what a signed-in account has to
-show:
+None of these can run Fusion, which exists only on GitHub's side. The owner asked a question on Fusion
+Standard, High, and Max with a real account on 2026-12-26. Each was answered in one reply without a command, and High and
+Max chose the Single pattern, as their logs say. On High the owner then had a turn run 8 commands: Single again, and
+Copilot named the one model it used. `S857` is what is left for a signed-in
+account to show:
 
-- Fusion Standard, High, and Max finish a turn with `bash` as the only tool, and the commands of the
+- Standard and Max finish a turn that runs commands with `bash` as the only tool, as do Cascade and Critique, and the commands of the
   steps that review the work reach Servo.
 - A turn goes through Fusion when it goes on from imported history alone.
 - The credits Servo shows are the ones GitHub billed.

@@ -21,7 +21,7 @@ Prove a change with the smallest set of local checks that can fail because of it
 
 | The change touches | Run |
 |---|---|
-| Rust code | `task verify:changed`: format, clippy, and tests for the touched crates and their dependents |
+| Rust code | `task verify:changed`: format, spec lint, clippy, and tests for the touched crates and their dependents |
 | A manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/` | `task verify:changed`, which adds the audits and `task invariants` |
 | Signals, resume, sandboxing, or what a terminal user sees | also `task test:e2e`, with a filter for the behavior: `task test:e2e -- -E 'test(resume)'` |
 | The macOS sandbox | also `task test:native` |
@@ -49,7 +49,7 @@ For a user-facing change, a green suite is not the evidence. Build the binary (`
 2. Rerun that one test alone: `cargo nextest run -p <crate> -E 'test(<name>)'`, or for an end-to-end test `task test:e2e -- -E 'test(<name>)' --retries 0`. A pass on this Mac does not clear a failure on Linux.
 3. If it fails alone, it is real: fix it.
 4. If it passes alone, look at what it waits on before calling it load. The pty tests in `testing/e2e/tests/tui.rs`, `external_command` in core, and the sandbox egress tests are the ones known to lose races on a busy machine. An end-to-end test that failed on CI already failed three times in a row, so treat it as real or as a timing bug to fix, not as noise.
-5. A CI job that times out is too slow, not unlucky. 8 minutes is the soft cap and 10 the hard one: optimize or split the job, never raise the limit.
+5. A CI job that times out is too slow, not unlucky. 8 minutes is the soft cap and 10 the hard one: optimize or split the job, never raise the limit. The build jobs of `release.yml` have 15, by the owner's exception.
 
 ## Gotchas
 

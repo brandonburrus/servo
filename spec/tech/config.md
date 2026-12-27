@@ -510,10 +510,11 @@ A person reads a model's name, such as `Opus 5.6`, and config, flags, commands, 
 The first of these that there is wins:
 
 1. `display_name` in the user's config, at most 60 characters.
-2. For a model the name in the public catalog, without `Claude ` before it and ` (latest)` after it.
-   For a provider the title of its preset, then the catalog's.
-3. For a model, what its ID says, when it is a Claude or a GPT one: `claude-opus-5-6` is `Opus 5.6`.
-4. The ID.
+2. For a model the name its preset has for it, as for Copilot's `fusion` and `auto`, then the one in the public
+   catalog, without `Claude ` before it and ` (latest)` after it. For a provider the title of its preset, then the catalog's.
+3. For a model, the name in the provider's own list, shortened the same way, where the list has one: Copilot's does.
+4. For a model, what its ID says, when it is a Claude or a GPT one: `claude-opus-5-6` is `Opus 5.6`.
+5. The ID.
 
 The provider's name goes before the model's, as `Anthropic / Opus 5.6`, only when two models that the
 person can use read the same. One whose provider has no key is not counted.
