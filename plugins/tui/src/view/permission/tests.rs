@@ -40,6 +40,7 @@ fn underlined(app: &App) -> String {
 fn boxed(screen: &str) -> String {
     screen
         .lines()
+        .filter_map(|row| row.strip_prefix(' '))
         .filter(|row| row.starts_with(['╭', '│', '╰']))
         .collect::<Vec<_>>()
         .join("\n")
@@ -228,7 +229,7 @@ fn a_position_outside_the_line_is_harmless() {
 /// at all an answer that runs the line can still be reached.
 #[test]
 fn the_box_holds_its_frame_and_its_answers_on_narrow_and_short_terminals() {
-    for width in [12u16, 20, 40, 60] {
+    for width in [14u16, 20, 40, 60] {
         for height in [9u16, 10, 12, 16, 24] {
             let mut app = app();
             app.apply(three_parts().event());
@@ -237,7 +238,7 @@ fn the_box_holds_its_frame_and_its_answers_on_narrow_and_short_terminals() {
                 for row in boxed(&screen).lines() {
                     assert_eq!(
                         crate::list::cells(row),
-                        width as usize,
+                        width as usize - 2,
                         "{width}x{height}: {row:?}\n{screen}"
                     );
                 }

@@ -234,7 +234,6 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "plugin",
             "permissions",
             "sandbox",
-            "system-prompt",
             "inspect",
             "storage",
             "theme",
@@ -609,9 +608,13 @@ fn a_command_that_fails_marks_its_own_line() {
     let shared = surface();
     let mut app = shared.app();
     app.slashed("/model x");
-    let row = app.blocks.len() - 1;
-    app.begin_command(Some(row));
-    app.slashed("steered into the turn");
+    app.push_block(Block::User {
+        text: "steered into the turn".to_owned(),
+        ran: true,
+        files: Vec::new(),
+        attachments: Vec::new(),
+        marks: Vec::new(),
+    });
     app.command_failed("there is no x", "name another");
 
     let ran = |at: usize| matches!(app.blocks[at], Block::User { ran: true, .. });

@@ -19,6 +19,9 @@ struct Both {
     done: Vec<String>,
 }
 
+/// How the row that ends a turn begins.
+const TURNS: [&str; 3] = [" ✓ Completed", " ■ Stopped", " ✗ Failed"];
+
 impl Both {
     fn new(log: Log, page: usize, transcript: TranscriptVerbosity) -> Self {
         let start = log.next().saturating_sub(page).max(1);
@@ -62,8 +65,19 @@ impl Both {
     /// Draw both, and see that they show the same.
     fn same(&mut self) {
         let [whole, paged] = self.draw();
-        // The first row says whether there is more above.
-        assert_eq!(paged.join("\n"), whole.join("\n"), "after {:#?}", self.done);
+        // The first row names the message that what is shown answers, which may not be
+        // loaded, and how far up that is. How long a turn took is known once its start is.
+        let same = |rows: &[String]| {
+            let rows = [&rows[..1], &rows[2..]].concat();
+            let untimed = rows.iter().map(|row| {
+                let mut turns = TURNS.iter().copied();
+                turns
+                    .find(|turn| row.starts_with(turn))
+                    .unwrap_or(row.trim_end())
+            });
+            untimed.collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(same(&paged), same(&whole), "after {:#?}", self.done);
         assert_eq!(
             self.paged.unseen, self.whole.unseen,
             "after {:#?}",
@@ -409,7 +423,8 @@ fn a_page_goes_above_the_only_unit_there_is() {
     assert!(read.contains("line 0"), "{read}");
     assert!(answered(&mut app, &log));
     let rows = shown(&mut app);
-    assert_eq!(rows, read.replace(LOADING, "⋯"), "it moved");
+    let under = |rows: &str| rows.lines().skip(2).map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(under(&rows), under(&read), "it moved");
     let rows = press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
     assert!(rows.contains("Answer 59."), "{rows}");
 }
@@ -429,8 +444,8 @@ fn a_page_goes_on_in_the_only_group_there_is() {
         log.call(call, 0);
     }
     log.turn_ends("asked", TurnReason::Completed);
-    // The title row has tokens on it that only the page tells of.
-    let transcript = |app: &mut App| frame(app, 80, 24)[1..].join("\n");
+    // The first row names a message that only the page has.
+    let transcript = |app: &mut App| frame(app, 80, 24)[2..].join("\n");
     let [mut whole, mut part] = [1, cut].map(|from| {
         let mut app = opened(log.from(from), TranscriptVerbosity::Condensed);
         shown(&mut app);

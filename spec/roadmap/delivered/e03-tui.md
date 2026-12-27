@@ -159,3 +159,23 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S582** — Switch to a session chosen in the screen, and bring unsent text back with its session after any switch.
   - [x] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
   - [x] **S584** — Start a session in the background from the screen, in this folder or another, and open the screen from plain `servo` when `tui.start` says so.
+- [x] **F155 — Configurable title line and status line** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
+  - [x] **S706** — Lay out the title line and the status line from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of templates such as `{context.percent} context`.
+  - [x] **S707** — Give templates the session, its title and models, the context, the sandbox, the jobs and agents, the permission mode, and the vim mode, each empty when there is nothing to show.
+  - [x] **S708** — Run a program as an entry, given the same values as environment variables, run when they change or on a timer and never while a frame is drawn, and show the one line it prints with its colors mapped to the theme.
+  - [x] **S709** — Hand a whole line to one program with `command`, and refuse that beside the lists.
+  - [x] **S710** — Let a project arrange templates, and refuse an entry that names a program anywhere but in user config.
+- [x] **F186 — A calmer main view** (M12) (P2) ([design](../../DESIGN.md#layout))
+  - [x] **S859** — Keep one cell clear at both edges and hold the conversation to `tui.max_width` columns in the middle of the terminal, 120 by default, with every screen a command opens at the full width.
+  - [x] **S860** — Call models and providers by a display name wherever a person reads one, from the config, the catalog, or the ID, with the provider's before it only when two usable models read the same.
+  - [x] **S861** — Say what needs the person on a line of its own above the status line, and that the microphone is on at the field's edge.
+  - [x] **S862** — Close a turn with how it ended and how long it took, name the one command of a folded line, keep the question of a long answer in view, and show a running thought on one row unless `tui.thinking_verbosity` is `block`.
+  - [x] **S867** — Draw a short list in the place of the prompt field, scroll past the end until one row is left, and size the completion list with `tui.max_completions`.
+  - [x] **S864** — Show a tip in an empty conversation, from first steps to advanced ones and each once, unless `tui.tips` is off, and vary what an empty prompt asks with the time of day.
+  - [x] **S865** — Add the cost and the changed lines of a turn to its closing row, and the cost of its agents as they go on. ([figures](../../../plugins/tui/src/figures.rs), [E2E](../../../testing/e2e/tests/tui/cost.rs))
+  - [x] **S866** — Put the `/btw` sidebar beside the conversation on a terminal of 130 columns or more. ([view](../../../plugins/tui/src/view.rs))
+- [x] **F125 — Agent visibility** (M10) (P1) (after `F54`, `F136`) ([spec](../../tech/visibility.md))
+  - [x] **S80** — Show what the last turn changed with `/diff`, and uncommitted, session, and branch changes as other views, and an agent's own worktree, file by file, without changing anything.
+  - [x] **S551** — Comment on lines in `/diff` and send the comments to the prompt field, or open the file at a line in the editor.
+  - [x] **S74** — Show what each session and model in the tree has spent with `/cost`, with limits and cache savings, giving no total and a link to the pricing docs when a model has no known price (after `F12` and `S468`).
+  - [x] **S552** — Show the tree's cost at the right edge of the title line, and the session's added and removed lines in a template that asks for them, leaving out what is not known. ([figures](../../../plugins/tui/src/figures.rs), [E2E](../../../testing/e2e/tests/tui/cost.rs))

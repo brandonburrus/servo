@@ -374,10 +374,10 @@ are written to its log and are in force again whenever it is resumed.
 | `/permissions <mode>` | This session, and its agents from their next command |
 | `Ctrl+P` in the prompt field | The same, moving to the next mode. It can be rebound |
 
-- The status row shows the mode unless it is `all`. It is the `permission_mode` component of the
-  [status row](title-and-status-rows.md), and the count of waiting agents is `agents_waiting`.
-- The owner can choose a looser mode than a project asks for, in their own session. The
-  status row and `/permissions` then name the project's mode as well.
+- The mode is on neither line by default. A [template](title-and-status-rows.md) with `{permission_mode}`
+  shows it, and without one, changing it with the key leaves a note in the transcript.
+- The owner can choose a looser mode than a project asks for, in their own session.
+  `/permissions` then names the project's mode as well.
 - A mode the owner chose is saved with the session. A resume uses it, unless
   `--permissions` says otherwise.
 - `Ctrl+P` skips `auto`, with the reason, when its [reviewer](auto-permissions.md#failures) could not
@@ -469,7 +469,7 @@ and the folder is the one the link leads to. Question and answer are recorded in
 session's log. What a hook settles stays in the agent's own log. A child that is not an agent asks
 nobody, and what would ask is refused in it.
 
-- **It waits for a good moment.** The status row says at once how many agents are waiting. The
+- **It waits for a good moment.** The [attention line](../DESIGN.md#the-attention-line) says at once how many agents are waiting. The
   box opens when the prompt field is empty and no other box is up. With text in the field,
   `Ctrl+Y` (`prompt.answer_agent`) opens it and keeps the text, and the ones behind it follow. It can
   be rebound.

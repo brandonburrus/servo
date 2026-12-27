@@ -3,6 +3,7 @@
 //! What can go, and from which sessions, is core's to decide. This reads the settings,
 //! asks, and says what happened.
 
+use servo_agent_sdk::json::sorted;
 use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
@@ -114,7 +115,7 @@ pub(crate) fn run(
             }
             let mut out = Out::stdout();
             match json {
-                true => out.line(printable_json(shown.json(&context).to_string()))?,
+                true => out.line(printable_json(sorted(shown.json(&context)).to_string()))?,
                 false => out.text(text(&shown.report(&context)))?,
             }
             Ok(0)

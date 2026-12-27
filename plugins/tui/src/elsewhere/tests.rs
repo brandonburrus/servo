@@ -22,7 +22,7 @@ async fn the_host_is_asked_every_five_seconds_and_no_more() {
     let host: Arc<dyn SessionControl> = Arc::new(Host::default());
     let mut elsewhere = Elsewhere::default();
     elsewhere.follow(Some(&host));
-    assert_eq!(elsewhere.landed().await, ["line 0"]);
+    assert_eq!(elsewhere.landed().await.lines, ["line 0"]);
 
     tokio::time::advance(EVERY - Duration::from_millis(1)).await;
     elsewhere.follow(Some(&host));
@@ -34,7 +34,7 @@ async fn the_host_is_asked_every_five_seconds_and_no_more() {
     // An answer that is still out is waited for, however long it takes.
     tokio::time::advance(EVERY * 3).await;
     elsewhere.follow(Some(&host));
-    assert_eq!(elsewhere.landed().await, ["line 1"]);
+    assert_eq!(elsewhere.landed().await.lines, ["line 1"]);
 }
 
 #[tokio::test(start_paused = true)]

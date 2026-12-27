@@ -10,6 +10,9 @@ use super::{
     SYSTEMONE_API,
 };
 
+/// What the `copilot` plugin serves.
+const COPILOT_API: &str = "copilot";
+
 /// One provider Servo ships support for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Preset {
@@ -35,6 +38,9 @@ pub struct Preset {
     pub(crate) chat_cache_key: bool,
     /// The header that has to name the conversation in each request, when it asks for one.
     pub(crate) session_header: Option<&'static str>,
+    /// Whether it is reached through a program that holds a sign-in of its own, so that
+    /// a key is optional.
+    pub signs_in: bool,
     /// What it calls each version of TypeSafe's Jev it serves over `systemone`, which
     /// all cost [`JEV_PRICE`]. Empty where Jev is not served that way.
     pub(crate) jev: &'static [&'static str],
@@ -66,6 +72,7 @@ const fn hosted(
         catalog: Some(name),
         chat_cache_key: false,
         session_header: None,
+        signs_in: false,
         jev: &[],
     }
 }
@@ -248,6 +255,18 @@ pub static PRESETS: &[Preset] = &[
             &["OPENCODE_API_KEY"],
         )
     },
+    // Through GitHub's own program, which the `copilot` plugin runs. A token is optional.
+    Preset {
+        catalog: Some("github-copilot"),
+        signs_in: true,
+        ..hosted(
+            "copilot",
+            "GitHub Copilot",
+            COPILOT_API,
+            "https://github.com",
+            &[],
+        )
+    },
     // It serves only Jev, so it can review commands and not hold a conversation.
     Preset {
         catalog: None,
@@ -293,7 +312,13 @@ impl Preset {
     /// Whether it is a server on this machine, which needs no key.
     #[must_use]
     pub fn is_local(&self) -> bool {
-        self.key_env.is_empty()
+        self.key_env.is_empty() && !self.signs_in
+    }
+
+    /// Whether a request to it has to carry a key of the entry's own.
+    #[must_use]
+    pub fn needs_key(&self) -> bool {
+        !self.is_local() && !self.signs_in
     }
 
     /// Whether its models only answer questions, so that none can hold a conversation.

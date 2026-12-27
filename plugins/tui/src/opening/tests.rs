@@ -115,7 +115,7 @@ impl Host {
 
     /// The project is settled as `answer`, without anything to ask.
     fn settles(&self, answer: StartupAnswer) {
-        self.startup.comes_to(Ok(StartupStep::Ready(answer)));
+        self.startup.comes_to(Ok(StartupStep::ready(answer)));
     }
 
     /// The project is settled and the session opens.
@@ -189,7 +189,7 @@ impl SessionControl for Host {
         let mut settled = self.settled_in.lock().expect("not poisoned");
         settled.push(dir.to_path_buf());
         let step = self.elsewhere.lock().expect("not poisoned").take();
-        Ok(step.unwrap_or(StartupStep::Ready(StartupAnswer::proceed())))
+        Ok(step.unwrap_or(StartupStep::ready(StartupAnswer::proceed())))
     }
 
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {

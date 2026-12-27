@@ -336,13 +336,13 @@ async fn a_long_comment_is_in_view_with_its_line() {
     surface.press(KeyCode::Char('c')).await;
     surface.app.paste(&"word after\nword ".repeat(12));
     surface.types("END").await;
-    let frame = surface.frame(60, 16);
+    let frame = surface.frame(62, 16);
     assert!(
         frame.contains("END▏") && frame.contains("return total - off"),
         "{frame}"
     );
     surface.press(KeyCode::Enter).await;
-    let frame = surface.frame(60, 16);
+    let frame = surface.frame(62, 16);
     assert!(
         frame.contains("END") && frame.contains("return total - off"),
         "{frame}"

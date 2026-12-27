@@ -33,8 +33,10 @@ fn background_jobs_are_hidden_without_jobs_and_spin_with_ticks() {
     assert_eq!(spans[0].text, spinner(0).to_string());
     assert_eq!(spans[0].role, Role::Accent);
     assert_eq!(spans[1].text, " ");
-    assert_eq!(spans[2].text, "Background Jobs: 2");
+    assert_eq!(spans[2].text, "Background Jobs: ");
     assert_eq!(spans[2].role, Role::Dim);
+    assert_eq!(spans[3].text, "2");
+    assert_eq!(spans[3].role, Role::Accent);
     let turned = background
         .render(&env(2, WEDGE))
         .expect("running jobs show");
@@ -55,13 +57,21 @@ fn agents_are_counted_before_the_jobs() {
             .map(|span| (span.text, span.role))
             .collect()
     };
-    assert_eq!(said(0, 2), [("Agents: 2".to_owned(), Role::Dim)]);
+    assert_eq!(
+        said(0, 2),
+        [
+            ("Agents: ".to_owned(), Role::Dim),
+            ("2".to_owned(), Role::Accent)
+        ]
+    );
     assert_eq!(
         said(1, 2),
         [
-            ("Agents: 2".to_owned(), Role::Dim),
+            ("Agents: ".to_owned(), Role::Dim),
+            ("2".to_owned(), Role::Accent),
             (" / ".to_owned(), Role::Faint),
-            ("Background Jobs: 1".to_owned(), Role::Dim),
+            ("Background Jobs: ".to_owned(), Role::Dim),
+            ("1".to_owned(), Role::Accent),
         ]
     );
     assert_eq!(said(0, 0), []);

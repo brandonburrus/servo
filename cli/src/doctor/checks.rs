@@ -666,7 +666,7 @@ pub(crate) fn credentials_check(
         let summary = if config.roles.is_empty() {
             "no model roles resolved; no credentials required"
         } else {
-            "the models in use run on this machine and need no credentials"
+            "the models in use need no key from Servo"
         };
         (Status::Pass, summary.to_owned(), None)
     } else {

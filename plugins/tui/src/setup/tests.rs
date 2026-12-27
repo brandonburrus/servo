@@ -124,6 +124,13 @@ fn ollama() -> ProviderChoice {
         .with_local(true)
 }
 
+fn copilot() -> ProviderChoice {
+    ProviderChoice::new("copilot", "GitHub Copilot")
+        .with_preset(Some("copilot".to_owned()))
+        .with_base_url("https://github.com".to_owned())
+        .with_signs_in(true)
+}
+
 fn cloud() -> ProviderChoice {
     ProviderChoice::new("cloud", "Cloudy")
         .with_api(Some("chat_completions".to_owned()))
@@ -261,7 +268,7 @@ async fn a_key_that_is_refused_can_be_given_again() {
     desk.step("anthropic/large").await;
     assert!(admin.added().is_empty());
     desk.enter();
-    desk.step("When should Servo use anthropic/large?").await;
+    desk.step("When should Servo use large?").await;
     desk.press(KeyCode::Down, KeyModifiers::NONE);
     desk.enter();
     let set_up = doing
@@ -503,4 +510,10 @@ fn a_name_comes_from_the_host_and_is_free() {
     assert_eq!(name("https://gpu-box/v1"), "gpu-box");
     assert_eq!(name("http://127.0.0.1:1/v1"), "local");
     assert_eq!(name("http://localhost:1/v1"), "local");
+}
+
+#[test]
+fn a_provider_with_a_sign_in_of_its_own_is_asked_for_no_key_and_says_so() {
+    assert!(asks_key(&anthropic()) && !asks_key(&ollama()) && !asks_key(&copilot()));
+    assert!(format!("{:?}", listed(&copilot())).contains("Uses its own sign-in"));
 }

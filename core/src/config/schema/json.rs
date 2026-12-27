@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::Plugin;
+use servo_agent_sdk::json::sorted;
 
 use super::super::SCHEMA_URL;
 use super::{
@@ -39,7 +40,7 @@ pub fn config_json_schema(plugins: &[Arc<dyn Plugin>]) -> Value {
             properties.insert(manifest.id.into_owned(), block);
         }
     }
-    json!({
+    sorted(json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
         "$id": SCHEMA_URL,
         "title": "Servo configuration",
@@ -52,7 +53,7 @@ pub fn config_json_schema(plugins: &[Arc<dyn Plugin>]) -> Value {
         "properties": properties,
         // A plugin this build does not ship.
         "additionalProperties": block_schema("The block of the plugin with this id.", None),
-    })
+    }))
 }
 
 /// A plugin's block: the keys the host owns, beside the plugin's own.
@@ -150,6 +151,30 @@ fn form_schema(form: Form) -> Value {
     match form {
         Form::Token(values) => json!({ "type": "string", "enum": values }),
         Form::SignedInteger => json!({ "type": "integer" }),
+        Form::Width => json!({
+            "anyOf": [{ "type": "integer", "minimum": 60 }, { "type": "string", "enum": ["full"] }]
+        }),
+        Form::RowEntries => json!({
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+                "anyOf": [
+                    { "type": "string" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "command": { "type": "string" },
+                            "args": { "type": "array", "items": { "type": "string" } },
+                            "refresh_s": { "type": "integer", "minimum": 1, "maximum": 3600 },
+                            "every_s": { "type": "integer", "minimum": 1, "maximum": 3600 },
+                            "timeout_s": { "type": "integer", "minimum": 1, "maximum": 30 },
+                        },
+                        "required": ["command"],
+                        "additionalProperties": false,
+                    },
+                ],
+            },
+        }),
         Form::ResponseFormat => json!({
             "anyOf": [
                 { "type": "string", "enum": ["text", "json_object"] },

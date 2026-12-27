@@ -5,7 +5,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::{Palette, Theme};
 use servo_agent_sdk::{
-    SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage,
+    ModelNames, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage,
     SpendingSession, Usage,
 };
 
@@ -33,7 +33,10 @@ impl Surface {
         app.palette = Palette::new(Theme::dark(), true, false);
         app.cwd = "~/src/shop".to_owned();
         app.branch = None;
-        app.cost = Some(Screen::new());
+        let names = ModelNames::default()
+            .with_model("anthropic/claude-sonnet-5", "Sonnet 5", true)
+            .with_model("anthropic/claude-haiku-5", "Haiku 5", true);
+        app.cost = Some(Screen::new(names));
         let session = Arc::clone(&tree) as Arc<dyn SessionHandle>;
         let mut surface = Self {
             app,

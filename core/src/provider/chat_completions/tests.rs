@@ -3282,17 +3282,6 @@ fn the_endpoint_path_is_joined_before_a_query_or_fragment() {
     }
 }
 
-#[test]
-fn wire_object_keys_keep_their_sorted_order() {
-    let mut object = Map::new();
-    object.insert("z".to_owned(), json!(1));
-    object.insert("a".to_owned(), json!(2));
-    assert_eq!(
-        serde_json::to_string(&Value::Object(object)).unwrap(),
-        r#"{"a":2,"z":1}"#
-    );
-}
-
 use proptest::prelude::*;
 
 fn reference_data(event: &[u8]) -> Option<String> {
