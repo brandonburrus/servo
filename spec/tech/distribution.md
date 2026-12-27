@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Distribution and updates
-description: "Release binaries, and the planned install script, servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
+description: "Release binaries and the install script, and the planned servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
 tags: [spec, tech, release, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,12 +9,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Distribution and updates
 
-**Status**: Approved by the owner on 2026-12-24. The release workflow exists and no release has used it yet; the rest is planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24. The release workflow and the install script exist and no release has used them yet; the rest is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
 
 `cargo install servo-agent` needs a Rust toolchain and takes minutes to compile. So each release also
-holds binaries. A script that installs one and a command that replaces it with a newer one are
-planned. `cargo install` stays.
+holds binaries. A script installs one, and a command that replaces it with a newer one is planned.
+`cargo install` stays.
 
 The owner approved the file names, the release order, the commands, flags, and exit codes, the config
 key, and the messages below. A change to one goes back to the owner before it is built.
@@ -55,8 +55,9 @@ Its second phase, after the release pull request merges:
 - **Nothing final happens before the binaries exist.** crates.io versions cannot be taken back, so
   they come after the build.
 - **A fault should show before the tag.** The same four builds run, and upload nothing, when a
-  `release/v*` branch is pushed and on a pull request that changes the workflow. Only the attestation
-  and the upload wait for a real tag.
+  `release/v*` branch is pushed and on a pull request that changes the workflow or the install script.
+  Each but the Intel Mac job, whose runner the script rightly gives the other file, also installs its
+  archive with that script. Only the attestation and the upload wait for a real tag.
 - **A build that fails by accident is run again** on the same tag. A fault in the code or the
   workflow needs a new version, since a tag is never moved. The draft is deleted, and that version
   number is never published anywhere.
@@ -109,8 +110,8 @@ curl -fsSL https://getservo.dev/install.sh | sh
 curl -fsSL https://getservo.dev/install.sh | sh -s -- --version 0.13.0 --dir ~/bin
 ```
 
-The script is in the repository and is served by the [docs site](docs-site.md). It is written for a
-plain POSIX `sh`.
+The script is `docs/public/install.sh`, served by the [docs site](docs-site.md). It is written for a
+plain POSIX `sh`, and needs `curl`.
 
 1. It finds the system and processor. A shell that runs under Rosetta gets the Apple silicon file.
 2. It downloads the archive and `SHA256SUMS` of the newest stable release, or of `--version`.
@@ -123,6 +124,8 @@ plain POSIX `sh`.
 - **It warns when another `servo` comes first on `PATH`**, and names it.
 - **It refuses a folder where Cargo installed Servo**, and says to run `cargo uninstall servo-agent`
   first. Otherwise Cargo would go on claiming a file it did not make.
+- **A failure changes nothing** and exits `1`: the old binary stays, and nothing is left behind. A wrong
+  argument exits `2`. A release without a file for the system gets the matching `cargo install` command.
 - **It ends with** `Installed servo 0.13.0 to ~/.local/bin/servo. Run servo to start.` The first start
   opens the [guided setup](provider-setup.md) when no model is configured.
 - **A download that is cut off runs nothing**, because the last line of the script starts it.
