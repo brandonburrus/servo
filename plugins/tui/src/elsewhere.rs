@@ -15,7 +15,16 @@ const EVERY: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct Elsewhere {
     asked: Option<Instant>,
-    waiting: Option<BoxFuture<'static, Vec<String>>>,
+    waiting: Option<BoxFuture<'static, Told>>,
+}
+
+/// What the host said.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Told {
+    /// A line for each thing that happened.
+    pub(crate) lines: Vec<String>,
+    /// How many of them wait for the person now.
+    pub(crate) waiting: usize,
 }
 
 impl Elsewhere {
@@ -27,7 +36,12 @@ impl Elsewhere {
         }
         if let Some(host) = host.cloned() {
             self.asked = Some(Instant::now());
-            self.waiting = Some(Box::pin(async move { host.news().await }));
+            self.waiting = Some(Box::pin(async move {
+                Told {
+                    lines: host.news().await,
+                    waiting: host.waiting().await,
+                }
+            }));
         }
     }
 
@@ -36,17 +50,16 @@ impl Elsewhere {
         self.waiting.is_some()
     }
 
-    /// The next answer, a line for each thing to tell. With no question out this never
-    /// resolves.
-    pub(crate) async fn landed(&mut self) -> Vec<String> {
+    /// The next answer. With no question out this never resolves.
+    pub(crate) async fn landed(&mut self) -> Told {
         let Some(waiting) = self.waiting.as_mut() else {
             return std::future::pending().await;
         };
         // Held in `self` while it is polled, so a `select` that drops this call
         // for another arm leaves the question where it was.
-        let lines = waiting.await;
+        let told = waiting.await;
         self.waiting = None;
-        lines
+        told
     }
 }
 

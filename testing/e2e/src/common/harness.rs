@@ -683,3 +683,11 @@ fn types(events: &[Value]) -> String {
         .collect();
     format!("[{}]", types.join(", "))
 }
+
+/// The `tui` settings of a surface whose title line says the permission mode, such as
+/// `Manual permissions`.
+pub fn mode_in_the_title_line() -> serde_json::Value {
+    serde_json::json!({"components": {"titleline": {
+        "right": ["{permission_mode} permissions"],
+    }}})
+}

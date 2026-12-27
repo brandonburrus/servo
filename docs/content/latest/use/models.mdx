@@ -125,15 +125,15 @@ task. Name a backup model on another provider, and Servo goes on with that one:
 ```
 
 Servo first retries as usual. If the provider still fails, the same turn continues on
-the backup, and the conversation says so:
+the backup, and a line under the prompt says so:
 
 ```text
-anthropic/claude-opus-5-6 is not answering, using openai/gpt-6.2-sol as your backup for now
+Opus 5.6 is not answering, using GPT-6.2 Sol as your backup for now
 ```
 
 [`/inspect`](/reference/slash-commands/inspect/) shows what was wrong with the provider.
 
-`Backup` stays beside the model's name for as long as the session uses it. To go back,
+The line stays for as long as the session uses the backup. To go back,
 choose a model with `/model`. The one you choose is your main model from then on, even
 when it is the backup. A session that you close and resume starts on the main model again.
 

@@ -297,7 +297,6 @@ impl History {
     }
 
     /// Every prompt kept, oldest first.
-    #[cfg(test)]
     pub(crate) fn entries(&self) -> &[String] {
         &self.entries
     }

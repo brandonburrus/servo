@@ -954,7 +954,7 @@ impl Shared {
             return Ok(());
         };
         let answer = match control.startup_in(dir).await? {
-            StartupStep::Ready(answer) => answer,
+            StartupStep::Ready(answer) => *answer,
             StartupStep::Ask(question) => {
                 seen::asked();
                 let (reply, answered) = oneshot::channel();

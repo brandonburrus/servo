@@ -282,6 +282,22 @@ impl Aside {
     }
 }
 
+/// Where it lies over `band`, the conversation: against its right edge and as tall as it is.
+///
+/// Its size comes from the band alone and never from what it holds, so it does not move
+/// when the answer lands. A resize gives it a new width, and the answer is wrapped to that.
+fn over(band: Rect) -> Rect {
+    let width = match band.width < WHOLE {
+        true => band.width,
+        false => (band.width / 2).max(LEAST),
+    };
+    Rect {
+        x: band.x + (band.width - width),
+        width,
+        ..band
+    }
+}
+
 /// One frame of the sidebar: where it sits, what stays at its top, and every row of what
 /// scrolls under that.
 struct Plan {
@@ -290,30 +306,18 @@ struct Plan {
     rows: Vec<Line<'static>>,
 }
 
-/// Where the sidebar sits in `band`: against its right edge and as tall as it is.
-///
-/// Its size comes from the band alone and never from what it holds, so it does not move
-/// when the answer lands. A resize gives it a new width, and the answer is wrapped to that.
+/// What it draws in `area`.
 ///
 /// The answer is laid out again on every frame rather than cached: it is one reply's
 /// worth of markdown, and a resize has to rewrap it anyway. If a very long answer
 /// ever shows in the frame timings, cache the rows by text and width.
-fn plan(band: Rect, open: &Aside, palette: &Palette) -> Option<Plan> {
-    if band.width < 8 || band.height < 3 {
+fn plan(area: Rect, open: &Aside, palette: &Palette) -> Option<Plan> {
+    if area.width < 8 || area.height < 3 {
         return None;
     }
-    let width = match band.width < WHOLE {
-        true => band.width,
-        false => (band.width / 2).max(LEAST),
-    };
-    let area = Rect {
-        x: band.x + (band.width - width),
-        width,
-        ..band
-    };
-    let inner = usize::from(width) - 4;
+    let inner = usize::from(area.width) - 4;
     // A sidebar of a few rows keeps them for the answer.
-    let header = match usize::from(band.height) >= HEADED {
+    let header = match usize::from(area.height) >= HEADED {
         true => header(open, inner, palette),
         false => Vec::new(),
     };
@@ -428,7 +432,24 @@ fn failure(problem: &str, hint: &str, inner: usize, palette: &Palette) -> Vec<Li
 
 /// Draw the sidebar over `band`, and tell it how much of its answer there was to draw.
 pub(crate) fn draw(frame: &mut Frame<'_>, band: Rect, open: &Aside, palette: &Palette) {
-    let Some(plan) = plan(band, open, palette) else {
+    let area = over(band);
+    let buffer = frame.buffer_mut();
+    // A wide character that begins left of the edge would take the edge's cell with it.
+    if let Some(beside) = area.x.checked_sub(1).filter(|x| *x >= band.x) {
+        for y in area.top()..area.bottom() {
+            if let Some(cell) = buffer.cell_mut((beside, y))
+                && list::cells(cell.symbol()) > 1
+            {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+    draw_in(frame, area, open, palette);
+}
+
+/// Draw it in `area`, where nothing else is.
+pub(crate) fn draw_in(frame: &mut Frame<'_>, area: Rect, open: &Aside, palette: &Palette) {
+    let Some(plan) = plan(area, open, palette) else {
         return;
     };
     let width = usize::from(plan.area.width);
@@ -460,17 +481,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, band: Rect, open: &Aside, palette: &Pa
         picker::range(first, end.saturating_sub(1), plan.rows.len()),
         palette,
     ));
-    let buffer = frame.buffer_mut();
-    // A wide character that begins left of the edge would take the edge's cell with it.
-    if let Some(beside) = plan.area.x.checked_sub(1).filter(|x| *x >= band.x) {
-        for y in plan.area.top()..plan.area.bottom() {
-            if let Some(cell) = buffer.cell_mut((beside, y))
-                && list::cells(cell.symbol()) > 1
-            {
-                cell.set_symbol(" ");
-            }
-        }
-    }
     frame.render_widget(Clear, plan.area);
     // Clearing puts back the terminal's own background, which would leave a hole
     // in a page the theme paints.

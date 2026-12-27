@@ -1,8 +1,8 @@
 ---
-source: plugins/tui/src/view.rs
+source: plugins/tui/src/view/tests.rs
 expression: drawn
 ---
-~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
+ ~/src/servo ⤷ agents/tui-visual-design
 
  ◆ run the tests
 
@@ -18,11 +18,11 @@ expression: drawn
 
 
 
-Queued Messages
+ Queued Messages
  ◆ fix both, then run them again
 
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ run the tests                                                              → │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ run the tests                                                            → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                               Shift+Enter Newline  Ctrl+O Expand
+ Sonnet 5                                    Shift+Enter Newline  Ctrl+O Expand

@@ -1,0 +1,161 @@
+---
+title: servo doctor
+description: "Check the installation, configuration, credentials, trust, permissions, and terminal without changing anything, as a table, JSON, or a bug-report bundle."
+order: 51
+---
+
+`servo doctor` answers what this installation is and what environment it runs
+in. It checks the executable, every configuration layer it can read, plugin
+registration, credential sources, project trust, permission entries, terminal
+capability, Git, storage, and the local diagnostic log. It is read-only: it never changes
+a file, starts a session or executor, enters raw terminal mode, or makes a
+network request.
+
+## Synopsis
+
+```text
+servo doctor [--json | -d | --diagnostic]
+```
+
+| Option | Meaning |
+|---|---|
+| `--json` | Print one versioned JSON object with `schema_version` `1`. |
+| `-d`, `--diagnostic` | Print a bounded plain-text diagnostic bundle for a bug report. |
+
+`--json` and `-d` /`--diagnostic` cannot be combined; giving both is a usage
+error.
+
+## Statuses and exit status
+
+Each check reports one of `pass`, `warn`, `fail`, or `skip`. The overall status
+is `fail` if any check fails, otherwise `warn` if any check warns, otherwise
+`pass`. `skip` means that check had nothing to inspect, such as trust outside a
+Git repository.
+
+The command exits `1` when any check fails and `0` for `pass`, `warn`, or
+`skip`. Human, JSON, and bundle output are still printed when a check fails.
+
+## Checks
+
+Checks always run in this fixed order:
+
+| Check | What it reports |
+|---|---|
+| `install` | The [version line](/reference/commands/#options), target triple, resolved executable path, size, and whether the executable can be read. Fails when the running executable cannot be resolved or read. |
+| `config` | Every candidate user and project config layer and whether it is `missing`, `loaded`, `skipped_untrusted`, or `invalid`; all collected parse and validation errors; trust-gated keys held back from an untrusted project; non-secret provider/role key sources; the resolved model when one exists; and the effective sandbox mode. An untrusted project source warns with the `servo trust grant` step. Malformed or invalid configuration fails. |
+| `plugins` | Each compiled-in plugin's id, version, enabled state, and diagnostic issues, plus plugin errors, warnings, and the registered secret store id. Validation registers contributions without starting a session or executor. Skips when configuration could not be loaded. |
+| `credentials` | Configured providers and model roles, and the key source for each role. An environment-backed key passes when the named variable is set and non-empty and fails when it is missing or empty. A keychain-backed key warns as unverified when a secret store is available, because doctor never reads the keychain. A keychain-backed key fails when the `secrets` plugin is disabled or absent, or when no secret store registered. Skips when configuration failed or no providers or roles are configured. |
+| `trust` | The repository root and trust state. A trusted project passes, an untrusted project warns with the `servo trust grant` command to run in the root, and a malformed or unreadable trust store fails. Outside a Git repository, trust is skipped. |
+| `permissions` | The [permission](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) mode a new session here starts in, and how many command and file entries apply, a project's included. In `auto` mode it also names the [reviewer](/reference/configuration/config-json/#the-reviewer) and the setting that chose it, without sending it a request. The `credentials` check covers its key. Warns when the reviewer is an alias such as `jev-latest`, which can move to a version its cutoff does not fit. Warns when there are file entries and `sandbox.mode` is `none`, because they are then checked only in the words of a command. Skips when configuration could not be loaded. JSON data has `mode`, `command_entries`, `file_entries`, `files_enforced`, and `reviewer` (`model` and `chosen_by`, or `null`). |
+| `terminal` | Read-only TTY state for stdin, stdout, and stderr; whether color is disabled by `NO_COLOR` or `TERM=dumb`; truecolor support from `COLORTERM`; and the terminal size when available. Piped output or missing capability is informational and never fails the check. Doctor does not enter raw mode or change terminal settings. |
+| `git` | `git --version` and the repository root from `git rev-parse --show-toplevel`, using bounded noninteractive probes. A working Git pass reports the version and says when the directory is not inside a repository. A missing or broken Git fails inside a repository and warns outside one; a repository that cannot be read fails. |
+| `storage` | What stored sessions take against [`session.storage.limit`](/reference/configuration/config-json/#session), and the free space on their disk. Warns when removing everything that may be removed would still leave them over the limit, when less than 1 GiB is free, or when `session.storage.trim` lists an unknown name. Skips when configuration could not be loaded. JSON data has `total_bytes`, `limit_bytes`, `free_bytes`, and `least_bytes`. |
+| `log` | The active diagnostic log path, current byte size (zero when the file is absent), and the next local-midnight rotation as an RFC 3339 UTC timestamp. It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`. It fails only when the Servo home cannot be resolved. It never creates the directory or log file and never initializes the logger. |
+| `logout` | Only on Linux, and only as a warning: logging out ends the sessions you [leave running](/docs/use/detach/) from this terminal, because `KillUserProcesses` is on in systemd's `logind.conf` and applies to you. The hint says to set `KillUserProcesses=no`. There is no such row where the setting is off or cannot be read. JSON data has `kill_user_processes`. |
+
+## Human output
+
+The default output starts with the overall status and the same version line as
+`servo --version`, then one aligned row per check. Warnings and failures show
+indented details and a hint when there is a fix:
+
+```text
+Servo doctor: pass
+version: 0.9.0 (aarch64-apple-darwin)
+
+install      PASS  servo 0.9.0 (aarch64-apple-darwin) is readable at /usr/local/bin/servo
+config       PASS  configuration loaded; model openai/gpt-5-mini
+plugins      PASS  14 plugins enabled
+credentials  PASS  the environment credential is set
+trust        PASS  project at /repo is trusted
+permissions  PASS  mode all, 2 command entries, 1 file entry
+terminal     PASS  stdin pipe, stdout pipe (color off), stderr pipe; no truecolor; size unavailable
+git          PASS  Git 2.47.1; repository at /repo
+storage      PASS  stored sessions take 1.8 GiB of 16 GiB; 212 GiB free on the disk
+log          PASS  active log /home/you/.servo/logs/servo.log is 0 bytes; next rotation at 2026-12-21T07:00:00.000Z
+```
+
+Color follows the usual TTY rules, so piped output has no ANSI escapes.
+
+## JSON output
+
+`servo doctor --json` prints one object with the schema version, version line,
+overall status, and checks in the fixed order:
+
+```json
+{
+  "schema_version": 1,
+  "version": "0.9.0 (aarch64-apple-darwin)",
+  "status": "pass",
+  "checks": [
+    {
+      "id": "install",
+      "status": "pass",
+      "summary": "servo 0.9.0 (aarch64-apple-darwin) is readable at /usr/local/bin/servo",
+      "hint": null,
+      "data": {}
+    }
+  ]
+}
+```
+
+Every check has exactly `id`, `status`, `summary`, `hint`, and `data`. `hint` is
+a string or `null`; `data` carries check-specific fields. Strings and
+collections are bounded, with collection overflow counts recorded in a sibling
+`<field>_omitted` field. Adding fields keeps schema version `1`; a breaking
+change bumps it.
+
+## Diagnostic bundle
+
+`servo doctor -d` (or `--diagnostic`) prints a plain ASCII report to paste into
+a bug report. It has a header with the schema version, version line, and overall
+status, then one section per check with its compact JSON data:
+
+```text
+servo doctor diagnostic bundle
+schema_version: 1
+version: 0.9.0 (aarch64-apple-darwin)
+status: fail
+
+[config] fail
+summary: configuration error: model is not set
+hint: set model.default in ~/.servo/config.json or a .servo.json, set $SERVO_MODEL, or pass -m <provider>/<model-id>
+data: {"details":["model is not set"],"errors":[...],"layers":[...],"providers":[],"roles":[],"sandbox_mode":"macos","settings_loaded":true,"skipped":[]}
+```
+
+The bundle is capped at 32 KiB. If it does not fit, it ends with the marker
+`[bundle truncated: output exceeded 32 KiB]`. Non-ASCII characters are escaped,
+control characters and bidirectional overrides are removed, and the user home
+and Servo home prefixes are normalized to `~` in printed text and JSON data.
+
+## Credentials and safety
+
+Doctor never reads keychain entries or resolves a secret value. The credentials
+check reports only whether an environment variable is present and non-empty and
+whether a keychain-backed source can be verified. No output mode includes
+environment values, secret values, resolved credentials, request headers,
+provider endpoints, or raw config values.
+
+Beyond reading configuration and probing the environment, doctor writes nothing:
+it does not modify config or the trust store, create the log or its directory,
+write session state, start a model or tool executor, or contact a network
+service. The Git probes close standard input and disable prompts and optional
+locks. Each program it asks, Git or `loginctl`, gets 3 seconds to answer.
+
+## Agent access
+
+`servo doctor` appears in `servo help` and can run inside a command started by
+the model's bash tool (`SERVO_BASH`), where person-only commands and one-run
+`-c` overrides are refused. Running doctor changes nothing and carries no
+credentials.
+
+## Related
+
+- [Commands](/reference/commands/)
+- [Configuration](/reference/configuration/)
+- [`servo config`](/reference/commands/config/)
+- [`servo plugin`](/reference/commands/plugin/)
+- [`servo secret`](/reference/commands/secret/)
+- [`servo trust`](/reference/commands/trust/)
+- [Leaving a Session Running](/docs/use/detach/)
+- [`/changelog`](/reference/slash-commands/changelog/)

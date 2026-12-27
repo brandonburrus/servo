@@ -424,12 +424,12 @@ async fn the_permissions_are_asked_for_without_holding_the_loop() {
     });
     desk.until("asked after the event", |desk| asks(desk) > before)
         .await;
-    desk.is_live("one").await;
+    desk.is_live("alpha").await;
 
     session.finish_turn(TurnReason::Completed);
     desk.until("over", |desk| !desk.shared.app().status.busy())
         .await;
-    desk.is_live("two").await;
+    desk.is_live("beta").await;
 
     desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
     desk.sends("/help quit");
@@ -437,7 +437,7 @@ async fn the_permissions_are_asked_for_without_holding_the_loop() {
         desk.recall().contains(&"/help quit".to_owned())
     })
     .await;
-    desk.is_live("three").await;
+    desk.is_live("gamma").await;
 
     *session.mode.lock().expect("not poisoned") = PermissionMode::Manual;
     session.answers("permissions", Ok(()));

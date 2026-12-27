@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, ModelOffers, ModelPick, OffersState, ProviderAdmin, ProviderChecked, ProviderChoice,
-    ProviderOffers, ProviderSetUp, ProviderSetup, SecretValue, SetupKey,
+    Error, ModelOffers, ModelPick, OfferedModel, OffersState, ProviderAdmin, ProviderChecked,
+    ProviderChoice, ProviderOffers, ProviderSetUp, ProviderSetup, SecretValue, SetupKey,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -457,9 +457,12 @@ impl Shared {
                 setup.default_effort = pick.effort.clone();
                 break Some(pick);
             }
+            let picked = |model: &&OfferedModel| model.id == id_of(&pick);
+            let known = checked.models.iter().find(picked);
+            let called = known.map_or(pick.model.as_str(), OfferedModel::called);
             let form = self
                 .form(&[TITLE, title, "Model", "Use"])
-                .say(format!("When should Servo use {}?", pick.model))
+                .say(format!("When should Servo use {called}?"))
                 .rows(vec![
                     Choice::new("In this session, and in new ones"),
                     Choice::new("In this session"),
@@ -524,11 +527,10 @@ impl Shared {
         }
         let offers = ModelOffers::new(
             "",
-            vec![ProviderOffers::new(
-                name,
-                OffersState::Listed,
-                checked.models.clone(),
-            )],
+            vec![
+                ProviderOffers::new(name, OffersState::Listed, checked.models.clone())
+                    .with_display_name(Some(title.clone())),
+            ],
         );
         let (heard, mut keys) = mpsc::unbounded_channel();
         let shown = {

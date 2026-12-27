@@ -263,8 +263,8 @@ has no button on `Return`. While the app reads the shell's environment, below, i
   shows is drawn as a sheet, a list, or a page of text. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
   `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
-  `/sandbox`, `/config`, and `/storage` the page of the [settings](#settings), and `/inspect` and
-  `/system-prompt` the [inspector](#the-inspector). `/cost` opens [the cost](#cost-and-budget), `/undo`
+  `/sandbox`, `/config`, and `/storage` the page of the [settings](#settings), and
+  `/inspect` the [inspector](#the-inspector). `/cost` opens [the cost](#cost-and-budget), `/undo`
   [its dialog](#undo), `/fork` and `/fork take` [theirs](#forks), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.

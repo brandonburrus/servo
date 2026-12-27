@@ -2,27 +2,27 @@
 source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
-~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
-                              ╭────────────────────────────────────────────────╮
- ◆ what is a mutex            │ Side question                                  │
-                              │ ────────────────────────────────────────────── │
- ● A mutex is a lock that one │ why is the sky blue?                           │
-                              │                                                │
- ◆ and a semaphore            │ ◜ Thinking                                     │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              │                                                │
-                              ╰────────────────────────────────────────────────╯
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ run the tests                                                              → │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ ~/src/servo ⤷ agents/tui-visual-design
+                             ╭────────────────────────────────────────────────╮
+ ◆ what is a mutex           │ Side question                                  │
+                             │ ────────────────────────────────────────────── │
+ ● A mutex is a lock that one│ why is the sky blue?                           │
+                             │                                                │
+ ◆ and a semaphore           │ ◜ Thinking                                     │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             │                                                │
+                             ╰────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ run the tests                                                            → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                                           Ctrl+C Stop  Esc Close
+ Sonnet 5                                                Ctrl+C Stop  Esc Close
