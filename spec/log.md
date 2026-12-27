@@ -24,6 +24,9 @@
   it on Linux and macOS.
 - [`experimental`](tech/config.md#experimental-settings) in the user config mirrors the root of the file and ignores what a build does not take
   (`F190`, [ADR-0117](adr/0117-experimental-mirrors-the-config.md)), as the owner asked. New settings live there until their feature is released.
+- The groundwork for [`servo rpc`](tech/rpc.md) (`S717`): listing sessions, starting them, and settling a project's trust no
+  longer go through the terminal's session manager, and a process that lists again reads only what changed. The spec no longer
+  lists completion, progress, changes, and cost as missing from the session connection, which has them.
 - `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
   ([agent mentions](tech/agent-mentions.md), `F178`). Two mentions of one agent ask for two. The owner dropped the line that went straight
   to an agent after trying it, because the name alone, or a task that needs the conversation, is as common. `NameSource` takes

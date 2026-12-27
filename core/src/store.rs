@@ -70,6 +70,7 @@ mod deleting;
 mod ending;
 mod files;
 mod forking;
+mod index;
 mod locking;
 pub(super) mod open;
 mod projection;
@@ -103,6 +104,8 @@ pub(crate) use forking::folder_of;
 #[cfg(test)]
 use forking::publish_fork;
 pub use forking::{ForkPlace, ForkPoint};
+pub use index::SessionIndex;
+use index::{Dated, Known, Stamps};
 pub(crate) use locking::is_at;
 use locking::{Discard, SessionLock, claim, held_by};
 pub use locking::{LockedDir, OpenSession, TurnLock};
