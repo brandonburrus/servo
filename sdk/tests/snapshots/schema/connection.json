@@ -2088,6 +2088,30 @@
         }
       ]
     },
+    "ContextUse": {
+      "description": "How full a session's context is.",
+      "properties": {
+        "used": {
+          "description": "The input tokens of the last request, when they are known and nothing was edited\nsince.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "window": {
+          "description": "The model's context window in tokens, when anything states it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Data": {
       "description": "The answer to [`ReadData`].",
       "oneOf": [
@@ -8526,6 +8550,10 @@
       ],
       "type": "object"
     },
+    "ReadContextUse": {
+      "description": "Read how full the session's context is.",
+      "type": "object"
+    },
     "ReadData": {
       "description": "Read what a screen shows about the session, by the source's name.",
       "oneOf": [
@@ -11238,6 +11266,14 @@
       },
       "reply": {
         "$ref": "#/$defs/Completions"
+      }
+    },
+    "context.use": {
+      "params": {
+        "$ref": "#/$defs/ReadContextUse"
+      },
+      "reply": {
+        "$ref": "#/$defs/ContextUse"
       }
     },
     "data": {
