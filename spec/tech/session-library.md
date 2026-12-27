@@ -194,6 +194,7 @@ Delete "Rate limiter for the API"?
 | Servo's own refs for it, under `refs/servo/forks/` and `refs/servo/agents/` | Branches that are not merged, its agents' included |
 | An empty worktree that Servo made, with its trust entry | |
 
+- Its cost leaves `servo usage` too. Planned: [what it used stays](usage-records.md#usage-that-outlives-its-session).
 - **The starting point of a fork or an agent can be the only copy of uncommitted work.** It is one when
   no branch, tag, or other ref outside the session's own contains it. The box then says so in its first line.
   A repository that cannot be read counts as that case.
