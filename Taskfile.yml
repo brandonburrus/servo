@@ -312,6 +312,11 @@ tasks:
     cmds:
       - python3 scripts/check-plugin-deps.py
 
+  readmes:
+    desc: Rewrite the README of each published crate from the root README.md
+    cmds:
+      - python3 scripts/crate-readmes.py
+
   spec:validate:
     desc: Check OKF v0.3 conformance and the roadmap (needs PyYAML; task spec:validate -- --strict)
     cmds:

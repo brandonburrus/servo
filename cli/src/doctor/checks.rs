@@ -14,14 +14,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use servo_agent_core::{
-    ConfigDiagnosis, ConfigError, ConfigLayerState, DEFAULT_SANDBOX_MODE, KeySource, LocalLog,
-    PluginDiagnosis, PluginError, ProjectTrustGate, RoleDiagnosis, Sources, TrustStore,
-    in_repository,
+    ConfigDiagnosis, ConfigError, ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_SANDBOX_MODE,
+    KeySource, LocalLog, PluginDiagnosis, PluginError, ProjectTrustGate, RoleDiagnosis, Sources,
+    TrustStore, in_repository,
 };
 #[cfg(test)]
-use servo_agent_core::{
-    ConfigDiagnosisSettings, ConfigLayerDiagnosis, ProviderDiagnosis, ResolvedModel,
-};
+use servo_agent_core::{ConfigDiagnosisSettings, ProviderDiagnosis, ResolvedModel};
 
 use crate::args::Fail;
 use crate::memory;
@@ -178,6 +176,17 @@ fn config_skip_line(gate: &ProjectTrustGate) -> String {
     )
 }
 
+/// The settings under `experimental` that this build left out.
+fn config_ignored_line(layer: &ConfigLayerDiagnosis) -> Option<String> {
+    (!layer.ignored_keys.is_empty()).then(|| {
+        format!(
+            "{}: this version of Servo ignores {}",
+            layer.path.display(),
+            layer.ignored_keys.join(", ")
+        )
+    })
+}
+
 /// `config`: read every configuration layer and collect every problem.
 pub(crate) fn config_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
     let layers: Vec<Value> = diagnosis
@@ -201,17 +210,13 @@ pub(crate) fn config_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
                 }
             };
             object.insert("state".to_owned(), Value::from(state));
-            if !layer.skipped_keys.is_empty() {
-                object.insert(
-                    "skipped_keys".to_owned(),
-                    Value::Array(
-                        layer
-                            .skipped_keys
-                            .iter()
-                            .map(|key| Value::from(key.as_str()))
-                            .collect(),
-                    ),
-                );
+            for (name, keys) in [
+                ("skipped_keys", &layer.skipped_keys),
+                ("ignored_keys", &layer.ignored_keys),
+            ] {
+                if !keys.is_empty() {
+                    object.insert(name.to_owned(), Value::from(keys.clone()));
+                }
             }
             Value::Object(object)
         })
@@ -270,6 +275,7 @@ pub(crate) fn config_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
     let mut details = Vec::new();
     details.extend(diagnosis.errors.iter().map(config_error_line));
     details.extend(diagnosis.skipped.iter().map(config_skip_line));
+    details.extend(diagnosis.layers.iter().filter_map(config_ignored_line));
 
     let first_error = diagnosis.errors.first();
     let first_gate = diagnosis.skipped.first();

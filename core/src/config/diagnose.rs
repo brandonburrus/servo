@@ -49,6 +49,8 @@ pub struct ConfigLayerDiagnosis {
     pub state: ConfigLayerState,
     /// Trust-gated keys this layer set that were not applied.
     pub skipped_keys: Vec<String>,
+    /// Keys under `experimental` that this build does not take.
+    pub ignored_keys: Vec<String>,
 }
 
 /// One provider's configured key source, never a credential value.
@@ -132,25 +134,29 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
 
     if let Some(path) = &sources.user_config {
         match files::read_layer(path, false) {
-            Ok(Some((layer, layer_origins))) => {
+            Ok(Some((layer, _))) => {
+                let layer = super::experimental::apply(sources, &merged, layer, path);
                 diagnosis.layers.push(ConfigLayerDiagnosis {
                     scope: ConfigScope::User,
                     path: path.clone(),
                     state: ConfigLayerState::Loaded,
                     skipped_keys: Vec::new(),
+                    ignored_keys: layer.ignored_keys(),
                 });
                 layer_sources.push(files::LayerSource {
                     scope: ConfigScope::User,
                     path: path.clone(),
-                    value: layer.clone(),
+                    value: layer.value.clone(),
+                    origins: layer.origins.clone(),
                 });
-                files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
+                files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
             }
             Ok(None) => diagnosis.layers.push(ConfigLayerDiagnosis {
                 scope: ConfigScope::User,
                 path: path.clone(),
                 state: ConfigLayerState::Missing,
                 skipped_keys: Vec::new(),
+                ignored_keys: Vec::new(),
             }),
             Err(error) => record_layer_error(&mut diagnosis, ConfigScope::User, path, error),
         }
@@ -172,6 +178,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                     path: path.clone(),
                     state: ConfigLayerState::Loaded,
                     skipped_keys: Vec::new(),
+                    ignored_keys: Vec::new(),
                 });
                 project_layers.push((index, layer));
             }
@@ -261,6 +268,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             scope: ConfigScope::Project,
             path: layer.path.clone(),
             value: layer.value.clone(),
+            origins: layer.origins.clone(),
         });
         files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
@@ -268,19 +276,22 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
     if sources.overrides.iter().any(|item| !item.key.is_empty()) {
         let path = PathBuf::from(OVERRIDE_SOURCE);
         match override_layer(&sources.overrides) {
-            Ok((layer, layer_origins)) => {
+            Ok((layer, _)) => {
+                let layer = super::experimental::apply(sources, &merged, layer, &path);
                 diagnosis.layers.push(ConfigLayerDiagnosis {
                     scope: ConfigScope::User,
                     path,
                     state: ConfigLayerState::Loaded,
                     skipped_keys: Vec::new(),
+                    ignored_keys: layer.ignored_keys(),
                 });
                 layer_sources.push(files::LayerSource {
                     scope: ConfigScope::User,
                     path: PathBuf::from(OVERRIDE_SOURCE),
-                    value: layer.clone(),
+                    value: layer.value.clone(),
+                    origins: layer.origins.clone(),
                 });
-                files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
+                files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
             }
             Err(error) => record_layer_error(&mut diagnosis, ConfigScope::User, &path, error),
         }
@@ -540,6 +551,7 @@ fn record_layer_error(
             hint: error.hint().to_owned(),
         },
         skipped_keys: Vec::new(),
+        ignored_keys: Vec::new(),
     });
     diagnosis.errors.push(error);
 }

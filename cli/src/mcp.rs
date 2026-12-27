@@ -32,7 +32,7 @@ use crate::{plugins, style, table};
 
 /// Run one `servo mcp` form.
 pub(crate) fn run(args: McpArgs, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
-    let sources = Sources::from_process()
+    let sources = app::process_sources()
         .map_err(app::fail_from)?
         .with_overrides(overrides);
     let loaded = load(verb, &sources)?;

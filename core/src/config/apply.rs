@@ -13,8 +13,8 @@
 //!   or switches to a session, and logging and trace content follow the config
 //!   each session is created or resumed with.
 //! - **Restart.** The trace exporter is one per process, the trust question is
-//!   asked once at startup, and `experimental` is opaque. A root nothing reads is
-//!   placed here too, and a key the tree does not name takes the timing of the
+//!   asked once at startup, and `experimental` as a whole can hold either. A root
+//!   nothing reads is placed here too, and a key the tree does not name takes the timing of the
 //!   block above it, so the answer can be late but never early.
 //!
 //! The terminal frontend is the one plugin that owns a surface, so `tui.disabled`
@@ -22,6 +22,7 @@
 
 use servo_agent_sdk::ConfigApply;
 
+use super::experimental::ROOT;
 use super::schema::deepest;
 
 /// When a change to `key`, or to anything under it, reaches a running `servo`.
@@ -30,6 +31,13 @@ use super::schema::deepest;
 /// setting `telemetry` can move the exporter, so it waits for a restart.
 #[must_use]
 pub fn applies(key: &[String]) -> ConfigApply {
+    // A setting under `experimental` is read when the one it stands for is.
+    if let [root, rest @ ..] = key
+        && root == ROOT
+        && !rest.is_empty()
+    {
+        return applies(rest);
+    }
     deepest(key).map_or(ConfigApply::Restart, |entry| entry.applies)
 }
 

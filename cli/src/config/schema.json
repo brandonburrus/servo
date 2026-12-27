@@ -545,7 +545,7 @@
     },
     "executor": false,
     "experimental": {
-      "description": "Any object. Servo reads nothing in it.",
+      "description": "The same settings as the root of the file, and ones that are still experimental. The root wins over them, and one that this version of Servo does not take is ignored.",
       "properties": {},
       "type": "object"
     },
