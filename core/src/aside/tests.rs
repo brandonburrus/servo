@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    CallId, ChildSpec, ContentPart, Event, FinishReason, ModelDelta, ModelRequest, PromptEnv,
-    Provider, SessionHandle, ToolDefinition, Usage, WireRequest,
+    CallId, ChildSpec, ContentPart, DefaultTimeout, Event, FinishReason, ModelDelta, ModelRequest,
+    PromptEnv, Provider, SessionHandle, ToolDefinition, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Message};
 use tokio::sync::Notify;
@@ -606,6 +606,40 @@ async fn the_fork_asks_what_the_session_asks_next() {
     assert_eq!(asked[1].reasoning_effort, Some(high));
     assert_eq!(asked[1].params["temperature"], 0.25);
 }
+/// The tool says when a long command becomes a job, which depends on the session's
+/// settings and commands. A fork has neither, and still says the same.
+#[tokio::test]
+async fn the_fork_offers_the_tool_as_the_session_words_it() {
+    let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
+    let worded = ToolDefinition::bash_with_timeout(DefaultTimeout::Kills(45));
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let mut limits = ShellSettings::new(dir.path());
+    limits.default_timeout_s = 45;
+    let log = Arc::new(Log::default());
+    let fanout = Fanout::new(
+        Arc::clone(&log) as Arc<dyn EventSink>,
+        Arc::new(DiscardEvents),
+        FANOUT_CAPACITY,
+        Vec::new(),
+    );
+    let session = Session::start(
+        settings(dir.path()),
+        prompt(),
+        Arc::clone(&model) as Arc<dyn Provider>,
+        Shell::new(Arc::new(LocalExecutor::new()), limits),
+        Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+    );
+    let parent = driven(session, fanout, log, dir);
+    parent.say("first").await;
+
+    let fork = parent.handle.ephemeral_fork().await.expect("a fork");
+    fork.ask("and then?").await.expect("the fork answers");
+
+    let asked = model.asked();
+    assert_eq!(asked[0].tools, worded);
+    assert_eq!(asked[1].tools, worded);
+}
+
 /// A side question is a request like any other the session makes, so it speaks
 /// the model's dialect and carries its knobs. The one it leaves out is a forced
 /// tool call, which a copy that refuses every call could never answer.
