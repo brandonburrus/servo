@@ -297,6 +297,8 @@ debug = "line-tables-only"
 # Panic stays unwinding: plugin hooks rely on `catch_unwind`.
 [profile.dist]
 inherits = "release"
+# For size: `3` makes an archive a quarter larger and takes a quarter longer.
+opt-level = "s"
 lto = "off"
 codegen-units = 16
 strip = true
