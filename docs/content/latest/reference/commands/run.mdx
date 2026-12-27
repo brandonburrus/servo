@@ -223,21 +223,23 @@ When a command is refused because no terminal shows the session, the model reads
 
 ## Attach files
 
-`--attach <path>` puts a file in front of the model along with the task. Servo
-reads the file's first bytes to decide what it is, so the name does not matter:
-a PDF called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is
-refused. Audio is read the same way: a WAV starts with `RIFF` and `WAVE`, and an
-MP3 with an ID3v2 tag (version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
-Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of
-its own.
+`--attach <path>` puts a file in front of the model along with the task. Servo reads the
+file's first bytes to decide what it is, so the name does not matter: a PDF called
+`photo.png` is sent as a PDF, and a text file called `scan.pdf` is refused. Audio is
+read the same way: a WAV starts with `RIFF` and `WAVE`, and an MP3 with an ID3v2 tag
+(version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
+
+Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of its own.
 
 The `chat_completions` encoder sends a recording as an `input_audio` part with its
-format (`wav` or `mp3`) and the bytes in base64. The `generate_content` encoder sends
-it as an `inlineData` part and the `interactions` encoder as an `audio` part. The
-`messages` and `responses` encoders refuse a recording, because their APIs have no
-form for one. Whether the model can listen is up
-to the model; a model whose `capabilities.parts` leaves out `audio` is refused the
-file before anything is sent, and one with nothing declared is sent it.
+format (`wav` or `mp3`) and the bytes in base64. The `generate_content` encoder sends it
+as an `inlineData` part and the `interactions` encoder as an `audio` part. The
+`messages` and `responses` encoders refuse a recording, because their APIs have no form
+for one.
+
+Whether the model can listen is up to the model; a model whose `capabilities.parts`
+leaves out `audio` is refused the file before anything is sent, and one with nothing
+declared is sent it.
 
 A file is checked before the run starts. A path that is missing, is not a regular
 file, cannot be read, is empty, is too large, or is not one of the seven kinds ends
@@ -272,12 +274,13 @@ Hint: change the entry or mode that asked for it, or start servo without a comma
 A command a `deny` entry refuses is not on the list, because permission would not
 have let it run. The exit code stays the turn's.
 
-With `--on-ask fail` the run ends at the first command that needs an answer, with
-exit code `5` and no further model request. A `deny` entry does not end it. In
-`auto` mode a first flag does not end it either. It ends where a person would have
-been asked, such as when the model repeats a flagged command or a review fails. A
-[`permission_request` hook](/reference/built-in-plugins/hooks/) in your user
-config can answer in place of a person, and what it answers does not end the run.
+With `--on-ask fail` the run ends at the first command that needs an answer, with exit
+code `5` and no further model request. A `deny` entry does not end it. In `auto` mode a
+first flag does not end it either. It ends where a person would have been asked, such as
+when the model repeats a flagged command or a review fails.
+
+A [`permission_request` hook](/reference/built-in-plugins/hooks/) in your user config
+can answer in place of a person, and what it answers does not end the run.
 
 When the sandbox stops a command at a file an `ask` entry guards, that needs
 permission too. The command is not run again, and `--approve always` does not
@@ -630,13 +633,15 @@ gets a `warning:` line of its own. The child then lists as `interrupted` in
 
 ## Streams and exit codes
 
-Without `--json`, the answer goes to stdout and progress (command blocks,
-warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
-plain answer stream stays empty. The first event is `session.created` for a new
-or forked run and `session.resumed` for a resumed run, and both carry the
-stream's `schema_version` (currently `10`). `model.error` and `command.reaped` also print a
-human line on stderr in JSON mode so a failure or a reaped command is not hidden
-inside the log, while stdout remains parseable JSONL.
+Without `--json`, the answer goes to stdout and progress (command blocks, warnings,
+retries) goes to stderr. With `--json`, stdout is an event log and the plain answer
+stream stays empty. The first event is `session.created` for a new or forked run and
+`session.resumed` for a resumed run, and both carry the stream's `schema_version`
+(currently `10`).
+
+`model.error` and `command.reaped` also print a human line on stderr in JSON mode so a
+failure or a reaped command is not hidden inside the log, while stdout remains parseable
+JSONL.
 
 While the OS keychain waits to be unlocked, stderr says so once, also with `--quiet`:
 `servo: Waiting for OS Keychain...`.
@@ -668,13 +673,14 @@ A turn stopped because a plugin hook failed is a failure and exits `1`, with the
 `Error:` line saying `the hook faulted` and the `Hint:` line naming the plugin.
 A turn a plugin stopped for any other purpose is not a failure and exits `0`.
 
-A plugin hook that fails follows its fault policy. Gating hooks fail closed:
-they stay active and the call ends the turn or denies the tool with reason
-`the hook faulted: <message>`. Observer and bookkeeping hooks fail open: only
-that hook is turned off for the rest of the session and the action continues.
-Either way the plugin's first fault is recorded as `plugin.error`, and
-`servo run` prints one `warning: plugin <name> failed at <point>: <message>`
-line on stderr, which `-q` keeps and `--json` keeps off stdout.
+A plugin hook that fails follows its fault policy. Gating hooks fail closed: they stay
+active and the call ends the turn or denies the tool with reason
+`the hook faulted: <message>`. Observer and bookkeeping hooks fail open: only that hook
+is turned off for the rest of the session and the action continues.
+
+Either way the plugin's first fault is recorded as `plugin.error`, and `servo run`
+prints one `warning: plugin <name> failed at <point>: <message>` line on stderr, which
+`-q` keeps and `--json` keeps off stdout.
 
 | Exit | Meaning |
 |---|---|

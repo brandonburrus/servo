@@ -183,13 +183,14 @@ server reports once connected. The host asks every command, with the
 - `Err` fails the call the way a failed `invoke` does. It does not fall back to
   the spec's text.
 
-`help` runs on the same task as `invoke` would, so the session that hosts the
-command is in scope for it. Only a lone flag reaches `help`: `--help` or `-h`
-beside any other argument, such as `<tool> --help`, is an ordinary call to
-`invoke`, unless it follows a subcommand that the spec has a help text for. The
-call is recorded as `command.invoked` and `command.finished` with
-the exit code it ended with, whichever side chose it. External executable
-commands cannot override `help`; the host answers theirs from the spec.
+`help` runs on the same task as `invoke` would, so the session that hosts the command is
+in scope for it. Only a lone flag reaches `help`: `--help` or `-h` beside any other
+argument, such as `<tool> --help`, is an ordinary call to `invoke`, unless it follows a
+subcommand that the spec has a help text for.
+
+The call is recorded as `command.invoked` and `command.finished` with the exit code it
+ended with, whichever side chose it. External executable commands cannot override
+`help`; the host answers theirs from the spec.
 
 ## External executable commands
 

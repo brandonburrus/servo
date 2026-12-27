@@ -190,14 +190,15 @@ unexported variables, and `set` or `shopt` options are not kept.
 | The shell's folder no longer exists | The command does not run. Passing `dir` gets out of it. |
 | The session is resumed or forked, or an agent starts | Every name starts clean. Variables are held in memory and never written to disk. |
 
-Variables that Servo or the sandbox sets, such as `SESSION`, `PAGER`, and `TMPDIR`,
-are set again for every command, and the session's own commands stay first on
-`PATH`. A withheld key stays withheld even when a command exports it. Some
-variables are never kept because they can run code before the command or change how
+Variables that Servo or the sandbox sets, such as `SESSION`, `PAGER`, and `TMPDIR`, are
+set again for every command, and the session's own commands stay first on `PATH`. A
+withheld key stays withheld even when a command exports it.
+
+Some variables are never kept because they can run code before the command or change how
 it is read: `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT`,
 `POSIXLY_CORRECT`, `PS4`, `CDPATH`, `LOCPATH`, and every `LD_*` and `DYLD_*` variable.
-`LC_ALL`, `LC_CTYPE`, and `LANG` are kept only when they are empty, `C`, `POSIX`, or name
-UTF-8, such as `en_US.UTF-8`.
+`LC_ALL`, `LC_CTYPE`, and `LANG` are kept only when they are empty, `C`, `POSIX`, or
+name UTF-8, such as `en_US.UTF-8`.
 
 ## What a plugin can change
 
@@ -260,13 +261,14 @@ session opens, and `agent.ended` each time it stops working. A tree of sessions
 shares one queue, so only `agents.max_running` of them ask a model at once, and
 one that waits for its own agents gives its place up.
 
-An ending is delivered between two model requests of a running turn, or as a turn of
-its own in an idle session. The parent reads a developer message with the facts,
-then `agent.report` with the agents' words in the `user` role. Which endings are
-still owed is read from the log, so a crash neither loses nor repeats one. What the
-owner told an agent directly is recorded as `agent.directed` and reaches the parent the same
-way, before its next request, and starts no turn. See the
-[agents plugin](/reference/built-in-plugins/agents/).
+An ending is delivered between two model requests of a running turn, or as a turn of its
+own in an idle session. The parent reads a developer message with the facts, then
+`agent.report` with the agents' words in the `user` role.
+
+Which endings are still owed is read from the log, so a crash neither loses nor repeats
+one. What the owner told an agent directly is recorded as `agent.directed` and reaches
+the parent the same way, before its next request, and starts no turn. See the [agents
+plugin](/reference/built-in-plugins/agents/).
 
 ## Surfaces call the same session API
 

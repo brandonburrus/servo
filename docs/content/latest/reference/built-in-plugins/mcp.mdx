@@ -78,12 +78,18 @@ and `hook_timeout_s`, which are user-only like those of every plugin.
 | `oauth` | object | `http`, `sse` | A pre-registered OAuth client: `client_id` (string), `client_secret` (a secret reference only, and only beside a `client_id`), `scopes` (array of strings), and `callback_port` (integer from 1024 to 65535). |
 | `description` | string | all | The command's line in the command index, at most sixty words. Default: `Call tools on the <name> MCP server; run mcp-<name> to list them.` |
 | `start` | `"lazy"` \| `"eager"` | all | When the connection starts. Optional; `lazy` when absent, so the server connects on first use. `eager` starts it in the background when the session begins. |
-| `timeout_s` | integer | all | Seconds one tool call may run before Servo drops the connection. Optional; a whole number above zero, `120` when absent. If it runs out while you are answering an [elicitation](#elicitation), it starts over. The command also ends at its `bash` call's own timeout (`bash.default_timeout_s`, `120`, when the model names none), so a longer value needs a longer one there. A change applies after `/reload`. |
+| `timeout_s` | integer | all | Seconds one tool call may run before Servo drops the connection. Optional; a whole number above zero, `120` when absent. See [Call timeout](#call-timeout). A change applies after `/reload`. |
 | `disabled` | boolean | all | Keep the entry and do not use the server. Optional, `false` when absent. A disabled server registers no command and is not started, and keeps its login and approval. [`servo mcp disable`](/reference/commands/mcp/) writes it. |
 
 A server name is lower-case words joined by single hyphens, starting with a
 letter: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 28 characters, so `mcp-<name>`
 stays within the 32-character limit on command names.
+
+### Call timeout
+
+If `timeout_s` runs out while you are answering an [elicitation](#elicitation), it starts
+over. The command also ends at its `bash` call's own timeout (`bash.default_timeout_s`,
+`120`, when the model names none), so a longer value needs a longer one there.
 
 ### Working directory and relative paths
 
@@ -104,12 +110,14 @@ rewritten.
 ### Secret references
 
 A value in `env` or `headers` is either a plain string or a secret reference,
-`{ "secret": "<name>" }`. `oauth.client_secret` accepts only a reference. A
-reference is resolved from the secret store each time the server connects, so no
-secret value lives in config. A secret name is 1 to 200 characters from letters,
-digits, `.`, `_`, `/`, and `-`, and it cannot start or end with `/` or contain
-`//`. A config reference cannot start with `mcp/`: that prefix is reserved for
-stored OAuth logins (`mcp/<server>`), and a reference naming it is refused.
+`{ "secret": "<name>" }`. `oauth.client_secret` accepts only a reference. A reference is
+resolved from the secret store each time the server connects, so no secret value lives
+in config.
+
+A secret name is 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`, and
+it cannot start or end with `/` or contain `//`. A config reference cannot start with
+`mcp/`: that prefix is reserved for stored OAuth logins (`mcp/<server>`), and a
+reference naming it is refused.
 
 A reference to a secret that is not stored fails that server's connection with
 an error naming the secret and the `servo secret set <name>` command that stores
@@ -154,14 +162,15 @@ each file's block on its own. Every losing definition is reported as
 
 ### Project trust
 
-Project `mcp` entries are plugin entries, so a project needs a
-[trust grant](/docs/customize/configuration-and-trust/#trust-a-project) for its
-current content before its servers load. `servo run` refuses an untrusted
-project that defines servers, with an error naming the root and the
-`servo trust grant` hint. The terminal interface asks before it opens a
-session, and if you decline, Servo exits or starts without the project's
-config, as `trust.deny_behavior` says. `servo mcp ls` leaves an untrusted
-project's servers out and names the project on stderr.
+Project `mcp` entries are plugin entries, so a project needs a [trust
+grant](/docs/customize/configuration-and-trust/#trust-a-project) for its current content
+before its servers load. `servo run` refuses an untrusted project that defines servers,
+with an error naming the root and the `servo trust grant` hint. The terminal interface
+asks before it opens a session, and if you decline, Servo exits or starts without the
+project's config, as `trust.deny_behavior` says.
+
+`servo mcp ls` leaves an untrusted project's servers out and names the project on
+stderr.
 
 Even in a trusted project, each server runs only after you approve its exact
 effective definition (SHA-256 over every anchored field), on the page that `/mcp`
@@ -418,14 +427,14 @@ The plugin keeps one connection per effective server for a session.
   never leave the server's origin. A JSON reply or one event over 16 MiB fails
   the request.
 
-- **Legacy SSE.** The client opens the event stream at `url`, waits up to 15
-  seconds for the `endpoint` event, and posts JSON-RPC messages to that
-  endpoint, with replies arriving on the stream. A stream is ended as idle
-  after the same time as in streamable HTTP. An endpoint
-  on a different origin than `url` is refused, so a server cannot redirect the
-  client's headers elsewhere. No redirects are followed. The bearer token is
-  read for every request, so a login that expires during a long session is
-  refreshed.
+- **Legacy SSE.** The client opens the event stream at `url`, waits up to 15 seconds for
+  the `endpoint` event, and posts JSON-RPC messages to that endpoint, with replies
+  arriving on the stream. A stream is ended as idle after the same time as in streamable
+  HTTP.
+
+  An endpoint on a different origin than `url` is refused, so a server cannot redirect
+  the client's headers elsewhere. No redirects are followed. The bearer token is read
+  for every request, so a login that expires during a long session is refreshed.
 - **Retries and reconnecting.** A start that fails because the server may not be
   up yet, such as a remote server that refuses the connection, is tried again up
   to three times, waiting 0.5, 1, and 2 seconds.
@@ -439,12 +448,13 @@ The plugin keeps one connection per effective server for a session.
   handshake that takes over 30 seconds, a missing secret, and a server that
   needs a login.
 
-  When a request finds the connection closed, because the program exited or the
-  stream ended, Servo drops it and the next request starts a new one, so a
-  server that recovers is used again without a reload. A tool call still
-  unanswered after the server's `timeout_s` (120 seconds unless set) or a tool listing after 60 seconds drops that
-  connection and fails with a reconnect hint. A failed request from an older
-  connection is not allowed to drop a newer one.
+  When a request finds the connection closed, because the program exited or the stream
+  ended, Servo drops it and the next request starts a new one, so a server that recovers
+  is used again without a reload.
+
+  A tool call still unanswered after the server's `timeout_s` (120 seconds unless set)
+  or a tool listing after 60 seconds drops that connection and fails with a reconnect
+  hint. A failed request from an older connection is not allowed to drop a newer one.
 
   A call that was in flight when the connection closed or timed out is not
   repeated, because a tool call may already have had its effect. It fails with
@@ -492,12 +502,13 @@ compiled-in roots, default to a 30-second timeout, and fail on a response over
    listens on `127.0.0.1` at `/callback`, on `oauth.callback_port` if set, else
    on the saved registration's port when free, else on an ephemeral port.
 
-   The listener serves at most 32 connections at once; extra connections get a
-   fixed 503 page. Each has 10 seconds to send a request head of at most 8 KiB:
-   oversized requests get 400 and other paths get 404. A callback with a wrong
-   or missing `state`, or a malformed one, gets a fixed 400 and the wait goes
-   on, because any local process can reach the port. A supplied `iss` must match
-   the resolved issuer, or the code is not exchanged and nothing is stored. A
+   The listener serves at most 32 connections at once; extra connections get a fixed 503
+   page. Each has 10 seconds to send a request head of at most 8 KiB: oversized requests
+   get 400 and other paths get 404.
+
+   A callback with a wrong or missing `state`, or a malformed one, gets a fixed 400 and
+   the wait goes on, because any local process can reach the port. A supplied `iss` must
+   match the resolved issuer, or the code is not exchanged and nothing is stored. A
    provider error with the right `state` ends the login.
 
    Servo opens the system browser (`open` on macOS, `xdg-open` elsewhere) and
@@ -506,14 +517,15 @@ compiled-in roots, default to a 30-second timeout, and fail on a response over
    session transcript or sent to the model. Servo waits up to five minutes for
    the redirect.
 
-4. **Storage.** The credentials (client id, tokens, granted scopes, issuer, and
-   the server URL they were issued for) are one JSON value in the secret store
-   under the name `mcp/<server>`. A dynamic registration, including its client
-   secret if one was issued, stays in `mcp/<server>/client` and is never
-   printed. A configured client secret is read from its own secret each time and
-   is never written into `mcp/<server>`. A stored credential is ignored when its
-   URL no longer matches the server's `url`, or when its client id differs from
-   a pinned `oauth.client_id`, so a re-pointed server asks for a new login.
+4. **Storage.** The credentials (client id, tokens, granted scopes, issuer, and the
+   server URL they were issued for) are one JSON value in the secret store under the
+   name `mcp/<server>`. A dynamic registration, including its client secret if one was
+   issued, stays in `mcp/<server>/client` and is never printed.
+
+   A configured client secret is read from its own secret each time and is never written
+   into `mcp/<server>`. A stored credential is ignored when its URL no longer matches
+   the server's `url`, or when its client id differs from a pinned `oauth.client_id`, so
+   a re-pointed server asks for a new login.
 5. **Use.** A connection loads the credential and sends the access token as a
    bearer token, refreshing it shortly before it expires and writing the
    refreshed token back. Refreshes are serialized across Servo processes with a

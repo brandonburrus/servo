@@ -23,11 +23,13 @@ touches that place. The plugin is on by default; setting
 exists is shown under its own name, in list order.
 
 - A file is shown up to `max_context_read_tokens` (default 3500) and
-  `max_context_read_lines` (default 200), whichever is reached first. A longer
-  file is cut after a whole line and ends with a note such as
-  `[truncated: shown 200 of 412 lines; read AGENTS.md for the rest]`, so the
-  model can `cat` the remainder. A single line longer than the whole byte cap is
-  cut inside that line instead, and the note counts bytes:
+  `max_context_read_lines` (default 200), whichever is reached first. A longer file is
+  cut after a whole line and ends with a note such as
+  `[truncated: shown 200 of 412 lines; read AGENTS.md for the rest]`, so the model can
+  `cat` the remainder.
+
+  A single line longer than the whole byte cap is cut inside that line instead, and the
+  note counts bytes:
   `[truncated: shown 14000 of 20000 bytes; read AGENTS.md for the rest]`.
 - A file reached twice is shown once. A `CLAUDE.md` that is a symlink to
   `AGENTS.md` is one file, and two different files with identical content count
@@ -36,12 +38,11 @@ exists is shown under its own name, in list order.
 - A symlink is followed only when its target is inside the workspace. A link to
   a file or directory outside it is skipped, for root files, nested files, and
   rule files alike.
-- When a context file named in `files` without a `/` also exists in a
-  subdirectory and `read_nested` is on, the prompt says how those files reach the
-  model: `Context files in subdirectories are auto-attached to a bash command's
-  output the first time it touches that directory.` With `read_nested` off the
-  prompt says nothing about them. Hidden directories, `target`, and
-  `node_modules` are not searched for this.
+- When a context file named in `files` without a `/` also exists in a subdirectory and
+  `read_nested` is on, the prompt says how those files reach the model:
+  `Context files in subdirectories are auto-attached to a bash command's output the first time it touches that directory.`
+  With `read_nested` off the prompt says nothing about them. Hidden directories,
+  `target`, and `node_modules` are not searched for this.
 
 ### Nested files
 

@@ -73,13 +73,14 @@ Narrower types convert into `Error`, so `?` works from them:
 | `SessionError` | `Reentrant`, `Locked`, `Refused` | `Reentrant`, `Locked`, `Invalid` |
 | `PluginError` | `new(plugin, message)`, then `with_point` | `Error::Plugin` |
 
-Errors returned from a command become `-32003` and exit `1` at the shim. In a
-hook, an error, panic, timeout, or invalid answer discards the hook's changes to
-a scratch copy and follows its fault policy. Gating points fail closed: the hook
-stays active and the call returns `Stop` or `Deny` with reason
-`the hook faulted: <message>`. Observer and bookkeeping points fail open: only
-that hook is turned off for the session. The first fault from a plugin in a
-session emits `plugin.error`.
+Errors returned from a command become `-32003` and exit `1` at the shim. In a hook, an
+error, panic, timeout, or invalid answer discards the hook's changes to a scratch copy
+and follows its fault policy.
+
+Gating points fail closed: the hook stays active and the call returns `Stop` or `Deny`
+with reason `the hook faulted: <message>`. Observer and bookkeeping points fail open:
+only that hook is turned off for the session. The first fault from a plugin in a session
+emits `plugin.error`.
 
 ## Related
 

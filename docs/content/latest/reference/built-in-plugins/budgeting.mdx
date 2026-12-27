@@ -34,7 +34,7 @@ name.
 | Point | Wire name | Phase | Does |
 |---|---|---|---|
 | `TurnStart` (limits only) | `turn_start` | `Normal` | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
-| `ModelRequest` (limits only) | `model_request` | `Late` | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, if a `cost` limit cannot be checked because the model has no known price, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first. |
+| `ModelRequest` (limits only) | `model_request` | `Late` | Runs after the plugins that rewrite the request, so it measures what will be sent. [Stops the turn](#when-a-request-is-stopped), or counts the request, and the turn if it is the turn's first. |
 | `ModelResponse` (always) | `model_response` | `Normal` | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
@@ -64,6 +64,14 @@ can stop being recorded while `turns` and `requests` remain enforced.
 stderr, and the terminal interface warns in the transcript. A fail-closed stop
 ends a headless run with exit `1`; the terminal interface shows the stop and
 stays open.
+
+### When a request is stopped
+
+`model_request` stops the turn in any of these cases:
+
+- `requests`, `tokens`, or `cost` is reached.
+- A `cost` limit cannot be checked because the model has no known price.
+- With `predictive_stopping`, the request's estimated input would cross `tokens` or `cost`.
 
 ## Settings
 
@@ -178,13 +186,15 @@ is a floor, and the next check stops a request whose reply overshot.
 
 ## How cost is counted
 
-A provider that says what it charged, as
-[GitHub Copilot](/reference/built-in-plugins/copilot/#cost) does, has the last word: that
-amount is the cost of the reply. For every other one, a reply's cost is worked out from its usage and the model's price. The price's
-rates are those of the tier the request's `input_tokens` falls in: the highest
-tier whose size the input is more than, else the base rates. Tiers come from the
-catalog only, and a tier charges every token of the request at its rates, not
-only the ones past its size.
+A provider that says what it charged, as [GitHub
+Copilot](/reference/built-in-plugins/copilot/#cost) does, has the last word: that amount
+is the cost of the reply. For every other one, a reply's cost is worked out from its
+usage and the model's price.
+
+The price's rates are those of the tier the request's `input_tokens` falls in: the
+highest tier whose size the input is more than, else the base rates. Tiers come from the
+catalog only, and a tier charges every token of the request at its rates, not only the
+ones past its size.
 
 | Part | Tokens | Rate |
 |---|---|---|
@@ -270,11 +280,13 @@ what the budget does not cover.
 keyed on the kind, not on the plugin id or the reason's text, so another plugin's
 limit exits `4` too. It prints the reason and the plugin's hint on stderr first.
 
-For a reached limit the hint says to raise or remove it under `budgeting.limits`
-and resume with `servo run -r`; for an unreadable log it says to check that the
-session log is readable or remove the limits; for an unpriced model under a cost
-limit it says to price the model or remove `budgeting.limits.cost`, then resume. For a
-`servo run --max-*` limit it says to run again with a higher one or without it.
+| The run stopped for | The hint says to |
+|---|---|
+| A reached limit | Raise or remove it under `budgeting.limits` and resume with `servo run -r`. |
+| An unreadable log | Check that the session log is readable or remove the limits. |
+| An unpriced model under a cost limit | Price the model or remove `budgeting.limits.cost`, then resume. |
+| A `servo run --max-*` limit | Run again with a higher one or without it. |
+
 The terminal interface shows the stop and exits `0` when you quit. See
 [`servo run`](/reference/commands/run/).
 

@@ -11,17 +11,19 @@ can be turned off with `tui.disabled`.
 
 ## Contributions
 
-- The interactive terminal frontend with a transcript, streaming replies, tool
-  output, and a prompt. Fenced code is highlighted, and a `diff` or `patch`
-  fence shows added lines in green and removed lines in red. A `mermaid` fence
-  is drawn as a diagram, and shown as its source when the terminal is too narrow
-  for every label or the diagram is of a kind that is not drawn. A web or mail link,
-  and a web address written out, is
-  [clickable](/reference/configuration/keybinds/#open-a-link) in a terminal that
-  supports OSC 8 links. A link's address is shown beside its words. A turn that carried files shows one dim row per file
-  under its words, naming the kind and the file name (`Image · shot.png`,
-  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`. Ghostty and
-  kitty also [show the image](#images-in-the-conversation).
+- The interactive terminal frontend with a transcript, streaming replies, tool output, and
+  a prompt:
+  - Fenced code is highlighted, and a `diff` or `patch` fence shows added lines in green and
+    removed lines in red.
+  - A `mermaid` fence is drawn as a diagram, and shown as its source when the terminal is
+    too narrow for every label or the diagram is of a kind that is not drawn.
+  - A web or mail link, and a web address written out, is
+    [clickable](/reference/configuration/keybinds/#open-a-link) in a terminal that supports
+    OSC 8 links. A link's address is shown beside its words.
+  - A turn that carried files shows one dim row per file under its words, naming the kind
+    and the file name (`Image · shot.png`, `PDF · spec.pdf`). A name too long for the
+    terminal is cut with `…`. Ghostty and kitty also
+    [show the image](#images-in-the-conversation).
 - Paste handling: a large paste is held behind one `[Pasted N lines]`
   placeholder and sent whole, and pasted text is never a command, a shell line,
   or a mention.
@@ -97,9 +99,11 @@ can be turned off with `tui.disabled`.
   [you arrange](/reference/configuration/config-json/#title-line-and-status-line).
 - A closing row for each turn: `✓ Completed in 2m 14s`, `■ Stopped after 21s`, or
   `✗ Failed after 8s`, then what the turn cost and the lines it changed, such as
-  `$0.42   +18 −4`. The cost keeps growing while an agent works for that turn. A cost
-  or a count that Servo does not know is left out. On a model that chooses others, such as
-  Copilot Fusion, the row ends with the ones it used: `Fusion used Opus 5.6 and GPT-5.5`.
+  `$0.42 +18 −4`. The cost keeps growing while an agent works for that turn. A cost or a
+  count that Servo does not know is left out.
+
+  On a model that chooses others, such as Copilot Fusion, the row ends with the ones it
+  used: `Fusion used Opus 5.6 and GPT-5.5`.
 - Your question stays on the first row of the conversation, with how many rows up it
   is, while you read an answer longer than the terminal.
 - Scrolling down goes past the end until one row of the conversation is left.
@@ -257,12 +261,14 @@ Only the file name is shown in any other terminal, inside tmux, screen, or Zelli
 
 ## Lines that wait
 
-A line you send before the session is open, or while a slash command runs, is held
-under `Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands are looked up, when
-it goes out. Held lines go out in the order you sent them, and a line you send
-while others are still held joins the end. `/quit` is not held.
-A line held behind `/new`, or behind `/sessions` with the title or ID of a session, goes to
-the session it opens. With neither, the line comes back to the prompt.
+A line you send before the session is open, or while a slash command runs, is held under
+`Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands
+are looked up, when it goes out. Held lines go out in the order you sent them, and a
+line you send while others are still held joins the end.
+
+`/quit` is not held. A line held behind `/new`, or behind `/sessions` with the title or
+ID of a session, goes to the session it opens. With neither, the line comes back to the
+prompt.
 
 Each held line waits for the work ahead of it:
 
@@ -293,7 +299,7 @@ validation rules.
 | Key | Default | Behavior |
 |---|---|---|
 | `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
-| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, the background jobs those calls started, the questions those calls asked, loaded skills, MCP tool calls, and the agents that were started or completed into one summary row (`Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call likewise counts as a called MCP tool instead of a command; listing, `--grep`, and `--help` are not calls. A successful `agent start` counts as a started agent, and a successful `agent run` and the answer of an agent that finished count as a completed one; an agent that ended any other way stays visible. `Ctrl+O` expands one group and `Esc` closes it. |
+| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. See [Condensed turns](#condensed-turns). |
 | `thinking_verbosity` | `"line"` | How a thought is shown while the model writes it: `line` shows the start of its newest line, `block` shows its last rows. |
 | `max_width` | `120` | The most columns of the conversation, 60 or more, or `"full"`. In a wider terminal it is in the middle. Pages and other full screens use the whole terminal. User-only. |
 | `max_completions` | `8` | The most rows of the completion list, 1 to 32. `0` turns the list off. User-only. |
@@ -309,6 +315,29 @@ validation rules.
 | `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
+
+### Condensed turns
+
+With `transcript_verbosity` at `condensed`, one summary row stands for contiguous work, such
+as `Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`.
+The current action stays visible until the next arrives. `Ctrl+O` expands one group and
+`Esc` closes it.
+
+These fold into the row:
+
+| Work | What counts |
+|---|---|
+| Thoughts | Pure thoughts. |
+| Commands | Working or succeeded ones. |
+| Background jobs | Those the calls started. A successful `job start` counts as a started background job instead of a command. Failed or unclosed starts do not count. |
+| Questions | Those the calls asked. |
+| Skills | Loaded skills. |
+| MCP tool calls | A successful one counts as a called MCP tool instead of a command. Listing, `--grep`, and `--help` are not calls. |
+| Agents | A successful `agent start` counts as a started agent. A successful `agent run` and the answer of an agent that finished count as a completed one. |
+
+Prose, notes, failures, user turns, and an agent that ended any other way stay visible.
+
+### Keys and colors
 
 Keys are not a `tui` setting. They live in their own file,
 `~/.servo/keybinds.json`, which the `/keybinds` screen edits; see

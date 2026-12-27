@@ -98,12 +98,15 @@ The first eight points and `TurnEnd` have a typed trait. Every other point reach
 `hook_event_name` names the point.
 
 A `ConfiguredHook` answers with a `HookOutcome`, which is `#[non_exhaustive]`:
-`Continue`, `Stop { reason }` (ends the turn with reason `stopped`, naming the
-plugin and reason in the `stopped_by` of `turn.finished`), `Deny { reason }` (refuses the tool call, permission request, or
-elicitation), `Allow { reason }` (at a permission request, lets the line run once,
-or grants only the narrow offered capability once for a rerun), `Ask { reason }` (escalates to the owner at a
-permission or elicitation request), and `Block { reason }` (stops at an
-operation boundary without ending the turn).
+
+| Outcome | Effect |
+|---|---|
+| `Continue` | Goes on. |
+| `Stop { reason }` | Ends the turn with reason `stopped`, naming the plugin and reason in the `stopped_by` of `turn.finished`. |
+| `Deny { reason }` | Refuses the tool call, permission request, or elicitation. |
+| `Allow { reason }` | At a permission request, lets the line run once, or grants only the narrow offered capability once for a rerun. |
+| `Ask { reason }` | Escalates to the owner at a permission or elicitation request. |
+| `Block { reason }` | Stops at an operation boundary without ending the turn. |
 
 A point accepts only the outcomes it allows; an unsupported outcome is a fault.
 
@@ -174,13 +177,14 @@ session directory, which holds the log and the host's own files.
 [command or slash command](/reference/plugin-sdk/frontends/#session-lifecycle-and-handles)
 . `servo_agent_sdk::PLUGIN_STATE_DIR` is the directory's name, `"plugins"`.
 
-`spawn(spec)` starts a process where the session's commands run, confined as they are and
-with their environment. `SpawnSpec::own_state` names one folder inside `plugin_dir()` that
-this process may write to, which no command of the model can ask for. The folder has to
-exist and be given by its real path. The caller ends the process, and nothing it prints is
-recorded. It is an error when the host has no executor to give. `is_sandboxed()` says
-whether those commands are confined at all: when they are not, start nothing that the
-project could have named.
+`spawn(spec)` starts a process where the session's commands run, confined as they are
+and with their environment. `SpawnSpec::own_state` names one folder inside
+`plugin_dir()` that this process may write to, which no command of the model can ask
+for. The folder has to exist and be given by its real path.
+
+The caller ends the process, and nothing it prints is recorded. It is an error when the
+host has no executor to give. `is_sandboxed()` says whether those commands are confined
+at all: when they are not, start nothing that the project could have named.
 
 ### Storing files
 
@@ -225,17 +229,22 @@ of a stop made for a faulted fail-closed hook, `5` for `StopKind::PERMISSION`,
 which the host uses for `--on-ask fail`, and `0` for any other. A plain
 `stop(reason)` has no kind.
 
-A plugin hook's fault follows its `fault_policy()`: gating points (`TurnStart`,
-`UserMessage`, `ModelRequest`, `ToolBefore`) default to `FailClosed`, keeping the
-hook active and turning the fault into `Stop` or `Deny` with reason
-`the hook faulted: <message>`; observer and bookkeeping points default to
-`FailOpen`, turning off only that hook for the rest of the session. A hook on a
-gating point that only observes or records state can override `FailOpen`, while
-`RedactionHook` overrides every point to `FailClosed`; at a point with no stop or
-deny verdict a fail-closed hook still stays active, drops its change, and lets
-the action continue. The first fault per plugin emits `plugin.error{plugin,
-point, message}`; later faults from it do not repeat the event. Cancellation is
-not a fault: the copy is dropped, no event is emitted, and the hook returns
+A plugin hook's fault follows its `fault_policy()`:
+
+| Points | Default | What a fault does |
+|---|---|---|
+| Gating points (`TurnStart`, `UserMessage`, `ModelRequest`, `ToolBefore`) | `FailClosed` | The hook stays active, and the fault becomes `Stop` or `Deny` with reason `the hook faulted: <message>`. |
+| Observer and bookkeeping points | `FailOpen` | Only that hook is turned off for the rest of the session. |
+
+A hook on a gating point that only observes or records state can override `FailOpen`, while
+`RedactionHook` overrides every point to `FailClosed`. At a point with no stop or deny
+verdict, a fail-closed hook still stays active, drops its change, and lets the action
+continue.
+
+The first fault per plugin emits `plugin.error{plugin, point, message}`; later faults from
+it do not repeat the event.
+
+Cancellation is not a fault: the copy is dropped, no event is emitted, and the hook returns
 `Continue` while the caller's cancellation check decides the turn's outcome.
 
 At `PermissionRequest` the payload's `kind` says what is asked, `approval_id` holds
@@ -256,13 +265,13 @@ compaction plugin declares 120, the checkpoints and jobs plugins 30, and the
 hooks plugin 600); the config key overrides it. A configured handler's
 `timeout_s` is capped by the hooks plugin timeout.
 
-A `/reload` keeps what the session built up: plugin state, hooks turned off by
-fail-open faults, and plugins that already reported a fault belong to the
-session, not to the reloaded plugin set, so a plugin removed and added back finds
-the state it left. Configured handlers disabled by a panic or timeout can run
-again after `/reload`. In a session that has started, a plugin the reload adds gets
-`session_start`, and one it removes gets `session_end` with reason `completed`,
-so each plugin sees a matching pair.
+A `/reload` keeps what the session built up: plugin state, hooks turned off by fail-open
+faults, and plugins that already reported a fault belong to the session, not to the
+reloaded plugin set, so a plugin removed and added back finds the state it left.
+
+Configured handlers disabled by a panic or timeout can run again after `/reload`. In a
+session that has started, a plugin the reload adds gets `session_start`, and one it
+removes gets `session_end` with reason `completed`, so each plugin sees a matching pair.
 
 A `ModelRequest` hook receives the canonical request and may set or clear
 `reasoning_effort` alongside editing messages, tools, the prompt, and params.

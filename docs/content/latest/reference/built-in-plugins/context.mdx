@@ -92,13 +92,13 @@ no messages prints `messages: none`. The first line depends on what is known:
 | No reply yet | `context: window 8000 tokens from your config; no reply has reported its usage yet` |
 | Neither known | `context: usage unknown: no reply has reported it and the model's window is not set` |
 
-A resumed session reports the usage of its last reply. After a context edit or a
-model change that followed that reply, it reports none until the next reply
-lands. A reply that reports no usage leaves the last reading in place. A tool
-result has no id of its own: it is addressed through the assistant message that
-made the call, and
-that message's size includes its results. It also includes the model's reasoning
-when the model's endpoint is sent it back with each request.
+A resumed session reports the usage of its last reply. After a context edit or a model
+change that followed that reply, it reports none until the next reply lands. A reply
+that reports no usage leaves the last reading in place.
+
+A tool result has no id of its own: it is addressed through the assistant message that
+made the call, and that message's size includes its results. It also includes the
+model's reasoning when the model's endpoint is sent it back with each request.
 
 ### Editing
 
@@ -120,14 +120,17 @@ when the model's endpoint is sent it back with each request.
 Each prints what it did, for example
 `dropped msg_4: the model no longer sees them; the log keeps them`.
 
-A `drop` or a `summarize` also says that the provider's prompt cache is
-invalidated from the earliest message it names, unless the model's
-[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none`
-: messages after that point are sent at full price again, so an edit near the
-end costs less than one near the start. On the `messages` API it also leaves out
-the model's earlier thinking from that point on, because Claude rejects thinking
-whose earlier messages changed. Naming a pinned message in `drop` or
-`summarize` is refused, and the message says to unpin it first.
+A `drop` or a `summarize` also says that the provider's prompt cache is invalidated from
+the earliest message it names, unless the model's
+[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none` :
+messages after that point are sent at full price again, so an edit near the end costs
+less than one near the start.
+
+On the `messages` API it also leaves out the model's earlier thinking from that point
+on, because Claude rejects thinking whose earlier messages changed.
+
+Naming a pinned message in `drop` or `summarize` is refused, and the message says to
+unpin it first.
 
 ### Exit status
 
