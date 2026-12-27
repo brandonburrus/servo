@@ -18,16 +18,25 @@ out. The stamp is the frame's, not the poll's, so the harness's latency after th
 frame landed is not in it.
 
     python3 scripts/tui-bench.py [--runs N] [--binary PATH]
-        [--agents N | --project empty|large|worktree [--resume [--messages N]]]
+        [--agents N | --stream PIECES
+         | --project empty|large|worktree [--resume [--messages N]]]
         [--limit-first-frame MS] [--json PATH] [--baseline PATH] [--regression PCT]
 
-Without `--project` or `--agents` the surface starts in the current directory with the
+Without `--project`, `--agents`, or `--stream` the surface starts in the current directory with the
 settings of whoever measures, so the size of that project is in the numbers.
 
 `--agents` times the same key while that many agents work: a model endpoint inside
 this script has the session start them and then keeps every one of them streaming
 until the run is over. The run gets a home and a project of its own, so it reads no
 settings and stores no session of the person who measures.
+
+`--stream` times a reply of that many pieces while the endpoint sends it, fifty pieces
+a second. `delta` is the surface's own `since_delta_us`: how long the oldest piece a frame
+draws waited since its event reached the surface's process. `piece` is measured from
+outside: that same piece from the endpoint's write to the frame, so the request's
+connection, the parse, the redaction, and the way from the session's process are in it
+too. The key is typed in the middle of the reply. It has a home and a project of its
+own, as `--agents` does.
 
 `--project` measures in a project it generates, once for all the runs, with a home of
 its own that trusts it. `empty` is an empty directory. `large` is a git repository with
@@ -51,6 +60,7 @@ or used as a baseline later.
 """
 
 import argparse
+import bisect
 import contextlib
 import fcntl
 import http.server
@@ -119,16 +129,23 @@ MARK = "¤".encode()
 # model that thinks before it types sends, and far more often than a frame is due.
 WORD_SECONDS = 0.05
 
+# The gap between two pieces of the reply that `--stream` times: fifty a second, as a fast
+# model sends them, and still longer than a frame takes, so most pieces have their own.
+PIECE_SECONDS = 0.02
+
 
 class Measured(typing.NamedTuple):
     """One run: seconds to the first frame and until ready, microseconds for the keys,
-    and kibibytes resident. A field is None when the run could not measure it."""
+    and kibibytes resident. `deltas` and `pieces` are microseconds, one for each frame
+    of a streamed reply. A field is None when the run could not measure it."""
 
     cold: float
     keys: int
     resident: int | None
     ready: float | None = None
     busy: int | None = None
+    deltas: tuple = ()
+    pieces: tuple = ()
 
 
 def fields(line):
@@ -194,6 +211,14 @@ class Model(http.server.ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         """A client that hung up is a run that ended, not something to print."""
 
+    def reply_to(self, request):
+        """What this model does with `request`, as [`reply_to`] says it."""
+        return reply_to(request)
+
+    def say(self, answer, text):
+        """Send `text` as the reply that `answer` carries."""
+        answer.delta({"content": text})
+
     def base_url(self):
         return f"http://127.0.0.1:{self.server_address[1]}/v1"
 
@@ -207,12 +232,33 @@ class Model(http.server.ThreadingHTTPServer):
             return self.streaming == self.agents and self.answered.is_set()
 
 
+class Writer(Model):
+    """A model that writes one reply, a piece at a time, and keeps when it sent each."""
+
+    def __init__(self, pieces):
+        super().__init__(0)
+        self.pieces = pieces
+        self.sent = []
+
+    def reply_to(self, request):
+        # Without tools it is the summarizer, asking for a title. No text is no title.
+        return ("the reply" if request.get("tools") else ""), None, False
+
+    def say(self, answer, text):
+        words = itertools.cycle(re.findall(r"\S+\s+", ANSWER + "\n\n"))
+        for piece in itertools.islice(words, self.pieces):
+            if self.over.wait(PIECE_SECONDS):
+                return
+            self.sent.append(time.time())
+            answer.delta({"content": piece})
+
+
 class Answer(http.server.BaseHTTPRequestHandler):
     """One request to the scripted model, answered as a stream."""
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
-        text, command, endless = reply_to(json.loads(self.rfile.read(length)))
+        text, command, endless = self.server.reply_to(json.loads(self.rfile.read(length)))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -221,7 +267,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
             return
         reason = "stop"
         if text:
-            self.delta({"content": text})
+            self.server.say(self, text)
         if command:
             reason = "tool_calls"
             arguments = {"command": self.server.command(), "description": "Start the agents"}
@@ -520,12 +566,75 @@ def run_in_project(binary, trace, place):
     return Measured(cold, keys, resident, ready, busy)
 
 
-def run_with_agents(binary, trace, agents):
-    """The same two while `agents` agents of the session stream their answers."""
-    with tempfile.TemporaryDirectory(prefix="servo-agent-tui-") as scratch, Model(agents) as model:
+@contextlib.contextmanager
+def bare_project():
+    """A new home and an empty project beside it, for as long as they are used."""
+    with tempfile.TemporaryDirectory(prefix="servo-agent-tui-") as scratch:
         home, project = os.path.join(scratch, "home"), os.path.join(scratch, "project")
         for directory in (home, project):
             os.mkdir(directory)
+        yield home, project
+
+
+def waits(written, sent):
+    """What each frame in the trace lines `written` says of a reply whose pieces were
+    `sent` then: the microseconds its oldest piece waited in the surface, and the
+    microseconds since that piece was sent.
+
+    The oldest piece of a frame is the last one sent before the surface had it, as long as
+    a piece reaches the surface before the next is sent. Only frames from the first piece
+    to the last count, since what follows a reply is drawn too.
+    """
+    sent = [round(at * 1e6) for at in sent]
+    waited, taken = [], []
+    for line in written:
+        frame = fields(line)
+        if "since_delta_us" not in frame:
+            continue
+        landed, wait = int(frame["at_unix_us"]), int(frame["since_delta_us"])
+        piece = bisect.bisect_right(sent, landed - wait) - 1
+        if piece >= 0 and landed <= sent[-1]:
+            waited.append(wait)
+            taken.append(landed - sent[piece])
+    return tuple(waited), tuple(taken)
+
+
+def run_streaming(binary, trace, length):
+    """One cold start, and a reply of `length` pieces with a key typed in its middle."""
+    with bare_project() as (home, project), Writer(length) as model:
+        env = isolated(home, model.base_url())
+        box, started = spawn(binary, trace, env, project)
+        try:
+            cold, _ = cold_start(binary, box, started)
+            ready = ready_after(box, started)
+            box.type(b"write\r")
+            deadline = time.monotonic() + 20 + 2 * length * PIECE_SECONDS
+
+            def until(done):
+                while not done():
+                    if time.monotonic() > deadline:
+                        raise SystemExit(f"only {len(model.sent)} of {length} pieces were sent")
+                    box.pump(0.02)
+
+            until(lambda: len(model.sent) >= length // 2)
+            keys = keystroke(binary, box, len(lines(trace)))
+            until(model.answered.is_set)
+            box.pump(0.5)
+            deltas, pieces = waits(lines(trace), model.sent)
+            if not deltas:
+                raise SystemExit(f"{binary} drew no frame while the reply was sent")
+            resident = box.resident()
+            os.kill(box.pid, signal.SIGTERM)
+            box.leave()
+        finally:
+            box.close()
+            end_sessions(binary, env)
+        return Measured(cold, keys, resident, ready, deltas=deltas, pieces=pieces)
+
+
+def run_with_agents(binary, trace, agents):
+    """The same two while `agents` agents of the session stream their answers."""
+    with bare_project() as (home, project), Model(agents) as model:
         with open(os.path.join(home, "config.json"), "w", encoding="utf-8") as handle:
             json.dump({"agents": {"max_running": agents}}, handle)
         env = isolated(home, model.base_url())
@@ -677,11 +786,25 @@ def p95(values):
     return sorted(values)[math.ceil(95 * len(values) / 100) - 1]
 
 
-def summarize(cold, keys, rss, runs, agents=0, ready=(), busy=(), no_frame=0):
+def metric(values):
+    """What a result records of the samples `values`."""
+    return {
+        "median": statistics.median(values),
+        "p95": p95(values),
+        "worst": max(values),
+        "samples": values,
+    }
+
+
+def summarize(
+    cold, keys, rss, runs, agents=0, ready=(), busy=(), no_frame=0, stream=0, deltas=(), pieces=()
+):
     """The recorded result for one benchmark run, with missing samples omitted."""
     result = {"runs": runs}
     if agents:
         result["agents"] = agents
+    if stream:
+        result["stream"] = stream
     if no_frame:
         result["plugin_key_no_frame"] = no_frame
     for name, values in (
@@ -689,15 +812,12 @@ def summarize(cold, keys, rss, runs, agents=0, ready=(), busy=(), no_frame=0):
         ("ready_ms", ready),
         ("keypress_ms", keys),
         ("plugin_key_ms", busy),
-        ("rss_mb" if agents else "idle_rss_mb", rss),
+        ("delta_ms", deltas),
+        ("piece_ms", pieces),
+        ("rss_mb" if agents or stream else "idle_rss_mb", rss),
     ):
         if values:
-            result[name] = {
-                "median": statistics.median(values),
-                "p95": p95(values),
-                "worst": max(values),
-                "samples": values,
-            }
+            result[name] = metric(values)
     return result
 
 
@@ -754,6 +874,13 @@ def main():
         "--agents", type=int, default=0, help="time the key while this many agents work"
     )
     parser.add_argument(
+        "--stream",
+        type=int,
+        default=0,
+        metavar="PIECES",
+        help="time a reply of this many pieces while it is sent",
+    )
+    parser.add_argument(
         "--project", choices=PROJECTS, help="measure in a generated project and a home of its own"
     )
     parser.add_argument(
@@ -788,6 +915,10 @@ def main():
         parser.error(f"--messages takes at least one message, not {args.messages}")
     if args.agents and args.project:
         parser.error("--agents makes a project of its own, so it does not take --project")
+    if args.stream and args.stream < 2:
+        parser.error(f"--stream takes at least two pieces, not {args.stream}")
+    if args.stream and (args.agents or args.project):
+        parser.error("--stream makes a project of its own, so it takes no --agents or --project")
     # Asked this way round so that a NaN, which no frame is ever over, is refused too.
     if args.limit_first_frame is not None and not args.limit_first_frame > 0:
         parser.error(
@@ -804,6 +935,8 @@ def main():
     if args.project:
         with project(binary, args.project, args.resume, args.messages) as place:
             runs = [traced(run_in_project, binary, place) for _ in range(args.runs)]
+    elif args.stream:
+        runs = [traced(run_streaming, binary, args.stream) for _ in range(args.runs)]
     elif args.agents:
         runs = [traced(run_with_agents, binary, args.agents) for _ in range(args.runs)]
     else:
@@ -815,7 +948,22 @@ def main():
     busy = [run.busy / 1000 for run in runs if run.busy is not None]
     no_frame = len(runs) - len(busy) if args.project else 0
 
-    result = summarize(cold, keys, rss, args.runs, args.agents, ready, busy, no_frame)
+    deltas = [wait / 1000 for run in runs for wait in run.deltas]
+    pieces = [wait / 1000 for run in runs for wait in run.pieces]
+
+    result = summarize(
+        cold,
+        keys,
+        rss,
+        args.runs,
+        args.agents,
+        ready,
+        busy,
+        no_frame,
+        args.stream,
+        deltas,
+        pieces,
+    )
     if args.project:
         result["project"] = args.project
         if args.resume:
@@ -824,20 +972,26 @@ def main():
             result["messages"] = args.messages
     if args.agents:
         print(f"with {args.agents} agents at work:")
+    if args.stream:
+        print(f"while a reply of {args.stream} pieces arrives:")
     if args.project:
         print(f"{where(result)}:")
     print(
         f"cold start to first frame: {spread(result['cold_start_ms'], 0)}, "
-        f"{args.runs} runs (target 150ms p95)"
+        f"{args.runs} runs (target 40ms p95)"
     )
     if ready:
-        print(f"ready for a prompt:        {spread(result['ready_ms'], 0)}")
+        print(f"ready for a prompt:        {spread(result['ready_ms'], 0)} (target 250ms p95)")
     print(f"keypress to render:        {spread(result['keypress_ms'], 1)} (target 16ms)")
+    if deltas:
+        print(f"delta to render:           {spread(result['delta_ms'], 1)} (target 50ms p95)")
+    if pieces:
+        print(f"piece sent to render:      {spread(result['piece_ms'], 1)}")
     if busy:
         print(f"key while /plugin runs:    {spread(result['plugin_key_ms'], 1)}")
     if no_frame:
         print(f"key while /plugin runs:    no frame in {no_frame} of {args.runs} runs")
-    if rss and args.agents:
+    if rss and (args.agents or args.stream):
         # The target is for a surface with nothing going on.
         print(
             f"resident set:              {statistics.median(rss):.0f}MB median, "
@@ -863,6 +1017,11 @@ def main():
     if args.baseline:
         with open(args.baseline, encoding="utf-8") as handle:
             baseline = json.load(handle)
+        if baseline.get("stream", 0) != args.stream:
+            raise SystemExit(
+                f"{args.baseline} was measured with a reply of {baseline.get('stream', 0)} "
+                f"pieces, not {args.stream}"
+            )
         if baseline.get("agents", 0) != args.agents:
             raise SystemExit(
                 f"{args.baseline} was measured with {baseline.get('agents', 0)} agents, "
