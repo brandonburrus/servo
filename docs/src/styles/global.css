@@ -3947,6 +3947,31 @@ details[open] > summary .ft-icon--open {
   transform: translateY(-1.5px);
 }
 
+.footer-credit {
+  margin: 4px 0 0;
+  color: var(--dim);
+  font-size: 0.8rem;
+}
+
+.footer-credit a {
+  border-radius: 4px;
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  transition: color var(--dur-fast) ease;
+}
+
+.footer-credit a:hover {
+  color: var(--accent);
+}
+
+.footer-credit a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .footer-controls {
   display: flex;
   align-items: center;

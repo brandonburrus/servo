@@ -213,7 +213,7 @@ the Lucide `key-round` icon. The landing page is a clean
 full-height cover without a header or footer, with a quiet flat `--dim`
 topographic contour backdrop drawn from a fresh random height map on each page
 load, three area cards with cyan accent icon tiles, and a quiet `v<version>`
-label under the cards. The footer carries a plain `Servo` wordmark and, on the
+label under the cards. The footer carries a `Servo` wordmark with a credit line below it and, on the
 right, a theme toggle and a bottom-anchored version menu with an in-menu search
 field, defaulting to the latest release. Hover changes alter fill, border, and
 wash only; nothing shifts, glows, or gains an inset edge.
