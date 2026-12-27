@@ -774,7 +774,11 @@ fn a_command_that_never_ends_does_not_hold_the_answers_of_a_wake() {
     let first = mock
         .requests_to("greet me")
         .into_iter()
-        .find(|request| told(request, "developer").iter().any(|said| said.contains("ended:")))
+        .find(|request| {
+            told(request, "developer")
+                .iter()
+                .any(|said| said.contains("ended:"))
+        })
         .expect("the answers arrive");
     let said = told(&first, "developer").join("\n");
     assert!(said.contains("agent 2 (first) finished"), "{said}");
@@ -799,6 +803,47 @@ fn a_time_limit_on_agents_alone_starts_a_turn_that_names_them() {
     );
     assert!(said.contains("This wake is used up"), "{said}");
     assert!(!said.contains("job logs"), "{said}");
+}
+
+#[test]
+fn a_server_stays_out_of_the_wait_for_the_rest_and_nothing_is_told_twice() {
+    let mock = Mock::start(vec![
+        runs(
+            "job start --exclude --name server -- sh -c 'sleep 0.5; echo server ready; sleep 300'\n\
+             wake 1 --on-output ready\n\
+             job list",
+        ),
+        says("waiting for the server"),
+        // Two wakes cover the check, and its end is one turn.
+        runs(
+            "job start --wake --name check -- sleep 0.5\n\
+             wake\n\
+             job wake 1",
+        ),
+        says("waiting for the check"),
+        runs("job kill 1"),
+        says("done"),
+    ]);
+    servo(&mock, &["run", "greet me", "--max-time", "30s"]);
+
+    let requests = mock.requests_to("greet me");
+    let results: Vec<String> = requests.iter().skip(1).map(tool_result).collect();
+    let said = told(requests.last().expect("a request"), "developer");
+    assert_eq!(requests.len(), 6, "no turn that nothing asked for");
+    assert!(results[0].contains("\texcluded\twake armed"), "{results:?}");
+    assert!(
+        results[2].contains("job wake is now the wake command; run: wake 1"),
+        "{results:?}"
+    );
+    assert!(results[4].contains("1: killed"), "{results:?}");
+    let [ready, ended] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert!(
+        ready.contains("job 1 (server) printed the text you waited for"),
+        "{ready}"
+    );
+    assert!(ended.contains("- 2 (check): exited 0"), "{ended}");
 }
 
 #[test]
