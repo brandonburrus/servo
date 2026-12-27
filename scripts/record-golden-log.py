@@ -139,7 +139,16 @@ def record(binary: Path, home: Path) -> str:
     }
 
     def servo(*args: str) -> None:
-        subprocess.run([binary, *args], cwd=home, env=env, check=True, timeout=120)
+        # `servo run` reads a piped stdin to its end, and one inherited from an agent's
+        # shell never ends.
+        subprocess.run(
+            [binary, *args],
+            cwd=home,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            check=True,
+            timeout=120,
+        )
 
     try:
         servo("run", "--no-stream", "hello")
