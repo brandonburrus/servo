@@ -284,6 +284,8 @@ pub(crate) struct FakeBackground {
     pub(crate) stop_all_fails: std::sync::atomic::AtomicBool,
     pub(crate) log_cap: std::sync::atomic::AtomicU64,
     no_ids: std::sync::atomic::AtomicBool,
+    /// The calls that became jobs: what each says it does, and its line.
+    pub(crate) became: std::sync::Mutex<std::collections::BTreeMap<String, (String, String)>>,
 }
 
 impl FakeBackground {
@@ -306,7 +308,15 @@ impl FakeBackground {
             stop_all_fails: std::sync::atomic::AtomicBool::new(false),
             log_cap: std::sync::atomic::AtomicU64::new(0),
             no_ids: std::sync::atomic::AtomicBool::new(false),
+            became: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         }
+    }
+
+    /// Hold a `bash` call that went on as job 1.
+    pub(crate) fn put_call(&self, label: &str, line: &str) {
+        self.put(status_running());
+        let call = (label.to_owned(), line.to_owned());
+        self.became.lock().unwrap().insert("1".to_owned(), call);
     }
 
     pub(crate) fn put(&self, status: BackgroundStatus) {
@@ -410,7 +420,12 @@ impl BackgroundProcesses for FakeBackground {
             .collect();
         entries.sort_by(|left, right| natural_cmp(&left.id, &right.id));
         let armed = self.armed.lock().unwrap();
+        let became = self.became.lock().unwrap();
         for entry in &mut entries {
+            if let Some((label, line)) = became.get(&entry.id) {
+                entry.label = Some(label.clone());
+                entry.line = Some(line.clone());
+            }
             entry.wake_armed = armed.contains(&entry.id);
         }
         entries
@@ -920,4 +935,32 @@ async fn a_start_carries_how_waiting_treats_the_job() {
         .map(|job| (job.wake, job.excluded))
         .collect();
     assert_eq!(carried, [(true, false), (false, true)]);
+}
+
+#[tokio::test]
+async fn a_call_that_became_a_job_is_listed_read_and_killed_like_any_other() {
+    let (_temp, host, fake) = test_host();
+    fake.put_call("Run the tests", "make test && echo ok");
+
+    let error = logs(&host, "2", LogSelection::Tail(1), &str::to_owned)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("unknown background job 2"));
+
+    let [listed] = list(&host).await.unwrap().try_into().unwrap();
+    assert_eq!(listed.record.name.as_deref(), Some("Run the tests"));
+    assert_eq!(listed.record.argv, ["make test && echo ok"]);
+    assert!(listed.record.status.is_running());
+
+    kill(&host, "1", None).await.unwrap();
+    let [listed] = list(&host).await.unwrap().try_into().unwrap();
+    assert_eq!(listed.record.status, JobStatus::Killed);
+    assert_eq!(listed.record.name.as_deref(), Some("Run the tests"));
+}
+
+#[tokio::test]
+async fn a_job_without_a_line_is_not_taken_for_a_call() {
+    let (_temp, host, fake) = test_host();
+    fake.put(status_running());
+    assert!(list(&host).await.unwrap().is_empty());
 }

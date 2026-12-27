@@ -9,6 +9,22 @@ pub const BASH_TOOL_NAME: &str = "bash";
 /// The default `timeout`, in seconds, unless `bash.default_timeout_s` sets another.
 pub const DEFAULT_TIMEOUT_S: u64 = 120;
 
+/// What happens to a call without a `timeout`, after how many seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DefaultTimeout {
+    /// It is killed.
+    Kills(u64),
+    /// It goes on as a background job.
+    BecomesJob(u64),
+}
+
+impl Default for DefaultTimeout {
+    fn default() -> Self {
+        Self::Kills(DEFAULT_TIMEOUT_S)
+    }
+}
+
 /// The arguments a `bash` call carries, as [`bash_tool_schema`] declares them.
 ///
 /// The schema is a JSON document and this is its typed twin; the loop parses
@@ -140,12 +156,23 @@ Omit to start clean.";
 /// How the tool works. The system prompt states none of this: the tool definition
 /// is what the model reads when it decides how to call it.
 #[must_use]
-pub fn bash_tool_description() -> &'static str {
-    "Run a bash command. Returns `exit=<code> <duration>`, then stdout and stderr merged.\n\n\
+pub fn bash_tool_description(default: DefaultTimeout) -> String {
+    let limit = match default {
+        DefaultTimeout::Kills(_) => {
+            "The command's process group is killed after `timeout` seconds.".to_owned()
+        }
+        DefaultTimeout::BecomesJob(seconds) => format!(
+            "With `timeout`, the command's process group is killed after that many seconds. Without it, a \
+command still running after {seconds} seconds goes on as a background job, and you are woken when it ends."
+        ),
+    };
+    format!(
+        "Run a bash command. Returns `exit=<code> <duration>`, then stdout and stderr merged.\n\n\
 Each call is a fresh `bash -c` in the session cwd, with no stdin: nothing persists between calls, so chain \
 dependent steps with `&&`. Calls that share a `shell` name keep their folder and exported variables, but not \
-functions or aliases. The command's process group is killed after `timeout` seconds. Long output is cut in the \
-middle, and the marker there names the file that holds all of it."
+functions or aliases. {limit} Long output is cut in the middle, and the marker there names the file that holds \
+all of it."
+    )
 }
 
 /// The only tool the model sees (`spec/tech/agent-loop.md`, "Bash tool").
@@ -155,14 +182,23 @@ middle, and the marker there names the file that holds all of it."
 /// first because a model writes the arguments in the order they are listed in, so the
 /// person can read it while the command is still being written.
 ///
-/// `default_timeout_s` is what a call without a `timeout` gets.
+/// `default` is what a call without a `timeout` gets.
 #[must_use]
-pub fn bash_tool_schema(default_timeout_s: u64) -> ToolDefinition {
+pub fn bash_tool_schema(default: DefaultTimeout) -> ToolDefinition {
+    let timeout = match default {
+        DefaultTimeout::Kills(seconds) => {
+            format!("Seconds before the command is killed. Default {seconds}.")
+        }
+        DefaultTimeout::BecomesJob(_) => {
+            "Seconds before the command is killed. Omit to let a long command go on as a job."
+                .to_owned()
+        }
+    };
     ToolDefinition {
         kind: ToolKind::Function,
         function: FunctionDefinition {
             name: BASH_TOOL_NAME.to_owned(),
-            description: bash_tool_description().to_owned(),
+            description: bash_tool_description(default),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -180,7 +216,7 @@ pub fn bash_tool_schema(default_timeout_s: u64) -> ToolDefinition {
                     },
                     "timeout": {
                         "type": "integer",
-                        "description": format!("Seconds before the command is killed. Default {default_timeout_s}.")
+                        "description": timeout
                     },
                     "shell": {
                         "type": "string",
@@ -221,13 +257,13 @@ impl ToolDefinition {
     /// design change (ADR-0001).
     #[must_use]
     pub fn bash() -> Vec<Self> {
-        Self::bash_with_timeout(DEFAULT_TIMEOUT_S)
+        Self::bash_with_timeout(DefaultTimeout::default())
     }
 
-    /// The same, stating another default `timeout`.
+    /// The same, stating what else a call without a `timeout` gets.
     #[must_use]
-    pub fn bash_with_timeout(default_timeout_s: u64) -> Vec<Self> {
-        vec![bash_tool_schema(default_timeout_s)]
+    pub fn bash_with_timeout(default: DefaultTimeout) -> Vec<Self> {
+        vec![bash_tool_schema(default)]
     }
 }
 

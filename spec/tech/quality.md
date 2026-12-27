@@ -134,7 +134,7 @@ for the same text, and their tokenizer is not published, so they were not measur
 | Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
 | Mid-stream disconnect | Stream error | The text that arrived is committed as `model.response`, then the turn ends with an error | Rerun the task |
 | Malformed tool call | JSON parse, schema, or a required value that is blank | Tool result `invalid arguments: …`, never a started call | The model retries itself |
-| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | A named shell keeps the state from before the command, and the model is told ([named shells](named-shells.md)) |
+| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group. Without one, it goes on as a [background job](long-commands.md) | A named shell keeps the state from before the command, and the model is told ([named shells](named-shells.md)) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save output up to `bash.max_output_bytes` | Model reads the file if needed |
 | Process crash / `kill -9` | Next open: partial line, unfinished turn | Take the lock alone and reconcile `run/` first, then persist the truncation offset, tail length and running total, truncate, synthesize interrupted results, and warn about the dropped bytes | `servo run --resume`, or `servo session resume` in the frontend |
