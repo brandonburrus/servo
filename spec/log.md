@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+- The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
+  (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
+  The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of
+  100. The owner approved the whole rendered prompt.
+- A model's call that runs `nohup`, or leaves something behind with `&`, is not run where `job` exists
+  ([ADR-0119](adr/0119-a-call-leaves-no-process-behind.md)), as the owner asked.
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`
