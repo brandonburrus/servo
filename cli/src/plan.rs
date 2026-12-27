@@ -6,7 +6,7 @@
 //! about what any of those mean.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -229,6 +229,9 @@ pub(crate) struct SharedPermissions {
     /// Set for the session a surface has open. One it started is handed its
     /// parent's, and neither records in them nor reloads them.
     pub(crate) own: bool,
+    /// For an agent's session that somebody opened, where the session at the top of its
+    /// lineage works. What a project there asks for holds here too.
+    pub(crate) above: Option<PathBuf>,
     /// The handlers of the run's own session, which those it started keep.
     pub(crate) hooks: RunHooks,
 }
@@ -290,6 +293,14 @@ impl RunHooks {
 }
 
 impl SharedPermissions {
+    /// What [`file_rules`](Self::file_rules) says whenever it is asked, for a session that
+    /// is not built again when they change. A reload builds the owner's.
+    fn in_force(&self, workspace: &str) -> Option<app::InForce> {
+        let held = (!self.own).then(|| Arc::clone(&self.held))?;
+        let workspace = PathBuf::from(workspace);
+        Some(Box::new(move || held.agent_file_rules(&workspace)))
+    }
+
     /// The files the sandbox of a session that works in `workspace` guards.
     fn file_rules(&self, workspace: &str) -> Result<Vec<FileRule>, Fail> {
         if self.own {
@@ -424,6 +435,7 @@ impl SessionPlan {
             &redaction,
             app::HeldTo {
                 file_rules: permissions.file_rules(&workspace)?,
+                in_force: permissions.in_force(&workspace),
                 read_only: place.read_only,
             },
         )?;
@@ -742,6 +754,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             &redaction,
             app::HeldTo {
                 file_rules,
+                in_force: permissions.in_force(workspace),
                 read_only,
             },
         )

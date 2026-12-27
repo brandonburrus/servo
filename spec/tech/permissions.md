@@ -443,14 +443,21 @@ sandbox keeps the user config and the Servo home from every command.
 ## The owner's own commands
 
 A command typed with `!` is never checked. It runs without file rules, in the same sandbox as
-today, and its token marks it as the owner's.
+today, and its token marks it as the owner's. A job it starts is the owner's too, and is not
+checked for as long as it runs. It is not the command itself, so it cannot name a secret, and what
+it asks of Servo is marked as the model's.
 
 ## Questions from agents
 
 An agent follows the mode, the entries, and the session answers of the session that started it:
 
-- **Live, and at every depth.** A change holds from the agent's next command, and so it does for one
-  that is continued after a restart.
+- **Live, and at every depth.** A change holds from the agent's next command, in the sandbox too, and
+  so it does for one that is continued after a restart. While an entry cannot be kept, the agent's
+  commands are refused.
+- **Opening its session loosens nothing.** An agent's session that somebody opens directly has
+  permissions of its own, held to those above it: the strictest mode chosen in a session above, what
+  the project of the top session asks about or refuses, and the relative file entries in each of their
+  checkouts. A looser mode is refused there. The answers given above do not go with it.
 - **Nothing of its own loosens them**, neither its definition nor the config of the directory it
   works in, which can be a worktree of its own.
 - **Where nobody can answer, what would ask is refused**, as in `servo run`, and the agent is told

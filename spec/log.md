@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- An agent's session that somebody opens directly is held to the permissions above it, and a running agent's sandbox follows a
+  changed file entry from its next command, as the owner asked ([permissions](tech/permissions.md#questions-from-agents)).
 - A bare `http` or `https` address in a reply is a [link](DESIGN.md) too, not only a Markdown link (`S615`).
 - The [performance targets of forks](tech/fork-worktrees.md#performance-targets) are measured in a release build with
   `scripts/fork-bench.py`. A fork and a `take` are about 45% faster on macOS, and start fewer programs. The owner set new targets from what was measured there, and all three are met, which completes `F8`.

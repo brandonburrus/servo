@@ -185,7 +185,7 @@ locked, and `agent send` says so.
   below it, at every depth. They are read live, so a change reaches a running agent from its next
   command, and one that is continued after a restart follows them as they are then. Neither a
   definition nor the config of the directory an agent works in, its own worktree included, can
-  loosen them.
+  loosen them. Its session [opened directly](permissions.md#questions-from-agents) is held to them too.
 - **It never prompts the owner by itself.** It has no `ask-user`, and a sandbox refusal is answered by
   the headless policy. An agent that needs an answer ends its turn with the question, and the parent
   replies with `agent send`. A command that needs permission is the exception: the question goes to the

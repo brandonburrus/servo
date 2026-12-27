@@ -252,6 +252,9 @@ of the session that started it, and so does every agent below it.
   agent that is continued after a restart.
 - Neither a definition nor the config of the directory an agent works in, its own
   worktree included, can loosen them.
+- An agent's session that you open directly keeps the strictest mode chosen in a
+  session above it, the rules of the project that session works in, and the file
+  entries in its checkout. The answers you gave there do not apply.
 - A command that would ask is put to you in the
   [terminal](/docs/use/sandbox-and-permissions/#when-an-agent-asks), under the
   agent's number and name. The agent waits, and gives up its place among the

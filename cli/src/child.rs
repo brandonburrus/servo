@@ -16,8 +16,8 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, DiscardEvents, Emitter,
-    LOGGING_WARNING_CODE, NewSession, OpenedAgent, Permissions, PluginSet, ProjectConfigPolicy,
-    RedactionBoundary, Session, SessionStore, commands_from, granted_from,
+    LOGGING_WARNING_CODE, Lineage, NewSession, OpenedAgent, Permissions, PluginSet,
+    ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec, SpendLimits};
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
@@ -318,6 +318,7 @@ impl ChildSessions {
             permissions: crate::plan::SharedPermissions {
                 held: Arc::clone(&self.permissions),
                 own: false,
+                above: None,
                 hooks: self.hooks.clone(),
             },
             sandbox: Arc::clone(&self.sandbox),
@@ -351,6 +352,9 @@ pub(crate) fn check_limits_kept(plugins: &PluginSet, limited: bool) -> Result<()
 /// What a resumed child reads back from the spec its parent recorded.
 #[derive(Debug)]
 pub(crate) struct Resumed {
+    /// The sessions above it, which hold it to their permissions when somebody opens
+    /// it directly.
+    pub(crate) lineage: Lineage,
     /// The names it keeps: the ones its spawn allowed, less the ones this run's
     /// config no longer loads. External executables are named here too, so a
     /// filter cannot be widened by resuming a command the parent withheld.
@@ -403,6 +407,7 @@ pub(crate) fn resumed_child(
     let mut no_tools = false;
     let mut read_only = false;
     let mut limits = SpendLimits::default();
+    let mut lineage = Lineage::default();
     let mut child = meta.id.clone();
     let mut parent = meta.parent_id.clone();
     while let Some(parent_id) = parent {
@@ -444,6 +449,7 @@ pub(crate) fn resumed_child(
             limits = spec.limits;
         }
         claims.push(claim);
+        lineage.add(&events);
         child = parent_id.clone();
         parent = spawned_by(&events);
     }
@@ -467,6 +473,7 @@ pub(crate) fn resumed_child(
         .filter(|name| claims.iter().rev().all(|claim| claim.allows(name)))
         .collect();
     Ok(Some(Resumed {
+        lineage,
         allowed,
         base,
         no_tools,

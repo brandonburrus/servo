@@ -978,6 +978,52 @@ fn agents_at_work_are_counted_beside_the_prompt_as_jobs_are() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
+/// A reload changes what an agent already at work may read, from its next command.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_guarded_file_added_by_a_reload_is_kept_from_an_agent_at_work() {
+    let workspace = Workspace::new();
+    workspace.configure(&serde_json::json!({"sandbox": {"mode": "macos"}}));
+    workspace.write("secrets/key", "owner only\n");
+    workspace.write("read.sh", "cat secrets/key\n");
+    let mock = Mock::start(vec![
+        // Not before the owner has reloaded and spoken again.
+        to(
+            "do it",
+            servo_agent_e2e::common::agents::after(4, runs("sh read.sh")),
+        ),
+        to("do it", says("that is all")),
+        runs("agent start 'do it'"),
+        says("it is working"),
+        says("carrying on"),
+        says("noted"),
+    ]);
+    let mut surface = over(&workspace, &[], &mock);
+    surface.wait_until_ready();
+    surface.type_at("lead it\r");
+    surface.wait_for("it is working");
+    surface.wait_until_idle();
+
+    workspace.configure(&serde_json::json!({
+        "sandbox": {"mode": "macos"},
+        "permissions": {"files": {"secrets/**": {"read": "deny"}}},
+    }));
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded config");
+    surface.type_at("go on\r");
+    servo_agent_e2e::common::agents::wait_until("the agent's command to end", || {
+        mock.requests_to("do it").len() == 2
+    });
+
+    let told = mock
+        .requests_to("do it")
+        .pop()
+        .expect("a request")
+        .to_string();
+    assert!(told.contains("Operation not permitted"), "{told}");
+    assert!(!told.contains("owner only"), "{told}");
+}
+
 /// The owner's whole journey over an agent the model started: see it in the list, open
 /// it while it works, tell it something, go back, and stop it. The model learns of both
 /// at its next request, which neither of them starts.
