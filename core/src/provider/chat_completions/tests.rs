@@ -1793,9 +1793,9 @@ async fn a_credentialed_endpoint_does_not_echo_credentials_in_a_status_error() {
 
 #[tokio::test]
 async fn a_credentialed_endpoint_does_not_leak_through_transport_errors() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
-    let address = listener.local_addr().expect("has an address");
-    drop(listener);
+    // A fixed port nothing serves. One that was bound and freed can go to another
+    // test before the request is sent.
+    let address = "127.0.0.1:1";
     let base_url = format!(
         "http://endpoint-user:endpoint-url-password@{address}/v1?api-key=endpoint-query-secret-123#endpoint-fragment-secret-123"
     );
@@ -2616,10 +2616,9 @@ async fn a_stream_that_keeps_sending_chunks_is_not_cut_by_a_total_deadline() {
 
 #[tokio::test]
 async fn an_unreachable_endpoint_is_a_connect_error() {
-    // Bind and drop, so the port is a real one that nothing answers.
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
-    let address = listener.local_addr().expect("has an address");
-    drop(listener);
+    // A fixed port nothing serves. One that was bound and freed can go to another
+    // test before the request is sent.
+    let address = "127.0.0.1:1";
     let provider = served(&format!("http://{address}"));
     let wire = provider.encode(&request()).expect("encodes");
     let error = expect_error(provider.send(wire, CancellationToken::new()).await);
