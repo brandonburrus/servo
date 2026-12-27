@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0-rc.2] - 2026-12-27
+
+### Added
+
+- **Name your agents with `@name`.** Type `@` in the prompt and pick one of your
+  agents, as in `fix the parser, then have @reviewer check it`. Your session
+  writes the agent's task and starts it when its part is due, or messages one that
+  is already running. `@reviewer` alone is enough when the conversation says what
+  to do, and naming it twice asks for two. Agents stand above the files in the
+  list. When a file has the same name, `@./reviewer` is the file.
+
+### Changed
+
+- **Breaking: new keys in the completion list.** `Tab` and `Shift+Tab` move
+  through the list, as `Down` and `Up` do, and `Tab` takes a row only when it is
+  the only one. `Enter` puts an agent, a file, or a skill in the line with a space
+  after it, and the next `Enter` sends. The defaults of `completion.previous`,
+  `completion.next`, and `completion.complete` changed to match.
+- **`Enter` runs the command you pick.** On a slash command in the list, or on an
+  argument you moved to, one `Enter` runs it. `/rename` is put in the line
+  instead, because it needs a name.
+- **The list stays open for longer names.** With `@echo` typed in full, `@echo2`
+  is still offered below it. When no longer name is left, the list closes.
+- **Breaking: `paste` no longer colors agents.** A theme of yours that sets
+  `paste` now colors only pasted text. Agents have a key of their own, `agent`.
+  In the default colors, pasted text is a paler purple.
+- **What you tell an agent stays your words.** The model of your session now reads
+  what you told an agent with `/agents` as a message from you, not from Servo.
+- **Breaking: a newer log format.** Older versions of Servo, 0.20.0-rc.1
+  included, cannot open a session this one wrote.
+- **Breaking: plugins that offer `@` names need a change.** Plugins built against
+  `servo-agent-sdk` 0.20.0-rc.1 or older that add names to the list after `@` have
+  to move to the new interface and be rebuilt.
+
 ## [0.20.0-rc.1] - 2026-12-27
 
 ### Added
@@ -2053,7 +2087,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.20.0-rc.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.20.0-rc.2...HEAD
+[0.20.0-rc.2]: https://github.com/brandonburrus/servo/compare/v0.20.0-rc.1...v0.20.0-rc.2
 [0.20.0-rc.1]: https://github.com/brandonburrus/servo/compare/v0.19.0...v0.20.0-rc.1
 [0.19.0]: https://github.com/brandonburrus/servo/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/brandonburrus/servo/compare/v0.18.0...v0.18.1
