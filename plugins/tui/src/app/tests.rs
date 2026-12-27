@@ -8666,6 +8666,7 @@ fn compaction_notice(message: &str) -> StreamItem {
     event(CommittedPayload::Notice {
         kind: servo_agent_sdk::NoticeKind::Compaction,
         message: message.to_owned(),
+        models: Vec::new(),
     })
 }
 
@@ -8708,6 +8709,7 @@ fn a_feedback_notice_is_said_and_an_unknown_kind_is_not() {
         event(CommittedPayload::Notice {
             kind: servo_agent_sdk::NoticeKind::new(kind),
             message: "Nothing was changed".to_owned(),
+            models: Vec::new(),
         })
     };
     let mut app = app();

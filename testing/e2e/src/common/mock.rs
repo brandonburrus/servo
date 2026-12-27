@@ -378,6 +378,9 @@ async fn handle(
 }
 
 fn respond(reply: &Reply, streamed: bool, answer: Answer) -> Response {
+    if reply.disconnect {
+        return hang_up();
+    }
     let mut response = match reply.status {
         Some(status) => refuse(reply, status),
         None => answer(reply, streamed),
@@ -394,6 +397,13 @@ fn respond(reply: &Reply, streamed: bool, answer: Answer) -> Response {
         }
     }
     response
+}
+
+/// A response whose body fails before its first byte, which makes the server close the
+/// connection in the middle of it.
+fn hang_up() -> Response {
+    let broken = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+    Body::from_stream(stream::once(async { Err::<String, _>(broken) })).into_response()
 }
 
 fn refuse(reply: &Reply, status: u16) -> Response {

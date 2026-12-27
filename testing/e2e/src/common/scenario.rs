@@ -74,6 +74,9 @@ pub struct Reply {
     /// Answer with this HTTP status instead of a body.
     #[serde(default)]
     pub status: Option<u16>,
+    /// Drop the connection instead of answering, as a network that fails does.
+    #[serde(default)]
+    pub disconnect: bool,
     /// Send `Retry-After` with a failure, in seconds.
     #[serde(default)]
     pub retry_after_s: Option<u64>,

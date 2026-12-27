@@ -30,6 +30,7 @@ reply:
         arguments: { command: "echo hi", description: "Print a line" }
     status: 500                   # ...or a failure, with an optional
     retry_after_s: 0              # `Retry-After` in seconds
+    disconnect: true              # ...or no answer: the connection is dropped
     error_body:                   # the whole body of a `status` reply, in place
       error: { code: insufficient_quota }   # of `{"error":{"message":"scenario failure"}}`
     headers:                      # extra response headers, on `status` replies and
