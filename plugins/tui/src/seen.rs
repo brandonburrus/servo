@@ -3,8 +3,8 @@
 //!
 //! `SlashCommand::run` answers `Ok` for a command that refused as well as for one that did
 //! what was asked, so `Ok` alone sends nothing that waits. The command has to be seen to
-//! have done its work: by what it asked of the surface, or, for one of the surface's own
-//! that only says a word about it, by [`done`].
+//! have done its work: by what it asked of the surface, or, for one that only says a word
+//! about it, by [`done`], which a plugin's command reaches as `FrontendServices::done`.
 //!
 //! Printing counts, and so does showing a page, unless the command also asked something,
 //! before or after: what goes with a question is as often what it would do, or what it
@@ -12,6 +12,9 @@
 
 use std::cell::Cell;
 use std::future::Future;
+use std::sync::Arc;
+
+use servo_agent_sdk::SessionHandle;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Seen {
@@ -35,6 +38,22 @@ impl Seen {
 
 tokio::task_local! {
     static SEEN: Cell<Seen>;
+    /// The session the command acts on.
+    static ACTS_ON: Arc<dyn SessionHandle>;
+}
+
+/// Run `command`, which acts on `session`.
+pub(crate) async fn acting_on<T>(
+    session: Arc<dyn SessionHandle>,
+    command: impl Future<Output = T>,
+) -> T {
+    ACTS_ON.scope(session, command).await
+}
+
+/// The session the running command acts on, for a screen it opened that asks the session
+/// something itself.
+pub(crate) fn acts_on() -> Option<Arc<dyn SessionHandle>> {
+    ACTS_ON.try_with(Arc::clone).ok()
 }
 
 /// Run `command`, and say what it was seen to do.

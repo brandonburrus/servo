@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use servo_agent_sdk::protocol::is_invisible;
 use servo_agent_sdk::{
     CallId, CommittedPayload, EmptyResult, Error, FileRule, InvocationId, InvokeParams,
     InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, METHOD_SECRET_RESOLVED, METHOD_SESSION_RENAME,
@@ -47,7 +48,7 @@ use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
 use crate::permissions::{Inherited, METHOD_INHERIT};
-use crate::session::{Checkpoint, Ids, OwnerRequests};
+use crate::session::{Checkpoint, Ids, Nobody, OwnerRequests, Waiting};
 use crate::shell::{BASH_ENV, CallClock, CallClocks};
 use crate::socket::{BindError, bind_private, socket_path};
 use crate::title::chosen_title;
@@ -1114,6 +1115,8 @@ struct Connections {
 struct ConnectionState {
     closing: bool,
     tasks: BTreeMap<u64, Option<tokio::task::AbortHandle>>,
+    /// Those that have not sent their request line.
+    silent: BTreeSet<u64>,
 }
 
 /// A connection's place in [`Connections`], removed when its task ends.
@@ -1122,14 +1125,26 @@ struct ConnectionSlot {
     id: u64,
 }
 
-impl Drop for ConnectionSlot {
-    fn drop(&mut self) {
+impl ConnectionSlot {
+    fn heard(&self) {
         self.connections
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .tasks
+            .silent
             .remove(&self.id);
+    }
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        let mut state = self
+            .connections
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.tasks.remove(&self.id);
+        state.silent.remove(&self.id);
     }
 }
 
@@ -1146,6 +1161,7 @@ impl Connections {
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         state.tasks.insert(id, None);
+        state.silent.insert(id);
         drop(state);
         Some(ConnectionSlot {
             connections: Arc::clone(self),
@@ -1165,6 +1181,20 @@ impl Connections {
         if closing {
             task.abort();
         }
+    }
+
+    /// Stop the oldest connection that has yet to send its request, if any.
+    fn drop_silent(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(id) = state.silent.pop_first() else {
+            return false;
+        };
+        let task = state.tasks.get(&id).cloned().flatten();
+        drop(state);
+        task.is_some_and(|task| {
+            task.abort();
+            true
+        })
     }
 
     /// Refuse new connections and stop the remaining connection tasks.
@@ -1408,11 +1438,22 @@ async fn accept(listener: UnixListener, server: Arc<Server>) {
                 continue;
             }
         };
-        let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
+        let permit = match Arc::clone(&slots).try_acquire_owned() {
+            Ok(permit) => permit,
+            // A shim sends its request as it connects, so the connection that has
+            // been silent longest gives way.
+            Err(_) if server.connections.drop_silent() => {
+                let Ok(permit) = Arc::clone(&slots).acquire_owned().await else {
+                    return;
+                };
+                permit
+            }
             // The shim is refused by the close, as if the session were gone;
             // holding this connection would only take room from the next one.
-            drop(stream);
-            continue;
+            Err(_) => {
+                drop(stream);
+                continue;
+            }
         };
         let Some(slot) = server.connections.enter() else {
             drop(stream);
@@ -1421,11 +1462,10 @@ async fn accept(listener: UnixListener, server: Arc<Server>) {
         let id = slot.id;
         let serving = Arc::clone(&server);
         let connection = tokio::spawn(async move {
-            let _slot = slot;
             let _permit = permit;
             // A connection's failure is the shim's: it is already gone, or it went
             // away. Nothing about it may stop the session.
-            let _ = serve(stream, serving).await;
+            let _ = serve(stream, serving, &slot).await;
         });
         server.connections.hand(id, connection.abort_handle());
     }
@@ -1447,7 +1487,7 @@ async fn hung_up(stream: tokio::net::unix::OwnedReadHalf) {
 }
 
 /// One connection: read the request, run the command, answer.
-async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
+async fn serve(stream: UnixStream, server: Arc<Server>, slot: &ConnectionSlot) -> io::Result<()> {
     let peer = stream
         .peer_cred()
         .ok()
@@ -1470,6 +1510,7 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
         // connection the same way an empty one is closed.
         Err(_) => Ok(0),
     };
+    slot.heard();
 
     // Every path closes the frame stream and waits for the writer, so the shim
     // sees a whole answer and not a truncated one.
@@ -1545,12 +1586,45 @@ struct ModelQuestionHost {
     live: Arc<AtomicBool>,
     emitter: Emitter,
     redaction: Option<crate::plugins::RedactionBoundary>,
+    /// Told what the owner answers, which shows a reviewer what they want.
+    permissions: Option<Arc<crate::permissions::Permissions>>,
+}
+
+/// What the owner answered, in words.
+fn answer_text(reply: &QuestionReply) -> String {
+    match reply {
+        QuestionReply::Answered(answer) => answer.clone(),
+        QuestionReply::AnsweredChoices { choices, context } => {
+            let mut said = choices.clone();
+            said.extend(context.clone());
+            said.join("\n")
+        }
+        _ => String::new(),
+    }
+}
+
+/// Whether any text of `request` holds a character that is not drawn, or that a
+/// terminal would act on.
+fn holds_unseen(request: &QuestionRequest) -> bool {
+    let unseen = |c: char| !matches!(c, '\n' | '\r' | '\t') && (c.is_control() || is_invisible(c));
+    std::iter::once(&request.question)
+        .chain(&request.title)
+        .chain(&request.choices)
+        .any(|text| text.chars().any(unseen))
 }
 
 #[async_trait::async_trait]
 impl QuestionHost for ModelQuestionHost {
     async fn ask_question(&self, request: &QuestionRequest) -> SdkResult<QuestionReply> {
         let mut request = request.clone().validate()?;
+        // The owner has to be able to read all of what they answer.
+        if holds_unseen(&request) {
+            return Err(Error::Invalid(
+                "a question, its title, and its choices cannot hold invisible or control \
+                 characters"
+                    .to_owned(),
+            ));
+        }
         if !self.live.load(std::sync::atomic::Ordering::SeqCst) || self.cancel.is_cancelled() {
             return Err(Error::Invalid(
                 "no live model call can ask the owner a question".to_owned(),
@@ -1579,7 +1653,7 @@ impl QuestionHost for ModelQuestionHost {
             .and_then(|clock| clock.pause());
         let release: Option<Box<dyn FnOnce() + Send>> =
             pause.map(|pause| Box::new(move || drop(pause)) as Box<dyn FnOnce() + Send>);
-        let (receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
+        let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
             request.choices.clone(),
@@ -1588,8 +1662,9 @@ impl QuestionHost for ModelQuestionHost {
             self.emitter.clone(),
             release,
         )?;
+        let asked = request.question.clone();
         self.emitter.commit(CommittedPayload::QuestionRequested {
-            question_id,
+            question_id: question_id.clone(),
             call_id: self.call_id.clone(),
             question: request.question,
             title: request.title,
@@ -1604,21 +1679,30 @@ impl QuestionHost for ModelQuestionHost {
         }
         attempt.mark_requested();
 
+        let request = Waiting::Question(&question_id);
         let reply = tokio::select! {
             biased;
             () = self.cancel.cancelled() => {
                 attempt.finish(QuestionOutcome::Cancelled);
                 return Err(Error::Invalid("the question was cancelled".to_owned()));
             }
-            reply = receiver => reply,
+            reply = self.wiring.owner.wait(request, &mut receiver) => reply,
         };
         match reply {
-            Ok(reply @ QuestionReply::Answered(_))
-            | Ok(reply @ QuestionReply::AnsweredChoices { .. }) => {
+            Ok(Ok(
+                reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }),
+            )) => {
                 attempt.finish(QuestionOutcome::Answered);
+                if let Some(permissions) = &self.permissions {
+                    permissions.history().answered(asked, answer_text(&reply));
+                }
                 Ok(reply)
             }
-            Ok(QuestionReply::Declined) => {
+            Ok(Err(Nobody)) => {
+                attempt.finish(QuestionOutcome::Declined);
+                Err(Error::Invalid(Nobody::WHY.to_owned()))
+            }
+            Ok(Ok(QuestionReply::Declined)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid("the owner declined to answer".to_owned()))
             }
@@ -1626,7 +1710,7 @@ impl QuestionHost for ModelQuestionHost {
                 attempt.finish(QuestionOutcome::Cancelled);
                 Err(Error::Invalid("the question was cancelled".to_owned()))
             }
-            Ok(_) => {
+            Ok(Ok(_)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid(
                     "the owner returned an unknown reply".to_owned(),
@@ -1645,17 +1729,19 @@ impl Server {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         match checkpoint {
-            Some(checkpoint) => Frame::Inherited(Box::new(Response {
-                jsonrpc: VERSION.to_owned(),
-                id,
-                result: Some(
-                    checkpoint
-                        .gate
-                        .permissions
-                        .inherited(&checkpoint.around.workspace),
-                ),
-                error: None,
-            })),
+            Some(checkpoint) => {
+                let gate = &checkpoint.gate;
+                let mut inherited = gate
+                    .permissions
+                    .inherited(&checkpoint.around.workspace, &gate.reviews.session);
+                inherited.read_only = gate.read_only;
+                Frame::Inherited(Box::new(Response {
+                    jsonrpc: VERSION.to_owned(),
+                    id,
+                    result: Some(inherited),
+                    error: None,
+                }))
+            }
             None => refuse(id, Refusal::Failed, "the session holds no permissions yet"),
         }
     }
@@ -1756,16 +1842,15 @@ impl Server {
         let started = Instant::now();
         let mut hung_up = std::pin::pin!(hung_up);
         let wants_help = wants_help(&params.argv);
-        if !wants_help
-            && let Err(refusal) = self
-                .check(
-                    params,
-                    caller,
-                    call.as_ref(),
-                    &tracked.cancel,
-                    hung_up.as_mut(),
-                )
-                .await
+        if let Err(refusal) = self
+            .check(
+                params,
+                caller,
+                call.as_ref(),
+                &tracked.cancel,
+                hung_up.as_mut(),
+            )
+            .await
         {
             self.finish(&invocation_id, 1, started, tracked);
             reply(frames, refuse(id, Refusal::Failed, refusal));
@@ -1843,6 +1928,12 @@ impl Server {
             return refuse(id, Refusal::Busy, "the session is closing");
         }
         let answered = match request {
+            // The session's own token is the host's, which speaks between calls too.
+            SessionRequest::Rename(ref params)
+                if !caller.is_live() && !self.is_own(&params.token) =>
+            {
+                Err("the command that asked for this is over".to_owned())
+            }
             SessionRequest::Rename(params) => self
                 .rename(&params.title)
                 .await
@@ -1972,8 +2063,12 @@ impl Server {
     /// Whether `caller` is the person's command that is running, and says so with
     /// the token that command was given: the session's own speaks for any call.
     fn by_person(&self, caller: &Caller, given: &str) -> bool {
-        let session: bool = self.token.as_bytes().ct_eq(given.as_bytes()).into();
-        caller.origin == Origin::Owner && caller.is_live() && !session
+        caller.origin == Origin::Owner && caller.is_live() && !self.is_own(given)
+    }
+
+    /// Whether `given` is the session's own token, which no command is handed.
+    fn is_own(&self, given: &str) -> bool {
+        self.token.as_bytes().ct_eq(given.as_bytes()).into()
     }
 
     /// The call `caller` speaks for while it runs, and the redaction in force.
@@ -2051,6 +2146,12 @@ impl Server {
                         live: Arc::clone(&active.live),
                         emitter: self.emitter.clone(),
                         redaction: boundary.cloned(),
+                        permissions: self
+                            .checkpoint
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .as_ref()
+                            .map(|checkpoint| Arc::clone(&checkpoint.gate.permissions)),
                     }) as Arc<dyn QuestionHost>
                 })
         });
@@ -2352,7 +2453,8 @@ fn precheck(line: &str, holder: impl FnOnce(&str) -> Option<Caller>) -> Precheck
     }
     match auth.method {
         Some(METHOD_INVOKE | METHOD_SESSION_RENAME | METHOD_SECRET_RESOLVED) => {}
-        Some(METHOD_INHERIT) => return Precheck::Inherit(id),
+        Some(METHOD_INHERIT) if caller.is_live() => return Precheck::Inherit(id),
+        Some(METHOD_INHERIT) => return Precheck::Unauthorized(id),
         Some(other) => {
             return Precheck::Malformed(
                 id,

@@ -53,6 +53,14 @@ impl Redactions {
         Self::from_values(values)
     }
 
+    /// These, for text that the owner reads again: a link stays, as it does in the log.
+    pub(crate) fn with_links(self) -> Self {
+        Self {
+            redactor: PatternRedactor::new(),
+            ..self
+        }
+    }
+
     pub(crate) fn with_values<I, S>(&self, values: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -121,6 +129,23 @@ impl Redactions {
 
     pub(crate) fn sanitize(&self, input: &str) -> String {
         self.sanitize_with(&self.snapshot(), input)
+    }
+
+    /// `value` with every string in it sanitized, the names of fields included.
+    pub(crate) fn sanitize_json(&self, value: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => Value::String(self.sanitize(&text)),
+            Value::Array(values) => values
+                .into_iter()
+                .map(|value| self.sanitize_json(value))
+                .collect(),
+            Value::Object(fields) => fields
+                .into_iter()
+                .map(|(name, value)| (self.sanitize(&name), self.sanitize_json(value)))
+                .collect(),
+            other => other,
+        }
     }
 
     fn sanitize_with(&self, values: &[String], input: &str) -> String {

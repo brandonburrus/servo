@@ -71,7 +71,7 @@ fn in_a_place(test: &str, body: impl AsyncFnOnce(&Place)) {
 
 fn ready(step: StartupStep) -> StartupAnswer {
     match step {
-        StartupStep::Ready(answer) => answer,
+        StartupStep::Ready(answer) => *answer,
         step => panic!("it has something to ask: {step:?}"),
     }
 }
@@ -86,7 +86,10 @@ fn asked(step: StartupStep) -> StartupQuestion {
 /// Whether what an answer hands the surface is a trusted project's own.
 fn is_the_projects(answer: &StartupAnswer) -> bool {
     let commands = answer.commands.as_ref().expect("the commands to use");
-    let shown = answer.presentation.expect("how to present the session");
+    let shown = answer
+        .presentation
+        .as_ref()
+        .expect("how to present the session");
     assert!(answer.prompt_adornments.is_some() && answer.statuses.is_some());
     let own = names_project_skill(commands);
     assert_eq!(shown.commands == CommandLevel::Output, own);
@@ -111,6 +114,69 @@ fn a_trusted_project_is_ready_with_all_it_brings() {
             assert_eq!(manager.policy(), ProjectConfigPolicy::RequireTrust);
             let startup = manager.take_startup().expect("what a session opens with");
             assert!(has_project_skill(&startup.plugins));
+        },
+    );
+}
+
+/// Whoever opens the first session elsewhere walks the project no second time, however trust
+/// was settled and whether or not the project has config.
+#[test]
+fn the_walk_of_a_start_is_given_once() {
+    in_a_place("the_walk_of_a_start_is_given_once", async |place| {
+        let project = place.dir("project");
+        for config in [Some(SHOWS_OUTPUT), None] {
+            for accept in [None, Some(true), Some(false)] {
+                place.project("project", SHOWS_OUTPUT);
+                if config.is_none() {
+                    fs::remove_file(project.join(".servo.json")).expect("removed");
+                }
+                if accept.is_none() {
+                    place.trust("project");
+                }
+                let manager = for_surface(None);
+                let step = manager.startup().await.expect("settled");
+                if let Some(accept) = accept {
+                    asked(step);
+                    manager.answer_startup(accept).await.expect("answered");
+                }
+
+                let walk = manager.startup_walk();
+
+                let before = project_walks(&project);
+                let sources = app::sources_at(Some(&project), manager.policy(), &Given::default());
+                let sources = sources.expect("sources").with_walk(walk);
+                let review = sources.review().expect("a review");
+                assert_eq!(review.is_trusted(), accept != Some(false));
+                assert_eq!(project_walks(&project), before, "{config:?} {accept:?}");
+                assert_eq!(manager.startup_walk(), ProjectWalk::default());
+                let content = ProjectContent::resolve(&project).expect("content");
+                place.store().revoke(content.root()).expect("revoked");
+            }
+        }
+    });
+}
+
+/// A start opens files in such a directory, and a walk that found none there does not say
+/// that one was added since.
+#[test]
+fn no_walk_is_given_where_config_names_directories_of_its_own() {
+    in_a_place(
+        "no_walk_is_given_where_config_names_directories_of_its_own",
+        async |place| {
+            for (id, dirs, given) in [
+                ("skills", r#"{"project_dirs": ["tools/skills"]}"#, false),
+                ("agents", r#"{"project_dirs": [".github/agents"]}"#, false),
+                ("skills", r#"{"global_dirs": []}"#, true),
+            ] {
+                place.project("project", &format!(r#"{{"{id}": {dirs}}}"#));
+                place.trust("project");
+                let manager = for_surface(None);
+                ready(manager.startup().await.expect("settled"));
+
+                let walk = manager.startup_walk();
+
+                assert_eq!(walk != ProjectWalk::default(), given, "{id}: {dirs}");
+            }
         },
     );
 }
@@ -204,8 +270,56 @@ fn a_directory_that_is_no_project_has_nothing_to_ask() {
             let answer = ready(manager.startup().await.expect("settled"));
 
             assert!(answer.proceed);
-            let shown = answer.presentation.expect("how to present the session");
+            let shown = answer
+                .presentation
+                .as_ref()
+                .expect("how to present the session");
             assert_eq!(shown.commands, CommandLevel::Description);
+        },
+    );
+}
+
+/// A session that is opened from a list can be in a project that nobody was asked about, and
+/// what is answered is about its folder alone.
+#[test]
+fn a_session_elsewhere_is_asked_about_as_often_as_it_takes() {
+    in_a_place(
+        "a_session_elsewhere_is_asked_about_as_often_as_it_takes",
+        async |place| {
+            place.user_config("{}");
+            place.trust("project");
+            place.project("other", SHOWS_OUTPUT);
+            let (here, other) = (place.dir("project"), place.dir("other"));
+            let manager = for_surface(None);
+            ready(manager.startup().await.expect("settled"));
+            let settled = async |dir: &Path| manager.startup_in(dir).await.expect("settled");
+            assert!(ready(settled(&here).await).proceed);
+
+            let question = asked(settled(&other).await);
+            assert_eq!(question.choices, ["Trust", "Decline and do not open it"]);
+            let answer = manager.answer_startup(false).await.expect("answered");
+            assert!(!answer.proceed);
+            assert_eq!(manager.farewell(), None, "the terminal goes on");
+
+            place.user_config(SHOWS_DESCRIPTIONS);
+            asked(settled(&other).await);
+            let answer = manager.answer_startup(false).await.expect("answered");
+            assert!(answer.proceed && answer.commands.is_none());
+            assert_eq!(answer.warnings.len(), 1);
+            let without = ProjectConfigPolicy::IgnoreUntrusted;
+            assert_eq!(manager.policy_in(&other), without);
+            assert_eq!(manager.policy_in(&here), ProjectConfigPolicy::RequireTrust);
+
+            asked(settled(&other).await);
+            let answer = manager.answer_startup(true).await.expect("answered");
+            assert!(answer.proceed && answer.warnings.is_empty());
+            let trusted = ProjectConfigPolicy::RequireTrust;
+            assert_eq!(manager.policy_in(&other), trusted);
+            ready(settled(&other).await);
+
+            // Its config has changed since, so it is asked about again.
+            place.project("other", r#"{"tui": {"bash_verbosity": "description"}}"#);
+            asked(settled(&other).await);
         },
     );
 }

@@ -1,24 +1,54 @@
-//! The encoders for the built-in endpoints. The first one is the only one: the
-//! OpenAI-compatible Chat Completions dialect.
+//! The encoders for the built-in endpoints: the OpenAI-compatible Chat Completions
+//! dialect, the Anthropic Messages API, the OpenAI Responses API, and Google's
+//! Generate Content and Interactions APIs.
 
 mod chat_completions;
+mod check;
+mod generate_content;
+#[cfg(test)]
+mod golden;
+mod http;
+mod interactions;
+mod list;
+mod messages;
+mod offers;
+mod probe;
+mod responses;
+mod systemone;
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use futures::FutureExt;
+use futures::future::{BoxFuture, Shared};
+use futures::stream::{BoxStream, StreamExt};
 use servo_agent_sdk::{
-    Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore,
-    SecretValue,
+    ContentPart, DecisionFactory, Error, ListedModel, ModelDelta, ModelListFormat, ModelOffers,
+    Provider, ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result,
+    SecretError, SecretStore, SecretValue,
 };
 
-use crate::config::{Config, Endpoint, KeySource};
+use crate::config::{
+    BackupSwitch, CacheMode, Config, Cutoff, Endpoint, GENERATE_CONTENT_API, INTERACTIONS_API,
+    KeySource, MESSAGES_API, ModelListing, RESPONSES_API, ResolvedModel, ReviewerModel,
+    SYSTEMONE_API,
+};
+use crate::decision::{Judge, JudgeKind};
 use crate::plugins::RedactionBoundary;
-use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
+use crate::retry::RetryPolicy;
+use crate::session::{
+    BackupSummarizer, ModelChoice, OffersAsked, Providers, ResolvedProvider,
+    ResolvedProviderWithRedaction,
+};
 
 pub use chat_completions::ChatCompletions;
+pub use check::{KeyVerdict, ProviderCheck, check_provider, keep_listing, running_locally};
+pub use list::model_list_is_public;
+pub use probe::{Probe, ProbeAnswer, ProbeOutcome, ProbeReport, ProbeSubject};
+pub use systemone::SystemOneFactory;
 
 /// The headers `api`'s encoder sets on every request, which config may
-/// therefore not set, and what to say when it tries. Only the built-in answers
+/// therefore not set, and what to say when it tries. Only the built-ins answer
 /// here: a plugin's provider is handed the configured headers and refuses its
 /// own when it is built.
 pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static str) {
@@ -27,36 +57,279 @@ pub(crate) fn reserved_headers(api: &str) -> (&'static [&'static str], &'static 
             chat_completions::OWN_HEADERS,
             chat_completions::OWN_HEADERS_HINT,
         ),
+        MESSAGES_API => (messages::OWN_HEADERS, messages::OWN_HEADERS_HINT),
+        RESPONSES_API | SYSTEMONE_API => (
+            chat_completions::OWN_HEADERS,
+            chat_completions::OWN_HEADERS_HINT,
+        ),
+        GENERATE_CONTENT_API => (
+            generate_content::OWN_HEADERS,
+            generate_content::OWN_HEADERS_HINT,
+        ),
+        INTERACTIONS_API => (interactions::OWN_HEADERS, interactions::OWN_HEADERS_HINT),
         _ => (&[], "it belongs to the HTTP connection"),
     }
 }
 
+/// How the prompt cache of an endpoint that speaks `api` is fed when the config
+/// does not say. Anthropic caches only where a request asks it to.
+pub(crate) fn default_cache_mode(api: &str) -> CacheMode {
+    if api == MESSAGES_API {
+        CacheMode::Markers
+    } else {
+        CacheMode::Prefix
+    }
+}
+
+/// Whether a request over `api` can mark what the endpoint should cache. A plugin's API
+/// is taken at the config's word.
+pub(crate) fn takes_cache_markers(api: &str) -> bool {
+    !matches!(api, RESPONSES_API | GENERATE_CONTENT_API | INTERACTIONS_API)
+}
+
+/// Whether `api` refuses a request that states no output limit.
+pub(crate) fn requires_output_limit(api: &str) -> bool {
+    api == MESSAGES_API
+}
+
+/// Whether the API takes a key that names the conversation a prompt cache belongs to.
+pub(crate) fn takes_cache_key(api: &str) -> bool {
+    api == RESPONSES_API
+}
+
+/// Whether the endpoint takes Google's newer form of a structured answer. Only
+/// Google's own hosts are known to: gateways may offer just the older one.
+pub(crate) fn takes_google_response_format(api: &str, base_url: &str) -> bool {
+    api == GENERATE_CONTENT_API
+        && reqwest::Url::parse(base_url).is_ok_and(|url| {
+            url.host_str()
+                .is_some_and(|host| host == "googleapis.com" || host.ends_with(".googleapis.com"))
+        })
+}
+
+/// The most one reply may hold: its text, reasoning, tool calls, and the data that
+/// goes with them. Several times what the longest reply a model gives comes to.
+const MAX_REPLY_BYTES: usize = 16 << 20;
+
+/// The most tool calls one reply may hold.
+const MAX_REPLY_TOOL_CALLS: usize = 256;
+
+/// `stream`, ending in an error once the reply holds more than Servo keeps. Every
+/// provider a config names is read through this, the built-in ones and a plugin's.
+pub(crate) fn bounded_reply(
+    stream: BoxStream<'static, Result<ModelDelta>>,
+) -> BoxStream<'static, Result<ModelDelta>> {
+    let state = (stream, ReplySize::default(), false);
+    Box::pin(futures::stream::unfold(
+        state,
+        |(mut stream, mut size, over)| async move {
+            if over {
+                return None;
+            }
+            let item = stream.next().await?;
+            let refused = item.as_ref().ok().and_then(|delta| size.add(delta));
+            match refused {
+                Some(why) => Some((Err(ProviderError::Decode(why).into()), (stream, size, true))),
+                None => Some((item, (stream, size, false))),
+            }
+        },
+    ))
+}
+
+#[derive(Default)]
+struct ReplySize {
+    bytes: usize,
+    /// A call is told apart by its place in the reply or by its id: one API gives
+    /// each call a place, and another gives several the same one.
+    places: HashSet<u32>,
+    ids: HashSet<String>,
+}
+
+impl ReplySize {
+    /// Count `delta`, and say why the reply is refused when it is one too many.
+    fn add(&mut self, delta: &ModelDelta) -> Option<String> {
+        let opaque = |data: &Option<ProviderOpaque>| {
+            data.as_ref().map_or(0, |data| json_bytes(data.value()))
+        };
+        let bytes = match delta {
+            ModelDelta::Text(text) => text.text.len() + opaque(&text.opaque),
+            ModelDelta::Reasoning(thought) => thought.text.len() + opaque(&thought.opaque),
+            ModelDelta::ToolCall {
+                index,
+                id,
+                name,
+                arguments,
+                opaque: data,
+            } => {
+                self.places.insert(*index);
+                if let Some(id) = id {
+                    self.ids.insert(id.as_str().to_owned());
+                }
+                if self.places.len().max(self.ids.len()) > MAX_REPLY_TOOL_CALLS {
+                    return Some(format!(
+                        "the reply holds more than {MAX_REPLY_TOOL_CALLS} tool calls"
+                    ));
+                }
+                name.as_ref().map_or(0, String::len)
+                    + arguments.as_ref().map_or(0, String::len)
+                    + opaque(data)
+            }
+            _ => 0,
+        };
+        self.bytes = self.bytes.saturating_add(bytes);
+        (self.bytes > MAX_REPLY_BYTES)
+            .then(|| format!("the reply holds more than {MAX_REPLY_BYTES} bytes"))
+    }
+}
+
+/// About how many bytes `value` comes to as JSON.
+fn json_bytes(value: &serde_json::Value) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(json_bytes).sum(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| key.len() + json_bytes(value))
+            .sum(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
+    }
+}
+
+/// Which replies' thinking a request may send back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThinkingRule {
+    /// Those that still follow exactly what they were made from.
+    Conversation,
+    /// Those the same model of the same provider entry made.
+    Model,
+    /// Those any model of the same provider entry made.
+    Provider,
+}
+
+/// The rule for thinking on `api`, or `None` for an API whose thinking is neither
+/// signed nor encrypted.
+pub(crate) fn thinking_rule(api: &str) -> Option<ThinkingRule> {
+    match api {
+        MESSAGES_API => Some(ThinkingRule::Conversation),
+        RESPONSES_API | GENERATE_CONTENT_API => Some(ThinkingRule::Model),
+        INTERACTIONS_API => Some(ThinkingRule::Provider),
+        _ => None,
+    }
+}
+
+/// Whether the provider data on a reply's text vouches for its words. On
+/// `responses` it is the message's `phase`, a label that has to go back even when
+/// the words have changed.
+pub(crate) fn signs_text(api: &str) -> bool {
+    api != RESPONSES_API
+}
+
+/// Where each built-in API's own provider serves it, for an endpoint with no URL.
+const OPENAI_URL: &str = "https://api.openai.com/v1";
+const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1";
+const GOOGLE_BETA_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+const GOOGLE_URL: &str = "https://generativelanguage.googleapis.com/v1";
+
 /// How long the TCP/TLS connection may take to establish.
 pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
 
-static SHARED_HTTP_CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
-    std::sync::OnceLock::new();
+type SharedClient = std::sync::OnceLock<std::result::Result<reqwest::Client, String>>;
 
-/// The process's one HTTP client, sharing connection pools and TLS sessions across
-/// provider rebuilds, model switches, and background requests.
+static SHARED_HTTP_CLIENT: SharedClient = std::sync::OnceLock::new();
+
+/// The client for a server on this machine, which no proxy stands in front of.
+static DIRECT_HTTP_CLIENT: SharedClient = std::sync::OnceLock::new();
+
+/// The one HTTP client of every provider at `base_url`, sharing connection pools and
+/// TLS sessions across rebuilds, model switches, and background requests. A request
+/// to this machine takes no proxy, so that what it carries stays here.
 ///
 /// Only construction is shared; the connect timeout is fixed here and each
 /// request keeps its own response deadlines.
-pub(crate) fn shared_http_client() -> Result<reqwest::Client, String> {
-    SHARED_HTTP_CLIENT
+pub(crate) fn shared_http_client(base_url: &str) -> Result<reqwest::Client, String> {
+    let direct = is_loopback_url(base_url);
+    let shared = if direct {
+        &DIRECT_HTTP_CLIENT
+    } else {
+        &SHARED_HTTP_CLIENT
+    };
+    shared
         .get_or_init(|| {
-            reqwest::Client::builder()
+            let builder = reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_S))
-                .build()
-                .map_err(|error| error.to_string())
+                .redirect(same_origin_redirects());
+            let builder = if direct { builder.no_proxy() } else { builder };
+            builder.build().map_err(|error| error.to_string())
         })
         .clone()
+}
+
+/// Whether `url` names a server on this machine: `localhost`, or a loopback address.
+#[must_use]
+pub fn is_loopback_url(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// The most redirects one request follows.
+const MAX_REDIRECTS: usize = 10;
+
+/// Follow only a 307 or 308 that stays on the origin the config names.
+///
+/// On a change of host reqwest removes `authorization` but not `x-api-key` or a
+/// configured header, so another origin would be sent the key and the conversation.
+/// The other statuses would turn the request into a GET with no body.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let keeps_the_body = matches!(attempt.status().as_u16(), 307 | 308);
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|original| original.origin() == attempt.url().origin());
+        if !keeps_the_body || !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error(format!("followed more than {MAX_REDIRECTS} redirects"))
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+/// The header that carries `key`, or none for a server that needs no key.
+pub(crate) fn bearer(key: &str) -> Result<reqwest::header::HeaderMap> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if !key.is_empty() {
+        let mut value =
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+                Error::Invalid(
+                    "the provider's key has a character that is not valid in a header".to_owned(),
+                )
+            })?;
+        value.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+    }
+    Ok(headers)
 }
 
 /// The built-in factory for the OpenAI-compatible Chat Completions dialect.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChatCompletionsFactory;
 
+#[async_trait::async_trait]
 impl ProviderFactory for ChatCompletionsFactory {
     fn api(&self) -> &str {
         crate::config::DEFAULT_API
@@ -68,7 +341,7 @@ impl ProviderFactory for ChatCompletionsFactory {
             base_url: endpoint
                 .base_url
                 .clone()
-                .unwrap_or_else(|| "https://api.openai.com/v1".to_owned()),
+                .unwrap_or_else(|| OPENAI_URL.to_owned()),
             key: KeySource::Env("OPENAI_API_KEY".to_owned()),
             extra_body: endpoint.extra_body.clone(),
             headers: endpoint.headers.clone(),
@@ -82,12 +355,261 @@ impl ProviderFactory for ChatCompletionsFactory {
     }
 
     fn known_encoder_version(&self) -> Option<u32> {
-        Some(ENCODER_VERSION)
+        Some(chat_completions::ENCODER_VERSION)
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<chat_completions::Reply>(
+            list::Publisher::OpenAi,
+            OPENAI_URL,
+            endpoint,
+            format,
+        )
+        .await
     }
 }
-pub(crate) use chat_completions::{
-    ENCODER_VERSION, EncodeError, SUPPORTED_ENCODER_VERSIONS, encode_body_at, supports_version,
-};
+
+/// The built-in factory for the Anthropic Messages API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MessagesFactory;
+
+#[async_trait::async_trait]
+impl ProviderFactory for MessagesFactory {
+    fn api(&self) -> &str {
+        MESSAGES_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| ANTHROPIC_URL.to_owned()),
+            key: KeySource::Env("ANTHROPIC_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(messages::Messages::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(messages::encoder::ENCODER_VERSION)
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<messages::decode::Decoder>(
+            list::Publisher::Anthropic,
+            ANTHROPIC_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
+}
+
+/// The built-in factory for the OpenAI Responses API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResponsesFactory;
+
+#[async_trait::async_trait]
+impl ProviderFactory for ResponsesFactory {
+    fn api(&self) -> &str {
+        RESPONSES_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| OPENAI_URL.to_owned()),
+            key: KeySource::Env("OPENAI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(responses::Responses::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(responses::encoder::ENCODER_VERSION)
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<responses::decode::Decoder>(
+            list::Publisher::OpenAi,
+            OPENAI_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
+}
+
+/// The built-in factory for Google's Generate Content API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GenerateContentFactory;
+
+#[async_trait::async_trait]
+impl ProviderFactory for GenerateContentFactory {
+    fn api(&self) -> &str {
+        GENERATE_CONTENT_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| GOOGLE_BETA_URL.to_owned()),
+            key: KeySource::Env("GEMINI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(generate_content::GenerateContent::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(generate_content::encoder::ENCODER_VERSION)
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<generate_content::decode::Decoder>(
+            list::Publisher::Google,
+            GOOGLE_BETA_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
+}
+
+/// The built-in factory for the Google Interactions API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InteractionsFactory;
+
+#[async_trait::async_trait]
+impl ProviderFactory for InteractionsFactory {
+    fn api(&self) -> &str {
+        INTERACTIONS_API
+    }
+
+    fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+        let resolved = Endpoint {
+            api: endpoint.api.clone(),
+            base_url: endpoint
+                .base_url
+                .clone()
+                .unwrap_or_else(|| GOOGLE_URL.to_owned()),
+            key: KeySource::Env("GEMINI_API_KEY".to_owned()),
+            extra_body: endpoint.extra_body.clone(),
+            headers: endpoint.headers.clone(),
+        };
+        let key = endpoint.api_key.clone().unwrap_or_default();
+        Ok(Arc::new(interactions::Interactions::with_key(
+            &resolved, model, key,
+        )?))
+    }
+
+    fn known_encoder_version(&self) -> Option<u32> {
+        Some(interactions::encoder::ENCODER_VERSION)
+    }
+
+    async fn list_models(
+        &self,
+        endpoint: &ProviderEndpoint,
+        format: ModelListFormat,
+    ) -> Result<Option<Vec<ListedModel>>> {
+        list::models::<generate_content::decode::Decoder>(
+            list::Publisher::Google,
+            GOOGLE_URL,
+            endpoint,
+            format,
+        )
+        .await
+    }
+}
+
+pub(crate) use chat_completions::EncodeError;
+#[cfg(test)]
+pub(crate) use chat_completions::{SUPPORTED_ENCODER_VERSIONS, encode_body_at};
+
+/// Encode a request with one historical version of an API's encoder.
+pub(crate) type EncodeAt = fn(
+    u32,
+    &str,
+    &serde_json::Map<String, serde_json::Value>,
+    &servo_agent_sdk::ModelRequest,
+) -> std::result::Result<servo_agent_sdk::WireRequest, EncodeError>;
+
+/// The frozen encoders this build has for one API.
+#[derive(Clone, Copy)]
+pub(crate) struct FrozenEncoders {
+    /// The version new requests are written with.
+    pub(crate) current: u32,
+    pub(crate) supported: &'static [u32],
+    pub(crate) encode_at: EncodeAt,
+}
+
+/// The encoders that can rebuild a stored request `api` wrote. A plugin's
+/// provider has none here.
+pub(crate) fn frozen_encoders(api: &str) -> Option<FrozenEncoders> {
+    match api {
+        crate::config::DEFAULT_API => Some(FrozenEncoders {
+            current: chat_completions::ENCODER_VERSION,
+            supported: chat_completions::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: chat_completions::encode_body_at,
+        }),
+        MESSAGES_API => Some(FrozenEncoders {
+            current: messages::encoder::ENCODER_VERSION,
+            supported: messages::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: messages::encoder::encode_body_at,
+        }),
+        RESPONSES_API => Some(FrozenEncoders {
+            current: responses::encoder::ENCODER_VERSION,
+            supported: responses::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: responses::encoder::encode_body_at,
+        }),
+        GENERATE_CONTENT_API => Some(FrozenEncoders {
+            current: generate_content::encoder::ENCODER_VERSION,
+            supported: generate_content::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: generate_content::encoder::encode_body_at,
+        }),
+        INTERACTIONS_API => Some(FrozenEncoders {
+            current: interactions::encoder::ENCODER_VERSION,
+            supported: interactions::encoder::SUPPORTED_ENCODER_VERSIONS,
+            encode_at: interactions::encoder::encode_body_at,
+        }),
+        _ => None,
+    }
+}
 
 /// Run a plugin provider factory against `endpoint` for `model`.
 ///
@@ -128,6 +650,7 @@ pub fn resolve_key(
     store: Option<&dyn SecretStore>,
 ) -> Result<SecretValue> {
     match &endpoint.key {
+        KeySource::Unneeded => Ok(SecretValue::new("")),
         KeySource::Env(name) => env
             .get(name)
             .filter(|value| !value.is_empty())
@@ -161,6 +684,45 @@ pub fn resolve_key(
     }
 }
 
+/// What endpoints call the reasoning level, in an error's `param` or its message.
+const EFFORT_FIELDS: &[&str] = &[
+    "effort",
+    "thinking_level",
+    "thinkinglevel",
+    "thinking level",
+];
+
+/// Whether the endpoint rejected the request for the reasoning level it asked for.
+pub(crate) fn rejects_effort(error: &Error) -> bool {
+    rejects_field(error, EFFORT_FIELDS)
+}
+
+/// Whether the endpoint rejected the request for a field with one of `names`, which
+/// are lower case.
+///
+/// Every API answers with a status for an invalid request, and with the name of the
+/// field in the envelope or in the message. Anything that names neither is some
+/// other failure.
+fn rejects_field(error: &Error, names: &[&str]) -> bool {
+    let Error::Status {
+        status: 400 | 422,
+        message,
+        api_error,
+        ..
+    } = error
+    else {
+        return false;
+    };
+    let names_it = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        names.iter().any(|name| text.contains(name))
+    };
+    match api_error.as_ref().and_then(|error| error.param.as_deref()) {
+        Some(param) if !param.is_empty() => names_it(param),
+        _ => names_it(message),
+    }
+}
+
 /// The endpoints a [`Config`] names, built on demand for a model named after the
 /// session started.
 ///
@@ -173,7 +735,12 @@ pub struct ConfiguredProviders {
     env: Arc<BTreeMap<String, String>>,
     store: Option<Arc<dyn SecretStore>>,
     factories: Arc<BTreeMap<String, Arc<dyn ProviderFactory>>>,
+    decision_factories: Arc<BTreeMap<String, Arc<dyn DecisionFactory>>>,
     redaction: RedactionBoundary,
+    /// What a provider that routes by conversation is told this one is called.
+    conversation: Arc<str>,
+    /// The stored keys that were read already, so reading one again surprises nobody.
+    read: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// A provider table holds the environment it resolves against, and that
@@ -188,6 +755,32 @@ impl std::fmt::Debug for ConfiguredProviders {
             .field("secret_store", &self.store.as_ref().map(|store| store.id()))
             .field("providers", &self.factories.keys().collect::<Vec<_>>())
             .finish()
+    }
+}
+
+/// Refuse a `tool_choice` that `model` rejects, for a model a session talks to. A
+/// summarizer or a titler offers no tool, so its request carries no choice.
+fn refuse_forced_call(
+    model: &str,
+    endpoint: &Endpoint,
+    reasoning: &crate::config::ReasoningProfile,
+) -> Result<()> {
+    if endpoint.api != MESSAGES_API {
+        return Ok(());
+    }
+    messages::refuse_forced_call(model, &reasoning.request, &endpoint.extra_body)
+}
+
+/// Refuse what `api` does not take of `params`, which it would answer with an error on
+/// every request.
+fn refuse_untaken(api: &str, params: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
+    match api {
+        crate::config::DEFAULT_API => chat_completions::refuse_discarded_answers(params),
+        MESSAGES_API => messages::refuse_removed_params(params),
+        RESPONSES_API => responses::refuse_unsupported(params),
+        GENERATE_CONTENT_API => generate_content::refuse_stored_or_discarded(params),
+        INTERACTIONS_API => interactions::refuse_params(params),
+        _ => Ok(()),
     }
 }
 
@@ -209,7 +802,10 @@ impl ConfiguredProviders {
             env: Arc::new(env),
             store,
             factories: Arc::new(BTreeMap::new()),
+            decision_factories: Arc::new(BTreeMap::new()),
             redaction,
+            conversation: Arc::from("servo"),
+            read: Arc::default(),
         }
     }
 
@@ -245,6 +841,105 @@ impl ConfiguredProviders {
         self
     }
 
+    /// Name the conversation that these providers are asked for.
+    #[must_use]
+    pub fn for_session(mut self, id: &str) -> Self {
+        self.conversation = Arc::from(id);
+        self
+    }
+
+    /// Replace the decision APIs with the enabled plugins' registrations.
+    #[must_use]
+    pub fn with_decision_factories(
+        mut self,
+        factories: impl IntoIterator<Item = Arc<dyn DecisionFactory>>,
+    ) -> Self {
+        self.decision_factories = Arc::new(
+            factories
+                .into_iter()
+                .map(|factory| (factory.api().to_owned(), factory))
+                .collect(),
+        );
+        self
+    }
+
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Whether `model` answers questions and holds no conversation.
+    pub(crate) fn decides(&self, model: &crate::config::ResolvedModel) -> bool {
+        self.config
+            .providers
+            .get(&model.provider)
+            .is_some_and(|provider| {
+                self.decision_factories
+                    .contains_key(provider.api_for(&model.id))
+            })
+    }
+
+    /// Whether every model of `provider` does.
+    fn only_decides(&self, provider: &str) -> bool {
+        self.config.providers.get(provider).is_some_and(|provider| {
+            let mut apis = provider.possible_apis().into_iter();
+            apis.all(|api| self.decision_factories.contains_key(api))
+        })
+    }
+
+    /// The model `reviewer` names, ready to be asked. Its key is read here, so that one
+    /// that is missing is found before the first question.
+    ///
+    /// `cutoff` is one that was chosen elsewhere, and wins over the config's.
+    pub(crate) fn judge(&self, reviewer: &ReviewerModel, cutoff: Option<Cutoff>) -> Result<Judge> {
+        let model = &reviewer.model;
+        let mut endpoint = self
+            .config
+            .resolve_reviewer(reviewer, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let choice = ModelChoice {
+            provider: model.provider.clone(),
+            model: model.id.clone(),
+            api: endpoint.api.clone(),
+        };
+        let kind = if let Some(factory) = self.decision_factories.get(&endpoint.api) {
+            let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
+            self.redaction.add_seeds([key.expose_secret()]);
+            let (configured, set) = self.config.flag_above(model);
+            JudgeKind::Decision {
+                model: factory.create(
+                    &wire_endpoint(&endpoint, &key, &self.conversation),
+                    &model.id,
+                )?,
+                cutoff: cutoff.unwrap_or(configured),
+                cutoff_set: set || cutoff.is_some(),
+                window: self.config.reasoning_profile(model).context_window,
+            }
+        } else {
+            for knob in ["tool_choice", "parallel_tool_calls"] {
+                endpoint.extra_body.remove(knob);
+            }
+            let factory = self.factory_for(model, &endpoint)?;
+            let mut profile = self.config.reasoning_profile(model);
+            profile.dialect.google_response_format =
+                takes_google_response_format(&endpoint.api, &endpoint.base_url);
+            let target = LazyTarget {
+                model: model.id.clone(),
+                endpoint,
+                factory,
+            };
+            JudgeKind::Ordinary {
+                provider: self.build_lazy_provider(&target)?,
+                profile: Box::new(profile),
+                structured: self.config.structured_output(model) == Some(true),
+            }
+        };
+        Ok(Judge {
+            choice,
+            kind,
+            retry: RetryPolicy::default(),
+        })
+    }
+
     /// The registered factories keyed by api id.
     #[must_use]
     pub fn factories(&self) -> &BTreeMap<String, Arc<dyn ProviderFactory>> {
@@ -256,6 +951,15 @@ impl ConfiguredProviders {
             .config
             .resolve_again(spec, &self.env, "the model you asked for")
             .map_err(|error| Error::Invalid(error.to_string()))?;
+        self.resolved_at(model, endpoint)
+    }
+
+    /// `model` as a session asks it, served from `endpoint`.
+    fn resolved_at(
+        &self,
+        model: ResolvedModel,
+        endpoint: Endpoint,
+    ) -> Result<ResolvedProviderWithRedaction> {
         let factory = self.factory_for(&model, &endpoint)?;
         let known_encoder_version = factory.known_encoder_version();
         let choice = ModelChoice {
@@ -263,7 +967,11 @@ impl ConfiguredProviders {
             model: model.id.clone(),
             api: endpoint.api.clone(),
         };
-        let reasoning = self.config.reasoning_profile(&model);
+        let mut reasoning = self.config.reasoning_profile_at(&model, Some(&endpoint));
+        // `SERVO_BASE_URL` can point a provider somewhere its config does not say.
+        reasoning.dialect.google_response_format =
+            takes_google_response_format(&endpoint.api, &endpoint.base_url);
+        refuse_forced_call(&model.id, &endpoint, &reasoning)?;
         let provider = Arc::new(LazyProvider {
             providers: self.clone(),
             id: endpoint.api.clone(),
@@ -273,7 +981,7 @@ impl ConfiguredProviders {
                 factory,
             },
             known_encoder_version,
-            resolved: tokio::sync::OnceCell::new(),
+            reading: Mutex::default(),
         });
         let values = redaction_values_for(&endpoint, &self.env, None);
         Ok((provider, choice, reasoning, values))
@@ -287,30 +995,124 @@ impl ConfiguredProviders {
         model: &crate::config::ResolvedModel,
         endpoint: &Endpoint,
     ) -> Result<Arc<dyn ProviderFactory>> {
-        if endpoint.api == crate::config::DEFAULT_API {
-            chat_completions::refuse_discarded_answers(&endpoint.extra_body)?;
+        if endpoint.api == SYSTEMONE_API {
+            return Err(Error::Invalid(format!(
+                "{}/{} is a decision model, which answers questions and cannot hold a \
+                 conversation: use it for model.permissions or model.decision",
+                model.provider, model.id
+            )));
         }
-        self.factories.get(&endpoint.api).cloned().ok_or_else(|| {
+        let request = self
+            .config
+            .reasoning_profile_at(model, Some(endpoint))
+            .request;
+        refuse_untaken(&endpoint.api, &endpoint.extra_body)
+            .and_then(|()| refuse_untaken(&endpoint.api, &request))
+            .map_err(|error| self.name_the_way_back(error, model, endpoint))?;
+        self.registered(&model.provider, &endpoint.api)
+    }
+
+    /// `error`, a setting `endpoint`'s API does not take, with the API that may take it
+    /// when nobody chose the one in use.
+    fn name_the_way_back(
+        &self,
+        error: Error,
+        model: &crate::config::ResolvedModel,
+        endpoint: &Endpoint,
+    ) -> Error {
+        let entry = self.config.provider(&model.provider);
+        let unchosen = entry
+            .unchosen(&model.provider)
+            .filter(|_| endpoint.api != crate::config::DEFAULT_API);
+        match (error, unchosen) {
+            (Error::Invalid(message), Some(provider)) => Error::Invalid(format!(
+                "{message}; or set providers.{provider}.api to \"{}\", which takes more settings",
+                crate::config::DEFAULT_API,
+            )),
+            (error, _) => error,
+        }
+    }
+
+    fn registered(&self, provider: &str, api: &str) -> Result<Arc<dyn ProviderFactory>> {
+        self.factories.get(api).cloned().ok_or_else(|| {
             let known: Vec<&str> = self.factories.keys().map(String::as_str).collect();
             Error::Invalid(format!(
-                "provider {0} uses api {1}, which no enabled plugin implements (registered: {2})",
-                model.provider,
-                endpoint.api,
+                "provider {provider} uses api {api}, which no enabled plugin implements \
+                 (registered: {})",
                 known.join(", ")
             ))
         })
     }
 
-    fn build_lazy_provider(&self, target: &LazyTarget) -> Result<Arc<dyn Provider>> {
-        let key = resolve_key(&target.endpoint, &self.env, self.store.as_deref())?;
+    /// The key `endpoint` is asked with. Reading a stored one can open a prompt.
+    fn read_key(&self, endpoint: &Endpoint) -> Result<SecretValue> {
+        let key = resolve_key(endpoint, &self.env, self.store.as_deref())?;
         self.redaction.add_seeds([key.expose_secret()]);
+        if let KeySource::Secret(name) = &endpoint.key {
+            self.read
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.clone());
+        }
+        Ok(key)
+    }
+
+    /// `endpoint` with its key read, as a provider factory takes it.
+    async fn keyed_endpoint(&self, endpoint: &Endpoint) -> Result<ProviderEndpoint> {
+        let (providers, wanted) = (self.clone(), endpoint.clone());
+        // A keychain can block on a prompt.
+        let key = tokio::task::spawn_blocking(move || providers.read_key(&wanted))
+            .await
+            .map_err(|error| {
+                Error::Other(format!("the task reading the key did not finish: {error}"))
+            })??;
+        Ok(wire_endpoint(endpoint, &key, &self.conversation))
+    }
+
+    /// Ask the provider named `provider` for its models, and keep the answer until
+    /// the next time it is asked.
+    ///
+    /// This sends one free request, or one for each page of the list. It reads the
+    /// provider's key, which can unlock the keychain, so call it only for something
+    /// the owner did. Starting a session and running a turn never do.
+    ///
+    /// # Errors
+    ///
+    /// The provider is not configured, its key cannot be read, the endpoint refused
+    /// or could not be reached, or the list could not be saved. The list kept from
+    /// before then stands.
+    pub async fn list_models(&self, provider: &str) -> Result<ModelListing> {
+        let endpoint = self
+            .config
+            .provider_endpoint(provider, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let factory = match check::lister(&self.factories, &endpoint.api) {
+            Some(factory) => factory,
+            None => self.registered(provider, &endpoint.api)?,
+        };
+        let keyed = self.keyed_endpoint(&endpoint).await?;
+        let listing = check::ask_for_models(factory.as_ref(), &keyed).await?;
+        let (listings, kept) = (self.config.listings.clone(), listing.clone());
+        tokio::task::spawn_blocking(move || listings.save(&endpoint, &kept))
+            .await
+            .map_err(|error| Error::Other(format!("saving the list did not finish: {error}")))?
+            .map_err(|error| Error::Other(format!("the model list could not be saved: {error}")))?;
+        Ok(listing)
+    }
+
+    /// The models the provider named `provider` listed when it was last asked,
+    /// without asking it. `None` when it never was.
+    #[must_use]
+    pub fn listed_models(&self, provider: &str) -> Option<Arc<ModelListing>> {
+        let endpoint = self.config.provider_endpoint(provider, &self.env).ok()?;
+        self.config.listings.read(&endpoint)
+    }
+
+    fn build_lazy_provider(&self, target: &LazyTarget) -> Result<Arc<dyn Provider>> {
+        let key = self.read_key(&target.endpoint)?;
         create_provider(
             target.factory.as_ref(),
-            &ProviderEndpoint::new(target.endpoint.api.clone())
-                .with_base_url(Some(target.endpoint.base_url.clone()))
-                .with_api_key(Some(key.expose_secret().to_owned()))
-                .with_extra_body(target.endpoint.extra_body.clone())
-                .with_headers(target.endpoint.headers.clone()),
+            &wire_endpoint(&target.endpoint, &key, &self.conversation),
             &target.model,
         )
     }
@@ -331,7 +1133,7 @@ impl ConfiguredProviders {
                 factory,
             },
             known_encoder_version,
-            resolved: tokio::sync::OnceCell::new(),
+            reading: Mutex::default(),
         };
         Ok(Arc::new(provider))
     }
@@ -343,9 +1145,11 @@ impl ConfiguredProviders {
     ///
     /// # Errors
     ///
-    /// The configured api has no enabled factory.
+    /// The configured api has no enabled factory, or the model rejects a setting.
     pub fn lazy_primary(&self) -> Result<Arc<dyn Provider>> {
-        self.lazy_provider(self.config.model.clone(), self.config.endpoint.clone())
+        let (model, endpoint) = (&self.config.model, &self.config.endpoint);
+        refuse_forced_call(&model.id, endpoint, &self.config.reasoning_profile(model))?;
+        self.lazy_provider(model.clone(), endpoint.clone())
     }
 
     /// A summarizer provider that resolves its role endpoint on first use.
@@ -355,15 +1159,24 @@ impl ConfiguredProviders {
     /// The summarizer role endpoint is invalid or its api has no enabled
     /// factory.
     pub fn lazy_summarizer(&self) -> Result<ResolvedProvider> {
-        let (model, mut endpoint) = self
+        let (model, endpoint) = self
             .config
             .resolve_role(servo_agent_sdk::ModelRole::Summarizer, &self.env)
             .map_err(|error| Error::Invalid(error.to_string()))?;
+        self.lazy_side_model(model, endpoint)
+    }
+
+    /// `model` as something asks it that offers no tool, its key read on first use.
+    fn lazy_side_model(
+        &self,
+        model: ResolvedModel,
+        mut endpoint: Endpoint,
+    ) -> Result<ResolvedProvider> {
         // It is asked with no tool, and an endpoint rejects these without one.
         for knob in ["tool_choice", "parallel_tool_calls"] {
             endpoint.extra_body.remove(knob);
         }
-        let reasoning = self.config.reasoning_profile(&model);
+        let reasoning = self.config.reasoning_profile_at(&model, Some(&endpoint));
         let choice = ModelChoice {
             provider: model.provider.clone(),
             model: model.id.clone(),
@@ -374,6 +1187,26 @@ impl ConfiguredProviders {
     }
 }
 
+/// `endpoint` as a provider factory takes it.
+///
+/// One that wants to be told which conversation a request belongs to gets
+/// `conversation`, unless the config sends something else there.
+fn wire_endpoint(endpoint: &Endpoint, key: &SecretValue, conversation: &str) -> ProviderEndpoint {
+    let mut headers = endpoint.headers.clone();
+    let preset = crate::config::Preset::at(&endpoint.base_url);
+    if let Some(name) = preset.and_then(|preset| preset.session_header) {
+        headers
+            .entry(name.to_owned())
+            .or_insert_with(|| conversation.to_owned());
+    }
+    ProviderEndpoint::new(endpoint.api.clone())
+        .with_base_url(Some(endpoint.base_url.clone()))
+        .with_api_key(Some(key.expose_secret().to_owned()))
+        .with_extra_body(endpoint.extra_body.clone())
+        .with_headers(headers)
+}
+
+#[derive(Clone)]
 struct LazyTarget {
     model: String,
     endpoint: Endpoint,
@@ -385,8 +1218,12 @@ struct LazyProvider {
     id: String,
     target: LazyTarget,
     known_encoder_version: Option<u32>,
-    resolved: tokio::sync::OnceCell<Arc<dyn Provider>>,
+    /// The last read of the key, which may still be going on.
+    reading: Mutex<Option<Reading>>,
 }
+
+/// One read of a provider's key, for everyone who waits for it.
+type Reading = Shared<BoxFuture<'static, Result<Arc<dyn Provider>>>>;
 
 fn setup_error(error: Error) -> Error {
     match error {
@@ -398,26 +1235,40 @@ fn setup_error(error: Error) -> Error {
 }
 
 impl LazyProvider {
-    async fn resolved(&self) -> Result<Arc<dyn Provider>> {
+    /// The provider, once its key has been read.
+    fn resolved(&self) -> Option<Arc<dyn Provider>> {
+        self.reading().as_ref()?.peek()?.as_ref().ok().cloned()
+    }
+
+    /// The read to wait for: the one that is going on or gave the key, or else a new one.
+    fn read(&self) -> Reading {
+        let mut last = self.reading();
+        // A refusal is for those who waited for it. Whoever comes later asks again.
+        let refused = |last: &&Reading| matches!(last.peek(), Some(Err(_)));
+        if let Some(last) = last.as_ref().filter(|last| !refused(last)) {
+            return last.clone();
+        }
         let providers = self.providers.clone();
-        let target = LazyTarget {
-            model: self.target.model.clone(),
-            endpoint: self.target.endpoint.clone(),
-            factory: Arc::clone(&self.target.factory),
+        let target = self.target.clone();
+        let reading = async move {
+            tokio::task::spawn_blocking(move || providers.build_lazy_provider(&target))
+                .await
+                .map_err(|error| {
+                    Error::Other(format!(
+                        "the task preparing the provider did not finish: {error}"
+                    ))
+                })?
+                .map_err(setup_error)
         };
-        self.resolved
-            .get_or_try_init(|| async move {
-                tokio::task::spawn_blocking(move || providers.build_lazy_provider(&target))
-                    .await
-                    .map_err(|error| {
-                        Error::Other(format!(
-                            "the task preparing the provider did not finish: {error}"
-                        ))
-                    })?
-                    .map_err(setup_error)
-            })
-            .await
-            .map(Arc::clone)
+        let reading = reading.boxed().shared();
+        // To its end, whoever still waits. The prompt that an interrupted turn raised goes
+        // on standing, and a second one would ask for what the owner is about to give.
+        tokio::spawn(reading.clone());
+        last.insert(reading).clone()
+    }
+
+    fn reading(&self) -> MutexGuard<'_, Option<Reading>> {
+        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -436,7 +1287,7 @@ impl Provider for LazyProvider {
     }
 
     fn encode(&self, req: &servo_agent_sdk::ModelRequest) -> Result<servo_agent_sdk::WireRequest> {
-        let provider = self.resolved.get().ok_or_else(|| {
+        let provider = self.resolved().ok_or_else(|| {
             Error::Invalid(
                 "the provider must be prepared before it can encode a request".to_owned(),
             )
@@ -445,8 +1296,7 @@ impl Provider for LazyProvider {
     }
 
     fn encoder_version(&self) -> u32 {
-        self.resolved
-            .get()
+        self.resolved()
             .map_or(self.known_encoder_version.unwrap_or(0), |provider| {
                 provider.encoder_version()
             })
@@ -457,14 +1307,14 @@ impl Provider for LazyProvider {
     }
 
     fn accepts_reasoning_effort(&self, effort: &servo_agent_sdk::ReasoningEffort) -> Result<()> {
-        match self.resolved.get() {
+        match self.resolved() {
             Some(provider) => provider.accepts_reasoning_effort(effort),
             None => self.target.factory.accepts_reasoning_effort(effort),
         }
     }
 
     async fn prepare(&self) -> Result<()> {
-        self.resolved().await.map(|_| ())
+        self.read().await.map(drop)
     }
 
     async fn send(
@@ -472,7 +1322,11 @@ impl Provider for LazyProvider {
         wire: servo_agent_sdk::WireRequest,
         cancel: servo_agent_sdk::CancellationToken,
     ) -> Result<servo_agent_sdk::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>> {
-        self.resolved().await?.send(wire, cancel).await
+        self.read()
+            .await?
+            .send(wire, cancel)
+            .await
+            .map(bounded_reply)
     }
 }
 
@@ -484,7 +1338,7 @@ fn redaction_values_for(
     let derived = servo_agent_sdk::EndpointSecrets::derive(
         Some(&endpoint.base_url),
         key,
-        endpoint.headers.values().map(String::as_str),
+        servo_agent_sdk::secret_header_values(&endpoint.headers),
         &endpoint.extra_body,
     );
     let mut values: Vec<String> = derived.values().to_vec();
@@ -516,8 +1370,50 @@ impl Providers for ConfiguredProviders {
         self.resolve_with_values(spec)
     }
 
+    fn backups(&self, model: &ModelChoice) -> Vec<ResolvedModel> {
+        self.config
+            .backups
+            .of(&model.provider, &model.model)
+            .to_vec()
+    }
+
+    fn asks_before_backup(&self) -> bool {
+        self.config.backups.switch == BackupSwitch::Ask
+    }
+
+    fn resolve_backup(&self, model: &ResolvedModel) -> Result<ResolvedProviderWithRedaction> {
+        // Not as `/model` resolves one: `SERVO_BASE_URL` and its key are the default
+        // provider's, and a backup is asked elsewhere because that one is down.
+        let endpoint = self
+            .config
+            .model_endpoint(model, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        self.resolved_at(model.clone(), endpoint)
+    }
+
     fn resolve_summarizer(&self) -> Result<ResolvedProvider> {
         self.lazy_summarizer()
+    }
+
+    fn backup_summarizers(&self) -> Vec<BackupSummarizer> {
+        let main = &self.config.model_roles.summarizer;
+        let backups = self.config.backups.of(&main.provider, &main.id);
+        let served = |model: &ResolvedModel| {
+            let endpoint = self
+                .config
+                .model_endpoint(model, &self.env)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+            self.lazy_side_model(model.clone(), endpoint)
+        };
+        backups
+            .iter()
+            .filter(|model| *model != main)
+            .map(|model| (format!("{}/{}", model.provider, model.id), served(model)))
+            .collect()
+    }
+
+    fn offers(&self, asked: OffersAsked) -> BoxFuture<'_, Result<ModelOffers>> {
+        Box::pin(self.offer(asked))
     }
 
     fn summarizer_window(&self) -> Option<u64> {
@@ -526,13 +1422,25 @@ impl Providers for ConfiguredProviders {
             .context_window
     }
 }
+
+/// `content` with each run of texts in it made one.
+pub(crate) fn run_together(content: &[ContentPart]) -> Vec<ContentPart> {
+    let mut parts: Vec<ContentPart> = Vec::new();
+    for part in content {
+        match (parts.last_mut(), part) {
+            (Some(ContentPart::Text { text: said }), ContentPart::Text { text }) => {
+                said.push_str(text);
+            }
+            _ => parts.push(part.clone()),
+        }
+    }
+    parts
+}
+
 #[cfg(feature = "fuzz")]
 pub(crate) fn fuzz_sse(buffer: &[u8]) -> (Option<usize>, Option<String>) {
-    (
-        chat_completions::event_end(buffer),
-        chat_completions::data_of(buffer),
-    )
+    (http::event_end(buffer), http::data_of(buffer))
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

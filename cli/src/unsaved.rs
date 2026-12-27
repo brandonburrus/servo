@@ -7,10 +7,11 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use servo_agent_core::{ConfigOverride, LockedDir, Session, SessionStore, StoreError};
+use servo_agent_core::{LockedDir, Session, SessionStore, StoreError};
 use servo_agent_sdk::{AgentWorktree, EventPayload, Reaped, SessionId};
 
-use crate::{agent, run, sessions, style};
+use crate::app::Given;
+use crate::{agent, deleting, run, sessions, style};
 
 /// How long to wait for a session another process holds. It is deleting it too, or only
 /// looking whether anybody has it.
@@ -35,7 +36,7 @@ pub(crate) fn sweep_unsaid() -> Vec<String> {
 }
 
 /// Delete the run that started with `top`, which has ended.
-pub(crate) fn delete(top: &SessionId, overrides: &[ConfigOverride]) {
+pub(crate) fn delete(top: &SessionId, overrides: &Given) {
     say(&match sessions::store() {
         Ok((store, _)) => deleted_once_free(&store, top, overrides)
             .unwrap_or_else(|error| vec![undeleted(&error)]),
@@ -45,7 +46,7 @@ pub(crate) fn delete(top: &SessionId, overrides: &[ConfigOverride]) {
 
 pub(crate) fn say(lines: &[String]) {
     for line in lines {
-        eprintln!("{}", style::literal(format_args!("warning: {line}")));
+        style::say(style::literal(format_args!("warning: {line}")));
     }
 }
 
@@ -61,7 +62,7 @@ fn swept(store: &SessionStore) -> Vec<String> {
     match store.unsaved_runs() {
         Ok(runs) => {
             for run in runs {
-                match deleted(store, &run.top, &[]) {
+                match deleted(store, &run.top, &Given::default()) {
                     Ok(lines) => said.extend(lines),
                     // It is still going, or another process is deleting it.
                     Err(StoreError::SessionLocked { .. }) => {}
@@ -71,6 +72,8 @@ fn swept(store: &SessionStore) -> Vec<String> {
         }
         Err(error) => said.push(undeleted(&error)),
     }
+    // Before the trash is emptied, which holds what this takes out.
+    said.extend(deleting::finish(store));
     if let Err(error) = store.empty_deleted() {
         said.push(undeleted(&error));
     }
@@ -82,7 +85,7 @@ fn swept(store: &SessionStore) -> Vec<String> {
 fn deleted_once_free(
     store: &SessionStore,
     top: &SessionId,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<Vec<String>, StoreError> {
     let give_up = Instant::now() + HELD_FOR;
     loop {
@@ -99,7 +102,7 @@ fn deleted_once_free(
 fn deleted(
     store: &SessionStore,
     top: &SessionId,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<Vec<String>, StoreError> {
     let first = held(store, top)?;
     // Read under the lock, so nothing is added to the run any more.
@@ -148,14 +151,14 @@ fn held(store: &SessionStore, id: &SessionId) -> Result<Option<LockedDir>, Store
 }
 
 /// Stop what `session` left running, as a resume would.
-fn stop(session: &LockedDir, said: &mut Vec<String>) {
+pub(crate) fn stop(session: &LockedDir, said: &mut Vec<String>) {
     let (found, _, _, warnings) = run::reconcile(session);
     // Kept for whoever resumes the session, and nobody will.
     drop(Session::take_background_handoff(session.id()));
     said.extend(warnings.into_iter().map(|warning| warning.message));
     said.extend(found.into_iter().filter_map(|found| match found {
         Reaped::Unverified { pid, reason } => Some(format!(
-            "a command of a run that was not saved may still be running, as process {pid}: \
+            "a command of a session that is deleted may still be running, as process {pid}: \
              {reason}"
         )),
         _ => None,
@@ -163,7 +166,7 @@ fn stop(session: &LockedDir, said: &mut Vec<String>) {
 }
 
 /// Let go of what git holds for the agents of `run`, and say what stays.
-fn release(store: &SessionStore, run: &[LockedDir], overrides: &[ConfigOverride]) -> Vec<String> {
+fn release(store: &SessionStore, run: &[LockedDir], overrides: &Given) -> Vec<String> {
     let mut sources = Vec::new();
     let mut worktrees: Vec<AgentWorktree> = Vec::new();
     for session in run {

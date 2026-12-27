@@ -61,7 +61,8 @@ Some worktrees are never removed. Each of these exits `1`:
 - the repository's main checkout;
 - a worktree Servo did not create;
 - a locked worktree;
-- one that a session is open in;
+- one that a session is open in, which can be a session that runs without a terminal. End it with
+  [`servo session stop`](/reference/commands/session/#servo-session-stop-id);
 - one whose files changed after you answered.
 
 While a `worktree_remove` [hook](/reference/built-in-plugins/hooks/) is

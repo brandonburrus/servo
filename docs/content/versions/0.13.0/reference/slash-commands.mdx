@@ -1,0 +1,154 @@
+---
+title: Slash Commands
+description: "Reference the slash commands available in the Servo terminal interface."
+order: 50
+---
+
+Lines you type that start with `/` are handled by the terminal interface and are
+not sent to the model. Text you paste is never a command: a pasted
+`/Users/me/notes.md` goes to the model as text. Run `/help` to list every
+command available in your build, including commands added by plugins.
+
+## Built-in commands
+
+| Command | Action |
+|---|---|
+| `/new` | Start a new session in the current directory and switch to it (`/clear` is an alias) |
+| `/resume [title \| session-id]` | Pick a previous session of this repository, or open one by words from its title or an ID prefix |
+| `/fork [turn]` | Copy this session up to a finished turn into a new session and switch to it |
+| `/rename <name>` | Give this session a name, which listings show in place of its first message |
+| `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
+| `/model [provider/model]` | Show the current model, or switch it between turns |
+| `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
+| `/mcp [command]` | List MCP servers and their status, see a server's tools, add or remove a server, or log in to one (contributed by the `mcp` plugin) |
+| `/worktree [command]` | Show the session's checkout, create a git worktree and switch to it, list the repository's worktrees, remove one Servo created, or turn automatic worktrees on or off with `auto [on\|off]` (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/branch [name]` | Show the session's branch, or switch its checkout to another branch in place (from the [worktree plugin](/reference/built-in-plugins/worktree/)) |
+| `/undo` | Put the files a session changed back to how they were before a change you pick, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
+| `/btw <question>` | Ask the model a side question about the conversation, answered in a box that leaves no trace (from the [btw plugin](/reference/built-in-plugins/btw/)) |
+| `/compact` | Summarize older work to free the context window, or turn doing it automatically on or off (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
+| `/jobs [list [--only agents\|commands]\|logs <id> [--tail N\|--from BYTE]\|kill <id>]` | List this session's background jobs and agents, read a job's log, or stop one (from the [jobs plugin](/reference/built-in-plugins/jobs/)) |
+| `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
+| `/plugin [command]` | List installed plugins (`ls` or `list`, the default), or `enable` or `disable` one by name in user config |
+| `/permissions [command]` | Show what decides a command before it runs (`ls` or `list`, the default), set the mode with `all` or `manual`, or take back an answer with `forget` |
+| `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
+| `/system-prompt` | Show the system prompt the model reads, with the size of each part of it |
+| `/inspect` | Look through the session's messages and the records behind them |
+| `/theme [name]` | Switch the colour theme and save it, or pick one from a list that previews each theme |
+| `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
+| `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
+| `/changelog` | Show the release notes embedded in this build for the running version |
+| `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
+| `/help [command]` | List commands, or explain one by name, alias, or subcommand path |
+| `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
+
+## `/help` and `/quit`
+
+With no argument, `/help` lists every command registered in the current build,
+along with the arguments each one takes and any aliases. Ordinary commands sit
+under **Slash Commands**, followed by a **Shortcuts** section before **Skills**.
+Shortcuts show common prompt gestures and default keys in compact columns, such
+as `@` for file mentions, `!` for shell commands, and `Ctrl+E` to edit the
+prompt in your editor. Each shortcut is coloured by what it does, with `@` in
+blue, `!` in orange, `/` in cyan, and key chords in green with plain separators.
+`/keybinds` shows the current keys and lets you change them.
+
+Each command is one line: a description that does not fit the terminal is cut
+with `…`, and a long argument hint is shown as `[cmd]`. Pass a command name, an
+alias, or a subcommand path to read only that command's help, for example
+`/help q` explains `/quit` and `/help jobs list` (or `/help /jobs list`)
+explains the `list` subcommand; that view spells the command's full usage. A
+command with subcommands lists them in a **Subcommands** table with each full
+spelling, so `/help jobs` shows `list`, `logs`, and `kill` directly.
+
+`--help` or `-h` right after a command opens the same page without running it, as
+in `/new --help` or `/jobs kill -h`. Further along a line the two are ordinary
+text, so `/btw what does --help do` asks the model.
+
+`/quit` exits the terminal interface and closes the session the same way a
+finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
+While a turn, an agent, or a background job is still running, it
+[asks first](/reference/configuration/keybinds/#question-before-leaving).
+
+## `/reload` and `/plugin`
+
+`/reload` is explicit and idle-only. It rebuilds the plugin set from the current
+config and re-renders the system prompt, then swaps hooks, commands, provider,
+executor, context policy, and slash commands for subsequent turns. A turn or
+plugin command still running is refused rather than interrupted. A failed reload
+reports the error and leaves the previous wiring in place; a successful one
+commits `session.reloaded`.
+
+`/new`, `/resume`, and `/fork` route to the slash commands of the plugins the
+session they open loaded, so a plugin turned off or on since the previous
+session was opened is off or on there.
+
+`/plugin` lists installed plugins and turns them on or off in your user config
+with the same validation and refusals as
+[`servo plugin`](/reference/commands/plugin/). A change to a plugin's own
+contributions applies after `/reload`; a plugin that owns a frontend takes
+effect in the next session. `/reload` does not rebuild changes that require a
+new surface.
+
+## Command pages
+
+- [`/new`](/reference/slash-commands/new/)
+- [`/resume`](/reference/slash-commands/resume/)
+- [`/fork`](/reference/slash-commands/fork/)
+- [`/rename`](/reference/slash-commands/rename/)
+- [`/copy`](/reference/slash-commands/copy/)
+- [`/model`](/reference/slash-commands/model/)
+- [`/effort`](/reference/slash-commands/effort/)
+- [`/mcp`](/reference/slash-commands/mcp/)
+- [`/worktree`](/reference/slash-commands/worktree/)
+- [`/branch`](/reference/slash-commands/branch/)
+- [`/undo`](/reference/slash-commands/undo/)
+- [`/btw`](/reference/slash-commands/btw/)
+- [`/compact`](/reference/slash-commands/compact/)
+- [`/jobs`](/reference/slash-commands/jobs/)
+- [`/agents`](/reference/slash-commands/agents/)
+- [`/plugin`](/reference/slash-commands/plugin/)
+- [`/permissions`](/reference/slash-commands/permissions/)
+- [`/sandbox`](/reference/slash-commands/sandbox/)
+- [`/system-prompt`](/reference/slash-commands/system-prompt/)
+- [`/inspect`](/reference/slash-commands/inspect/)
+- [`/theme`](/reference/slash-commands/theme/)
+- [`/keybinds`](/reference/slash-commands/keybinds/)
+- [`/config`](/reference/slash-commands/config/)
+- [`/changelog`](/reference/slash-commands/changelog/)
+- [`/reload`](/reference/slash-commands/reload/)
+
+## Skills
+
+Each [skill](/reference/built-in-plugins/skills/) is a slash command named for
+it, `/<name>`. It sends the skill's instructions, followed by
+`ARGUMENTS: <args>` when you typed any, as your next turn, so the model starts
+with the skill loaded. The transcript shows your line and a `Loaded 1 skill`
+row, not the skill's text.
+
+`/help` shows the skill's `argument-hint` after its name when it has one, and
+nothing when it does not. `/help <skill>` explains the skill itself: its scope,
+path, full argument hint, who may invoke it, and the reference files it
+carries, instead of repeating its description. `/help` lists skills in a table
+of their own under **Skills**, last at the bottom of the listing, and the list
+that opens as you type `/` marks each one with `[Skill]`.
+
+A skill also completes after a `/` that begins a later word in the prompt,
+where the list shows only skills and taking one replaces just that word.
+Submitting a prompt that names a skill that way runs it too: every named skill
+loads, and your whole line becomes its `ARGUMENTS` alongside any `@` file
+mentions.
+
+A skill never replaces a built-in or plugin command of the same name; the other
+command wins and a warning at startup says so.
+
+## Plugin commands
+
+Plugins can register slash commands of their own. They appear in `/help`,
+complete from the prompt, and work the same way as built-in commands. Available
+commands depend on the plugins loaded in your build.
+
+## Related
+
+- [Interactive Sessions](/docs/use/steering-and-questions/)
+- [servo session](/reference/commands/session/)
+- [Keybinds](/reference/configuration/keybinds/)

@@ -23,6 +23,11 @@ use super::{
     SessionSettings, ToolCall,
 };
 
+mod backup;
+mod cache_key;
+mod every_api;
+mod thinking;
+
 /// A spill that could not be written leaves `output_path` empty while the text
 /// the hooks are handed is still a shortened view. The flag has to follow the
 /// shell's truncation, or a hook's rewrite would replace the command's own
@@ -1085,6 +1090,9 @@ async fn a_resume_after_a_half_written_switch_uses_the_targets_own_level() {
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     );
 
@@ -1111,6 +1119,9 @@ async fn a_resume_flag_after_a_half_written_switch_is_recorded_for_the_target() 
             provider: "gamma".to_owned(),
             model: "multi".to_owned(),
             api: "chat_completions".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     );
     let mut set = effort_settings(&cwd, "gamma/multi");
@@ -1130,6 +1141,9 @@ async fn gamma_remembers_a_withdrawn_level() -> Vec<servo_agent_sdk::Event> {
         provider: provider.to_owned(),
         model: model.to_owned(),
         api: "chat_completions".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     };
     let level = |effort: &str| CommittedPayload::ReasoningChanged {
         reasoning_effort: servo_agent_sdk::ReasoningEffort::parse(effort).ok(),
@@ -1283,6 +1297,157 @@ async fn a_hook_cannot_smuggle_an_unsupported_effort_into_a_request() {
         .is_empty(),
         "the provider never answered"
     );
+}
+
+fn rejecting_effort() -> Vec<super::Result<ModelDelta>> {
+    vec![Err(super::Error::Status {
+        status: 400,
+        message: "output_config.effort: this model does not support the requested level".to_owned(),
+        retry_after_ms: None,
+        api_error: None,
+    })]
+}
+
+fn effort_warnings(keeps: &Keeps) -> Vec<String> {
+    committed_of(keeps, on_warning)
+        .into_iter()
+        .filter_map(|payload| match payload {
+            servo_agent_sdk::EventPayload::Warning { code, message, .. }
+                if code == super::EFFORT_WARNING =>
+            {
+                Some(message)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn asked_efforts(provider: &Plays) -> Vec<Option<String>> {
+    provider
+        .asked()
+        .iter()
+        .map(|request| {
+            request
+                .reasoning_effort
+                .as_ref()
+                .map(|effort| effort.as_str().to_owned())
+        })
+        .collect()
+}
+
+/// With nothing listing the model's levels, any is sent, and that is said once.
+#[tokio::test]
+async fn a_level_nothing_lists_is_sent_with_one_warning() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+    ]);
+    let mut session = session_with_settings(&cwd, &keeps, settings(&cwd), provider.clone());
+    session
+        .set_reasoning(Some("warp"))
+        .expect("unknown is sent");
+
+    for text in ["a", "b"] {
+        session
+            .send(text, &CancellationToken::new())
+            .await
+            .expect("answered");
+    }
+
+    assert_eq!(
+        asked_efforts(&provider),
+        [Some("warp".to_owned()), Some("warp".to_owned())]
+    );
+    let warnings = effort_warnings(&keeps);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("nothing lists"), "{}", warnings[0]);
+}
+
+/// A level the endpoint rejects is given up for the last one it answered, however
+/// many were chosen in between, and the log says so for a resume.
+#[tokio::test]
+async fn a_rejected_level_goes_back_to_the_one_before_it() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        saying("fine", FinishReason::STOP),
+        rejecting_effort(),
+        saying("fine again", FinishReason::STOP),
+    ]);
+    let mut set = settings(&cwd);
+    set.reasoning = reasoning_profile(None, &["low", "high", "max"]);
+    set.reasoning.efforts_source = Some(crate::config::FactSource::Catalog);
+    let mut session = session_with_settings(&cwd, &keeps, set, provider.clone());
+
+    session.set_reasoning(Some("low")).expect("listed");
+    let _ = session.send("a", &CancellationToken::new()).await;
+    session.set_reasoning(Some("high")).expect("listed");
+    session.set_reasoning(Some("max")).expect("listed");
+    session
+        .send("b", &CancellationToken::new())
+        .await
+        .expect_err("the endpoint rejects max");
+
+    assert_eq!(session.reasoning_info().effort.as_deref(), Some("low"));
+    let warnings = effort_warnings(&keeps);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    for part in ["max", "models.dev catalog", "asks for low"] {
+        assert!(warnings[0].contains(part), "{part}: {}", warnings[0]);
+    }
+    let changed = committed_of(&keeps, |payload| {
+        matches!(
+            payload,
+            servo_agent_sdk::EventPayload::ReasoningChanged { .. }
+        )
+    });
+    assert!(
+        matches!(
+            changed.last(),
+            Some(servo_agent_sdk::EventPayload::ReasoningChanged {
+                reasoning_effort: Some(effort)
+            }) if effort.as_str() == "low"
+        ),
+        "{changed:?}"
+    );
+
+    let _ = session.send("c", &CancellationToken::new()).await;
+    assert_eq!(
+        asked_efforts(&provider),
+        ["low", "max", "low"].map(|level| Some(level.to_owned()))
+    );
+}
+
+/// The configured default has no level before it, so it stays and the warning
+/// names the key. Another failure touches no level.
+#[tokio::test]
+async fn a_rejected_default_is_named_and_another_failure_changes_nothing() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let mut set = settings(&cwd);
+    set.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+    let other = vec![Err(super::Error::Status {
+        status: 400,
+        message: "messages: too many".to_owned(),
+        retry_after_ms: None,
+        api_error: None,
+    })];
+    let provider = Plays::new([other, rejecting_effort()]);
+    let mut session = session_with_settings(&cwd, &keeps, set, provider);
+
+    let _ = session.send("a", &CancellationToken::new()).await;
+    assert!(effort_warnings(&keeps).is_empty());
+    let _ = session.send("b", &CancellationToken::new()).await;
+
+    let warnings = effort_warnings(&keeps);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("default_reasoning_effort"),
+        "{}",
+        warnings[0]
+    );
+    assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
 }
 
 fn marked_by(profile_mode: crate::config::CacheMode) -> SessionSettings {
@@ -2367,6 +2532,60 @@ async fn cancelling_while_the_provider_prepares_leaves_no_user_message() {
         ),
         "{events:?}"
     );
+}
+
+/// Whoever changes the files from outside is let finish before the model is asked, and a
+/// person who does not want to wait can interrupt.
+#[tokio::test]
+async fn a_turn_waits_while_its_files_are_changed_from_outside() {
+    let temp = tempfile::tempdir().expect("temp");
+    let answer = || saying("done", FinishReason::STOP);
+    let provider = Plays::new([answer(), answer()]);
+    let mut session = session_with(temp.path(), &Keeps::default(), provider.clone());
+    session.settings.session_dir = Some(temp.path().to_path_buf());
+    let take = || crate::store::TurnLock::take(temp.path()).expect("a lock");
+    let waits = std::time::Duration::from_millis(200);
+
+    let held = take().expect("no turn runs");
+    let cancel = CancellationToken::new();
+    {
+        let mut sending = Box::pin(session.send("hello", &cancel));
+        let early = tokio::time::timeout(waits, &mut sending).await;
+        assert!(early.is_err(), "the turn did not wait");
+        assert!(provider.asked().is_empty());
+        cancel.cancel();
+        let turn = sending.await.expect("interrupted");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+    }
+
+    let cancel = CancellationToken::new();
+    let mut sending = Box::pin(session.send("again", &cancel));
+    let early = tokio::time::timeout(waits, &mut sending).await;
+    assert!(early.is_err(), "the turn did not wait");
+    drop(held);
+    let turn = sending.await.expect("a turn");
+    assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+    assert!(take().is_some(), "it is free once the turn is over");
+}
+
+/// A side question runs in the folder of the session it is about, beside its turn.
+#[tokio::test]
+async fn turns_of_one_folder_do_not_wait_for_each_other() {
+    use crate::store::TurnLock;
+    let temp = tempfile::tempdir().expect("temp");
+    let first = TurnLock::wait(temp.path()).await.expect("a share");
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        TurnLock::wait(temp.path()),
+    )
+    .await
+    .expect("no wait")
+    .expect("a share");
+
+    drop(first);
+    assert!(TurnLock::take(temp.path()).expect("a lock").is_none());
+    drop(second);
+    assert!(TurnLock::take(temp.path()).expect("a lock").is_some());
 }
 
 /// Asking for the model already in use is not a change, so it costs no event
@@ -4844,6 +5063,39 @@ async fn a_reload_keeps_hook_state_and_pairs_each_plugins_start_with_an_end() {
 
     session.end(EndReason::Completed).await.expect("ends");
     assert_eq!(said(&heard), ["kept session_end 2", "new session_end 2"]);
+}
+
+/// A reload makes a new shell, and the person is still where they were.
+#[tokio::test]
+async fn a_reload_leaves_commands_on_the_screen_of_whoever_is_attached() {
+    use servo_agent_sdk::protocol::connection::SurfaceEnv;
+
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = session_with_settings(
+        cwd.path(),
+        &Keeps::default(),
+        settings(cwd.path()),
+        Arc::new(UnusedProvider),
+    );
+    session.join(crate::child::Place::default());
+    let folder = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&folder, reload_prompt("after"));
+        let mut commands = ShellSettings::new(&folder);
+        commands.env_allow = vec!["DISPLAY".to_owned()];
+        let own = [("DISPLAY".to_owned(), "own".to_owned())];
+        fresh.shell = Shell::with_env(Arc::new(LocalExecutor::new()), commands, own);
+        Ok(fresh)
+    })));
+    let theirs = |name: &str| (name == "DISPLAY").then(|| "theirs".to_owned());
+    let attached = session.place().tree.attached_env();
+    let _surface = attached.attach(SurfaceEnv::of(theirs));
+    session.reload().await.expect("the reload succeeds");
+
+    let show = super::ShellCall::new("call_test", "printf \"[$DISPLAY]\"");
+    let ran = session.shell.run(show, &CancellationToken::new()).await;
+    let output = ran.expect("the command runs").output;
+    assert!(output.contains("[theirs]"), "{output}");
 }
 
 #[tokio::test]
@@ -7633,6 +7885,7 @@ fn a_log_killed_inside_delegate() -> crate::recover::StoredLog {
             command: "delegate it".to_owned(),
             timeout_s: 30,
             shell: None,
+            allowed: None,
         },
         CommittedPayload::CommandInvoked {
             call_id: Some(CallId::from("call_a")),
@@ -7719,9 +7972,11 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         1,
         "2026-12-09T10:00:00.000Z",
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
+            queue_id: None,
         },
     )]);
     let keeps = Keeps::default();
@@ -7994,6 +8249,10 @@ fn a_new_encoder_version_is_a_cause_only_for_the_same_api() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::ModelRequest {
+                cache_ttl: None,
+                cache_key: None,
+                max_output_tokens: None,
+                thinking_digest: None,
                 turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 req_id: servo_agent_sdk::ReqId::from("req_1"),
                 attempt: 1,
@@ -9216,6 +9475,35 @@ async fn a_wav_is_recorded_as_audio_and_its_bytes_ride_the_request() {
     assert_eq!(provider.asked()[0].media.get(&blob_of(WAV)), Some(WAV));
 }
 
+/// Files are a message without a word beside them. A part that says nothing is not sent, since
+/// a provider may refuse one, but a message always has a part.
+#[tokio::test]
+async fn a_message_of_files_alone_has_no_part_for_the_text() {
+    let cwd = std::env::temp_dir();
+    for (text, files, sent) in [
+        ("", 1, 1),
+        (" \n", 1, 1),
+        ("what is this", 1, 2),
+        ("", 0, 1),
+    ] {
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("ok", FinishReason::STOP)]);
+        let captures = Arc::new(Captures::default());
+        let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+        let files = vec![crate::Attachment::new("memo.wav", WAV.to_vec()); files];
+        let cancel = CancellationToken::new();
+        let turn = session.send_with(text, files, &cancel);
+        turn.await.expect("it is taken");
+        let logged = committed(&keeps)
+            .into_iter()
+            .find_map(|event| match event.payload {
+                crate::session::EventPayload::UserMessage { content, .. } => Some(content.len()),
+                _ => None,
+            });
+        assert_eq!(logged, Some(sent), "{text:?}");
+    }
+}
+
 /// A model declared to take text only gets the refusal and hint images and
 /// PDFs get; one that declares audio takes the file.
 #[tokio::test]
@@ -9635,15 +9923,46 @@ async fn an_attachment_a_model_cannot_take_is_left_out_with_a_note_and_one_warni
     else {
         panic!("the last request cites the list it sent: {requests:?}");
     };
-    let stored: Vec<Message> =
-        serde_json::from_slice(&captures.bytes(blob)).expect("the list is stored");
+    let sent = Message::User {
+        content: vec![text_part(note), text_part("what is this?")],
+        name: None,
+    };
+    let stored: serde_json::Value =
+        serde_json::from_slice(&captures.bytes(blob)).expect("the change is stored");
     assert_eq!(
-        stored[0],
-        Message::User {
-            content: vec![text_part(note), text_part("what is this?")],
-            name: None
-        }
+        stored,
+        serde_json::json!({ "changes": [{ "at": 0, "removed": 1, "messages": [sent] }] })
     );
+}
+
+/// The note stands inside the lines around the text, as the file did.
+#[tokio::test]
+async fn a_file_from_elsewhere_that_a_model_cannot_take_is_left_out_too() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let captures = Arc::new(Captures::default());
+    let provider = Plays::new([saying("no picture here", FinishReason::STOP)]);
+    let mut session = attaching(&cwd, &keeps, &captures, provider.clone(), None);
+    session.settings.reasoning.parts = Some(std::collections::BTreeSet::new());
+    let from = Some("acme/app#7".to_owned());
+    let input = servo_agent_sdk::Input::new("what is this?").with_from(from);
+    let mut message = super::Accepted::plain(input);
+    message.files = vec![png_part()];
+    session
+        .send_accepted("turn_1".into(), message, None, &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let asked = provider.asked();
+    let Message::Outside { content, .. } = &asked[0].messages[0] else {
+        panic!("it is not the owner's: {:?}", asked[0].messages);
+    };
+    let note = "[image shot.png omitted: model test does not accept images]";
+    assert_eq!(
+        servo_agent_sdk::outside_words(content),
+        [text_part(note), text_part("what is this?")]
+    );
+    assert_eq!(attachment_warnings(&keeps).len(), 1);
 }
 
 /// A PDF is left out the same way, by its own name for the kind.
@@ -9745,7 +10064,8 @@ async fn a_catalog_narrowed_model_leaves_audio_out_naming_the_catalog() {
         provider.clone(),
         Some(&[super::Part::Image, super::Part::Pdf]),
     );
-    session.settings.reasoning.parts_from_catalog = true;
+    session.settings.reasoning.refused_parts =
+        [(super::Part::Audio, crate::config::FactSource::Catalog)].into();
     let earlier = MsgId::from("msg_1");
     session.transcript.push((
         earlier.clone(),
@@ -9800,7 +10120,8 @@ async fn an_endpoint_refusal_for_a_catalog_narrowed_model_asks_for_a_declaration
             provider,
             Some(&[super::Part::Image, super::Part::Pdf]),
         );
-        session.settings.reasoning.parts_from_catalog = true;
+        session.settings.reasoning.refused_parts =
+            [(super::Part::Audio, crate::config::FactSource::Catalog)].into();
 
         session
             .send_with(
@@ -9988,8 +10309,10 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
+        reference_sources: Vec::new(),
         approval: None,
         permissions: None,
+        review: None,
         warnings: Vec::new(),
         ignored: Vec::new(),
         on_commit: None,
@@ -10291,8 +10614,41 @@ fn reasoning_changes(keeps: &Keeps) -> Vec<Option<String>> {
         .collect()
 }
 
+/// What a reload protects is not named any more, by a completion or by a message.
+#[tokio::test]
+async fn a_reload_replaces_what_the_names_of_a_message_may_not_reach() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let posed = |protected: &str| {
+        let policy = servo_agent_sdk::NetworkPolicy::default();
+        let executor = Posed("posed", policy, vec![cwd.path().join(protected)]);
+        Shell::new(Arc::new(executor), ShellSettings::new(cwd.path()))
+    };
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        posed("a.txt"),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    let mut fresh = refresh(cwd.path(), reload_prompt("after"));
+    fresh.shell = posed("b.txt");
+    let fresh = std::sync::Mutex::new(Some(fresh));
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        Ok(fresh.lock().unwrap().take().expect("one reload"))
+    })));
+    let handles = session.lookup();
+    let protected = || handles.here().folder.protected;
+    assert_eq!(protected(), [cwd.path().join("a.txt")]);
+    session.reload().await.expect("reloads");
+    assert_eq!(protected(), [cwd.path().join("b.txt")]);
+}
+
 /// An executor that only reports the confinement it was given.
-struct Posed(&'static str, servo_agent_sdk::NetworkPolicy);
+struct Posed(
+    &'static str,
+    servo_agent_sdk::NetworkPolicy,
+    Vec<std::path::PathBuf>,
+);
 
 impl servo_agent_sdk::Executor for Posed {
     fn id(&self) -> &str {
@@ -10307,6 +10663,7 @@ impl servo_agent_sdk::Executor for Posed {
         let mut posture = LocalExecutor::new().posture();
         posture.executor = self.0.to_owned();
         posture.network = self.1.clone();
+        posture.protected_paths.clone_from(&self.2);
         posture
     }
 
@@ -10362,7 +10719,7 @@ async fn reload_warnings(
         // The prompt stays the same: a reload that changes it also warns about
         // the cache, which is not what these tests are about.
         let mut fresh = refresh(&path, reload_prompt("before"));
-        fresh.shell = shell(Posed(name, network.clone()), &path);
+        fresh.shell = shell(Posed(name, network.clone(), Vec::new()), &path);
         fresh.warnings.clone_from(&host);
         fresh.ignored = host
             .iter()
@@ -10378,10 +10735,11 @@ async fn reload_warnings(
 async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
     use servo_agent_sdk::NetworkMode::{Allowlist, Off};
     let report = reload_warnings(
-        Posed("tight", policy(Off, &[], &[])),
+        Posed("tight", policy(Off, &[], &[]), Vec::new()),
         Posed(
             "loose",
             policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
+            Vec::new(),
         ),
         &["a plugin warned", "a setting is ignored"],
     )
@@ -10419,7 +10777,10 @@ async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
 
 #[tokio::test]
 async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
-    let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
+    let same = || {
+        let off = policy(servo_agent_sdk::NetworkMode::Off, &[], &[]);
+        Posed("tight", off, Vec::new())
+    };
     let report = reload_warnings(same(), same(), &[]).await;
     assert_eq!(report.warnings, Vec::<servo_agent_sdk::Warning>::new());
     assert_eq!(report.attention, Vec::<servo_agent_sdk::Warning>::new());
@@ -10471,6 +10832,44 @@ async fn a_reload_reports_the_names_of_the_rebuilt_slash_commands() {
     let report = session.reload().await.expect("reloads");
 
     assert_eq!(report.slash_commands, ["reloaded"]);
+}
+
+/// A handle that took a message before the reload finds the skills of after it too.
+#[tokio::test]
+async fn a_reload_replaces_the_skills_a_message_may_name() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(Keeps::default())),
+    );
+    let skill = || {
+        let options = servo_agent_sdk::SlashCommandOptions::default().with_kind("Skill");
+        Arc::new(servo_agent_sdk::SlashCommandEntry::new(
+            Arc::new(Reloaded),
+            options,
+        ))
+    };
+    let cwd_path = cwd.path().to_path_buf();
+    let left = std::sync::Mutex::new(vec![Vec::new(), vec![skill()]]);
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+        fresh.slash_commands = left.lock().unwrap().pop().expect("two reloads");
+        Ok(fresh)
+    })));
+    let handles = session.lookup().skills;
+    assert!(handles.find("reloaded").is_none());
+
+    session.reload().await.expect("reloads");
+    assert!(handles.find("Reloaded").is_some());
+
+    session.reload().await.expect("reloads");
+    assert!(handles.find("reloaded").is_none(), "the skill is gone");
 }
 
 #[tokio::test]
@@ -11604,7 +12003,7 @@ fn steered_at(
             && let Some(steering) = seat.get()
         {
             for input in inputs {
-                let answer = steering.offer(typed(input)).ok();
+                let answer = steering.offer(typed(input), |_, _| Ok(())).ok();
                 told.lock().expect("no test poisons the lock").push(answer);
             }
         }
@@ -12915,6 +13314,41 @@ async fn the_first_message_is_titled_by_the_summarizer() {
     );
 }
 
+/// A title a model made of it would not say whose words it is about, so the session keeps
+/// the one that does, also once its owner writes in it.
+#[tokio::test]
+async fn text_from_elsewhere_is_not_titled_by_the_summarizer() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let main = Plays::new([
+        saying("one", FinishReason::STOP),
+        saying("two", FinishReason::STOP),
+    ]);
+    let summarizer = Plays::new([saying("A title", FinishReason::STOP)]);
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+    let mut session = session_with_settings(&cwd, &keeps, set, main);
+    session.set_auto_title(true);
+
+    let from = Some("acme/app#7".to_owned());
+    let input = servo_agent_sdk::Input::new("it crashes").with_from(from);
+    let cancel = CancellationToken::new();
+    session
+        .send_accepted(
+            "turn_1".into(),
+            super::Accepted::plain(input),
+            None,
+            &cancel,
+        )
+        .await
+        .expect("a turn");
+    session.send("fix that", &cancel).await.expect("a turn");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    assert!(generated(&keeps).is_empty());
+    assert!(summarizer.asked().is_empty());
+}
+
 /// Only the first message of a session is sent: the second is part of a
 /// conversation that already has its name.
 #[tokio::test]
@@ -14024,6 +14458,9 @@ async fn a_model_change_after_the_last_reply_leaves_a_resume_nothing_to_read() {
         provider: "test".to_owned(),
         model: "other".to_owned(),
         api: "openai-chat".to_owned(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     });
     let mut set = settings(&std::env::temp_dir());
     set.model = "other".to_owned();
@@ -14117,6 +14554,114 @@ async fn the_kind_and_hint_of_a_stop_reach_the_turn_and_the_log() {
         panic!("one ending: {closing:?}");
     };
     assert_eq!(stopped_by.as_ref(), Some(&expected));
+}
+
+/// A plugin's reason can quote what it looked at, a token in a prompt for one. The log,
+/// the host that prints the turn, and the hooks that hear it end all get the same words.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_stop_reaches_nobody() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let (end, heard) = configured("command#0", servo_agent_sdk::HookPoint::TurnEnd, |_| {
+        servo_agent_sdk::HookOutcome::Continue
+    });
+    let gate = pointed("guard", servo_agent_sdk::HookPoint::TurnStart, |_| {
+        Ok(TestOutcome::Stop {
+            reason: "the prompt holds session-secret".to_owned(),
+        })
+    });
+    let mut session = configured_session(
+        &cwd,
+        &keeps,
+        Arc::new(UnusedProvider),
+        vec![end, gate],
+        instructed_prompt(),
+        asks(true, servo_agent_sdk::ApprovalPolicy::Never),
+    );
+    session.set_redaction(test_redaction());
+
+    let turn = session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a stopped turn is not a failure");
+
+    let clean = "the prompt holds [redacted]";
+    assert_eq!(turn.stopped_by.expect("a plugin stopped it").reason, clean);
+    let told = take_seen(&heard);
+    assert_eq!(
+        told[0].stopped_by.as_ref().expect("who stopped it")["reason"],
+        clean
+    );
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(events.contains(clean), "{events}");
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
+/// A blocked prompt and a blocked model switch give their reason in words of their own.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_block_reaches_nobody() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let blocks = |point| {
+        handled("guard", point, |_: &servo_agent_sdk::HookPayload| {
+            servo_agent_sdk::HookOutcome::Block {
+                reason: "it holds session-secret".to_owned(),
+            }
+        })
+    };
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(AnyModel {
+        refuse: "nobody/none",
+    }));
+    set.hooks = vec![
+        blocks(servo_agent_sdk::HookPoint::UserMessage),
+        blocks(servo_agent_sdk::HookPoint::PreModelSwitch),
+    ];
+    let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+    session.set_redaction(test_redaction());
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a blocked turn is a completed turn");
+    let error = session
+        .set_model("beta/other")
+        .await
+        .expect_err("the gate refuses the switch")
+        .to_string();
+
+    assert!(error.contains("it holds [redacted]"), "{error}");
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(
+        events.contains("the prompt was blocked by guard: it holds [redacted]"),
+        "{events}"
+    );
+    assert!(!events.contains("session-secret"), "{events}");
+}
+
+/// The model is told why its call was refused, in the same words as the log.
+#[tokio::test]
+async fn a_secret_in_the_reason_of_a_refused_call_is_kept_from_the_model() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([running("echo hi"), saying("understood", FinishReason::STOP)]);
+    let gate = pointed("gate", servo_agent_sdk::HookPoint::ToolBefore, |_| {
+        Ok(TestOutcome::Deny {
+            reason: "it holds session-secret".to_owned(),
+        })
+    });
+    let mut session = session_watched(&cwd, &keeps, provider.clone(), vec![gate]);
+    session.set_redaction(test_redaction());
+    session
+        .send("run it", &CancellationToken::new())
+        .await
+        .expect("a refused call is not a failed turn");
+
+    let asked = provider.asked();
+    let told = results_in(asked.last().expect("two requests"));
+    assert_eq!(told, ["denied by gate: it holds [redacted]"]);
+    let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+    assert!(!events.contains("session-secret"), "{events}");
 }
 
 /// The identity view, counted. It keeps the identity id, so the session treats
@@ -14290,7 +14835,7 @@ async fn an_attachment_is_stored_and_read_back_off_the_runtime() {
 async fn the_list_a_request_cites_is_stored_off_the_runtime() {
     let cwd = std::env::temp_dir();
     let keeps = Keeps::default();
-    // A view the log cannot reproduce is stored whole.
+    // A view the log cannot be trusted to reproduce always cites a blob.
     let mut session = session_with(&cwd, &keeps, Arc::new(Answers::default()))
         .with_context_policy(Arc::new(OwnView));
     session.settings.blobs = Some(Arc::new(AsksTheRuntime {
@@ -14785,4 +15330,75 @@ async fn a_returned_to_block_is_not_streamed_again_while_redaction_is_active() {
 
 fn thinking_piece(block: u32, text: &str) -> super::Result<ModelDelta> {
     thinking(block, text, None)
+}
+
+/// The endpoint picks the indexes, and one at the end of the range left no
+/// higher number for the call that shared it.
+#[test]
+fn two_calls_that_share_the_last_index_there_is_are_told_apart() {
+    let mut slots = super::ToolCallSlots::default();
+    let mut admitted = |id: &str| {
+        let delta = slots.admit(ModelDelta::ToolCall {
+            index: u32::MAX,
+            id: Some(CallId::from(id.to_owned())),
+            name: None,
+            arguments: None,
+            opaque: None,
+        });
+        let ModelDelta::ToolCall { index, .. } = delta else {
+            panic!("still a call");
+        };
+        index
+    };
+    assert_eq!((admitted("a"), admitted("b")), (u32::MAX, 0));
+}
+
+/// A name and a limit given at the start belong to the session, which has no log until
+/// something is sent: they follow the record that names it.
+#[tokio::test]
+async fn what_a_session_is_started_as_is_written_with_its_identity() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let main = Plays::new([saying("done", FinishReason::STOP)]);
+    let summarizer = Plays::new([saying("Generated", FinishReason::STOP)]);
+    let mut set = settings(&cwd);
+    set.providers = Some(Arc::new(Summarizing(Arc::clone(&summarizer))));
+    let mut session = session_with_settings(&cwd, &keeps, set, main);
+    session.set_auto_title(true);
+    session.record_read_only();
+    assert_eq!(session.name(" Login page ").expect("a name"), "Login page");
+    assert!(session.name("\n").is_err());
+    assert!(keeps.events().is_empty(), "nothing was sent yet");
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    let events = committed(&keeps);
+    assert!(matches!(
+        events[0].payload,
+        servo_agent_sdk::EventPayload::SessionCreated { .. }
+    ));
+    assert_eq!(
+        events[1..3]
+            .iter()
+            .map(|event| &event.payload)
+            .collect::<Vec<_>>(),
+        [
+            &servo_agent_sdk::EventPayload::SessionReadOnly {},
+            &servo_agent_sdk::EventPayload::SessionRenamed {
+                title: "Login page".to_owned(),
+                generated: false,
+            }
+        ]
+    );
+    assert!(summarizer.asked().is_empty(), "the chosen name stays");
+    assert!(super::recorded_read_only(&events));
+
+    // Once the log names the session, the record is written at once.
+    session.record_read_only();
+    assert!(matches!(
+        committed(&keeps).last().expect("a record").payload,
+        servo_agent_sdk::EventPayload::SessionReadOnly {}
+    ));
 }

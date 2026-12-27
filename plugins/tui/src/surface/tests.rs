@@ -1,9 +1,16 @@
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use futures::FutureExt as _;
+
 use super::*;
+use crate::frontend::panicked;
 use crate::history::History;
-use servo_agent_sdk::{SessionSurfaces, Sessions, SlashCommand, SlashCommandOptions};
+use servo_agent_sdk::{
+    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, PageAct, PageAction, PageAnswer,
+    PageChoice, PageKey, PagePart, PageQuestion, PageRow, SessionSurfaces, Sessions, Sheet,
+    SlashCommand, SlashCommandOptions,
+};
 
 struct Status(Option<&'static str>);
 
@@ -208,7 +215,7 @@ fn a_key_before_the_session_does_not_make_its_frame_ready() {
 /// models, daily drivers, security, then configuration and updates.
 #[test]
 fn completion_offers_the_commands_in_the_canonical_order() {
-    let names: Vec<String> = candidates(&crate::commands::builtins())
+    let names: Vec<String> = candidates(&crate::commands::testing::shipped())
         .into_iter()
         .map(|candidate| candidate.name)
         .collect();
@@ -216,23 +223,26 @@ fn completion_offers_the_commands_in_the_canonical_order() {
         names,
         [
             "new",
-            "resume",
+            "sessions",
             "fork",
             "rename",
             "copy",
             "model",
             "effort",
+            "diff",
+            "cost",
             "plugin",
             "permissions",
             "sandbox",
-            "system-prompt",
             "inspect",
+            "storage",
             "theme",
             "keybinds",
             "config",
             "changelog",
             "reload",
             "help",
+            "detach",
             "quit",
         ]
     );
@@ -450,7 +460,7 @@ async fn an_aside_returns_without_waiting_for_the_reply() {
     assert!(matches!(returned, Some(Ok(()))), "it did not wait");
     let app = shared.app();
     let open = app.aside.as_ref().expect("the box is up");
-    assert_eq!(open.title, "btw");
+    assert_eq!(open.question, "btw");
     assert_eq!(open.state, crate::aside::State::Pending);
     assert!(app.blocks.is_empty(), "nothing is said in the transcript");
     drop(app);
@@ -489,7 +499,7 @@ async fn a_second_aside_drops_the_reply_of_the_first() {
             .app()
             .aside
             .as_ref()
-            .map(|open| open.title.clone())
+            .map(|open| open.question.clone())
             .as_deref(),
         Some("two")
     );
@@ -598,9 +608,13 @@ fn a_command_that_fails_marks_its_own_line() {
     let shared = surface();
     let mut app = shared.app();
     app.slashed("/model x");
-    let row = app.blocks.len() - 1;
-    app.begin_command(Some(row));
-    app.slashed("steered into the turn");
+    app.push_block(Block::User {
+        text: "steered into the turn".to_owned(),
+        ran: true,
+        files: Vec::new(),
+        attachments: Vec::new(),
+        marks: Vec::new(),
+    });
     app.command_failed("there is no x", "name another");
 
     let ran = |at: usize| matches!(app.blocks[at], Block::User { ran: true, .. });
@@ -780,7 +794,7 @@ fn another_session_takes_over_what_the_person_was_writing() {
         app.waiting.push(crate::held::Line {
             draft: crate::input::Draft {
                 text: "held".to_owned(),
-                pasted: Vec::new(),
+                ..crate::input::Draft::default()
             },
             alternate: false,
         });
@@ -852,4 +866,209 @@ async fn a_command_that_asks_something_gives_the_draft_back() {
     )
     .await;
     assert_eq!(written(&shared), "draf|t", "after the keybindings screen");
+}
+
+/// The code behind a row is the command's, so the command fails and not the surface.
+#[tokio::test]
+async fn a_row_that_cannot_be_read_fails_the_command_that_shows_it() {
+    let shared = writing("draft");
+    let row = PageRow::new(["one"]).with_detail_lazy(|| panic!("no such record"));
+    let page = shared.page(Page::table("Title", ["Row"], vec![row]));
+    let shown = answered(&shared, &[KeyCode::Enter], page);
+    let failed = std::panic::AssertUnwindSafe(shown).catch_unwind().await;
+    let panic = failed.expect_err("the command does not go on");
+    assert_eq!(panicked(&*panic), "no such record");
+    assert!(shared.app().shown().is_none());
+    assert_eq!(written(&shared), "draf|t");
+}
+
+/// A page of one row that can be changed.
+fn changeable() -> Page {
+    struct Says;
+    impl BrowserSource for Says {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            vec![PagePart::text("what it is")]
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            Vec::new()
+        }
+    }
+    let row = BrowserRow::new("make", BrowserCell::default(), vec![0]).with_id("make".to_owned());
+    let actions = vec![
+        PageAction::new("change", Some(PageKey::Letter('x')), "Change"),
+        PageAction::new("quiet", None, "Silence"),
+    ];
+    let view = vec![BrowserView::new("All", Vec::new())];
+    let rows = vec![row.with_actions(actions)];
+    Page::browser("Rules", Browser::new(view, Vec::new(), rows), Says)
+}
+
+/// The screen as the person sees it now.
+fn sees(shared: &Shared) -> String {
+    shared.draw().expect("drawn");
+    shared.drawn().pop().expect("a frame")
+}
+
+fn presses(shared: &Shared, modifiers: KeyModifiers, code: KeyCode) {
+    shared.draw().expect("drawn");
+    shared.app().read_the_box();
+    shared.app().key(KeyEvent::new(code, modifiers));
+}
+
+fn press(shared: &Shared, code: KeyCode) {
+    presses(shared, KeyModifiers::NONE, code);
+}
+
+/// The command hears one act at a time, asks about it on the page, and shows what came of
+/// it. The line the person was writing is there again once the page is closed.
+#[tokio::test]
+async fn a_command_acts_on_the_page_it_has_up() {
+    let shared = writing("draft");
+    let page = shared.open_page(changeable()).await.expect("it opens");
+    assert!(sees(&shared).contains("x Change"));
+    press(&shared, KeyCode::Char('x'));
+    press(&shared, KeyCode::Char('x'));
+    let act = page.next().await.expect("an act");
+    assert_eq!(act, PageAct::new("change", vec!["make".to_owned()]));
+
+    let ask = |title: &str| {
+        let choices = vec![PageChoice::new("Yes"), PageChoice::new("No")];
+        page.ask(PageQuestion::new(title).with_choices(choices))
+    };
+    let chosen = answered(&shared, &[KeyCode::Down, KeyCode::Enter], ask("Sure?"));
+    assert_eq!(chosen.await, Some(PageAnswer::Chosen(1)));
+    let seen = sees(&shared);
+    assert!(
+        seen.contains("Sure?"),
+        "it is there until the command goes on"
+    );
+    let back = answered(&shared, &[KeyCode::Esc], ask("Really?"));
+    assert_eq!(back.await, None);
+
+    page.say("Saved it");
+    page.show(Page::text("After", "all is well"));
+    page.show(changeable());
+    page.say("Saved it");
+    {
+        let mut next = std::pin::pin!(page.next());
+        assert!(next.as_mut().now_or_never().is_none(), "one act at a time");
+        let seen = sees(&shared);
+        assert!(
+            !seen.contains("Really?") && seen.contains("Saved it"),
+            "{seen}"
+        );
+        press(&shared, KeyCode::Char('x'));
+        // The wait is dropped, and what was done meanwhile is not.
+    }
+    assert_eq!(
+        page.next().await.map(|act| act.action),
+        Some("change".into())
+    );
+
+    let mut next = std::pin::pin!(page.next());
+    assert!(next.as_mut().now_or_never().is_none());
+    press(&shared, KeyCode::Esc);
+    assert_eq!(next.await, None, "they closed it");
+    assert_eq!(page.next().await, None);
+    assert_eq!(page.ask(PageQuestion::new("Still?")).await, None);
+    assert_eq!(written(&shared), "draf|t");
+}
+
+/// Everything that can be done to the row is in one list, also what has no key.
+#[tokio::test]
+async fn every_action_is_in_the_list_of_them() {
+    let shared = writing("draft");
+    let page = shared.open_page(changeable()).await.expect("it opens");
+    presses(&shared, KeyModifiers::CONTROL, KeyCode::Char('k'));
+    assert!(sees(&shared).contains("Silence"));
+    press(&shared, KeyCode::Down);
+    press(&shared, KeyCode::Enter);
+    let act = page.next().await.expect("an act");
+    assert_eq!(act.action, "quiet");
+    presses(&shared, KeyModifiers::CONTROL, KeyCode::Char('k'));
+    assert!(!sees(&shared).contains("Silence"), "the command is at it");
+    drop(page);
+    assert!(shared.app().shown().is_none(), "it goes with its handle");
+    assert_eq!(written(&shared), "draf|t");
+}
+
+/// What a command shows while its page is up is over it, and the page is there after it.
+#[tokio::test]
+async fn what_comes_over_a_page_gives_it_back() {
+    let shared = writing("draft");
+    let first = shared.open_page(changeable()).await.expect("it opens");
+    let second = shared.open_page(changeable()).await.expect("it opens");
+    assert!(sees(&shared).contains("Rules › Rules › make"));
+    let picked = answered(
+        &shared,
+        &[KeyCode::Enter],
+        shared.pick("Which", vec![PickItem::new("one")]),
+    );
+    assert_eq!(picked.await, Ok(Some(0)));
+    drop(first);
+    assert!(sees(&shared).contains("Rules › Rules › make"));
+    press(&shared, KeyCode::Esc);
+    assert_eq!(second.next().await, None);
+    assert!(shared.app().shown().is_none());
+
+    let first = shared.open_page(changeable()).await.expect("it opens");
+    let page = shared.page(Page::text("Over it", "words"));
+    answered(&shared, &[KeyCode::Esc], page)
+        .await
+        .expect("shown");
+    assert!(sees(&shared).contains("x Change"));
+    let mut asks = Box::pin(first.ask(PageQuestion::new("Sure?")));
+    assert!(asks.as_mut().now_or_never().is_none());
+    assert!(sees(&shared).contains("Sure?"));
+    drop(asks);
+    shared.app().close_abandoned();
+    assert!(!sees(&shared).contains("Sure?"));
+    shared.app().hang_up();
+    assert_eq!(first.next().await, None);
+}
+
+/// The code behind a page that stays up is the command's as well.
+#[tokio::test]
+async fn a_page_that_cannot_be_read_fails_the_command_that_goes_on() {
+    struct Broken;
+    impl BrowserSource for Broken {
+        fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+            panic!("no such rule")
+        }
+        fn find(&self, _text: &str) -> Vec<usize> {
+            Vec::new()
+        }
+    }
+    let shared = surface();
+    let row = BrowserRow::new("make", BrowserCell::default(), vec![0]);
+    let view = vec![BrowserView::new("All", Vec::new())];
+    let rows = Page::browser("Rules", Browser::new(view, Vec::new(), vec![row]), Broken);
+    let page = shared.open_page(rows).await.expect("it opens");
+    let failed = std::panic::AssertUnwindSafe(page.next()).catch_unwind();
+    let panic = failed.await.expect_err("the command does not go on");
+    assert_eq!(panicked(&*panic), "no such rule");
+}
+
+/// Whoever only looked at a page that can be acted on has not had its work done, unless
+/// the command says so.
+#[tokio::test]
+async fn a_page_with_actions_is_no_work_done() {
+    let shared = writing("draft");
+    let opens = |page: Page| async {
+        let (opened, saw) = seen::watch(shared.open_page(page)).await;
+        (opened.expect("it opens"), saw.did_its_work())
+    };
+    assert!(opens(Page::text("Words", "only")).await.1);
+    let (page, done) = opens(changeable()).await;
+    assert!(!done);
+    press(&shared, KeyCode::Char('x'));
+    page.next().await.expect("an act");
+    let choices = vec![PageChoice::new("Keep")];
+    let ((), saw) = seen::watch(async {
+        let asks = page.ask(PageQuestion::new("Sure?").with_choices(choices));
+        answered(&shared, &[KeyCode::Enter], asks).await;
+        shared.print("Kept it");
+    })
+    .await;
+    assert!(!saw.did_its_work());
 }

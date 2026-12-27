@@ -1,8 +1,10 @@
-//! The worktrees of agents: when each is made and taken down, what trust it has, and
+//! The worktrees of agents and forks: when each is made and taken down, what trust it has, and
 //! the sandbox git runs the project's own filters in.
 //!
 //! The git work is the `worktree` plugin's library, which says what has to run in the
 //! sandbox and what does not.
+
+pub(crate) mod deleting;
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -10,22 +12,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use servo_agent_core::{
-    AgentWork, ConfigOverride, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot,
-    SandboxConfig, Shell, ShellCall, ShellSettings, Standing, load_sandbox_config,
+    AgentWork, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig, Shell,
+    ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
 };
+use servo_agent_plugin_worktree::git::take::{Changes, Since};
+use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
-    AgentWorktree, AuditSink, Capabilities, Error, FileAccess, FileRule, Grant, NetworkDenial,
-    PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict, SESSION_TMP_DIR,
-    SessionId,
+    AgentWorktree, AuditSink, Capabilities, ChangedFile, Error, FileAccess, FileRule, Grant,
+    NetworkDenial, PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
+    SESSION_TMP_DIR, SessionId,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::blocking;
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::blocking::block_on;
 use crate::child::ChildSessions;
+use crate::forks::make_below;
 use crate::sandbox::{self, SandboxPaths};
 use crate::verbs::Load;
 use crate::worktree::{Worktrees, refused};
@@ -41,6 +46,10 @@ const GIT_CONFIG: [&str; 5] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
+/// How long git gets for each step of committing what an agent left. The agent's end,
+/// `agent stop` and the parent's exit all wait for it.
+const CLOSING_LIMIT_S: u64 = if cfg!(test) { 10 } else { 120 };
+
 /// What git writes in a repository to change a ref.
 const REFS: [&str; 6] = [
     "refs",
@@ -51,8 +60,8 @@ const REFS: [&str; 6] = [
     "reftable",
 ];
 
-/// What working on the worktree of an agent takes.
-struct Ground {
+/// What working on the worktree of an agent or a fork takes.
+pub(crate) struct Ground {
     worktrees: Worktrees,
     plugins: PluginSet,
     sandbox: SandboxConfig,
@@ -69,6 +78,8 @@ struct Confined {
     grant: Grant,
     files: FileAccess,
     tmp: PathBuf,
+    /// How long each command may take, in seconds.
+    limit_s: u64,
     /// Holds `tmp`.
     _scratch: tempfile::TempDir,
 }
@@ -83,8 +94,7 @@ impl AuditSink for Unheard {
 impl Confined {
     fn run(&self, command: &str) -> Result<String, String> {
         let mut call = ShellCall::new("agent-worktree", command);
-        // As long as a command may take at all.
-        call.timeout_s = Some(u64::MAX);
+        call.timeout_s = Some(self.limit_s);
         call.grant = Some(&self.grant);
         call.files = Some(&self.files);
         let outcome = block_on(self.shell.run(call, &CancellationToken::new()))
@@ -124,12 +134,33 @@ impl Drop for Unclaimed {
 }
 
 impl Ground {
+    /// What making the worktree of a fork takes, for a session that works in `source`, under
+    /// the rules its config has now.
+    pub(crate) fn for_fork(source: &Path, overrides: &Given) -> Result<Self, Fail> {
+        let sources = app::sources_at(
+            Some(source),
+            ProjectConfigPolicy::IgnoreUntrusted,
+            overrides,
+        )?;
+        let sandbox = load_sandbox_config(&sources)
+            .map_err(app::fail_from)?
+            .sandbox;
+        let permissions = load_permissions_config(&sources).map_err(app::fail_from)?;
+        let permissions = Arc::new(Permissions::new(&permissions));
+        Self::of(source, overrides, Some((sandbox, permissions)))
+    }
+
+    /// Whether the `worktree` plugin, which these belong to, is on.
+    pub(crate) fn makes_worktrees(&self) -> bool {
+        self.worktrees.enabled()
+    }
+
     /// What working on a worktree of the checkout at `source` takes, in the sandbox and
     /// under the permissions of a session, or for work on refs alone, which guards no
     /// files, in the sandbox the config there asks for.
     fn of(
         source: &Path,
-        overrides: &[ConfigOverride],
+        overrides: &Given,
         bounds: Option<(SandboxConfig, Arc<Permissions>)>,
     ) -> Result<Self, Fail> {
         // Read the same way whenever it is, so a project whose files changed since it
@@ -149,7 +180,8 @@ impl Ground {
             enabled,
             &sources.env,
             paths.servo_home.clone(),
-        )?;
+        )?
+        .trusting(overrides.trust.clone());
         let (sandbox, permissions) = match bounds {
             Some(bounds) => bounds,
             None => {
@@ -233,6 +265,8 @@ impl Ground {
                     .collect(),
             ),
             tmp,
+            // As long as a command may take at all.
+            limit_s: u64::MAX,
             _scratch: scratch,
         })
     }
@@ -257,6 +291,45 @@ impl Ground {
         }
     }
 
+    /// Make what `owner` starts from, out of the checkout `source` is in, with the sandbox
+    /// of a session that works in `cwd`. `session` is the fork, or the session of an agent.
+    fn begin(
+        &self,
+        source: &Path,
+        cwd: &Path,
+        owner: agent::Owner<'_>,
+        session: &SessionId,
+    ) -> Result<agent::Start, Fail> {
+        let root = self.worktrees.root()?;
+        // A session below the top of its checkout cannot write there, and what is
+        // recorded has to go somewhere. An agent in a worktree can write it as well.
+        let objects: Vec<PathBuf> = Checkout::detect(source)
+            .iter()
+            .map(|checkout| checkout.common_dir.join("objects"))
+            .collect();
+        // Recording a file the model may not read would put it in a commit, where it can.
+        let files = self.permissions.agent_file_rules(cwd).map_err(unguarded)?;
+        let confined = self.confined(Some(cwd), &objects, files, &objects)?;
+        let refs = self.refs(source)?;
+        let unread = self.unread(cwd)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        agent::start(
+            source,
+            &root,
+            owner,
+            session.as_str(),
+            agent::Scratch {
+                dir: &confined.tmp,
+                unread: &unread,
+            },
+            agent::Sandboxes {
+                files: &|line| confined.run(line),
+                refs: &|line| refs.run(line),
+            },
+        )
+        .map_err(refused)
+    }
+
     /// Make what an agent of `session` starts from, out of the checkout `source` is in,
     /// with the sandbox of a session that works in `parent_cwd`.
     fn start(
@@ -268,36 +341,7 @@ impl Ground {
     ) -> Result<(AgentWorktree, Vec<String>), Fail> {
         let root = self.worktrees.root()?;
         let (content, standing) = self.worktrees.source_standing(source)?;
-        // A session below the top of its checkout cannot write there, and what is
-        // recorded has to go somewhere. An agent in a worktree can write it as well.
-        let objects: Vec<PathBuf> = Checkout::detect(source)
-            .iter()
-            .map(|checkout| checkout.common_dir.join("objects"))
-            .collect();
-        // Recording a file the model may not read would put it in a commit, where it can.
-        let files = self
-            .permissions
-            .agent_file_rules(parent_cwd)
-            .map_err(unguarded)?;
-        let confined = self.confined(Some(parent_cwd), &objects, files, &objects)?;
-        let refs = self.refs(source)?;
-        let unread = self.unread(parent_cwd)?;
-        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
-        let started = agent::start(
-            source,
-            &root,
-            label,
-            session.as_str(),
-            agent::Scratch {
-                dir: &confined.tmp,
-                unread: &unread,
-            },
-            agent::Sandboxes {
-                files: &|line| confined.run(line),
-                refs: &|line| refs.run(line),
-            },
-        )
-        .map_err(refused)?;
+        let started = self.begin(source, parent_cwd, agent::Owner::Agent(label), session)?;
         let mut notes = Vec::new();
         if let Some(untracked) = started.untracked {
             notes.push(format!(
@@ -349,6 +393,16 @@ impl Ground {
         if let Some(path) = tree.path() {
             return Ok((path.to_path_buf(), false));
         }
+        self.make(&tree, held).map(|(path, _)| (path, true))
+    }
+
+    /// Make the worktree `tree` found no files of, and say why it is not trusted when its
+    /// source is.
+    fn make(
+        &self,
+        tree: &agent::Tree<'_>,
+        held: &AgentWorktree,
+    ) -> Result<(PathBuf, Option<String>), Fail> {
         let refs = self.refs(Path::new(&held.source))?;
         let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
         let ready = self
@@ -368,13 +422,180 @@ impl Ground {
                 tree.steady(&path, &unread, &run).map_err(refused)
             })
             .and_then(|()| self.worktrees.settle_trust(Path::new(&held.source), &path))
-            .and_then(|_| tree.settle(&path).map_err(refused));
-        if let Err(fail) = ready {
-            // One that stays is marked as unfinished, and goes the next time.
-            let _ = tree.take_down(&path);
-            return Err(fail);
+            .and_then(|why| tree.settle(&path).map(|()| why).map_err(refused));
+        match ready {
+            Ok(why) => Ok((path, why)),
+            Err(fail) => {
+                // One that stays is marked as unfinished, and goes the next time.
+                let _ = tree.take_down(&path);
+                Err(fail)
+            }
         }
-        Ok((path, true))
+    }
+
+    /// Make the worktree of the fork `session` of a session that works in `cwd`, with its
+    /// files as they are now, and say why it is not trusted when its source is. Nothing of
+    /// it stays when this fails.
+    pub(crate) fn fork(
+        &self,
+        cwd: &Path,
+        session: &SessionId,
+        files: Option<&Snapshot>,
+    ) -> Result<(AgentWorktree, PathBuf, Option<String>), Fail> {
+        let root = self.worktrees.root()?;
+        let owner = agent::Owner::Fork(self.worktrees.prefix(), files);
+        let held = self.begin(cwd, cwd, owner, session)?.worktree;
+        let made = agent::Tree::of_fork(&held, Some(&root), session.as_str())
+            .map_err(refused)
+            .and_then(|tree| tree.ok_or_else(|| gone(&held.source)))
+            .and_then(|tree| self.make(&tree, &held));
+        match made {
+            Ok((path, why)) => Ok((held, path, why)),
+            Err(fail) => {
+                self.unfork(&held, session);
+                Err(fail)
+            }
+        }
+    }
+
+    /// The files that `turn` left, for a session that works in `cwd` and whose `worktree`
+    /// plugin keeps its state in `state`, or why they are not known.
+    pub(crate) fn files_of(
+        &self,
+        state: &Path,
+        cwd: &Path,
+        turn: &str,
+    ) -> Result<Result<Snapshot, String>, Fail> {
+        let unread = self.unread(cwd)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        turns::find(state, cwd, turn, &unread).map_err(refused)
+    }
+
+    /// The files that are not as `then` has them, for a session that works in `cwd`.
+    pub(crate) fn changed_since(
+        &self,
+        then: &Snapshot,
+        cwd: &Path,
+    ) -> Result<Vec<ChangedFile>, Fail> {
+        let files = self.permissions.agent_file_rules(cwd).map_err(unguarded)?;
+        let confined = self.confined(Some(cwd), &[], files, &[])?;
+        let unread = self.unread(cwd)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        let scratch = agent::Scratch {
+            dir: &confined.tmp,
+            unread: &unread,
+        };
+        then.changed(cwd, scratch, &|line| confined.run(line))
+            .map_err(refused)
+    }
+
+    /// What is new in the worktree of a fork at `fork`, for the checkout at `source`.
+    pub(crate) fn new_in_fork(
+        &self,
+        fork: &Path,
+        source: &Path,
+        since: Since<'_>,
+    ) -> Result<Changes, Fail> {
+        let objects: Vec<PathBuf> = Checkout::detect(source)
+            .iter()
+            .map(|checkout| checkout.common_dir.join("objects"))
+            .collect();
+        let files = self.permissions.agent_file_rules(fork).map_err(unguarded)?;
+        let confined = self.confined(Some(fork), &objects, files, &objects)?;
+        let unread = self.unread(fork)?;
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        let scratch = agent::Scratch {
+            dir: &confined.tmp,
+            unread: &unread,
+        };
+        Changes::in_fork(fork, source, since, scratch, &|line| confined.run(line)).map_err(refused)
+    }
+
+    /// Write `changes` to the files they are for, or with `only_ask` nothing, and give those
+    /// they do not fit. Nothing is written when there are any.
+    pub(crate) fn apply(&self, changes: &Changes, only_ask: bool) -> Result<Vec<String>, Fail> {
+        let to = changes.to();
+        let files = self.permissions.agent_file_rules(to).map_err(unguarded)?;
+        let confined = self.confined(Some(to), &[], files, &[])?;
+        let scratch = agent::Scratch {
+            dir: &confined.tmp,
+            unread: &|_| false,
+        };
+        let run = |line: &str| confined.run(line);
+        match only_ask {
+            true => changes.misfits(scratch, &run),
+            false => changes.apply(scratch, &run),
+        }
+        .map_err(refused)
+    }
+
+    /// Keep what `changes` took for as long as the fork `session` is stored, or let it go
+    /// when they are those of a take that is reversed.
+    pub(crate) fn note(&self, changes: &Changes, session: &SessionId) -> Result<(), Fail> {
+        let refs = self.refs(changes.to())?;
+        let kept = changes.note(session.as_str(), &|line| refs.run(line));
+        kept.map_err(refused)
+    }
+
+    /// Make the worktree of the fork `session` again at `place`, from its branch, or from
+    /// what it started from when that is gone.
+    pub(crate) fn refork(
+        &self,
+        held: &AgentWorktree,
+        session: &SessionId,
+        place: &Path,
+    ) -> Result<(), Fail> {
+        let root = self.worktrees.root().ok();
+        let tree = agent::Tree::of_fork(held, root.as_deref(), session.as_str())
+            .map_err(refused)?
+            .ok_or_else(|| gone(&held.source))?
+            .at(place);
+        self.make(&tree, held).map(drop)
+    }
+
+    /// Remove the worktree of the fork `session` and its branch if nothing was done in it.
+    pub(crate) fn end_unused(&self, held: &AgentWorktree, session: &SessionId) -> Result<(), Fail> {
+        let root = self.worktrees.root().ok();
+        let Some(tree) =
+            agent::Tree::of_fork(held, root.as_deref(), session.as_str()).map_err(refused)?
+        else {
+            return Ok(());
+        };
+        let Some(path) = tree.path() else {
+            return Ok(());
+        };
+        let trusted = ProjectRoot::resolve(path).ok();
+        let files = self.permissions.agent_file_rules(path).map_err(unguarded)?;
+        let confined = self.confined(Some(path), &[], files, &[])?;
+        let refs = self.refs(Path::new(&held.source));
+        let went = tree
+            .end_unused(agent::Sandboxes {
+                files: &|line| confined.run(line),
+                refs: &|line| ran(&refs, line),
+            })
+            .map_err(refused)?;
+        if let Some(trusted) = trusted.filter(|_| went) {
+            self.worktrees.forget_trust(&trusted);
+        }
+        Ok(())
+    }
+
+    /// Take back what [`fork`](Self::fork) made, for a session that did not come to be.
+    pub(crate) fn unfork(&self, held: &AgentWorktree, session: &SessionId) {
+        let root = self.worktrees.root().ok();
+        let Ok(Some(tree)) = agent::Tree::of_fork(held, root.as_deref(), session.as_str()) else {
+            return;
+        };
+        if let Some(path) = tree.path() {
+            let trusted = ProjectRoot::resolve(path).ok();
+            if tree.take_down(path).is_ok()
+                && let Some(trusted) = trusted
+            {
+                self.worktrees.forget_trust(&trusted);
+            }
+        }
+        let refs = self.refs(Path::new(&held.source));
+        tree.forget(&|line| ran(&refs, line));
     }
 
     /// The files the owner's entries keep an agent that works at `path` from reading.
@@ -411,7 +632,12 @@ impl Ground {
                 .and_then(|path| ProjectRoot::resolve(path).ok());
             let confined = path.as_deref().map(|path| {
                 let files = self.permissions.agent_file_rules(path).map_err(unguarded)?;
-                self.confined(Some(path), &[], files, &git_files(path, &held.branch))
+                let own = git_files(path, &held.branch);
+                self.confined(Some(path), &[], files, &own)
+                    .map(|confined| Confined {
+                        limit_s: CLOSING_LIMIT_S,
+                        ..confined
+                    })
             });
             let refs = self.refs(Path::new(&held.source));
             let left = tree.end(
@@ -454,7 +680,7 @@ pub(crate) fn release(
     held: &[AgentWorktree],
     sources: &[PathBuf],
     sessions: &[&str],
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Vec<String> {
     let mut said = Vec::new();
     for held in held {
@@ -492,7 +718,7 @@ pub(crate) fn release(
                 if kept.only_copy {
                     format!(
                         "{} stays in {source}, because nothing else has the uncommitted \
-                         changes an agent started from; {} deletes it",
+                         changes an agent or a fork started from; {} deletes it",
                         kept.reference,
                         kept.deletion()
                     )
@@ -501,12 +727,45 @@ pub(crate) fn release(
                 }
             })),
             Err(refusal) => said.push(format!(
-                "what agents started from stays in {source}: {}",
+                "what agents and forks started from stays in {source}: {}",
                 refused(refusal)
             )),
         }
     }
     said
+}
+
+/// The folder of the worktree at `root` that is where `dir` is in its checkout, so that
+/// an agent works in no more of its worktree than its parent does of the project.
+pub(super) fn same_folder(dir: &Path, source: &Path, root: &Path) -> Result<PathBuf, Fail> {
+    let refused = || {
+        Fail::new(
+            format!(
+                "the folder of the worktree {} that matches {} cannot be used",
+                root.display(),
+                dir.display()
+            ),
+            "remove what stands there, or start a new agent",
+        )
+    };
+    // A session that was moved since is in another checkout.
+    let below = match dir.strip_prefix(source) {
+        Ok(below) => below.to_path_buf(),
+        Err(_) => Checkout::detect(dir)
+            .and_then(|checkout| dir.strip_prefix(checkout.root).ok().map(Path::to_path_buf))
+            .ok_or_else(refused)?,
+    };
+    if below.as_os_str().is_empty() {
+        return Ok(root.to_path_buf());
+    }
+    let folder = root.join(&below);
+    make_below(&folder, root);
+    // A link there could lead anywhere, the top of the worktree included.
+    let expected = root.canonicalize().map_err(|_| refused())?.join(&below);
+    match folder.canonicalize() {
+        Ok(real) if real == expected && real.is_dir() => Ok(real),
+        _ => Err(refused()),
+    }
 }
 
 /// Where git keeps what it writes about the checkout of `branch` at `path`. The
@@ -531,15 +790,15 @@ fn git_files(path: &Path, branch: &str) -> Vec<PathBuf> {
 
 fn unguarded(error: Error) -> Fail {
     Fail::new(
-        format!("a permissions.files entry could not be kept for an agent's worktree: {error}"),
+        format!("a permissions.files entry could not be kept for the worktree: {error}"),
         "change the entry, or the name of the folder the entry is about",
     )
 }
 
 fn gone(source: &str) -> Fail {
     Fail::new(
-        format!("{source}, the checkout this agent works on, is gone"),
-        "start a new agent in a checkout that exists",
+        format!("{source}, the checkout this worktree is of, is gone"),
+        "start again in a checkout that exists",
     )
 }
 

@@ -14,6 +14,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use super::scroll::UNLAID;
 use super::*;
 
+mod front;
+pub(crate) use front::Moved;
+
 /// A transcript of up to this many units is laid out whole, which keeps its row
 /// numbers exact and costs about a millisecond.
 /// A test of the windowed path needs more units than this.
@@ -45,6 +48,7 @@ pub(super) struct Settings {
     pub(super) turn_start: usize,
     /// Whether turn and duration clocks are withheld for the visible question.
     pub(super) hide_timers: bool,
+    pub(super) thinking: ThinkingVerbosity,
 }
 
 /// The blocks that changed since the rows were last built.
@@ -90,6 +94,8 @@ struct Key {
     hide_timers: bool,
     /// Whether it follows a command, which closes the gap between two.
     after_tool: bool,
+    /// Whether the unit before this one is the end of a turn, which stands further off.
+    after_turn: bool,
     /// Whether the thought above its answer is told by the group before it.
     suppress_thought: bool,
     group: Option<Group>,
@@ -106,7 +112,7 @@ struct Group {
 }
 
 impl Key {
-    fn new(blocks: &[Block], layout: &[Unit], index: usize, settings: &Settings) -> Self {
+    fn new(blocks: BlocksRef<'_>, layout: &[Unit], index: usize, settings: &Settings) -> Self {
         let unit = layout[index];
         let thinks = |block: &Block| {
             matches!(
@@ -165,6 +171,10 @@ impl Key {
             after_tool: settings.commands == CommandLevel::Description
                 && blocks.get(unit.start()).is_some_and(listed_command)
                 && after_tool(blocks, layout, index, settings),
+            after_turn: index
+                .checked_sub(1)
+                .and_then(|before| blocks.get(layout[before].start()))
+                .is_some_and(|block| matches!(block, Block::Turn(_))),
             suppress_thought,
             group,
         }
@@ -198,7 +208,7 @@ struct Built {
 ///
 /// Coloured or not, they are the same rows of the same words: a unit is measured
 /// before it is coloured, and a difference would move the scroll position.
-fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) -> Built {
+fn build(blocks: BlocksRef<'_>, job: Job, changed: Changed<'_>, state: States<'_>) -> Built {
     let Job {
         key,
         settings,
@@ -247,6 +257,7 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
             expanded,
             suppress,
             settings.hide_timers,
+            settings.thinking,
             &mut streams[at - first],
             cache,
         )
@@ -256,7 +267,8 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
             let has_summary = summary.is_some();
             if let Some(text) = &summary {
                 lines.push(Line::default());
-                lines.push(heading(text, None, settings.width, ink));
+                let text = one_line(text, settings.width.saturating_sub(MARK));
+                lines.push(heading(&text, None, settings.width, ink));
             }
             let render_start = if group.opened { start } else { group.normal };
             let mut arrived = 0;
@@ -299,6 +311,9 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
             arrived
         }
     };
+    if key.after_turn && !lines.is_empty() {
+        lines.insert(0, Line::default());
+    }
     Built {
         rows: lines,
         arrived,
@@ -307,7 +322,7 @@ fn build(blocks: &[Block], job: Job, changed: Changed<'_>, state: States<'_>) ->
 
 /// Whether a unit is still arriving, and so is coloured as it is built. The
 /// newest reply counts: one that failed mid-stream can still gain words.
-fn arriving(blocks: &[Block], unit: Unit, newest_reply: Option<usize>) -> bool {
+fn arriving(blocks: BlocksRef<'_>, unit: Unit, newest_reply: Option<usize>) -> bool {
     newest_reply.is_some_and(|at| unit.start() <= at && at < unit.end())
         || range(unit, blocks).any(|block| match block {
             Block::Reply { running, .. } => *running,
@@ -319,15 +334,15 @@ fn arriving(blocks: &[Block], unit: Unit, newest_reply: Option<usize>) -> bool {
 }
 
 /// Whether any of a unit's rows could be code.
-fn colourable(blocks: &[Block], unit: Unit) -> bool {
+fn colourable(blocks: BlocksRef<'_>, unit: Unit) -> bool {
     range(unit, blocks).any(|block| matches!(block, Block::Reply { .. } | Block::Output(_)))
 }
 
 /// What a unit's colourable rows were laid out from, so rows that froze can be
 /// coloured later only from the same words.
-fn fingerprint(blocks: &[Block], unit: Unit) -> Option<u64> {
+fn fingerprint(blocks: BlocksRef<'_>, unit: Unit) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
-    for block in blocks.get(unit.start()..unit.end())? {
+    for block in blocks.slice(unit.start()..unit.end())? {
         std::mem::discriminant(block).hash(&mut hasher);
         match block {
             Block::Reply {
@@ -336,17 +351,9 @@ fn fingerprint(blocks: &[Block], unit: Unit) -> Option<u64> {
                 thought,
                 thinking,
                 running,
-                reasoning_tokens,
-            } => (
-                text,
-                reasoning,
-                thought,
-                thinking,
-                running,
-                reasoning_tokens,
-            )
-                .hash(&mut hasher),
+            } => (text, reasoning, thought, thinking, running).hash(&mut hasher),
             Block::Output(text) => text.hash(&mut hasher),
+            Block::Turn(ended) => (ended.cost, ended.lines, ended.took).hash(&mut hasher),
             _ => {}
         }
     }
@@ -354,7 +361,7 @@ fn fingerprint(blocks: &[Block], unit: Unit) -> Option<u64> {
 }
 
 /// The last block a unit drew, which the gap under it is decided by.
-fn last_shown(blocks: &[Block], settings: &Settings, unit: Unit) -> Option<usize> {
+fn last_shown(blocks: BlocksRef<'_>, settings: &Settings, unit: Unit) -> Option<usize> {
     match unit {
         Unit::Block(at) => Some(at),
         Unit::Group { start, end } => {
@@ -368,7 +375,7 @@ fn last_shown(blocks: &[Block], settings: &Settings, unit: Unit) -> Option<usize
 /// Whether the block at `at` draws any rows of its own, told without laying it
 /// out: this is asked on every frame.
 /// It mirrors what `reply_lines` draws, so change the two together.
-pub(super) fn draws(blocks: &[Block], at: usize, expanded: bool) -> bool {
+pub(super) fn draws(blocks: BlocksRef<'_>, at: usize, expanded: bool) -> bool {
     match blocks.get(at) {
         None => false,
         // The words, the thought row, or the reasoning opened under it.
@@ -392,7 +399,7 @@ pub(super) fn draws(blocks: &[Block], at: usize, expanded: bool) -> bool {
 
 /// Whether the nearest unit above `index` that draws anything ends on a command,
 /// which closes the gap between two.
-fn after_tool(blocks: &[Block], layout: &[Unit], index: usize, settings: &Settings) -> bool {
+fn after_tool(blocks: BlocksRef<'_>, layout: &[Unit], index: usize, settings: &Settings) -> bool {
     for &unit in layout[..index].iter().rev() {
         let shown = match unit {
             Unit::Block(at) => draws(blocks, at, settings.expanded == Some(at)),
@@ -444,7 +451,7 @@ impl Snapshot {
     /// Lay out the frozen rows of the block at `at`, which is about to change. A
     /// frozen unit is laid out only when the reader reaches it, and has to show
     /// what it held when the view froze.
-    pub(crate) fn preserve(&mut self, blocks: &[Block], at: usize) {
+    pub(crate) fn preserve(&mut self, blocks: BlocksRef<'_>, at: usize) {
         let index = self.keys.partition_point(|key| key.unit.end() <= at);
         let Some(&key) = self.keys.get(index).filter(|key| key.unit.start() <= at) else {
             return;
@@ -459,7 +466,7 @@ impl Snapshot {
 
 /// The rows of one frozen unit, built from the blocks under what was frozen.
 fn frozen_rows(
-    blocks: &[Block],
+    blocks: BlocksRef<'_>,
     key: Key,
     settings: Settings,
     coloured: bool,
@@ -489,6 +496,8 @@ fn frozen_rows(
 pub(crate) struct Rendered {
     /// What the cached rows were drawn with.
     settings: Option<Settings>,
+    /// The number of the block that the ones kept for each block begin with.
+    start: usize,
     /// What each unit was built from, parallel to `blocks`.
     keys: Vec<Key>,
     /// The rows of each unit, shared with any frozen snapshot rather than cloned.
@@ -560,8 +569,11 @@ impl Rendered {
     /// Whether `settings` wrap or fold the rows kept differently, so that they
     /// sit at other row numbers.
     pub(super) fn reflows(&self, settings: &Settings) -> bool {
-        self.settings
-            .is_some_and(|old| old.width != settings.width || old.transcript != settings.transcript)
+        self.settings.is_some_and(|old| {
+            old.width != settings.width
+                || old.transcript != settings.transcript
+                || old.ink.pictures != settings.ink.pictures
+        })
     }
 
     /// Whether rows drawn with `settings` share nothing with the ones kept.
@@ -570,6 +582,7 @@ impl Rendered {
             old.width != settings.width
                 || old.ink != settings.ink
                 || old.transcript != settings.transcript
+                || old.thinking != settings.thinking
         })
     }
 
@@ -586,6 +599,7 @@ impl Rendered {
         live: usize,
         expanded: Option<usize>,
     ) -> &[Arc<[Line<'static>]>] {
+        let blocks = BlocksRef::from(blocks);
         let layout = units(blocks, TranscriptVerbosity::Full);
         let settings = Settings {
             width,
@@ -598,6 +612,7 @@ impl Rendered {
             busy: false,
             turn_start: 0,
             hide_timers: false,
+            thinking: ThinkingVerbosity::Block,
         };
         let changed = Changed {
             from: dirty,
@@ -615,7 +630,7 @@ impl Rendered {
     /// out afresh start a new count.
     pub(super) fn frame(
         &mut self,
-        blocks: &[Block],
+        blocks: BlocksRef<'_>,
         layout: &[Unit],
         settings: Settings,
         changed: Changed<'_>,
@@ -631,14 +646,8 @@ impl Rendered {
             };
         }
         self.settings = Some(settings);
-        self.streams
-            .resize_with(blocks.len(), ThoughtStream::default);
-        self.caches
-            .resize_with(blocks.len(), MarkdownCache::default);
-        self.folded.resize(blocks.len(), None);
-        let newest_reply = blocks
-            .iter()
-            .rposition(|block| matches!(block, Block::Reply { .. }));
+        self.number(blocks);
+        let newest_reply = blocks.rposition(|block| matches!(block, Block::Reply { .. }));
         // A transcript that lost a unit keeps nothing past the new end.
         for &gone in self.arrived.iter().skip(layout.len()) {
             self.tally = self.tally.wrapping_sub(gone);
@@ -692,13 +701,22 @@ impl Rendered {
         ARRIVED_FROM.wrapping_add(self.tally)
     }
 
+    /// Hold what is kept for each block for these `blocks`, counted from their first.
+    fn number(&mut self, blocks: BlocksRef<'_>) {
+        self.start = blocks.start();
+        let count = blocks.count();
+        self.streams.resize_with(count, ThoughtStream::default);
+        self.caches.resize_with(count, MarkdownCache::default);
+        self.folded.resize(count, None);
+    }
+
     /// Build the unit at `index` of the layout and keep it.
-    fn place(&mut self, blocks: &[Block], index: usize, coloured: bool, changed: Changed<'_>) {
+    fn place(&mut self, blocks: BlocksRef<'_>, index: usize, coloured: bool, changed: Changed<'_>) {
         let Some(settings) = self.settings else {
             return;
         };
         let key = self.keys[index];
-        let of = key.unit.start()..key.unit.end();
+        let of = key.unit.start() - self.start..key.unit.end() - self.start;
         let built = build(
             blocks,
             Job {
@@ -731,7 +749,7 @@ impl Rendered {
 
     /// The rows the unit at `index` takes, laying it out if it has not been.
     /// That renumbers the rows under it, so find a position before measuring above it.
-    pub(super) fn measure(&mut self, blocks: &[Block], index: usize) -> usize {
+    pub(super) fn measure(&mut self, blocks: BlocksRef<'_>, index: usize) -> usize {
         if !self.laid[index] {
             let coloured = !colourable(blocks, self.keys[index].unit);
             self.place(blocks, index, coloured, Changed::NOTHING);
@@ -743,8 +761,11 @@ impl Rendered {
     ///
     /// A clock moving is not a reason to rebuild its unit. The heading is one
     /// row the view already has, so the number on it is patched in place.
-    fn move_clocks(&mut self, blocks: &[Block], layout: &[Unit]) {
-        let Some(settings) = self.settings.filter(|settings| !settings.hide_timers) else {
+    fn move_clocks(&mut self, blocks: BlocksRef<'_>, layout: &[Unit]) {
+        let Some(settings) = self.settings.filter(|settings| {
+            // The one row of a thought has no clock on it.
+            !settings.hide_timers && settings.thinking == ThinkingVerbosity::Block
+        }) else {
             return;
         };
         for (index, &unit) in layout.iter().enumerate() {
@@ -782,7 +803,7 @@ impl Rendered {
     }
 
     /// The rows of a live unit a window shows, coloured if they were not yet.
-    pub(super) fn shown(&mut self, blocks: &[Block], index: usize) -> Arc<[Line<'static>]> {
+    pub(super) fn shown(&mut self, blocks: BlocksRef<'_>, index: usize) -> Arc<[Line<'static>]> {
         if !self.laid[index] || !self.coloured[index] {
             self.place(blocks, index, true, Changed::NOTHING);
         }
@@ -792,7 +813,7 @@ impl Rendered {
     /// Freeze the rows as they stand.
     pub(super) fn freeze(
         &mut self,
-        blocks: &[Block],
+        blocks: BlocksRef<'_>,
         expandable: &[bool],
         width: usize,
         arrived: usize,
@@ -838,7 +859,7 @@ impl Rendered {
     pub(super) fn thawed(
         &mut self,
         snapshot: &Snapshot,
-        blocks: &[Block],
+        blocks: BlocksRef<'_>,
         index: usize,
         colour: bool,
     ) -> Arc<[Line<'static>]> {
@@ -865,10 +886,7 @@ impl Rendered {
 }
 
 /// The blocks one unit draws, in order.
-fn range(unit: Unit, blocks: &[Block]) -> impl Iterator<Item = &Block> {
-    let (start, end) = (unit.start(), unit.end());
-    blocks[..end.min(blocks.len())]
-        .iter()
-        .skip(start)
-        .take(end.saturating_sub(start))
+pub(super) fn range(unit: Unit, blocks: BlocksRef<'_>) -> impl Iterator<Item = &Block> {
+    let end = unit.end().min(blocks.end());
+    blocks.slice(unit.start()..end).unwrap_or_default().iter()
 }

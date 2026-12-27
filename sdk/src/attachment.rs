@@ -5,6 +5,8 @@
 //! refused instead of sent to an endpoint that would reject it.
 
 use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
 
 use crate::protocol::{BlobRef, ContentPart};
 
@@ -22,10 +24,12 @@ const MAX_NAME_CHARS: usize = 120;
 const FALLBACK_NAME: &str = "attachment";
 
 /// A file read and ready to attach, before the session has stored it.
+///
+/// Copies share its bytes, so a surface can keep one while the session has another.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Attachment {
     name: String,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
 }
 
 /// Prints the name and the size, never the bytes.
@@ -190,7 +194,16 @@ impl Attachment {
     pub fn new(name: &str, bytes: Vec<u8>) -> Self {
         Self {
             name: clean_name(name),
-            bytes,
+            bytes: Arc::new(bytes),
+        }
+    }
+
+    /// The same bytes under another name, without a copy of them.
+    #[must_use]
+    pub fn renamed(&self, name: &str) -> Self {
+        Self {
+            name: clean_name(name),
+            bytes: Arc::clone(&self.bytes),
         }
     }
 
@@ -206,7 +219,7 @@ impl Attachment {
 
     #[must_use]
     pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
+        Arc::unwrap_or_clone(self.bytes)
     }
 
     /// What this file is, or why it cannot be attached.
@@ -259,6 +272,28 @@ pub struct Input {
     pub text: String,
     /// Files attached to it.
     pub attachments: Vec<Attachment>,
+    /// Whether it goes ahead of what is queued, as a message does that was taken from
+    /// there to be edited. One that does not have to wait is not changed by it.
+    pub front: bool,
+    /// Where in `text` the person typed a name to be read, in bytes: `@` and the path of a
+    /// text file in the workspace, the path in double quotes when it has a space in it, or
+    /// `/` and the name of a skill. The files are put after the text and the skills before
+    /// it when the turn that carries the message starts.
+    ///
+    /// Only what was typed belongs here. The session looks for no other name, so one in
+    /// pasted text, or in a message that a program wrote, stays the words it is. A range
+    /// that holds no name is refused.
+    pub expand: Vec<Range<usize>>,
+    /// Where the text came from, when it is not the sender's own: an issue, say, or an
+    /// email. At most 40 letters, digits, and `-_./#:`.
+    ///
+    /// The model reads it as an `outside.message`, which never counts as something the
+    /// owner asked for. Nothing in it is read as a name, so `expand` has to be empty.
+    pub from: Option<String>,
+    /// The line as the person typed it, when `text` is not that: a command such as a
+    /// skill's put its own words around it. Only this counts as something the owner
+    /// asked for.
+    pub typed: Option<String>,
 }
 
 impl Input {
@@ -268,6 +303,10 @@ impl Input {
         Self {
             text: text.into(),
             attachments: Vec::new(),
+            front: false,
+            expand: Vec::new(),
+            from: None,
+            typed: None,
         }
     }
 
@@ -275,6 +314,34 @@ impl Input {
     #[must_use]
     pub fn with_attachments(mut self, attachments: Vec<Attachment>) -> Self {
         self.attachments = attachments;
+        self
+    }
+
+    /// The same message, first in the queue instead of last when `front` says so.
+    #[must_use]
+    pub fn with_front(mut self, front: bool) -> Self {
+        self.front = front;
+        self
+    }
+
+    /// The same message, with the names at `expand` read. See [`Input::expand`].
+    #[must_use]
+    pub fn with_expand(mut self, expand: Vec<Range<usize>>) -> Self {
+        self.expand = expand;
+        self
+    }
+
+    /// The same message, as text that came from elsewhere. See [`Input::from`].
+    #[must_use]
+    pub fn with_from(mut self, from: Option<String>) -> Self {
+        self.from = from;
+        self
+    }
+
+    /// The same message, for which the person typed `line`. See [`Input::typed`].
+    #[must_use]
+    pub fn typed_as(mut self, line: impl Into<String>) -> Self {
+        self.typed = Some(line.into());
         self
     }
 }

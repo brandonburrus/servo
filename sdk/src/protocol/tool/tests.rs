@@ -27,6 +27,11 @@ fn bash_schema_matches_the_spec() {
                     "timeout": {
                         "type": "integer",
                         "description": "Seconds before the command is killed. Default 120."
+                    },
+                    "shell": {
+                        "type": "string",
+                        "description": "Name of a shell. Commands with the same name share \
+                            a folder and exported variables. Omit to start clean."
                     }
                 },
                 "required": ["command", "description"]
@@ -140,4 +145,21 @@ fn offers_exactly_one_tool() {
 fn omits_the_session_parameter() {
     let schema = serde_json::to_value(bash_tool_schema()).unwrap();
     assert!(schema["function"]["parameters"]["properties"]["session"].is_null());
+}
+
+#[test]
+fn a_shells_name_is_short_and_plain() {
+    let named = |name: &str| {
+        BashArgs::new("ls".to_owned(), "List".to_owned(), None, None)
+            .with_shell(Some(name.to_owned()))
+            .has_valid_shell()
+    };
+    for name in ["py", "a", "api-2_x", &"a".repeat(32)] {
+        assert!(named(name), "{name}");
+    }
+    for name in ["", "Py", "a b", "a/b", "a\n", "é", &"a".repeat(33)] {
+        assert!(!named(name), "{name:?}");
+    }
+    let clean = BashArgs::new("ls".to_owned(), "List".to_owned(), None, None);
+    assert!(clean.has_valid_shell(), "a call can name none");
 }

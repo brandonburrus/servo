@@ -4,6 +4,7 @@ use futures::stream::BoxStream;
 use servo_agent_sdk::ModelRef;
 
 use super::*;
+use crate::changed_messages::{self, logged_view};
 use crate::tree::{Bill, OpenRequest};
 
 struct BuiltRequest {
@@ -14,6 +15,7 @@ struct BuiltRequest {
     context_edits: u64,
     messages_blob: Option<BlobRef>,
     tools_blob: Option<BlobRef>,
+    thinking_digest: Option<Sha256Hex>,
 }
 
 /// What the attempts of one round share.
@@ -43,11 +45,27 @@ fn context_policy_is_replayable(policy: &dyn ContextPolicy) -> bool {
 pub(super) struct ModelRound<'a> {
     session: &'a Session,
     turn_id: &'a TurnId,
+    retry: RetryPolicy,
+}
+
+/// A request that failed, for its record.
+#[derive(Clone)]
+pub(super) struct Sent {
+    pub(super) request: Arc<ModelRequest>,
+    /// The last attempt.
+    pub(super) req_id: ReqId,
+    pub(super) attempts: u32,
+    /// Whether the log has already said that this attempt failed.
+    pub(super) closed: bool,
 }
 
 impl<'a> ModelRound<'a> {
-    pub(super) fn new(session: &'a Session, turn_id: &'a TurnId) -> Self {
-        Self { session, turn_id }
+    pub(super) fn new(session: &'a Session, turn_id: &'a TurnId, retry: RetryPolicy) -> Self {
+        Self {
+            session,
+            turn_id,
+            retry,
+        }
     }
 
     /// Ask the model one round: build the request, then attempt and stream it.
@@ -115,9 +133,12 @@ impl<'a> ModelRound<'a> {
         {
             return Err(unsent(error));
         }
+        if let Some(effort) = &request.reasoning_effort {
+            self.note_unknown_effort(effort);
+        }
         // After the hooks and the redaction, so a hook that rewrote the messages is
         // answered for too, and before the request is recorded, so what
-        // `messages_blob` holds is what goes out.
+        // `messages_blob` gives back is what goes out.
         let left_out = self
             .session
             .leave_out_refused_attachments(&mut request.messages);
@@ -133,20 +154,17 @@ impl<'a> ModelRound<'a> {
         // The transcript plus the recorded policy id and edit count reproduce a
         // built-in policy's view on replay. A hook, host redaction, refused
         // attachments, or a custom policy can change what goes out independently
-        // of the log, so those store what was sent in a blob and cite it.
+        // of the log, so those store what differs in a blob and cite it.
         let replayable = context_policy_is_replayable(self.session.context_policy.as_ref());
-        let needs_messages_blob = if !replayable {
-            true
-        } else if messages_changed {
-            let expected = self.session.context_policy.view(&snapshot);
-            request.messages != expected
-        } else {
-            false
-        };
+        let logged = (messages_changed || !replayable)
+            .then(|| logged_view(snapshot, Some(&policy_id)))
+            .filter(|logged| !replayable || request.messages != *logged);
+        let (request, thinking_digest) = self.mark_thinking(request).await.map_err(unsent)?;
+        self.session.check_thinking_switch(&request);
         let request = Arc::new(request);
         let (messages_blob, tools_blob) = self
             .session
-            .store_request(&request, needs_messages_blob)
+            .store_request(&request, logged)
             .await
             .map_err(unsent)?;
         Ok(BuiltRequest {
@@ -157,7 +175,63 @@ impl<'a> ModelRound<'a> {
             context_edits,
             messages_blob,
             tools_blob,
+            thinking_digest,
         })
+    }
+
+    /// Mark the replies whose thinking goes back, and answer the digest that says
+    /// what this request's own reply is made from, where the API's rule needs one.
+    async fn mark_thinking(
+        &self,
+        mut request: ModelRequest,
+    ) -> Result<(ModelRequest, Option<Sha256Hex>)> {
+        request.replay_thinking.clear();
+        if thinking_rule(&self.session.settings.api).is_none() {
+            return Ok((request, None));
+        }
+        let memory = Arc::clone(&self.session.thinking);
+        let api = self.session.settings.api.clone();
+        let provider = self.session.settings.provider.clone();
+        let model = self.session.settings.model.clone();
+        let encoder_version = self.session.provider.encoder_version();
+        blocking(move || {
+            let to = Recipient {
+                api: &api,
+                provider: &provider,
+                model: &model,
+                encoder_version,
+            };
+            let digest = memory
+                .lock()
+                .expect("no holder of the memory panics")
+                .mark(&mut request, &to)
+                .map_err(|error| Error::Invalid(format!("the request is not json: {error}")))?;
+            Ok((request, digest))
+        })
+        .await
+    }
+
+    /// Send no thinking recorded so far again, after the provider refused some,
+    /// and build the same request without it.
+    async fn drop_thinking(&self, built: &mut BuiltRequest, req_id: ReqId) -> Result<()> {
+        {
+            let mut memory = self
+                .session
+                .thinking
+                .lock()
+                .expect("no holder of the memory panics");
+            if let Some(through) = memory.newest().cloned() {
+                let dropped = CommittedPayload::ThinkingDropped { req_id, through };
+                memory.apply(&EventPayload::from(dropped.clone()));
+                self.session.emitter.commit(dropped);
+            }
+        }
+        let (request, digest) = self
+            .mark_thinking(ModelRequest::clone(&built.request))
+            .await?;
+        built.request = Arc::new(request);
+        built.thinking_digest = digest;
+        Ok(())
     }
 
     /// The request as the session would send it, before hooks and redaction.
@@ -175,7 +249,12 @@ impl<'a> ModelRound<'a> {
             self.session.settings.reasoning.caching == CacheMode::Markers,
             servo_agent_sdk::Media::default(),
         );
-        request.dialect = self.session.settings.reasoning.dialect;
+        let profile = &self.session.settings.reasoning;
+        request.dialect = profile.dialect;
+        request.max_output_tokens = profile.max_output_tokens;
+        request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
+        request.cache_key = (profile.cache_key || takes_cache_key(&self.session.settings.api))
+            .then(|| self.session.cache_key());
         request
     }
 
@@ -203,6 +282,13 @@ impl<'a> ModelRound<'a> {
         {
             return;
         }
+        let refused = &self.session.settings.reasoning.refused_parts;
+        let listed_without: BTreeSet<_> = left_out
+            .iter()
+            .filter_map(|part| refused.get(part))
+            .map(|source| source.as_str())
+            .collect();
+        let listed_without: Vec<_> = listed_without.into_iter().collect();
         self.session.emitter.commit(CommittedPayload::Warning {
             code: ATTACHMENTS_WARNING.to_owned(),
             message: format!(
@@ -216,11 +302,13 @@ impl<'a> ModelRound<'a> {
                     .join(" and "),
                 self.session.settings.provider,
                 self.session.settings.model,
-                if self.session.settings.reasoning.parts_from_catalog {
-                    "is listed without audio input in the models.dev catalog, and declaring \
-                     capabilities.parts with audio overrides it"
-                } else {
-                    "is declared not to accept them"
+                match listed_without.as_slice() {
+                    [] => "is declared not to accept them".to_owned(),
+                    sources => format!(
+                        "is listed without that input in {}, and naming it in \
+                         capabilities.parts overrides it",
+                        sources.join(" and ")
+                    ),
                 },
             ),
             hint: Some(
@@ -230,6 +318,32 @@ impl<'a> ModelRound<'a> {
         });
     }
 
+    /// Say once per model that nothing lists the levels it takes, so the one that is
+    /// sent may be refused or ignored.
+    fn note_unknown_effort(&self, effort: &ReasoningEffort) {
+        let settings = &self.session.settings;
+        if settings.reasoning.knows_efforts() {
+            return;
+        }
+        let first = self
+            .session
+            .effort_noted
+            .lock()
+            .expect("no holder of the set panics")
+            .insert((settings.provider.clone(), settings.model.clone()));
+        if first {
+            self.session.emitter.commit(CommittedPayload::Warning {
+                code: EFFORT_WARNING.to_owned(),
+                message: format!(
+                    "nothing lists the reasoning levels provider {} model {} takes, so {effort} \
+                     is sent as it is and the endpoint may refuse or ignore it",
+                    settings.provider, settings.model
+                ),
+                hint: Some(REASONING_CAPABILITIES_HINT.to_owned()),
+            });
+        }
+    }
+
     /// Send the built request with retries and fold the streamed reply.
     async fn attempt(
         &self,
@@ -237,7 +351,7 @@ impl<'a> ModelRound<'a> {
         cancel: &CancellationToken,
         request: &OpenRequest<'_>,
     ) -> Round {
-        let sending = Sending {
+        let mut sending = Sending {
             built,
             provider: Arc::clone(&self.session.provider),
             redaction: self.session.redaction.pass(),
@@ -247,28 +361,57 @@ impl<'a> ModelRound<'a> {
         let attempts = AtomicU32::new(0);
         let emitter = &self.session.emitter;
 
-        let attempt = || {
-            let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
-            let req_id = ReqId::from(self.session.mint("req"));
-            *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
-            self.send(&sending, n, req_id, cancel.clone(), request)
-        };
-
-        let policy = &self.session.settings.retry;
-        let outcome = attempt_with_retry(policy, cancel, attempt, |notice| {
+        let policy = &self.retry;
+        let commit_retry = |error: &Error, max_attempts, retry_in_ms| {
             // The same boundary `record_failure` crosses, for the same reason.
-            let redacted = self.session.redaction.redact_error(notice.error.clone());
+            let redacted = self.session.redaction.redact_error(error.clone());
             emitter.commit(CommittedPayload::ModelRetry {
                 req_id: last_req(&last),
-                attempt: notice.attempt,
-                max_attempts: Some(policy.max_attempts),
-                error_kind: notice.kind(),
-                status: notice.status(),
-                retry_in_ms: notice.retry_in_ms(),
+                // Counted across both sends, which a retry notice is not.
+                attempt: attempts.load(Ordering::Relaxed),
+                max_attempts: Some(max_attempts),
+                error_kind: error_kind(error),
+                status: error.status(),
+                retry_in_ms,
                 message: Some(redacted.to_string()),
             });
-        })
-        .await;
+        };
+
+        let outcome = loop {
+            // Each send gets every attempt the policy allows.
+            let max_attempts = attempts
+                .load(Ordering::Relaxed)
+                .saturating_add(policy.max_attempts);
+            let attempt = || {
+                let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
+                let req_id = ReqId::from(self.session.mint("req"));
+                *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
+                self.send(&sending, n, req_id, cancel.clone(), request)
+            };
+            let outcome = attempt_with_retry(policy, cancel, attempt, |notice| {
+                commit_retry(&notice.error, max_attempts, notice.retry_in_ms());
+            })
+            .await;
+            // Sent again once at most: the next request carries no thinking.
+            match outcome {
+                Err(error)
+                    if error.is_thinking_rejected()
+                        && !sending.built.request.replay_thinking.is_empty() =>
+                {
+                    let max_attempts = attempts
+                        .load(Ordering::Relaxed)
+                        .saturating_add(policy.max_attempts);
+                    commit_retry(&error, max_attempts, 0);
+                    let dropped = self
+                        .drop_thinking(&mut sending.built, last_req(&last))
+                        .await;
+                    if let Err(error) = dropped {
+                        break Err(error);
+                    }
+                }
+                outcome => break outcome,
+            }
+        };
 
         let arrived = || {
             sending
@@ -287,12 +430,22 @@ impl<'a> ModelRound<'a> {
                 })
             }
             Err(error) => {
-                let error = self.record_failure(error, &sending.built.request, last_req(&last));
+                let req_id = last_req(&last);
                 let said = Reply {
-                    req_id: last_req(&last),
+                    req_id: req_id.clone(),
                     ..arrived()
                 };
-                Round::Failed { error, said }
+                let sent = Sent {
+                    request: Arc::clone(&sending.built.request),
+                    req_id,
+                    attempts: attempts.load(Ordering::Relaxed),
+                    closed: false,
+                };
+                Round::Failed {
+                    error,
+                    said,
+                    sent: Some(sent),
+                }
             }
         }
     }
@@ -353,7 +506,7 @@ impl<'a> ModelRound<'a> {
     ) -> Result<()> {
         let (emitter, settings) = (&self.session.emitter, &self.session.settings);
         let built = &sending.built;
-        emitter.commit(CommittedPayload::ModelRequest {
+        let record = CommittedPayload::ModelRequest {
             turn_id: self.turn_id.clone(),
             req_id: req_id.clone(),
             attempt,
@@ -375,7 +528,19 @@ impl<'a> ModelRound<'a> {
             body_sha256: encoded.body_sha256.clone(),
             body_len: encoded.wire.body.len() as u64,
             dialect: built.request.dialect,
-        });
+            max_output_tokens: built.request.max_output_tokens,
+            cache_ttl: built.request.cache_ttl,
+            cache_key: built.request.cache_key.clone(),
+            thinking_digest: built.thinking_digest.clone(),
+        };
+        if thinking_rule(&settings.api).is_some() {
+            self.session
+                .thinking
+                .lock()
+                .expect("no holder of the memory panics")
+                .apply(&EventPayload::from(record.clone()));
+        }
+        emitter.commit(record);
         // A request the log could not take must not reach the network:
         // this runs on every attempt, so a retry cannot slip past it.
         if let Some(error) = emitter.failure() {
@@ -400,13 +565,20 @@ impl<'a> ModelRound<'a> {
         let mut redacted_stream = StreamedReply::default();
         let mut tool_slots = ToolCallSlots::default();
         while let Some(delta) = futures::StreamExt::next(stream).await {
-            let delta = match delta {
+            let mut delta = match delta {
                 Ok(delta) => tool_slots.admit(delta),
                 Err(error) => {
                     stream_error = Some(error);
                     break;
                 }
             };
+            // Before anything shows or keeps it: an endpoint can repeat a thought
+            // in the data that goes with it.
+            if let Some(pass) = redaction
+                && thinking_rule(&self.session.settings.api).is_some()
+            {
+                pass.provider_data(&mut delta);
+            }
             // With a redactor active, each field streams through its own
             // holdback buffer: safe prefixes go out as they arrive, while a
             // tail that may still complete a secret stays buffered. A later
@@ -471,45 +643,6 @@ impl<'a> ModelRound<'a> {
             .thought_ms = thought_ms;
         Ok(thought_ms)
     }
-
-    /// Record a round that failed, answering the error as it may be shown.
-    fn record_failure(&self, error: Error, request: &ModelRequest, req_id: ReqId) -> Error {
-        let emitter = &self.session.emitter;
-        // Provider errors can echo the key or a URL credential, so they
-        // cross the same boundary as model text before being recorded.
-        let redacted = self.session.redaction.redact_error(error);
-        emitter.commit(CommittedPayload::ModelError {
-            req_id,
-            error_kind: error_kind(&redacted),
-            status: redacted.status(),
-            message: redacted.to_string(),
-        });
-        // An endpoint that refuses a request carrying a file, for a model
-        // nobody said refuses files, is most likely telling us the model
-        // cannot read it. Said once, where the person can act on it. A list
-        // the catalog narrowed counts as nobody saying: it only rules out
-        // audio, which never reaches the request.
-        if (self.session.settings.reasoning.parts.is_none()
-            || self.session.settings.reasoning.parts_from_catalog)
-            && matches!(redacted.status(), Some(400 | 415 | 422))
-            && request.messages.iter().any(carries_attachment)
-        {
-            emitter.commit(CommittedPayload::Warning {
-                code: ATTACHMENTS_WARNING.to_owned(),
-                message: format!(
-                    "the endpoint refused a request that carried an attachment; if \
-                     {} cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
-                     servo refuses them before sending",
-                    self.session.settings.model
-                ),
-                hint: Some(
-                    "declare the model's accepted input kinds in providers.<name>.capabilities.parts, or switch to a model that reads the attachment"
-                        .to_owned(),
-                ),
-            });
-        }
-        redacted
-    }
 }
 
 /// A round that failed before anything was asked of the model, so nothing was
@@ -518,6 +651,7 @@ fn unsent(error: Error) -> Round {
     Round::Failed {
         error,
         said: Reply::default(),
+        sent: None,
     }
 }
 
@@ -542,17 +676,21 @@ async fn encode(provider: Arc<dyn Provider>, request: Arc<ModelRequest>) -> Resu
 
 /// The blobs a rewritten request's message list and tool list are stored in.
 ///
-/// The message list is stored only when replay cannot recompute it from the
-/// transcript and the recorded context policy; the tool list whenever it is
-/// not the built-in schema.
+/// The messages are stored only when replay cannot recompute them from the
+/// transcript and the recorded context policy, as what differs from the `logged`
+/// ones; the tool list whenever it is not the built-in schema.
 fn rewritten(
     store: &dyn BlobStore,
     request: &ModelRequest,
-    store_messages: bool,
+    logged: Option<&[Message]>,
 ) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
     let mut messages = None;
-    if store_messages {
-        let bytes = listed(&request.messages, "messages")?;
+    if let Some(logged) = logged {
+        let bytes = changed_messages::to_bytes(logged, &request.messages).map_err(|error| {
+            Error::Other(format!(
+                "the messages a hook wrote could not be serialized: {error}"
+            ))
+        })?;
         messages = Some(store.write(&bytes).map_err(|error| {
             Error::Other(format!(
                 "the messages a hook wrote could not be stored: {error}"
@@ -572,13 +710,51 @@ fn rewritten(
 }
 
 impl Session {
+    /// Record a round that failed, answering the error as it may be shown.
+    pub(super) fn record_model_failure(&self, error: Error, sent: &Sent) -> Error {
+        let emitter = &self.emitter;
+        // Provider errors can echo the key or a URL credential, so they
+        // cross the same boundary as model text before being recorded.
+        let redacted = self.redaction.redact_error(error);
+        emitter.commit(CommittedPayload::ModelError {
+            req_id: sent.req_id.clone(),
+            error_kind: error_kind(&redacted),
+            status: redacted.status(),
+            message: redacted.to_string(),
+        });
+        // An endpoint that refuses a request carrying a file, for a model
+        // nobody said refuses files, is most likely telling us the model
+        // cannot read it. Said once, where the person can act on it. A list
+        // another source narrowed counts as nobody saying: what it rules out
+        // never reaches the request.
+        if !self.settings.reasoning.declares_parts()
+            && matches!(redacted.status(), Some(400 | 415 | 422))
+            && sent.request.messages.iter().any(carries_attachment)
+        {
+            emitter.commit(CommittedPayload::Warning {
+                code: ATTACHMENTS_WARNING.to_owned(),
+                message: format!(
+                    "the endpoint refused a request that carried an attachment; if \
+                     {} cannot read images, PDFs, or audio, {PARTS_CAPABILITIES_HINT} so \
+                     servo refuses them before sending",
+                    self.settings.model
+                ),
+                hint: Some(
+                    "declare the model's accepted input kinds in providers.<name>.capabilities.parts, or switch to a model that reads the attachment"
+                        .to_owned(),
+                ),
+            });
+        }
+        redacted
+    }
+
     /// Store what a replay of `request` cannot recompute: a system prompt a hook
     /// wrote, and the lists [`rewritten`] names. Off the runtime, since a list
     /// can be the whole conversation.
     async fn store_request(
         &self,
         request: &Arc<ModelRequest>,
-        store_messages: bool,
+        logged: Option<Vec<Message>>,
     ) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
         let Some(store) = self.settings.blobs.clone() else {
             return Ok((None, None));
@@ -588,7 +764,7 @@ impl Session {
         // session stored the prompt it started with, not this one. A store that
         // cannot take it fails the round rather than cite what cannot be read.
         let store_prompt = request.system_prompt != self.prompt.text();
-        if !store_prompt && !store_messages && request.tools == ToolDefinition::bash() {
+        if !store_prompt && logged.is_none() && request.tools == ToolDefinition::bash() {
             return Ok((None, None));
         }
         let request = Arc::clone(request);
@@ -602,7 +778,7 @@ impl Session {
                         ))
                     })?;
             }
-            rewritten(&*store, &request, store_messages)
+            rewritten(&*store, &request, logged.as_deref())
         })
         .await
     }
@@ -632,6 +808,7 @@ impl Session {
         let original_calls = reply.calls();
         let mut redacted = false;
         if let Some(pass) = self.redaction.pass() {
+            let said = reply.blocks();
             let (mut thoughts, mut words) = (Vec::new(), Vec::new());
             for block in &mut reply.blocks {
                 match block {
@@ -658,6 +835,22 @@ impl Session {
             for call in reply.calls.values_mut() {
                 pass.optional(&mut call.name);
                 pass.arguments(&mut call.arguments);
+            }
+            // The signatures are for what the model said, and this reply no longer
+            // says it.
+            if thinking_rule(&self.settings.api).is_some() && reply.blocks() != said {
+                for block in &mut reply.blocks {
+                    match block {
+                        ReplyBlock::Text { opaque, .. } if signs_text(&self.settings.api) => {
+                            *opaque = None;
+                        }
+                        ReplyBlock::Reasoning { opaque, .. } => *opaque = None,
+                        _ => {}
+                    }
+                }
+                for call in reply.calls.values_mut() {
+                    call.opaque = None;
+                }
             }
         }
         let finish = finish_of(&reply);
@@ -707,6 +900,10 @@ impl Session {
             self.last_usage = Some(reply.usage);
             self.measured_edits = reply.context_edits;
         }
+        self.thinking
+            .lock()
+            .expect("no holder of the memory panics")
+            .apply(&applied);
         self.transcript.apply(&applied);
         self.turn.announcing = None;
         Ok(original_calls)

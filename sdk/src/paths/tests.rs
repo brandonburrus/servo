@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::*;
 
@@ -67,4 +67,15 @@ fn a_path_through_a_link_that_leads_nowhere_yet_is_the_path_it_will_have() {
     assert_eq!(resolve_links(&root.join("real")), root.join("real"));
     // Nothing is ever there, so it stays what it was called.
     assert_eq!(resolve_links(&root.join("a/key")), root.join("a/key"));
+}
+
+#[test]
+fn a_lock_file_is_beside_what_it_is_for_and_keeps_its_whole_name() {
+    for (path, lock) in [
+        ("/home/.servo/config.json", "/home/.servo/config.json.lock"),
+        ("dotfiles/servo", "dotfiles/servo.lock"),
+        ("config.json", "config.json.lock"),
+    ] {
+        assert_eq!(lock_beside(Path::new(path)), Path::new(lock));
+    }
 }

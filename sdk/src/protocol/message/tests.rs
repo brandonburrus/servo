@@ -78,6 +78,10 @@ fn request_params_serialize_sorted() {
     params.insert("temperature".to_owned(), Value::from(0.2));
     params.insert("effort".to_owned(), Value::from("high"));
     let request = ModelRequest {
+        cache_ttl: None,
+        cache_key: None,
+        max_output_tokens: None,
+        replay_thinking: std::collections::BTreeSet::new(),
         system_prompt: "sys".to_owned(),
         messages: vec![Message::user("hi")],
         tools: Vec::new(),
@@ -179,6 +183,10 @@ fn usage_omits_unreported_cache_counts_and_keeps_a_reported_zero() {
 #[test]
 fn cache_markers_are_absent_when_off_and_default_to_off() {
     let mut request = ModelRequest {
+        cache_ttl: None,
+        cache_key: None,
+        max_output_tokens: None,
+        replay_thinking: std::collections::BTreeSet::new(),
         system_prompt: "sys".to_owned(),
         messages: vec![Message::user("hi")],
         tools: Vec::new(),
@@ -208,6 +216,10 @@ fn cache_markers_are_absent_when_off_and_default_to_off() {
 #[test]
 fn request_effort_is_optional_and_round_trips() {
     let mut request = ModelRequest {
+        cache_ttl: None,
+        cache_key: None,
+        max_output_tokens: None,
+        replay_thinking: std::collections::BTreeSet::new(),
         system_prompt: "sys".to_owned(),
         messages: vec![Message::user("hi")],
         tools: Vec::new(),
@@ -343,6 +355,10 @@ fn request_media_is_never_serialized() {
     let mut media = Media::default();
     media.insert(BlobRef::new("sha256:abc"), vec![1u8, 2, 3]);
     let request = ModelRequest {
+        cache_ttl: None,
+        cache_key: None,
+        max_output_tokens: None,
+        replay_thinking: std::collections::BTreeSet::new(),
         system_prompt: "sys".to_owned(),
         messages: vec![Message::user("hi")],
         tools: Vec::new(),
@@ -608,6 +624,24 @@ fn the_default_dialect_is_what_the_encoder_always_sent() {
         }
         .is_default()
     );
+    assert!(
+        !Dialect::default()
+            .with_google_response_format(true)
+            .is_default()
+    );
+}
+
+#[test]
+fn googles_response_format_is_written_only_when_it_is_used() {
+    let older = Dialect::default().with_strict_tools(true);
+    let json = serde_json::to_value(older).unwrap();
+    assert_eq!(json.get("google_response_format"), None);
+    assert_eq!(serde_json::from_value::<Dialect>(json).unwrap(), older);
+
+    let newer = older.with_google_response_format(true);
+    let json = serde_json::to_value(newer).unwrap();
+    assert_eq!(json["google_response_format"], true);
+    assert_eq!(serde_json::from_value::<Dialect>(json).unwrap(), newer);
 }
 
 #[test]
@@ -616,6 +650,7 @@ fn a_dialect_uses_snake_case_names_and_fills_in_what_is_missing() {
         system_role: SystemRole::Developer,
         reasoning_echo: ReasoningEcho::ReasoningDetails,
         strict_tools: true,
+        google_response_format: false,
     };
     let json = serde_json::to_value(dialect).unwrap();
     assert_eq!(
@@ -648,6 +683,10 @@ fn a_dialect_uses_snake_case_names_and_fills_in_what_is_missing() {
 #[test]
 fn a_request_skips_a_default_dialect_and_keeps_any_other() {
     let mut request = ModelRequest {
+        cache_ttl: None,
+        cache_key: None,
+        max_output_tokens: None,
+        replay_thinking: std::collections::BTreeSet::new(),
         system_prompt: "sys".to_owned(),
         messages: vec![Message::user("hi")],
         tools: Vec::new(),
@@ -744,4 +783,56 @@ fn text_blocks_and_deltas_keep_their_number_and_provider_data() {
     let delta = ModelDelta::Text(TextDelta::new("hi").with_block(Some(2)).with_opaque(opaque));
     let written = serde_json::to_string(&delta).unwrap();
     assert_eq!(serde_json::from_str::<ModelDelta>(&written).unwrap(), delta);
+}
+
+fn words(text: &str) -> ContentPart {
+    ContentPart::Text {
+        text: text.to_owned(),
+    }
+}
+
+/// It is not the owner speaking, so it is no `user` message that a reader could take for
+/// theirs.
+#[test]
+fn words_from_elsewhere_are_a_role_of_their_own() {
+    let outside = Message::outside("acme/app#7", vec![words("it "), words("crashes")]);
+    let json = serde_json::to_value(&outside).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "role": "outside",
+            "content": [{"type": "text", "text": "it "}, {"type": "text", "text": "crashes"}],
+            "from": "acme/app#7",
+        })
+    );
+    assert_eq!(serde_json::from_value::<Message>(json).unwrap(), outside);
+    assert_eq!(outside.text(), "it crashes");
+    assert_eq!(outside.name(), None, "an endpoint is told in the text");
+    assert!(outside.blocks().is_empty());
+    assert_eq!(outside.reasoning_details(), None);
+    for unknown in [
+        serde_json::json!({"role": "outside", "from": "a"}),
+        serde_json::json!({"role": "outside", "content": []}),
+    ] {
+        assert!(serde_json::from_value::<Message>(unknown).is_err());
+    }
+}
+
+/// The first and the last part of a record are Servo's, and what is between them is what
+/// was sent.
+#[test]
+fn the_words_of_an_outside_message_are_read_without_what_servo_put_around_them() {
+    let file = ContentPart::Image {
+        media_type: "image/png".to_owned(),
+        blob: BlobRef::new("sha256:ab"),
+        name: None,
+    };
+    let sent = [file, words("it crashes")];
+    let mut content = vec![words("[x acme/app#7 begins]\n")];
+    content.extend(sent.clone());
+    content.push(words("\n[x acme/app#7 ends]"));
+    assert_eq!(outside_words(&content), sent);
+    // A log can be edited: what has nothing around it is all there is to show.
+    assert_eq!(outside_words(&sent[1..]), &sent[1..]);
+    assert_eq!(outside_words(&[]), []);
 }

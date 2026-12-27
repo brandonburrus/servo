@@ -112,17 +112,6 @@ fn a_config_that_sets_no_permission_reads_as_the_default() {
 }
 
 #[test]
-fn auto_is_refused_like_any_value_that_is_not_a_mode() {
-    let checkout = Checkout::new(&json!({"mode": "auto"}), &[]);
-
-    let error = checkout.refused();
-
-    assert_eq!(error.source(), Some(checkout.user().as_str()));
-    assert!(error.problem().contains("permissions.mode"), "{error}");
-    assert_eq!(error.hint(), "use all or manual");
-}
-
-#[test]
 fn a_mode_that_is_none_names_the_ones_there_are() {
     let checkout = Checkout::new(&json!({"mode": "strict"}), &[]);
 
@@ -133,7 +122,7 @@ fn a_mode_that_is_none_names_the_ones_there_are() {
         error.problem(),
         r#"permissions.mode is "strict", which is not a permission mode"#
     );
-    assert_eq!(error.hint(), "use all or manual");
+    assert_eq!(error.hint(), "use all, auto, or manual");
 }
 
 /// Each command entry as its glob, its verdict, and the file it came from.
@@ -558,7 +547,7 @@ fn the_read_only_list_is_on_until_the_owner_or_a_project_turns_it_off() {
 #[test]
 fn a_command_line_value_that_cannot_be_read_is_refused_as_the_command_lines() {
     for item in [
-        "permissions.mode=auto",
+        "permissions.mode=strict",
         "permissions.commands.rm=maybe",
         r#"permissions.files."../x"=ask"#,
         "permissions.files.x={}",
@@ -702,7 +691,7 @@ fn a_diagnosis_refuses_what_a_load_refuses_and_leaves_that_file_out() {
 #[test]
 fn every_loader_refuses_an_unreadable_entry_alike() {
     for user in [
-        json!({"mode": "auto"}),
+        json!({"mode": "strict"}),
         json!({"commands": {"git push": "maybe"}}),
         json!({"files": {"x": {}}}),
     ] {
@@ -916,7 +905,7 @@ fn a_file_entry_is_written_whole_or_one_access_at_a_time() {
 #[test]
 fn a_value_a_load_would_refuse_is_not_written() {
     for (key, value) in [
-        ("permissions.mode", "auto"),
+        ("permissions.mode", "strict"),
         (r#"permissions.commands."git push""#, "maybe"),
         (r#"permissions.commands."git push""#, "true"),
         (r#"permissions.commands." ""#, "ask"),

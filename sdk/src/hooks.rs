@@ -21,17 +21,19 @@ use std::time::Duration;
 
 use crate::protocol::{
     BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, NoticeKind, OutputAnnotation,
-    SessionId, SessionInfo, SessionView, StopKind, TurnId,
+    SessionId, SessionInfo, SessionView, StopKind, TurnId, TurnReason,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Result;
+use crate::executor::{ExecChild, Executor, SpawnSpec};
 use crate::paths::PLUGIN_STATE_DIR;
 use crate::session::SessionOps;
 use crate::spend::Spending;
+use crate::storage::StorageRoom;
 use crate::warning::Warning;
+use crate::{Error, Result};
 
 /// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +249,15 @@ impl SessionState {
         *lock(&self.cells.session_dir) = dir;
     }
 
+    /// Say what the processes a plugin starts through [`SessionCtx::spawn`] run in: the
+    /// executor of the session's commands, and the environment those have.
+    ///
+    /// The host sets it again when a reload replaces either.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_confinement(&self, executor: Arc<dyn Executor>, env: Vec<(String, String)>) {
+        *lock(&self.cells.confinement) = Some(Confinement { executor, env });
+    }
+
     /// Say where a plugin's warnings go: called with the plugin's id and warning.
     #[cfg(any(feature = "host", test))]
     pub fn set_warner(&self, warner: WarnFn) {
@@ -273,6 +284,12 @@ impl SessionState {
     #[cfg(any(feature = "host", test))]
     pub fn set_redactor(&self, redactor: Option<RedactFn>) {
         *lock(&self.cells.redactor) = redactor.map(Scrubber);
+    }
+
+    /// Say who answers what a plugin may do about the files it keeps of this session.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_storage(&self, storage: StorageFn) {
+        *lock(&self.cells.storage) = Some(Storage(storage));
     }
 
     /// Replace every fact a hook reads about the session.
@@ -388,6 +405,76 @@ impl SessionCtx {
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
     }
 
+    /// Whether the session's commands run in a sandbox, and so what
+    /// [`spawn`](Self::spawn) starts. Not when the host has no executor to give.
+    #[must_use]
+    pub fn is_sandboxed(&self) -> bool {
+        lock(&self.state.confinement)
+            .as_ref()
+            .is_some_and(|confinement| confinement.executor.info().sandboxed)
+    }
+
+    /// Start a process where the session's commands run, confined as they are.
+    ///
+    /// It has the environment of those commands, with what `spec` says on top. The folder
+    /// that [`SpawnSpec::own_state`] names is writable for it besides, which no command of
+    /// the model can ask for. It has to exist inside [`plugin_dir`](Self::plugin_dir), and
+    /// to be named by its real path.
+    ///
+    /// Nothing ends the process but the caller, and nothing it prints is recorded.
+    ///
+    /// # Errors
+    ///
+    /// The host has no executor to give, `own_state` is not a folder of this plugin's state,
+    /// or the process could not start.
+    pub async fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        if let Some(own) = &spec.own_state {
+            let plugin = self.plugin_dir().and_then(|dir| dir.canonicalize().ok());
+            // Through no link, which could lead to a folder that is not the plugin's.
+            let inside = own.canonicalize().is_ok_and(|real| {
+                real == *own
+                    && real.is_dir()
+                    && plugin.is_some_and(|dir| real != dir && real.starts_with(dir))
+            });
+            if !inside {
+                return Err(Error::Invalid(format!(
+                    "{} is not a folder in the state of the {} plugin",
+                    own.display(),
+                    self.plugin
+                )));
+            }
+        }
+        let confinement = lock(&self.state.confinement).clone();
+        let Some(Confinement { executor, env }) = confinement else {
+            return Err(Error::Invalid(
+                "this session has nothing to run a process in".to_owned(),
+            ));
+        };
+        let own = std::mem::take(&mut spec.env);
+        spec.env = env
+            .into_iter()
+            .filter(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name))
+            .chain(own.iter().cloned())
+            .collect();
+        executor.prepare().await;
+        executor.spawn(spec)
+    }
+
+    /// What this plugin may do about the files it lists as [`Extra`](crate::Extra)s and
+    /// keeps for this session.
+    ///
+    /// Ask before writing more of them. After [`StorageRoom::Trim`], drop the oldest and
+    /// ask again, also when there was nothing to drop: the host then makes room elsewhere,
+    /// or says to stop. An open session is one that only its plugins can drop files from.
+    ///
+    /// It measures files on the disk, so call it where blocking is fine and not in an
+    /// async task. A host that sets no limit always answers [`StorageRoom::Free`].
+    #[must_use]
+    pub fn storage(&self) -> StorageRoom {
+        let storage = lock(&self.state.storage).clone();
+        storage.map_or(StorageRoom::Free, |storage| (storage.0)(&self.plugin))
+    }
+
     /// The session the hooks run in, as a command running there would hold it.
     ///
     /// Absent when the host has no handle to give. A hook runs in the session's own
@@ -425,32 +512,34 @@ impl SessionCtx {
     }
 
     /// Tell the person something about this plugin's work, as a `warning` the log
-    /// records. Dropped when the host has nowhere to put it.
+    /// records, [redacted](Self::redact). Dropped when the host has nowhere to put it.
     pub fn warn(&self, message: &str, hint: &str) {
         let warner = lock(&self.state.warner).clone();
         if let Some(warner) = warner {
-            (warner.0)(&self.plugin, Warning::new(message, hint));
+            let warning = Warning::new(self.redact(message), self.redact(hint));
+            (warner.0)(&self.plugin, warning);
         }
     }
 
     /// Tell the person something worth noting that needs no action, recorded
-    /// as a `session.notice`. Dropped when the host has nowhere to put it.
+    /// as a `session.notice`, [redacted](Self::redact). Dropped when the host has
+    /// nowhere to put it.
     pub fn notice(&self, kind: NoticeKind, message: &str) {
         let noticer = lock(&self.state.noticer).clone();
         if let Some(noticer) = noticer {
-            (noticer.0)(kind, message);
+            (noticer.0)(kind, &self.redact(message));
         }
     }
 
     /// Tell the person what this plugin is busy with now, for as long as it is.
     ///
-    /// Nothing is recorded. A surface shows it until a [`notice`](Self::notice) of
-    /// the same kind, or a [`warn`](Self::warn), says how it went. Dropped when the
-    /// host has nowhere to put it.
+    /// Nothing is recorded. A surface shows it, [redacted](Self::redact), until a
+    /// [`notice`](Self::notice) of the same kind, or a [`warn`](Self::warn), says how
+    /// it went. Dropped when the host has nowhere to put it.
     pub fn progress(&self, kind: NoticeKind, message: &str) {
         let progress = lock(&self.state.progress).clone();
         if let Some(progress) = progress {
-            (progress.0)(kind, message);
+            (progress.0)(kind, &self.redact(message));
         }
     }
 
@@ -543,6 +632,8 @@ struct StateMap {
     runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.
     session_dir: Mutex<Option<PathBuf>>,
+    /// What the processes a plugin starts run in.
+    confinement: Mutex<Option<Confinement>>,
     /// Where a plugin's warnings go.
     warner: Mutex<Option<Warner>>,
     /// Where a plugin's notices go.
@@ -553,6 +644,8 @@ struct StateMap {
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.
     ending: AtomicBool,
+    /// How much more a plugin may store.
+    storage: Mutex<Option<Storage>>,
 }
 
 impl StateMap {
@@ -565,6 +658,21 @@ impl StateMap {
     }
 }
 
+/// The executor of a session's commands, and the environment those have.
+#[derive(Clone)]
+struct Confinement {
+    executor: Arc<dyn Executor>,
+    env: Vec<(String, String)>,
+}
+
+impl fmt::Debug for Confinement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Confinement")
+            .field("executor", &self.executor.id())
+            .finish_non_exhaustive()
+    }
+}
+
 /// How the host takes a plugin's warning: the plugin's id, then the warning.
 pub type WarnFn = Arc<dyn Fn(&str, Warning) + Send + Sync>;
 
@@ -573,6 +681,19 @@ pub type NoticeFn = Arc<dyn Fn(NoticeKind, &str) + Send + Sync>;
 
 /// How the host scrubs one piece of text of what the session must not record.
 pub type RedactFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// How the host answers what the plugin with this id may do about the files it keeps.
+pub type StorageFn = Arc<dyn Fn(&str) -> StorageRoom + Send + Sync>;
+
+/// The host's answer about storage, which has no useful `Debug` of its own.
+#[derive(Clone)]
+struct Storage(StorageFn);
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Storage")
+    }
+}
 
 /// The host's scrubber, which has no useful `Debug` of its own.
 #[derive(Clone)]
@@ -1047,12 +1168,31 @@ impl TurnStartInput {
     }
 }
 
+/// A turn has ended, whatever it ended as.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct TurnEndInput {
+    pub turn: TurnId,
+    pub reason: TurnReason,
+}
+
+impl TurnEndInput {
+    #[must_use]
+    pub fn new(turn: TurnId, reason: TurnReason) -> Self {
+        Self { turn, reason }
+    }
+}
+
 /// The input about to be committed as a user message: the one that opens the
 /// turn, or one steered into it while it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct UserMessageInput {
     pub input: String,
+    /// Where it came from, such as an issue or an email, when it is not the owner's own
+    /// words. It is then never evidence that the owner asked for something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl UserMessageInput {
@@ -1060,7 +1200,15 @@ impl UserMessageInput {
     pub fn new(input: impl Into<String>) -> Self {
         Self {
             input: input.into(),
+            from: None,
         }
+    }
+
+    /// The same input, which came `from` somewhere else than its owner.
+    #[must_use]
+    pub fn with_from(mut self, from: Option<String>) -> Self {
+        self.from = from;
+        self
     }
 }
 
@@ -1249,6 +1397,14 @@ impl TurnStartAnswer {
             hint: Some(hint.into()),
         }
     }
+}
+
+/// One answer at [`HookPoint::TurnEnd`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TurnEndAnswer {
+    /// Carry on.
+    Continue,
 }
 
 /// One answer at [`HookPoint::UserMessage`].
@@ -1475,6 +1631,18 @@ pub trait TurnStartHook: Send + Sync + 'static {
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer>;
 }
 
+/// A hook told that a turn ended, once its end is in the log. The next turn waits for it.
+#[async_trait]
+pub trait TurnEndHook: Send + Sync + 'static {
+    fn phase(&self) -> HookPhase {
+        HookPhase::Normal
+    }
+    fn fault_policy(&self) -> FaultPolicy {
+        FaultPolicy::FailOpen
+    }
+    async fn call(&self, input: TurnEndInput, ctx: &SessionCtx) -> Result<TurnEndAnswer>;
+}
+
 /// A hook asked before a user message is committed.
 #[async_trait]
 pub trait UserMessageHook: Send + Sync + 'static {
@@ -1570,6 +1738,7 @@ enum HookKind {
     SessionStart(Arc<dyn SessionStartHook>),
     SessionEnd(Arc<dyn SessionEndHook>),
     TurnStart(Arc<dyn TurnStartHook>),
+    TurnEnd(Arc<dyn TurnEndHook>),
     UserMessage(Arc<dyn UserMessageHook>),
     ModelRequest(Arc<dyn ModelRequestHook>),
     ModelResponse(Arc<dyn ModelResponseHook>),
@@ -1628,6 +1797,7 @@ registered_points! {
     SessionStartHook, SessionStart, session_start, session_start_hook, SessionStart;
     SessionEndHook, SessionEnd, session_end, session_end_hook, SessionEnd;
     TurnStartHook, TurnStart, turn_start, turn_start_hook, TurnStart;
+    TurnEndHook, TurnEnd, turn_end, turn_end_hook, TurnEnd;
     UserMessageHook, UserMessage, user_message, user_message_hook, UserMessage;
     ModelRequestHook, ModelRequest, model_request, model_request_hook, ModelRequest;
     ModelResponseHook, ModelResponse, model_response, model_response_hook, ModelResponse;

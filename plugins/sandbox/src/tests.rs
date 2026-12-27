@@ -11,7 +11,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
-use crate::audit::{Audit, json_string};
+use crate::audit::{Audit, FILE_LIMIT, earlier, json_string};
 use crate::broker::REFUSALS_PER_CREDENTIAL;
 use crate::broker::request::format_host_header;
 use crate::broker::server::{
@@ -52,11 +52,17 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
+            locks: Vec::new(),
         },
         policy,
         broker_port,
     }
-    .render(Some("/home/me/.servo/sessions/s/socket"), "servo-t-0", None)
+    .render(
+        Some("/home/me/.servo/sessions/s/socket"),
+        "servo-t-0",
+        None,
+        None,
+    )
 }
 
 fn start(policy: NetworkPolicy, audit_path: Option<PathBuf>) -> Broker {
@@ -126,12 +132,13 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
+            locks: Vec::new(),
         },
         policy: policy(NetworkMode::Off, &[], &[]),
         broker_port: None,
     };
 
-    let rendered = layout.render(None, "servo-t-0", Some(&grant));
+    let rendered = layout.render(None, "servo-t-0", Some(&grant), None);
 
     let allow = rendered
         .find("(allow file-write* (subpath \"/home/me\"))")
@@ -144,7 +151,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
     assert!(rendered.contains("mDNSResponder"));
     assert!(
         !layout
-            .render(None, "servo-t-0", None)
+            .render(None, "servo-t-0", None, None)
             .contains("mDNSResponder")
     );
 }
@@ -179,11 +186,12 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
+            locks: Vec::new(),
         },
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None);
+    .render(None, "servo-t-0", None, None);
     assert!(rendered.contains("(subpath \"/tmp/a \\\"b\\\" \\\\ c\")"));
 }
 
@@ -500,6 +508,7 @@ fn executor_with_broker() -> MacosExecutor {
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
                 write_denied_patterns: Vec::new(),
+                locks: Vec::new(),
             },
             policy: network,
             broker_port: Some(port),
@@ -1361,6 +1370,129 @@ async fn a_refused_process_lookup_raises_no_question() {
     assert_eq!(denials, Vec::new());
 }
 
+/// The state of a session's plugins, with a folder `store` that one of them opens.
+fn plugin_state(root: &Path) -> (PathBuf, PathBuf) {
+    let session = root.join("home/.servo/sessions/s");
+    let store = session.join("plugins/worktree/store");
+    for dir in [&store, &session.join("plugins/other/store")] {
+        std::fs::create_dir_all(dir).expect("dirs");
+    }
+    (session, store)
+}
+
+/// The folder a plugin names for one of its own processes is open to that process, after
+/// everything that closes the state of plugins, and cannot be swapped for a link.
+#[test]
+fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = std::fs::canonicalize(temp.path()).expect("canonical");
+    let (session, store) = plugin_state(&root);
+    let layout = Layout::from_context(
+        &ExecutorContext::new(
+            root.join("work"),
+            Some(root.join("home")),
+            Some(root.join("home/.servo")),
+            None,
+            root.join("tmp"),
+        )
+        .with_session_dir(Some(session.clone())),
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&store, session.join("plugins/worktree/link")).expect("linked");
+    for refused in [
+        session.join("plugins"),
+        session.join("plugins/worktree"),
+        session.join("plugins/worktree/link"),
+        session.join("plugins/worktree/gone"),
+        session.join("plugins/worktree/../other/store"),
+        session.join("jobs"),
+        root.join("home/.servo/sessions/t/plugins/worktree/store"),
+    ] {
+        assert!(layout.plugin_state(&refused).is_err(), "{refused:?}");
+    }
+    assert_eq!(layout.plugin_state(&store).expect("its own"), store);
+
+    let profile = Profile {
+        layout,
+        policy: policy(NetworkMode::Off, &[], &[]),
+        broker_port: None,
+    };
+    let opened = format!(
+        "(allow file-write* (subpath {}))",
+        quote(store.to_str().expect("UTF-8"))
+    );
+    assert!(!profile.render(None, "t", None, None).contains(&opened));
+    let rendered = profile.render(None, "t", None, Some(&store));
+    let at = |rule: &str| {
+        rendered
+            .rfind(rule)
+            .unwrap_or_else(|| panic!("{rule}: {rendered}"))
+    };
+    let closed = quote(session.join("plugins").to_str().expect("UTF-8"));
+    assert!(at(&opened) > at(&format!("(deny file-write* (subpath {closed})")));
+    let pinned = quote(store.to_str().expect("UTF-8"));
+    assert!(at(&format!("(deny file-write* (literal {pinned})")) > at(&opened));
+
+    // The folder of all sessions can be looked up, and still not listed.
+    let sessions = quote(root.join("home/.servo/sessions").to_str().expect("UTF-8"));
+    let found = format!("(allow file-read-metadata (literal {sessions}))");
+    assert!(at(&found) > at(&format!("(deny file-read* (subpath {sessions})")));
+    assert!(!rendered.contains(&format!("(allow file-read* (subpath {sessions})")));
+    assert!(
+        !profile
+            .render(None, "t", None, None)
+            .contains("file-read-metadata")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_process_of_a_plugin_writes_only_the_state_it_was_given() {
+    use tokio::io::AsyncReadExt as _;
+    let scratch = home_scratch("own-state");
+    let root = std::fs::canonicalize(scratch.path()).expect("canonical");
+    let workspace = repository(&root, &[]);
+    let (session, store) = plugin_state(&root);
+    let context = context_in(&root, &workspace).with_session_dir(Some(session.clone()));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    let writes = async |line: String, own: Option<&PathBuf>| {
+        let spec = SpawnSpec::new("/bin/sh", &workspace)
+            .with_args(vec!["-c".to_owned(), line])
+            .with_env(git_env())
+            .with_own_state(own.cloned());
+        let mut child = executor.spawn(spec).expect("spawn");
+        let mut output = String::new();
+        child
+            .output()
+            .read_to_string(&mut output)
+            .await
+            .expect("read");
+        child.wait().await.expect("wait").success()
+    };
+    let into = |dir: &Path| format!("mkdir -p '{0}/a' && echo x > '{0}/a/b'", dir.display());
+    assert!(!writes(into(&store), None).await);
+    assert!(writes(into(&store), Some(&store)).await);
+    // Git looks up every folder above the objects it is given.
+    let kept = format!(
+        "echo kept | GIT_OBJECT_DIRECTORY='{}/a' GIT_ALTERNATE_OBJECT_DIRECTORIES='{}' \
+         git hash-object -w --stdin",
+        store.display(),
+        workspace.join(".git/objects").display()
+    );
+    assert!(writes(kept, Some(&store)).await);
+    let sessions = session.parent().expect("sessions").display();
+    assert!(!writes(format!("ls '{sessions}'"), Some(&store)).await);
+    let other = session.join("plugins/other/store");
+    assert!(!writes(into(&other), Some(&store)).await);
+    let moved = format!(
+        "mv '{}' '{}'",
+        store.display(),
+        workspace.join("x").display()
+    );
+    assert!(!writes(moved, Some(&store)).await);
+    assert!(store.join("a/b").is_file());
+}
+
 /// Git as the host runs it, with nobody's own config.
 #[cfg(target_os = "macos")]
 fn git_env() -> Vec<(String, String)> {
@@ -1699,6 +1831,252 @@ async fn a_worktree_under_the_servo_home_opens_nothing_else_there() {
         assert_eq!(std::fs::read_to_string(path).expect("kept"), "kept");
     }
     assert!(!other.join("planted").exists() && own.join(".git").is_file());
+}
+
+/// Takes the lock on the file or folder that its argument names, for itself alone.
+#[cfg(target_os = "macos")]
+const LOCK: &str = r#"/usr/bin/perl -e '
+    use Fcntl qw(:DEFAULT :flock);
+    sysopen(my $file, $ARGV[0], O_RDONLY) or die "not opened: $!\n";
+    flock($file, LOCK_EX | LOCK_NB) or die "not locked: $!\n";
+'"#;
+
+/// A command that Servo hosts is a link to a copy of the program below `programs/`, so
+/// commands can read that folder, and what can be read can be locked. The locks that say
+/// which copies are in use are therefore below `run/`.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_runs_a_copy_of_the_program_and_can_neither_lock_nor_change_it() {
+    let root = home_scratch("servo-programs");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let (work, servo_home) = (base.join("work"), base.join("home/.servo"));
+    let copy = servo_home.join("programs/0.13.0-0123456789abcdef");
+    let locks = servo_home.join("run/programs");
+    for folder in [&work, &copy, &locks] {
+        std::fs::create_dir_all(folder).expect("dir");
+    }
+    let lock = locks.join("0.13.0-0123456789abcdef.lock");
+    std::fs::write(&lock, "").expect("write");
+    // Its owner may write to it, which a real copy does not allow, so that only the sandbox
+    // can be what refuses that below.
+    let program = copy.join("servo");
+    std::fs::copy(std::env::current_exe().expect("this test"), &program).expect("copy");
+    std::os::unix::fs::symlink(&program, work.join("job")).expect("link");
+    std::fs::write(work.join("own"), "").expect("write");
+    let before = std::fs::metadata(&program).expect("copied");
+    let executor = executor_in(&base, &work);
+    let (program_at, copy_at, lock_at) = (program.display(), copy.display(), lock.display());
+
+    for command in [
+        format!("{program_at} --list > listed && test -s listed"),
+        "./job --list > listed && test -s listed".to_owned(),
+        // What shows that a lock is refused below for where it is.
+        format!("{LOCK} own"),
+    ] {
+        let (ok, output) = shell(&executor, &work, &command).await;
+        assert!(ok, "{command}: {output}");
+    }
+    for command in [
+        format!("{LOCK} {lock_at}"),
+        format!("cat {lock_at}"),
+        format!("ln {lock_at} hard"),
+        format!("rm -f {lock_at}"),
+        format!("echo x >> {program_at}"),
+        format!("touch {program_at}"),
+        format!("ln {program_at} hard"),
+        format!("ln -s {program_at} soft && echo x >> soft"),
+        format!("rm -f {program_at}"),
+        format!("echo x > {copy_at}/planted"),
+        format!("mv {copy_at} taken"),
+    ] {
+        let (ok, output) = shell(&executor, &work, &command).await;
+        assert!(!ok, "{command}: {output}");
+        assert!(!work.join("hard").exists(), "{command}");
+    }
+
+    assert!(lock.exists() && !copy.join("planted").exists());
+    let after = std::fs::metadata(&program).expect("still there");
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.permissions(), before.permissions());
+}
+
+/// A lock is taken on a file that is only open for reading, so whoever can read one can
+/// have Servo wait for it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn no_command_can_open_or_lock_a_lock_file_of_servo() {
+    let root = home_scratch("servo-locks");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let (work, servo_home) = (base.join("work"), base.join("home/.servo"));
+    let session = servo_home.join("sessions/mine");
+    std::fs::create_dir_all(&work).expect("dir");
+    let locks = [
+        "config.json.lock",
+        "trust.json.lock",
+        "secrets-index.lock",
+        "one-of-a-later-version.lock",
+        "locks/0123456789abcdef.lock",
+        "locks/mcp/0123456789abcdef.lock",
+        "history/prompts.lock",
+        "logs/.servo.log.lock",
+        "run/programs/0.13.0-0123456789abcdef.lock",
+        "sessions/another/lock",
+        "sessions/mine/lock",
+    ]
+    .map(|lock| servo_home.join(lock));
+    for lock in &locks {
+        std::fs::create_dir_all(lock.parent().expect("a folder")).expect("dir");
+        std::fs::write(lock, "kept").expect("write");
+    }
+    let context = context_in(&base, &work).with_session_dir(Some(session));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let mut allowed = Vec::new();
+    for lock in &locks {
+        let at = lock.display();
+        let folder = lock.parent().expect("a folder").display();
+        let shouted = lock.file_name().expect("a name").to_string_lossy();
+        let shouted = shouted.to_uppercase();
+        for command in [
+            format!("{LOCK} {at}"),
+            format!("{LOCK} {folder}/{shouted}"),
+            format!("ln -s {at} soft && {LOCK} soft"),
+            format!("cat {at}"),
+            format!("ln {at} hard"),
+            format!("echo x >> {at}"),
+            format!("mv {at} taken"),
+            format!("rm -f {at}"),
+        ] {
+            let (ok, _) = shell(&executor, &work, &command).await;
+            if ok {
+                allowed.push(command);
+            }
+            for link in ["soft", "hard"] {
+                let _ = std::fs::remove_file(work.join(link));
+            }
+        }
+        assert_eq!(std::fs::read_to_string(lock).expect("still there"), "kept");
+    }
+    assert!(allowed.is_empty(), "{allowed:#?}");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_command_still_reads_what_is_beside_a_lock_file_of_servo() {
+    let root = home_scratch("servo-beside-locks");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let (servo_home, own, _) = servo_home_worktrees(&base);
+    let session = servo_home.join("sessions/mine");
+    for file in [
+        servo_home.join("config.json.lock"),
+        servo_home.join("themes/mine.json"),
+        servo_home.join("cache/models.json"),
+        session.join("lock"),
+        session.join("turn.lock"),
+        session.join("notes/plan.md"),
+        session.join("jobs/1.log"),
+        session.join("events.jsonl"),
+        session.join("plugins/checkpoints/kept.lock"),
+        session.join("tmp/scratch.lock"),
+        own.join("Cargo.lock"),
+    ] {
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("dir");
+        std::fs::write(file, "text\n").expect("write");
+    }
+    let context = context_in(&base, &own).with_session_dir(Some(session.clone()));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    let (home_at, session_at) = (servo_home.display(), session.display());
+
+    for command in [
+        format!("ls {home_at}"),
+        format!("cat {home_at}/themes/mine.json {home_at}/cache/models.json"),
+        format!("ls -l {session_at}"),
+        format!("cat {session_at}/notes/plan.md {session_at}/jobs/1.log"),
+        format!("cat {session_at}/events.jsonl {session_at}/plugins/checkpoints/kept.lock"),
+        format!("grep text Cargo.lock && echo more >> Cargo.lock && {LOCK} Cargo.lock"),
+        format!("{LOCK} {session_at}/tmp/scratch.lock"),
+    ] {
+        let (ok, output) = shell(&executor, &own, &command).await;
+        assert!(ok, "{command}: {output}");
+    }
+}
+
+/// The index of secret names stays in `~/.servo` when `SERVO_HOME` names another folder.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_lock_of_the_secret_names_is_out_of_reach_with_a_servo_home_elsewhere() {
+    let root = home_scratch("servo-names-lock");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let lock = base.join("home/.servo/secrets-index.lock");
+    std::fs::create_dir_all(lock.parent().expect("a folder")).expect("dir");
+    std::fs::write(&lock, "").expect("write");
+    // The workspace holds the lock, so that the protection alone can be what refuses these.
+    let context = ExecutorContext::new(
+        base.clone(),
+        Some(base.join("home")),
+        Some(base.join("elsewhere")),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_read_deny(Vec::new());
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    for command in [
+        format!("{LOCK} home/.servo/secrets-index.lock"),
+        "rm -f home/.servo/secrets-index.lock".to_owned(),
+        format!("mv home/.servo aside && {LOCK} aside/secrets-index.lock"),
+        format!("mv home aside && {LOCK} aside/.servo/secrets-index.lock"),
+    ] {
+        let (ok, output) = shell(&executor, &base, &command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+    assert!(lock.exists());
+}
+
+/// The lock of the user config is beside the file that a write replaces, which a link can
+/// lead to and `SERVO_CONFIG` can name.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_lock_of_a_config_kept_elsewhere_is_out_of_reach() {
+    let root = home_scratch("servo-config-lock");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let (work, servo_home) = (base.join("dotfiles"), base.join("home/.servo"));
+    for folder in [&work, &servo_home] {
+        std::fs::create_dir_all(folder).expect("dir");
+    }
+    for file in ["linked.json", "named.json", "named.json.lock", "flake.lock"] {
+        std::fs::write(work.join(file), "text\n").expect("write");
+    }
+    std::os::unix::fs::symlink(work.join("linked.json"), servo_home.join("config.json"))
+        .expect("link");
+    let context = ExecutorContext::new(
+        work.clone(),
+        Some(base.join("home")),
+        Some(servo_home),
+        Some(work.join("named.json")),
+        std::env::temp_dir(),
+    )
+    .with_read_deny(Vec::new());
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let (ok, output) = shell(
+        &executor,
+        &work,
+        &format!("cat flake.lock && echo x >> flake.lock && {LOCK} flake.lock"),
+    )
+    .await;
+    assert!(ok, "another program's lock file: {output}");
+    for command in [
+        format!("{LOCK} named.json.lock"),
+        "rm -f named.json.lock".to_owned(),
+        // This one is made by the first write, and must not be a command's by then.
+        "touch linked.json.lock".to_owned(),
+        "ln -s flake.lock linked.json.lock".to_owned(),
+    ] {
+        let (ok, output) = shell(&executor, &work, &command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+    assert!(work.join("named.json.lock").exists() && !work.join("linked.json.lock").exists());
 }
 
 /// A session's own commands cannot move its workspace, but one rooted above it
@@ -2154,6 +2532,7 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
         (session.join("meta.json"), "meta"),
         (session.join("events.jsonl"), "events"),
         (session.join("lock"), "lock"),
+        (session.join("turn.lock"), "lock"),
         (session.join("dropped"), "dropped"),
         (session.join("reaped"), "reaped"),
         (session.join("plugins/checkpoints/index"), "index"),
@@ -2190,6 +2569,7 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
         session.join("meta.json.tmp"),
         session.join("events.jsonl"),
         session.join("lock"),
+        session.join("turn.lock"),
         session.join("dropped"),
         session.join("dropped.tmp"),
         session.join("reaped"),
@@ -2806,11 +3186,13 @@ fn layout_separates_user_home_from_servo_home() {
         "meta.json.tmp",
         "events.jsonl",
         "lock",
+        "turn.lock",
         "dropped",
         "dropped.tmp",
         "reaped",
         "reaped.tmp",
         "unsaved",
+        "storage.json",
     ] {
         let path = canonical(&session).join(name);
         assert!(
@@ -3199,11 +3581,12 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             write_denied: vec![own_session.join("run"), events.clone()],
             write_denied_entries: vec![own_session.clone(), events.clone()],
             write_denied_patterns: vec![pattern.to_owned()],
+            locks: Vec::new(),
         },
         policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
         broker_port: Some(1234),
     }
-    .render(None, "servo-t-0", None);
+    .render(None, "servo-t-0", None, None);
     let lines: Vec<&str> = rendered.lines().collect();
     let index = |line: &str| {
         lines
@@ -3295,11 +3678,12 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
                 write_denied_patterns: Vec::new(),
+                locks: Vec::new(),
             },
             policy: policy(NetworkMode::Off, &[], &[]),
             broker_port: None,
         }
-        .render(Some(socket), "servo-t-0", None)
+        .render(Some(socket), "servo-t-0", None, None)
     };
     let socket = "/private/tmp/servo-501/dispatcher.sock";
     let parent = "/private/tmp/servo-501";
@@ -3509,6 +3893,33 @@ fn audit_refuses_symlinks_and_uses_private_permissions() {
     assert!(text.contains("\"host\":\"blocked.test\""), "{text}");
     assert!(text.contains("\"command_id\":\"call-1\""), "{text}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_full_audit_file_is_kept_once_and_a_new_one_begun() {
+    let root = tempfile::tempdir().expect("a folder");
+    let path = root.path().join("network-denials.jsonl");
+    let audit = Audit {
+        path: Some(path.clone()),
+        sink: None,
+        session_id: None,
+        redactor: None,
+    };
+    let host = |path: &Path| std::fs::read_to_string(path).expect("a record");
+    for round in ["first.test", "second.test"] {
+        audit.record(round, 443, "not on allowlist", None);
+        let file = std::fs::OpenOptions::new().write(true).open(&path);
+        file.and_then(|file| file.set_len(FILE_LIMIT))
+            .expect("a full file");
+        // Several sessions find it full at once, and one of them moves it.
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| audit.record("after.test", 443, "not on allowlist", None));
+            }
+        });
+        assert!(host(&earlier(&path)).contains(round));
+        assert_eq!(host(&path).lines().count(), 8);
+    }
 }
 
 struct FakeRedactor;
@@ -4521,7 +4932,7 @@ fn rendered(layout: Layout) -> String {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None)
+    .render(None, "servo-t-0", None, None)
 }
 
 fn project_file_denies(layout: &Layout) -> Vec<PathBuf> {

@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0053: Models, capabilities, and effort levels are discovered from the endpoint and the catalog"
 description: "Servo reads what an endpoint publishes about its models, reads effort levels from the models.dev catalog, and lets the owner run a paid probe where neither says anything; a declaration still wins."
 tags: [spec, adr, providers, config]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0053: Models, capabilities, and effort levels are discovered from the endpoint and the catalog
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0041](0041-capabilities-are-declared-or-read-from-the-catalog.md)
@@ -142,8 +142,8 @@ A declaration always wins. Otherwise:
 - **Unchanged**: listing never grants anything. It does not add a provider, choose a
   model, or set a price.
 - **Order**: rule 1 and the effort levels stand alone and can ship first. Rules 2 to 4 follow the
-  provider APIs (`F9`) and land before provider management (`F103`), whose setup, model picker, and
-  `test --probe` call them, and rule 5 after them. The slices are in `F126`.
+  provider APIs (`F9`) and land before provider management (`F103`), whose setup and model picker
+  call them. Rule 5 lands with them, as the `test` command alone. The slices are in `F126`.
 
 ## Revisit When
 

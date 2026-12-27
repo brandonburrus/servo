@@ -7,6 +7,950 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-27
+
+### Changed
+
+- **Breaking: edits steering later runs are reviewed.** In `auto` mode, edits
+  to CI workflows, skills, and agent definitions — the `workflows` and `actions`
+  folders of `.github`, the `skills` and `agents` folders of `.claude`,
+  `.servo`, `.agents`, `.pi`, `.codex`, `.gemini`, `.copilot`, `.cursor`,
+  `.circleci`, `.buildkite`, and files such as `.gitlab-ci.yml` or
+  `.travis.yml` — are reviewed like any other edit, and so is moving, copying
+  over, or removing a folder that holds them.
+- **A hidden secret wider than a word asks you.** When hiding a secret would
+  take out more than one word of a command or script, such as a block over
+  several lines, the reviewer is not shown it and Servo asks you instead.
+- **Breaking: an agent works where you do.** An agent in a worktree starts in
+  the folder of that worktree that matches the folder you work in, and the
+  sandbox lets it write that folder and no more of the worktree than your
+  sandbox allows of the checkout. It runs the hooks of the session that
+  started it; handlers that only the folder it works in names do not run for
+  it.
+- **Breaking: no worktree through a link.** A worktree below `worktree.root`
+  or inside the checkout whose path goes through a symbolic link is refused,
+  naming the link and stopping. `worktree.root` is a personal setting now, so
+  a project's `.servo.json` can no longer set it.
+- **A finished command's token stops working.** The token of a call, job, or
+  `!` command that has ended is refused by `session.rename` and
+  `permissions.inherit`.
+- **`--help` goes through the permission check.** An agent's `--help` or `-h`
+  invocation is checked like any other, instead of skipping the check.
+- **A read-only command's options must come first.** `uniq` with an option
+  after the file it reads, as in `uniq a -c`, is no longer treated as
+  read-only on its own and is reviewed.
+- **Endpoint variables stay on your provider.** `SERVO_BASE_URL` and
+  `SERVO_API_KEY_ENV` apply to the provider of your own default model — the one
+  `SERVO_MODEL`, `-m`, `-c model.default`, or your user config names — and a
+  project's choice of model no longer moves them. `servo provider show` prints
+  the address or key source the variable sets and names the variable.
+- **A provider on your machine is reached directly.** Requests to `localhost`
+  and loopback addresses skip the proxy variables.
+- **`servo run` refuses `SERVO_MODELS_DEV_URL` too.** A run started by the
+  agent's bash tool refuses that variable along with the others that would
+  redirect it.
+- **A full connection list lets a silent one go.** With 64 connections open, a
+  new one takes the place of the connection that has gone longest without
+  sending its request line, and is closed without a frame only when all 64
+  have sent theirs.
+
+### Fixed
+
+- **A runaway provider reply is cut off.** Servo refuses a reply holding more
+  than 16 MiB of text, thinking, tool calls, and their data, more than 256
+  tool calls, a streamed reply that has sent more than 256 MiB, and a whole
+  reply longer than 16 MiB, and reads at most 1 MiB of an error body. Each
+  error says what was too much.
+- **A generated title is redacted.** The title from the summarizer is redacted
+  as a whole before it is cut to length, so a secret spanning the cut no longer
+  shows in part.
+- **An agent's nested edits are reviewed.** An agent that works in the checkout
+  rather than a worktree of its own no longer skips the review when the
+  repository is nested inside yours.
+- **Committing an agent's work has a time limit.** Each git command that
+  commits what an agent left uncommitted gets 120 seconds, so a stuck git no
+  longer holds up the agent's end, `agent stop`, or quit.
+- **Provider errors drop control characters.** A message from a provider is
+  cleared of control and bidirectional characters before its secrets are hidden
+  and before it is shown.
+- **Agent transcripts fence continuation lines.** Every line of an entry after
+  its first is indented, so text in an entry cannot read as another entry.
+- **A catalog provider on a loopback address is local.** `/provider add` treats
+  any `localhost` name or loopback address as a local provider, as it did
+  `localhost`, `127.0.0.1`, and `[::1]`.
+
+### Security
+
+- **Command names fold case as the file system does.** On macOS and Windows,
+  command names are compared in the full case fold the file system uses, so a
+  name holding a character such as `ß` or `ſ` matches the rule written for the
+  name it runs as.
+- **A question can't hide text.** A question, its title, and its choices that
+  hold control or invisible characters are refused, so what you read is all
+  there is to answer.
+- **Servo reads git's files without following links.** Git's own files in a
+  worktree are read only when they are plain files, and the sandbox no longer
+  lets a command write the lock file of a linked worktree.
+
+## [0.18.0] - 2026-12-27
+
+### Added
+
+- **Find a session by what was said in it.** `servo session search <text>`
+  looks through the titles, what you typed, the replies, and the commands of
+  every project, and finds messages that hold every word, in any order and in
+  any case; quotes keep words together. Each session shows its newest three
+  matching lines, and `--here`, `--since YYYY-MM-DD`, `--limit N`, and `--json`
+  narrow or reshape what is listed. In `/sessions`, `/` searches the same
+  titles and conversation, and `Enter` opens the session at the match, or its
+  agent's page when an agent said it; `Tab` limits the search to this project
+  and `Right` shows what is around the match first. Archived sessions are found
+  too, a fork does not repeat the messages it copied, and the secrets Servo
+  knows are removed.
+- **Recall a prompt from any session with Ctrl+R.** `Ctrl+R` in the prompt
+  lists what you sent before, in any session, newest first. Type to narrow the
+  list, move with `Up` and `Down`, `PgUp` and `PgDn`, or `Ctrl+R`, and press
+  `Enter` or `Tab` to put the prompt in the field without sending it; `Esc`
+  closes the list with your draft as it was. In vim editing, `Ctrl+R` searches
+  in INSERT and stays redo in NORMAL.
+- **Export a session to read or share.** `servo session export <id>` writes the
+  conversation as Markdown: your messages, the replies, each command with its
+  output, what agents answered, and notes where a command was refused, a reply
+  interrupted, or the conversation compacted or forked. `--out <file>` writes a
+  new file only you can read instead of standard output and never overwrites
+  one, and `--thinking` includes what the model thought; `--json` writes the
+  session's events instead. `/sessions export` writes the session you are in to
+  `~/.servo/exports/`, or to the name or path you give, and `Ctrl+K` has
+  `Export as Markdown` for another session. Secrets Servo knows are removed,
+  including those learned after the session ran; read an export before you
+  share it.
+- **Archive sessions you are done with.** `servo session archive <id>...` hides
+  sessions, each with its agents, from `servo session ls` and `/sessions`
+  without deleting anything. Going on in one brings it back, as do
+  `servo session unarchive`, `/sessions unarchive`, and `Unarchive` in the
+  list's `Ctrl+K` menu. `servo session ls --archived` lists them, a search still
+  finds them and says they are archived, and a resume with no id passes over
+  them. A running session cannot be archived.
+- **Delete a session for good.** `servo session rm <id>...` (also `remove` and
+  `delete`) says what goes and what stays, then deletes the sessions with their
+  agents, prompts, and cost in `servo usage`; `--yes` skips the question. A
+  worktree with uncommitted, unmerged, or ignored files, one another session
+  works in, and an unmerged branch stay, and the question names them. Servo
+  refuses a session you keep, one whose deletion could lose the only copy of
+  changes you never committed, and a running one, naming the process to stop
+  first, and deletes nothing. `/sessions rm` and `Delete` in the list's `Ctrl+K`
+  menu do the same from the terminal. An interrupted deletion still leaves the
+  session in no list, and the next start of Servo finishes it.
+- **Use GitHub Copilot and Copilot Fusion.** The new `copilot` plugin makes
+  GitHub Copilot a provider through the installed Copilot CLI, signed in once
+  with `copilot login`; no key is needed, `COPILOT_CLI_PATH` names a program off
+  your `PATH`, and `copilot.disabled: true` turns the plugin off.
+  `/provider add` offers **GitHub Copilot** as `Uses its own sign-in`, and the
+  `copilot` preset sets it up. Servo's system prompt and `bash` tool take the place of
+  the CLI's own tools, instructions, skills, MCP servers, memory, and
+  compaction, and every command runs under your permission mode and sandbox.
+  Copilot Fusion (`copilot/fusion`) uses several models for one turn, with its
+  tier as the effort level: `standard`, `high`, or `max`. Each step and the
+  model that took it shows as thinking, the reply is what Fusion settled on,
+  and a command any step asks for runs under your permissions. Copilot states
+  what each reply charged in AI credits, and Servo counts one US cent per
+  credit, every step included; `/cost` shows it as **As billed**, and a cost
+  limit on Fusion needs a `pricing` entry, which can be zero.
+- **Arrange the title line and the status line.** `tui.components.titleline`
+  and `tui.components.statusline` each take `left`, `center`, and `right` lists
+  of templates such as `{model}`, `{effort}`, `{context.percent}`, `{cost}`,
+  `{diff.added}` and `{diff.removed}`, `{permission_mode}`, `{sandbox}`,
+  `{jobs}`, `{agents}`, `{branch}`, `{cwd}`, `{title}`, `{vim}`, or `{hints}`,
+  and a color after a colon as in `{branch:green}`. A template whose values are
+  all empty is left out with its words. An entry can be a program instead:
+  Servo shows the first line it prints, gives it the values as `SERVO_LINE_*`
+  environment variables and none of Servo's other settings, runs it again when
+  they change or every `every_s` seconds, and turns one that fails three times
+  off until `/reload`. `command` hands a whole line to one program. A project
+  can arrange templates and never name a program, a list holds at most 8
+  entries, and the two lines run at most 4 programs. Changes apply on
+  `/reload`. The defaults show the folder, branch, context, and cost on the
+  title line, and the vim mode, model, effort, and keys on the status line.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.18.** Plugins and applications
+  built against `servo-agent-sdk` 0.17 need to depend on 0.18 and be rebuilt to
+  work with this release.
+- **Models are known by their display names.** Wherever a person reads a model
+  or a provider, Servo now calls it by a short name such as `Opus 5.6` or
+  `GPT-5.2`, from your config, the catalog, or its ID, and puts the provider's
+  name before it only when two usable models read the same. Set `display_name`
+  on a provider or a model to choose your own; commands, flags, and config keep
+  using the ID.
+- **A calmer main view.** The conversation stands in a column at most
+  `tui.max_width` columns wide (120 by default, 60 or more, or `"full"`), with a
+  clear cell at both edges, and screens a command opens use the whole width.
+  Boxes that ask something take the prompt field's place, or stand above it
+  when you type to filter, instead of covering the transcript. What needs you
+  now shows on a line of its own above the status line, and `● Recording` sits
+  at the end of the prompt's top edge. Each turn closes with how it ended and
+  how long it took, what it cost, and the lines it changed, and the cost keeps
+  up while its agents work. A thought being written takes one row unless
+  `tui.thinking_verbosity` is `"block"`, and `Ctrl+P` says the new permission
+  mode in the conversation unless one of the lines shows `{permission_mode}`.
+  The completion list shows `tui.max_completions` rows (8 by default, 0 turns
+  it off), scrolling down goes past the end until one row is left with
+  `Ctrl+End` to return, and your question stays on the first row with how many
+  rows up it is while you read a longer answer. An empty conversation shows a
+  tip, each once, unless `tui.tips` is false, and its opening question changes
+  with the time of day. On terminals of 130 columns or more, the `/btw` sidebar
+  stands beside the conversation, which moves over and wraps again.
+- **Replies may use Markdown and mermaid.** The system prompt now tells the
+  model it may reply in GFM Markdown with mermaid, in place of asking for an
+  overview summary.
+
+### Removed
+
+- **Breaking: /system-prompt is gone.** The prompt is the System prompt step in
+  `/inspect`, with each contribution under its name; `servo session inspect
+  --system-prompt` still prints the prompt and the size of its parts.
+
+### Fixed
+
+- **Opening /agents stays on the newest agent.** A session in a process of its
+  own could answer before its newest agent was in the list, so the screen
+  opened on an older one; it now waits for the newest.
+
+## [0.17.0] - 2026-12-27
+
+### Added
+
+- **See what a session and its agents spent.** `/cost` opens a screen with the
+  total and how much of each cost limit is used. `Tab` and `Shift+Tab` split it
+  by agent, by message, or by model, it keeps up while the session works,
+  `Enter` opens the agent or message in `/inspect` with each step's cost, and
+  `/inspect cost [id]` opens on its Cost & time view. A model with no known
+  price makes the total `Unknown`. The budgeting plugin supplies the figures.
+- **Look through every release.** `/changelog` opens a page with the release
+  notes of the version you are running and every earlier one, built into the
+  binary so it works offline. `Enter` goes into a release, `/` searches the text
+  of every release, `g` jumps to a change in its release, and `Left`/`Right`
+  fold a kind of change or step between changes. A host that ships no changelog
+  says so, naming its version.
+- **Keep working when a provider is down.** Set `model.backup` to a list of
+  models, or `backup` on one model, and when a provider is rate-limited,
+  overloaded, unreachable, or still failing after its retries, the turn goes on
+  with the next one, saying which model is answering; `/inspect` shows what was
+  wrong with the one before. A backup whose key is missing, whose context window
+  is too small, whose price a cost limit does not know, or that a
+  `pre_model_switch` hook refuses is skipped and named. A rejected key, spent
+  credit, an invalid request, a conversation that is too long, and a reply that
+  already started do not switch. With `model.backup_switch` set to `"ask"`,
+  Servo asks before switching and does not switch when nobody can answer, as in
+  `servo run`. A resumed session starts on the main model again.
+- **Comment on changed lines in /diff.** In `/diff`, press `c` on a line, or
+  `Space` to select lines first, to write a comment; `e` opens the file in
+  `$VISUAL` or `$EDITOR` at that line, and `i` shows in `/inspect` the command
+  that last changed it. `s` puts your comments in the prompt with the lines
+  they quote, and nothing is sent until you send it. Comments follow lines that
+  move, say when what they quote changed, and stay with the session until you
+  quit Servo.
+- **Bring a fork's changes back.** `/fork take` shows what a copy changed, file
+  by file, and `t` copies it into the original's checkout uncommitted; in the
+  original, `/fork take` lists the copies to choose from and `--undo` puts back
+  what was taken. When a file does not fit because you changed the same lines,
+  the page marks it and names the `git merge` that combines them. `servo
+  session take <id>` does the same for a closed fork, with `--yes` and
+  `--undo`. Taking asks first when a job or agent in either session may be
+  writing files, and the original's model is told which files changed.
+- **Start a fork from an earlier turn's files.** At the end of each turn the
+  worktree plugin records the checkout's files. When you fork at an earlier turn
+  and the files have changed since, `/fork` asks whether the copy starts with
+  the files as that turn left them or as they are now; `--files turn` or
+  `--files now` answers it, and `servo session fork` takes `--files` too.
+  Without a record, only the files as they are now are offered and the reason
+  is named. The records of the latest 100 turns are kept; `worktree.snapshots`
+  changes that, and `servo storage` and `storage.trim` know them as `snapshots`.
+- **Use an MCP server's prompts and resources.** Each prompt a server offers is
+  a slash command named `/<server>:<prompt>`, with its arguments in the
+  completion list and your line given back when one is missing. A resource is
+  named with `@<server>:<address>` and found by its title, name, or address;
+  Servo reads it when the turn starts and sends it after your words, and names
+  non-text data with its type and size instead. The model can list and read
+  resources with `mcp-<server> --resources` and `mcp-<server> --read
+  <address>`. Names and addresses are cached under `cache/mcp/` so they can be
+  offered before a server starts.
+- **Choose the model that reviews commands.** In `/permissions`, press `r` on
+  `Auto` to pick the reviewer from the models made for decisions, such as
+  TypeSafe's Jev, or from your own models. The list shows what each one costs,
+  whether its key is set up, and which companies receive your commands; Servo
+  says what they get and asks before a company sees them for the first time.
+  The choice is saved as `model.permissions` and reviews the next command.
+- **TypeSafe's Jev is a built-in provider.** A `typesafe` preset serves Jev as
+  a decision model for `model.permissions` and `model.decision`, priced at
+  $0.042 per million input tokens. `servo provider add typesafe --reviewer`
+  sets it up with `TYPESAFE_API_KEY`, and `--reviewer` on `servo provider add`
+  makes a model the reviewer while naming the companies that receive your
+  commands. Jev is also served by the `openrouter` (`typesafe/jev-1.16`),
+  `opencode`, and `opencode-go` presets without `api_by_model`.
+- **Start a background session from the list.** In `/sessions`, `Ctrl+N` opens
+  a field for a task in place of the list: `Enter` starts it in the background
+  and returns you to the list, `Ctrl+Enter` also goes to it, and `Tab` chooses
+  the project folder, or a path you type. It uses the settings of its folder,
+  asks about a project you have not trusted, and keeps your text if it cannot
+  start. `tui.start: "sessions"` makes plain `servo` open the list.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.17.** Plugins and applications
+  built against `servo-agent-sdk` 0.16 need to depend on 0.17 and be rebuilt to
+  work with this release.
+- **Breaking: a fork works in its own worktree.** `/fork`, `servo session
+  fork`, `servo -r --fork`, and `servo run -r --fork` now put the copy in a git
+  worktree on a branch of its own, with your uncommitted changes as one commit
+  on that branch; files git ignores are not copied. Outside a git checkout, or
+  with the worktree plugin off, the copy works in the source's folder and says
+  why. `--here` keeps a fork in the source's folder. A fork's worktree that
+  nothing was done in goes when the fork closes and is made again if you resume
+  it, and `servo session ls --json` gains `workspace` under `forked_from`.
+- **Breaking: /plugin and /config open pages.** `/plugin` opens a page showing
+  what each plugin gives you, its settings, and why one cannot be turned off; a
+  change applies at once, or when a running turn ends, without `/reload`.
+  `/config` opens a page of every setting grouped by subject, with its value,
+  default, choices, when it applies, and what overrides it for this session;
+  values are checked before they are saved and `u` resets one to its default.
+  The typed forms still answer in the transcript: `/plugin ls`, `enable`,
+  `disable`, and `/config ls`, `get`, `set`, `unset`.
+- **Breaking: /undo shows changes before restoring.** `/undo` opens a page that
+  groups changes under your messages and lists each file as changed back,
+  re-created, or removed, with line counts; `Enter` shows the changed lines,
+  and `r` restores after asking. `/` finds a change by its label, your message,
+  or a file it touched, and what is shown is compared with your files when you
+  opened the page.
+- **Breaking: /worktree opens a page of worktrees.** `/worktree` lists the
+  repository's worktrees in three groups: the one you are in, ones another
+  session is in, and free ones. Each shows its branch, the sessions in it,
+  uncommitted files, and commits its upstream lacks; `Enter` goes to a session
+  or starts one in a free worktree, `n` creates one, `x` removes a free one
+  Servo created after asking, and `a` turns automatic worktrees on or off.
+  `/worktree ls` still prints a table.
+- **See and change permissions from one page.** `/permissions` opens a page
+  with the mode, your rules, the last 20 reviews, and the sandbox. `Enter`
+  changes a mode or a rule, writing your user config so it applies from the
+  next command, `Ctrl+S` also makes a mode your default for new sessions, `a`
+  adds a rule, `c` checks what would happen to a command without running it,
+  and `/` searches all four parts. `/sandbox` opens the same page on its Sandbox
+  part.
+- **MCP servers are managed from a /mcp page.** `/mcp` opens a page of your
+  servers, those that need you first, where `Enter` does what a server needs,
+  such as approving a project's server or logging in, or shows its tools,
+  prompts, and resources; `Ctrl+K` lists every action: approve, log in or out,
+  try again, restart, turn on or off, and remove. `a` adds a server in guided
+  steps, with its key kept in the keychain. A change there applies at once, or
+  when the running turn ends, without `/reload`, and other servers keep running.
+- **See jobs and agents on their own screens.** `/jobs` opens a screen of the
+  session's background jobs, running ones first with the last lines of their
+  logs, how each stands, `Enter` for the whole log, `x` to stop a running one
+  after a question, and `/` to search names, commands, and logs; `/jobs list`
+  prints a table. `/agents` lists working agents, then ended ones with their
+  answers, then the definitions to start one from, with details beside the list
+  and `/` to search them all.
+- **Side questions answer in a sidebar.** `/btw` shows its answer in a sidebar
+  over the right of the transcript, where `c` copies it, `p` puts it in your
+  prompt without sending, and `r` asks again after an error; `Esc` closes the
+  sidebar while the question goes on, `Ctrl+C` stops a question that has no
+  answer yet, and the status row says when an answer is ready. The last
+  question stays in the terminal's memory, so bare `/btw` opens it again.
+- **Stored sessions take less space.** A changed request now stores only the
+  messages that differ from the request before, and a session's restore points
+  are packed when it ends, so long sessions use much less disk. `storage.trim`
+  now defaults to `checkpoints`, `snapshots`, `outputs`, and `jobs`; over
+  `session.storage.session_limit` the oldest turn snapshots go first, and
+  `servo storage` and `/storage trim` accept `snapshots`.
+
+### Removed
+
+- **/jobs no longer lists agents.** `/jobs` lists the session's background
+  commands only, `/agents` is the screen for agents, and `/jobs list --only` is
+  gone.
+
+## [0.16.0] - 2026-12-26
+
+### Added
+
+- See and switch between your sessions in one list. `/sessions` (`/resume` is a
+  second name), `Ctrl+G` from the prompt, and `servo -s` from the shell open
+  it: the running sessions of every project, with the ones that need you
+  first, then the ones that run, then work that ended while no terminal showed
+  it, and this project's saved sessions below. Move with the arrows or `j` and
+  `k` and press `Enter` to go; the session you leave keeps running. `/` finds a
+  session by its title or folder, `Tab` lists the saved sessions of every
+  project or only of this one, `Ctrl+X` stops one after a question, and
+  `Ctrl+K` offers the other actions: stop, mark as seen, rename, and show all
+  projects. Words after `/sessions` open a session by its title or ID at once.
+  `Finished` sessions stay listed with their last words until you open them or
+  mark them as seen, for at most 7 days, and what you wrote without sending
+  stays with its session in this terminal. Opening a session of a project you
+  have not trusted asks about it first. `servo -s` takes only `--cwd` and `-c`.
+- Preview a session from the list with `→`: its conversation takes the place
+  of the list while you stay in the session you came from. Send it a message,
+  or answer its question or permission request with the same choices as in the
+  session, and it goes on without you switching to it. `Enter` with nothing
+  written opens the session, and `Esc` or `Ctrl+C` goes back to the list,
+  leaving a question open. `PgUp` and `PgDn` scroll, and `Ctrl+Y` brings up a
+  question that waits behind what you are writing. `@` names a file as in the
+  prompt and files in an unsent message go with it; a line that starts with
+  `/` or `!` needs the session open, where a second `Enter` takes it, and a
+  command too long to show in full can only be approved there. A saved session
+  shows its last messages and starts again for your message, asking about
+  trust first when needed. Previewing does not count as a terminal showing the
+  session, and a time in `session.on_ask_detached` does not run out while you
+  look.
+- Look through everything a session did with `/inspect`. Every step is listed
+  in order under the message it answers, with the selected step's details
+  beside the list, and `Enter` gives it the whole page. `Tab` and `Shift+Tab`
+  move between Everything, Commands, Problems, Permissions, and Cost & time,
+  and `/` finds text in messages, commands, output, reasoning, and the system
+  prompt. A step shows a command's line, how it ended, its output, what let it
+  run or why it was refused, blocked hosts, the hooks that ran, and its time
+  and cost; a turn that ended early says what ended it and how to go on, and a
+  message shows what Servo added to what you typed. Compactions and dropped
+  messages stay in the list dimmed and link to the steps they replaced, and a
+  compaction that failed is listed under Problems with its reason. Press
+  `Enter` on an agent to see its own steps, `g` to go to the agent a step
+  belongs to, and `o` to sort Cost & time by the slowest or most expensive
+  step. When something is wrong with the log on disk, the page says so.
+- See what the model and the reviewer were sent from `/inspect`. Press `m` on
+  a step for the system prompt, tools, and messages of the request that made
+  it, with what is new since the request before marked `New`, and `e` to open
+  every part. `r` shows the exact body of the request rebuilt from the log and
+  checked against the hash recorded when it was sent, and on a reviewed
+  command `m` again shows the reviewer's instructions, the command it saw, and
+  its questions, with `r` for the file Servo kept of the review. `r` on a step
+  shows the log records it was made from, laid out by field and again as the
+  exact lines, and `c` copies them. A reviewed command in the `auto` mode also
+  shows what the reviewer decided and why and what the review cost. Sessions
+  from older versions of Servo open with the parts they did not record marked
+  as missing, and `/compact` now keeps why it failed in the log.
+- See the files that changed and how each one changed with `/diff`, which
+  changes no file and sends nothing to the model. It opens on what the last
+  turn did, and `Tab`/`Shift+Tab` or `/diff uncommitted`, `/diff session`, and
+  `/diff branch` compare since the last commit, since before the session's
+  first turn, or since the branch left the default branch. The selected file's
+  changes are beside the list, each file names the command that last changed
+  it, `Enter` opens a file at full width, `[` and `]` go to the previous or
+  next change, `/` looks for text in names and changed lines, and `Ctrl+R`
+  shows the files as they are now. Files git ignores are left out; a binary
+  file shows its size before and after, a file git filters shows that, and a
+  file over 1 MiB or with more than 20,000 changed lines shows only its counts.
+  An agent that changed files in a worktree of its own is listed apart. The
+  last turn and session views need the checkpoints plugin, and the uncommitted
+  and branch views need the worktree plugin; the branch view also needs a
+  default branch. `tui.diff_tint: false` turns off the colored backgrounds on
+  added and removed lines, keeping the `+` and `-` marks. Servo runs nothing
+  that the repository configures.
+- `/help` with no argument opens a screen of every command by topic, with your
+  agents and skills after them. `Enter` or `Right` opens a topic, `/` searches
+  names, aliases, subcommands, help text, agents, and skills, and `Enter` on a
+  command, skill, or agent closes the screen and writes it in the prompt,
+  ready to send; an agent writes `/agents start --agent <name>`. In a terminal
+  under 110 columns wide it shows one list at a time.
+- `/keybinds` opens with the keyboard on its list, groups the bindings by
+  where they work, and searches after `/` or for the text after the command.
+  After a space, the completion list now offers arguments for `/effort` (the
+  levels the model supports), `/branch` (branches with what you type in their
+  name, newest first), and `/fork` (finished turns, newest first), as well as
+  `/sessions`, `/diff`, and `/help`.
+- Attach an image, a PDF, or a recording to a message. Press `Ctrl+V` for an
+  image on the clipboard, paste or drag full paths (up to 10 files at once),
+  or name the file with `@path`, outside the project too as in
+  `@~/Desktop/shot.png`. Images can be PNG, JPEG, GIF, or WebP, and recordings
+  WAV or MP3, each at most 32 MiB and 128 MiB together in one message. A
+  clipboard, dragged, or pasted-path file shows as a placeholder such as
+  `[Image: pasted-1.png]` that `Backspace` or `Delete` removes with the file,
+  and a message may hold files alone. Servo never attaches a protected file
+  such as one in `~/.ssh`, or one in `sandbox.read_deny`. On macOS `Ctrl+V`
+  reads the clipboard with `osascript`, and on Linux with `wl-paste` on Wayland
+  or `xclip` on X11; over SSH it is refused, so copy the file over and name it
+  with `@`. If the model does not take that kind of file, the message comes
+  back to the prompt with its files. A `/` or `!` command, a line that loads a
+  skill, and a message to an agent cannot carry a file. The history keeps your
+  text and not its files, and `Ctrl+E` shows each placeholder as its label.
+- Ghostty and kitty draw an image you sent in the conversation under its file
+  name, up to 60 columns wide and 16 rows high and never more than half the
+  window's rows. A resumed session shows its images too, and an animated GIF
+  shows its first frame. Other terminals, tmux, screen, Zellij, `NO_COLOR`,
+  and an image over 64 million pixels show the file name alone.
+
+### Changed
+
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.15
+  need to depend on 0.16 and be rebuilt to work with this release.
+- `/sessions` is now the command that lists and switches sessions, and
+  `/resume` stays as an alias. `/sessions keep [off]` is its subcommand, and
+  the line at startup that names other running sessions says `/sessions`
+  instead of `servo session ls --running`. `servo session` with no subcommand
+  opens the list in a terminal, and in a pipe or a `bash` call prints the list
+  as before. `/help` with no argument opens the screen instead of printing the
+  list in the conversation, `/inspect` opens the step view instead of the
+  message table, and `/keybinds` opens on its grouped list.
+- An open session and its agents stay under `session.storage.session_limit`, 1
+  GiB by default. Over it, the oldest restore points go first and their space
+  is freed, then saved output and job logs of agents that have ended; points
+  made since your latest message stay, and a kept session drops nothing and
+  stops at its limit. Servo warns once when no more room can be made, and what
+  changed meanwhile becomes one restore point, `Changes since the last
+  checkpoint`, once there is room again. While the disk has under 1 GiB free,
+  new restore points and saved full command output stop with a warning, while
+  job logs continue. A session's temporary folder, which commands use as
+  `TMPDIR`, is emptied when the session ends, with those of its agents, and by
+  the daily cleanup after a crash.
+- Restore points leave out a file larger than `checkpoints.max_file_size`,
+  50 MiB by default, and warn once naming it; `/undo` leaves such a file as it
+  is and restores the rest. Both `checkpoints.max_history` and `max_file_size`
+  are user-only and refused in a project `.servo.json`.
+- The diagnostic log begins a new file each day and at 25 MiB, keeps up to six
+  earlier days as `servo.log.<date>`, and holds at most 50 MiB in all, dropping
+  the oldest lines first. The sandbox's log of refused connections keeps at
+  most 10 MiB in two files.
+- Switching to a model that cannot read earlier thinking now says so once per
+  switch, naming the model switched to. The thinking stays in the conversation
+  and is sent again if you switch back. On Google's Interactions API a thought
+  goes back to any model of the same provider entry, while on Generate Content
+  it goes back only to the model that wrote it.
+- A file attached to a message you edit or recall returns as placeholders at
+  the start of the line, and deleting one sends the message without that file.
+  A message with files returns only to the terminal that sent them. In a line
+  recalled from the input history or edited with `Ctrl+E`, `@` attaches only a
+  file inside the project folder.
+
+## [0.15.0] - 2026-12-26
+
+### Added
+
+- Review commands with a model in the new `auto` permission mode. A command no
+  rule decides goes to the reviewer: a harmless one runs, and a risky one is
+  refused with the reason and the model is told to find a safer way. You are
+  asked when it repeats the same line, another command of the same kind is
+  flagged, three are flagged in a row, ten in total, or a review fails. Choose
+  `auto` with `permissions.mode`, `--permissions auto`, `/permissions auto`, or
+  `Ctrl+P`; the choice is saved with the session. `Ctrl+P` skips `auto` with
+  the reason when its reviewer cannot work. Your `ask` and `deny` entries still
+  come first, commands that only read run at once, and plain project edits run
+  without a review when the sandbox and a restore point confirm they can be
+  undone. MCP calls that `manual` would ask about are reviewed too.
+- Choose the reviewer with `model.permissions`, then `model.decision`, then
+  your session model. It can be an ordinary model or a decision model such as
+  TypeSafe's Jev through the `systemone` API, with a `flag_above` cutoff.
+  `permissions.auto.allow` and `auto.flag` give the reviewer policy in plain
+  words, and `auto.context` chooses whether it sees earlier commands or the
+  text of scripts; a project can add `auto.flag` entries but cannot choose
+  `auto` or its reviewer. Reviews count toward token and cost limits,
+  `/permissions` lists the last 20 with their answers,
+  `servo permissions check` reports `review`, and `servo doctor` names the
+  reviewer. The new built-in `reviewer` plugin can be turned off with
+  `reviewer.disabled`, which leaves `auto` unavailable.
+- Set up a model provider without editing JSON. With no model configured,
+  `servo` opens a guided setup: pick a provider, give its key or use the one
+  its environment variable holds, wait for a free check, and choose a model.
+  Nothing is written until the last step. `/provider add` opens the same setup,
+  and `/provider` lists, removes, and tests providers and applies a change to
+  the open session at once. `servo provider add|ls|show|rm|test` does the same
+  for scripts without asking anything; `add` refuses an existing name or an API
+  no enabled plugin speaks, `ls` and `show` never print a key, and `rm` removes
+  a provider and its stored key unless another provider uses it or a model role
+  needs it. Only `ls` and `show` are available to the model's `bash` tool.
+- Built-in provider presets fill in an address, preferred API, and prompt
+  caching, so an entry needs only its key, such as
+  `"anthropic": { "preset": "anthropic", "api_key_env": "ANTHROPIC_API_KEY" }`.
+  Sixteen hosted presets and three local ones ship; Ollama, LM Studio, and
+  llama.cpp are found on this machine during setup and sent no key unless you
+  name one. Once downloaded, the models.dev catalog's other providers are
+  searchable in setup, marked `From models.dev` with the address shown to
+  confirm.
+- Choose among the models of every configured provider with `/model`. The list
+  groups models by provider, shows context window, price, effort levels, input
+  kinds, and what switching costs, and searches with `/`. `Enter` uses a model
+  for this session, `Ctrl+S` also starts new sessions on it, `←`/`→` change its
+  effort, `Ctrl+R` asks providers for fresh lists, and a last row opens
+  provider setup. Models known not to call tools are hidden until searched, and
+  a model with a window smaller than the conversation cannot be chosen.
+- Servo speaks Anthropic's Messages API, OpenAI's Responses API, Google's
+  Generate Content and Interactions APIs, and the `systemone` decisions API
+  natively, all built into core. Built-in presets pick their API and prompt
+  caching; a gateway can choose an API by model with `api_by_model` and a URL
+  by API with `base_url_by_api`. Each API carries thinking across steps while
+  it stays valid, keeps conversations stateless where the provider offers it,
+  and uses the provider's cache scheme, including `caching.ttl` for Claude.
+  `servo session inspect request` replays the built-in Chat Completions,
+  Messages, Responses, Generate Content, and Interactions requests. Settings
+  the API does not take, such as `seed` on Messages, `store: true` or
+  `previous_response_id` on Responses, or `temperature` on Interactions, are
+  refused with an error naming them, and audio attachments are sent only where
+  the API takes them.
+- See what Servo knows about your models, and where each fact came from, with
+  `servo provider test <name>`. It asks the provider for its model list, which
+  is free, keeps the list, and prints each model's context window, effort
+  levels, input kinds, and structured output with their source. Your config
+  always comes first, then the provider's list and the models.dev catalog
+  (which refreshes in the background at most once a day), and conflicting facts
+  resolve by their own rule, such as the smaller context window. `--probe` asks
+  the endpoint with a few short billed requests after saying how many, and
+  records rejected settings so Servo refuses them later; a declaration in your
+  config overrides it. `SERVO_MODELS_DEV_URL` points the catalog elsewhere or
+  turns it off.
+- Keep stored sessions under a disk limit. Conversations are always kept, while
+  restore points, saved long command output, and background job logs can be
+  removed: by default anything unused for 30 days, then from the least recently
+  used sessions when all stored sessions exceed 16 GiB. Set the
+  `session.storage` keys `limit`, `trim`, `trim_after_days`, and
+  `over_limit: "warn"` to change it. The cleanup runs at most once a day beside
+  a session; open, kept, and sessions whose commands may still run are never
+  trimmed, and a trimmed session still resumes and forks, with `/undo` saying
+  when older restore points went. See usage and what goes next with
+  `servo storage [--json]`, and remove files now with `servo storage trim`
+  (`--dry-run`, `--yes`, `--older-than`, `--session`, and kinds). In a session
+  use `/storage`, `/storage sessions`, and `/storage trim`; protect a session
+  with `servo session keep <id> [--off]` or `/sessions keep [off]`, and see
+  storage in `servo doctor`. Worktrees, the voice model, and logs stay outside
+  the limit.
+- Get told when a session needs you while you look elsewhere. With
+  `tui.notifications.method` set to `auto`, a terminal that is not in front
+  shows a notification in Ghostty, kitty, WezTerm, or iTerm2 and rings the bell
+  in any other; `bell` always rings and `off` does nothing. `on` chooses what
+  you hear about: `needs_you` for a command, question, or keychain wait,
+  `error` for a failed or stopped turn, and `finished` for completed work, and
+  `min_work_s` sets how long work must take before `finished` tells you; work
+  with an agent always counts, and agents working side by side give one
+  notification at the end. Notifications of one session are at least 5 seconds
+  apart and combine what happened between. While no terminal shows the session,
+  `detached: "system"` sends a system notification with `osascript` on macOS
+  (under Script Editor) or `notify-send` on Linux, following `on` and
+  `min_work_s`; other open Servo terminals show a line about the session too.
+
+### Changed
+
+- **Breaking:** session logs use a newer format (schema version 9). This
+  release still opens older sessions, but older versions of Servo cannot open a
+  session it wrote. `servo run --json` streams carry schema version 9.
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.14
+  need to depend on 0.15 and be rebuilt to work with this release.
+- **Breaking:** a project's `.servo.json` can no longer set
+  `checkpoints.max_history`; setting it is a configuration error. The first
+  restore point after your latest message is always kept beyond the cap, and
+  restore points of sessions unused for 30 days may be removed by the storage
+  cleanup.
+- A provider entry with no `preset` and no `api` whose `base_url` is exactly a
+  built-in provider's now gets that provider's defaults, including its API and
+  caching; set `api` to keep another, such as `chat_completions`.
+- Effort levels, input kinds, structured output, output limits, and tool
+  calling now also come from the provider's saved model list and the models.dev
+  catalog. `/effort` names where its levels come from, refuses a level a source
+  rules out, warns once and sends the level when no source lists any, and
+  returns to the previous level if the provider rejects it. Request options and
+  attachments a model is known not to support are refused before sending,
+  naming the source or setting; your config still wins.
+
+### Fixed
+
+- A configured provider header that never carries a credential
+  (`anthropic-beta`, `api-revision`, `user-agent`, `x-opencode-session`, or
+  `x-title`) is no longer treated as a secret, so its value matching a folder
+  name no longer hides that folder in replies or in the system prompt. Other
+  header values are still redacted.
+- Starting in a very large project, such as a home directory, no longer repeats
+  a failed trust walk in the session process, which could run into its time
+  limit, so the start opens. `Ctrl+C` now always leaves while Servo waits to
+  open: the first press clears what you typed, and the next quits.
+- A provider reply of `402` reporting `insufficient_quota` is treated like
+  spent credit and is not retried.
+
+## [0.14.0] - 2026-12-25
+
+### Added
+
+- Each session you open in a terminal runs in a process of its own, so closing
+  the terminal, losing the connection, or typing `/detach` leaves the turn, its
+  agents, and background jobs running. Come back with `servo -r` or
+  `servo session resume`: it joins a session that is running and opens one that
+  is saved, takes the running session in this checkout when given no id, and
+  lists the running ones and asks when there are several. A session left with
+  nothing to do ends after 10 minutes and is saved, and a session nobody has
+  written in yet ends when you leave it. Updating Servo does not end a running
+  session, which goes on with the version it started with.
+- `/quit`, and `Ctrl+C` on an empty prompt, asks when a turn, an agent, or a job
+  is still running, with `Detach` first and `Stop` second. While another
+  terminal shows the session, `/quit` closes only that terminal and says so.
+  `session.on_disconnect` (`"detach"`, `"finish_turn"`, or `"stop"`) decides what
+  a lost terminal does, and `session.on_ask_detached` (`"wait"`, `"refuse"`, or
+  a time such as `"30m"`) decides what becomes of a question while no terminal
+  shows the session. A question waits without a limit by default.
+- When a session no terminal shows needs you, stops with an error, or finishes
+  work that took at least 30 seconds or used an agent, Servo sends a system
+  notification under the session's title (Script Editor on macOS, `notify-send`
+  on Linux) and shows a line in other open terminals.
+  `tui.notifications.detached` set to `"off"` turns the system notifications
+  off, while other open terminals still show the line.
+- Several terminals can show one session at once. All see the same conversation
+  and the same waiting messages, any can type and answer, the first answer
+  counts, and each keeps its own draft, scroll position, size, and theme.
+  `/new`, `/resume`, `/fork`, and `/worktree new` leave the session you were in
+  running and say what is still going in it, and `/fork` now works during a
+  turn.
+- Find, end, and script running sessions: `servo session ls` says `working`,
+  `needs you`, or `idle` for a running session in its `STATUS` column,
+  `servo session ls --running` lists only running ones from every folder, and
+  `servo session stop <id>...` or `--all` interrupts the work, stops its agents
+  and jobs, and saves the session. Starting Servo says how many other sessions
+  are running and how many need you. `servo session ls --json` adds a `running`
+  object with `state`, `since`, `line`, `agents`, and `surfaces`.
+- Leave a headless run in its own process with `servo run -d`/`--detach`, which
+  prints the session's id and exits once the task is in the log, and name a
+  session with `--name`. The run's limits, `--output-schema`, `--on-ask`,
+  `--approve`, `--allow`, and `--deny` hold until the run ends, and
+  `--on-ask wait` keeps a question for you instead of refusing it.
+- Wait for a session with `servo session wait <id>`, which prints its last answer
+  and exits as `servo run` would have, with `--timeout <seconds>` (exit `124`),
+  `--progress`, and `--json`. It works after the session has ended too.
+- Give a running or saved session another message with
+  `servo session send <id> <message|->`, with `--steer` to deliver it to the
+  turn that runs, `--attach <path>`, `--from <name>`, and `--wait` to wait for
+  the answer. `-` reads the message from standard input.
+- Mark text that somebody else wrote, such as an issue or an email, with
+  `--from <name>` on `servo run` or `servo session send`. The name holds at most
+  40 letters, digits, and `-_./#:`. The model reads the text between lines that
+  say where it came from and that it does not speak for you, the transcript
+  shows it under that name, and a message from elsewhere can be dropped but not
+  edited.
+- Messages that wait are listed above the prompt as `Queued Messages`,
+  `Steering Messages`, and `Not sent` (from a session that stopped or crashed
+  before sending). `Alt+Up` and `Alt+Down` (`Option` on macOS) open the next or
+  newest waiting message in the prompt to change or drop, `Ctrl+X` drops every
+  waiting message, and an edited message keeps its files and returns to its
+  place. Messages that still waited when a session ended are never sent by
+  themselves when it opens again.
+- Type speech into the prompt with voice input: press `Ctrl+T` or type `/voice`,
+  speak, and the words appear at the cursor to edit before you send them.
+  Recognition runs on your machine in a process of its own that ends when idle,
+  and audio stays in memory. One terminal records at a time. The first use
+  offers to download NVIDIA's NeMo-Speech.cpp and a Nemotron model (about 710 MB)
+  after showing their sources and licenses.
+- Choose what language voice input speaks with `voice.language` (`"en"` by
+  default, a locale such as `"de-DE"`, or `"auto"` for the multilingual model),
+  record only while holding the key with `voice.record` set to `"hold"` in a
+  terminal that reports key releases, and cap one recording with
+  `voice.max_recording_s` (300 seconds by default). `servo voice rm` deletes the
+  downloaded models and program.
+- A long session opens at its newest messages and loads older ones as you scroll
+  up; `Ctrl+Home` loads and shows the first message.
+- `servo doctor` warns on Linux when logging out would end the sessions you left
+  running, because `KillUserProcesses` is on for you.
+- `servo session fork` can read a session in the middle of a turn.
+
+### Changed
+
+- **Breaking:** session logs use a newer format (schema version 7). This release
+  still opens older sessions, but older versions of Servo cannot open a session
+  it wrote. `servo run --json` streams carry schema version 7.
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.13
+  need to depend on 0.14 and be rebuilt to work with this release.
+- The default `dark` theme is darker: page `#17151c`, band `#231f29`, and
+  selected `#2f293a`, and the documentation's dark surfaces moved with it.
+- Joining a running session with `servo -r` applies the permission mode at once
+  and the model and effort when the current turn ends, warns that `-c` changes
+  nothing there, and refuses `--read-only`, `--agent`, and `--simple`.
+  `servo run -r`, `servo session move`, and `servo session rename` refuse a
+  running session; rename it with `/rename` or end it with `servo session stop`
+  first.
+- A `@file` mention is read when the turn for its message starts, so a message
+  that waited behind a turn sends the file as it is when its own turn comes.
+- A detached session's commands take `SSH_AUTH_SOCK`, `SSH_CONNECTION`,
+  `DISPLAY`, `WAYLAND_DISPLAY`, and `XAUTHORITY` from the terminal attached last,
+  when `sandbox.env_allow` passes them; one the last terminal lacks is unset.
+- The slash commands that act on the session, such as `/model`, `/config`,
+  `/fork`, and `/reload`, are now a built-in `commands` plugin linked in every
+  build. Setting `commands.disabled` to `true` turns them off, including
+  `/plugin`; the default build now links seventeen plugins, adding `voice` and
+  `commands`.
+- `servo run`, `servo secret`, and `servo mcp` say on stderr when they wait for
+  the OS keychain, also with `--quiet`, and a second signal during that wait
+  ends `servo run`.
+- A question from an agent shows its name cut to 40 characters and the folder
+  the command runs in.
+- When the model starts agents, its `agent` command now prefers `agent start`
+  over `agent run` for most uses, and keeps `agent run` for piping the answer
+  into another command.
+
+### Fixed
+
+- A message whose turn is stopped while it waits for the provider's key, or that
+  a hook refuses, returns to the prompt with the messages behind it and its
+  files, ready to edit and send again. A line still on its way to the prompt
+  when the terminal quits goes to the input history.
+- A line typed behind a slash command whose only sign of success is a notice,
+  such as `/branch`, `/worktree rm`, `/jobs kill`, `/mcp add`, or `/undo`, now
+  goes out when the command has done its work instead of waiting.
+- The reason a hook gives for stopping a turn, its hint, a fault's error, and
+  what a plugin reports with `warn`, `notice`, and `progress` are redacted
+  before they are shown or logged, like the rest of the log.
+- Servo's lock files cannot be read or written by commands, so a command can no
+  longer hold one to block a later start, and every wait for a lock has a limit.
+- Listing sessions reads only the files on disk, so a session whose process
+  hangs no longer holds the listing up.
+
+## [0.13.0] - 2026-12-25
+
+### Added
+
+- Commands that name the same shell share a folder and exported variables, so
+  the model can activate a virtual environment once and run the tests in the
+  next command. Each command is still a fresh process: functions, aliases, and
+  running programs are gone when it ends, and quitting Servo clears every
+  shell. The transcript shows the name in front of the command, such as
+  `[py] pytest`. Values stay in memory and are never recorded. Once a shared
+  shell's variables change, commands there that would run without asking ask
+  first, and the question names the changed variables.
+- Try permission rules before relying on them with
+  `servo permissions check "<command>"`. It runs nothing, prints the verdict
+  (`allow`, `ask`, `deny`, or `unreadable`), and lists each command or file
+  with the entry, mode, or reason that decided it. `--mode all|manual` tests
+  another mode and `--json` prints the table as data.
+- Agents now ask you for permission instead of having their command refused. The
+  question opens in your session, with the agent's number, name, and folder; the
+  agent waits while the other agents go on. Press `Ctrl+Y` to answer sooner. The
+  status row counts agents that wait, and stopping an agent withdraws its
+  question. One `This session` or `Always` answer also settles the other waiting
+  questions it covers.
+- Open a tool no MCP server tagged as read-only to read-only agents by allowing
+  the server and tool by name, such as `"mcp-github search_issues": "allow"`.
+  Answering `Always` to a question about such a tool writes the same entry. A
+  tool the server marks destructive stays refused.
+- Start the terminal with the options `servo run` has:
+  `servo -r [<session>]`, `-p <text>`, `-m <model>`, `--effort <level>`,
+  `--worktree[=<name>]`, `--no-worktree`, `--base <ref>`, `--fork`,
+  `--agent <name>`, `--attach <path>`, `--name <title>`, `--read-only`,
+  `--simple`, and `--cwd <dir>`. Open a session with a line already sent with
+  `servo -p "fix the failing test"`, or with files at the start of the prompt
+  with `servo --attach shot.png`. A first line can be a slash command, a `!`
+  command, or a skill, as if you had typed it.
+- Resume by words from a title from the command line: `servo -r "login test"`
+  opens the matching session, and words that match several list them and exit
+  `2`. Every command that takes a session id accepts the start of one.
+- Run any command in another folder with `--cwd <dir>`, as in
+  `servo --cwd ../api -r` or `servo run --cwd ../api "run the tests"`. A session
+  whose folder no longer exists names the path and hints how to move it.
+- Start without your setup with `--simple`: skills, hooks, MCP servers,
+  instruction files, agents, and every other plugin Servo can do without are
+  off, while core, the terminal, secrets, sandbox, budgeting, compaction,
+  context, and model providers stay. Nothing is saved, so the next start is back
+  to normal.
+- Keep a session or a run from writing to the project with `--read-only`. A
+  resumed session stays read-only, and an agent or nested run started from a
+  read-only session is read-only too. Where the sandbox cannot enforce it, Servo
+  warns. In a read-only session, `mcp-<server>` marks each tool it cannot call
+  with `[refused]`.
+- Branch a new worktree from another commit with `--base <ref>`, and work in
+  this directory despite `worktree.auto` with `--no-worktree`.
+- Complete commands in your shell with `servo completions zsh|bash|fish`. The
+  script asks the installed Servo each time you press Tab, so it completes
+  commands, flags and their fixed choices, your sessions and their titles,
+  models, effort levels, agents, skills, MCP servers, plugins, worktrees, secret
+  names, config keys, trusted projects, and manual pages. It never uses the
+  network, opens the keychain, prints a secret's value, or offers anything from
+  an untrusted project's config.
+- See every setting in force and what set it with `servo config ls --resolved`
+  and `servo config get --resolved <key>`. Each row names its source (a file,
+  `$VARIABLE`, or `-c`), and a value an untrusted project sets is listed as
+  waiting for trust. `--json` adds `source` and `waits_for_trust`. `-c` works
+  here too.
+- List only the newest sessions with `servo session ls --limit N`, and see the
+  whole git checkout you are in: `servo session ls` and resuming without an id
+  now cover the repository root and every folder below it, with each worktree
+  counted as a checkout of its own.
+- Give a stored session another folder with `servo session move <id> <dir>`
+  after moving or renaming a project, or to carry a session to a new clone.
+  Nothing is moved on disk: the next resume runs in the new folder with its
+  config, trust, and sandbox, the model is told the folder changed, and
+  instruction files are shown again. What you allowed for the session and its
+  restore points do not carry over. Its agents move with it when their folders
+  exist under the new one.
+- List every project you trust, and whether its files have changed since, with
+  `servo trust ls [--json]`, and revoke another project with
+  `servo trust revoke [<path>]`.
+- Inspect and clean up worktrees without opening a session:
+  `servo worktree ls [--json]` and `servo worktree rm <name|path> [--yes]`. `rm`
+  shows what would be lost and asks first, deletes the branch only when Git has
+  merged it, and refuses the main checkout, a worktree Servo did not create, one
+  a session is open in, or a locked one.
+- Report usage for the whole project, its worktrees and agents included, with
+  `servo usage --here`.
+- Add an MCP server from the JSON its documentation gives with
+  `servo mcp add-json [<name>] <json|->`, including keys `add` has no flag for.
+  Turn a server off without deleting it with `servo mcp disable <name>` and on
+  again with `enable` (`mcp.servers.<name>.disabled`). Delete a stored OAuth
+  login while keeping the entry with `servo mcp logout <name>` or
+  `/mcp logout <name>`.
+- An MCP tool call that asks for input through elicitation now prompts you,
+  sends your answers, and continues the call, for up to 10 rounds. A call that
+  asks for sampling or roots, or asks again after the tenth round, fails naming
+  what it asked for.
+- Pipe material into `servo run` beside a task, as in
+  `git diff | servo run "review this"`, up to 1 MiB. Add `--max-time 30m` to
+  stop a run that takes too long (exit code `4`), `--fork` to send the task to a
+  copy of a resumed session, `--allow <command>` and `--deny <command>` to add
+  one permission entry for the run, and `--trust` to trust the project for the
+  run and save nothing.
+- Edit the prompt with vim commands by setting `tui.editing_mode` to `"vim"`.
+  The prompt, a one-line answer, and an agent's message field get INSERT and
+  NORMAL modes, the status row shows which is active, and `Esc` goes from
+  INSERT to NORMAL.
+- The scrolling keys now work on every screen: pickers, pages, answer boxes,
+  the `/agents` list, `/keybinds`, and the transcript behind a question. Pages
+  gain `Shift+Up`/`Ctrl+U` and `Shift+Down`/`Ctrl+D` to move half a page. A
+  running turn goes on behind `/keybinds` and the other pages.
+- The interface draws at once from your own settings while the project is
+  checked, and a wait over 200 ms says what it waits for. You can type as soon
+  as the prompt appears: a line sent before the session opens, or while a slash
+  command runs, waits under `Queued Messages` and goes out in order. A line held
+  behind `/new` or `/resume` goes to the session that opens. If the work ahead
+  fails, held lines come back to the prompt or your input history instead of
+  being sent.
+- A picker or question ignores `Enter` for its first half second, and the trust
+  question ignores `Up`, `Down`, and `Enter`, so a key meant for the prompt
+  cannot answer something you have not seen yet.
+
+### Changed
+
+- **Breaking:** the startup trust question opens with no choice marked. `Up` or
+  `Down` marks `Trust` or `Decline`, `Enter` takes the marked choice, and `Esc`
+  or `Ctrl+C` declines at once. Letters and `Space` are text now, so a sentence
+  cannot trust a project.
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.12
+  need to depend on 0.13 and be rebuilt to work with this release.
+- An unapproved project MCP server no longer registers an `mcp-<name>` command
+  at all. `servo mcp login` and `servo mcp tools` on it name
+  `servo mcp approve <name>`.
+- Text an MCP server sends, including names, descriptions, results, and errors,
+  is escaped before it prints: control characters other than newline and tab,
+  and bidirectional formatting characters, show as `\u{...}`.
+- `servo run -r` takes a session id after a space as well as after `=`. A single
+  word that looks like an id exits `2` instead of being sent to the latest
+  session as a task; pipe it in or write the task in full.
+- `-c` works with `servo config --resolved`, and is refused for `servo mcp add`,
+  `add-json`, `rm`, `enable`, and `disable`, which read and write only the file.
+- An agent's worktree is kept, and the answer says why, when its changes cannot
+  be committed, it is no longer on its branch, it is in the middle of a merge or
+  a rebase, it holds a repository of its own, or it cannot be removed. Starting
+  a worktree agent is refused when the `worktree` plugin is disabled.
+
+### Fixed
+
+- A request whose endpoint asks for a wait longer than the remaining attempts
+  can cover, as a subscription that has used up its monthly allowance does, now
+  fails at once with the wait named instead of retrying.
+- While a request waits to retry, the line above the prompt counts down to the
+  next attempt and gives the endpoint's reason.
+- A link in a provider's error message is shortened to the site, since the rest
+  can name your account, and configured secrets are removed from what is shown.
+- Errors and hints no longer cite internal spec references or mention planned
+  work.
+
 ## [0.12.0] - 2026-12-24
 
 ### Added
@@ -990,7 +1934,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/brandonburrus/servo/compare/v0.18.0...v0.18.1
+[0.18.0]: https://github.com/brandonburrus/servo/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/brandonburrus/servo/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/brandonburrus/servo/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/brandonburrus/servo/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/brandonburrus/servo/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/brandonburrus/servo/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/brandonburrus/servo/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/brandonburrus/servo/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/brandonburrus/servo/compare/v0.11.1...v0.11.2

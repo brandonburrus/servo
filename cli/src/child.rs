@@ -15,18 +15,20 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
-    AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, ConfigOverride,
-    DiscardEvents, Emitter, LOGGING_WARNING_CODE, NewSession, OpenedAgent, Permissions, PluginSet,
-    ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, commands_from, granted_from,
+    AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, DiscardEvents, Emitter,
+    LOGGING_WARNING_CODE, NewSession, OpenedAgent, Permissions, PluginSet, ProjectConfigPolicy,
+    RedactionBoundary, Session, SessionStore, commands_from, granted_from,
 };
 use servo_agent_sdk::{ApprovalReport, ChildSpawnSpec, SpendLimits};
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
 use crate::agent::RunSandbox;
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::Fail;
+use crate::assemble::held::RunApproval;
 use crate::logging::LoggingCell;
+use crate::plan::RunHooks;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::version::VERSION as SERVO_VERSION;
@@ -57,12 +59,14 @@ pub(crate) struct ChildSessions {
     pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a child's config is read under
     /// as its parent's was.
-    pub(crate) overrides: Vec<ConfigOverride>,
+    pub(crate) overrides: Given,
     /// The parent's headless policy. A child has nobody to ask, and its own
     /// directory's config must not answer for the person who started the run.
     pub(crate) headless: HeadlessPolicy,
     /// The run's sandbox settings, which its agents run under wherever they work.
     pub(crate) sandbox: RunSandbox,
+    /// The run's hook handlers, which its agents keep likewise.
+    pub(crate) hooks: RunHooks,
     /// The branches of agents whose worktree could not be made, which stay for the
     /// changes they hold.
     pub(crate) unmade: Mutex<BTreeSet<String>>,
@@ -87,10 +91,11 @@ impl ChildSessions {
         telemetry: TelemetryCell,
         logging: LoggingCell,
         policy: ProjectConfigPolicy,
-        overrides: Vec<ConfigOverride>,
+        overrides: Given,
         headless: HeadlessPolicy,
         permissions: Arc<Permissions>,
         sandbox: RunSandbox,
+        hooks: RunHooks,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -103,6 +108,7 @@ impl ChildSessions {
             headless,
             permissions,
             sandbox,
+            hooks,
             unmade: Mutex::default(),
         })
     }
@@ -178,6 +184,7 @@ impl ChildSessions {
         let loaded = app::read_at(Some(dir), policy, &self.overrides)?;
         let mut prepared = app::prepare_from(
             &loaded,
+            &self.overrides,
             spec.model.as_deref(),
             Some(request.parent_model),
             None,
@@ -198,7 +205,8 @@ impl ChildSessions {
                 } else {
                     loaded.without_default_overrides()
                 };
-                prepared = app::prepare_from(&loaded, Some(&role), None, Some(prepared.plugins))?;
+                let plugins = Some(prepared.plugins);
+                prepared = app::prepare_from(&loaded, &self.overrides, Some(&role), None, plugins)?;
             }
         }
         // Here, where every child is prepared, so one that is continued after the
@@ -300,7 +308,7 @@ impl ChildSessions {
             approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),
             asks: false,
-            approve: None,
+            approve: RunApproval::default(),
             socket: crate::plan::Socket::StartOn(self.children.runtime()),
             emitter: emitter.clone(),
             host,
@@ -310,6 +318,7 @@ impl ChildSessions {
             permissions: crate::plan::SharedPermissions {
                 held: Arc::clone(&self.permissions),
                 own: false,
+                hooks: self.hooks.clone(),
             },
             sandbox: Arc::clone(&self.sandbox),
             place: request.place.clone(),

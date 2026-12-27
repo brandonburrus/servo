@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::examine::Surroundings;
@@ -63,7 +64,27 @@ impl<'a> Tools<'a> {
     pub(super) fn real(&self, name: &str) -> Option<PathBuf> {
         self.find(name)
             .filter(|found| found.settled && !self.can_be_written(&found.file))
+            .filter(|found| self.is_usual(name, &found.file))
             .map(|found| found.file)
+    }
+
+    /// Whether the line runs in a named shell that changed `PATH`.
+    pub(super) fn on_changed_path(&self) -> bool {
+        self.usual_path().is_some()
+    }
+
+    fn usual_path(&self) -> Option<&OsString> {
+        self.around.shell.as_ref()?.usual_path.as_ref()
+    }
+
+    /// Whether `file` is what `name` runs outside the named shell as well.
+    fn is_usual(&self, name: &str, file: &Path) -> bool {
+        self.usual_path().is_none_or(|path| {
+            std::env::split_paths(path)
+                .map(|folder| self.around.dir.join(folder).join(name))
+                .find(|usual| is_program(usual))
+                .is_some_and(|usual| self.links.follow(&usual) == file)
+        })
     }
 
     /// Whether running `name` in `place` starts nothing, because no folder searched
@@ -107,13 +128,13 @@ impl<'a> Tools<'a> {
 }
 
 #[cfg(unix)]
-fn is_program(file: &Path) -> bool {
+pub(crate) fn is_program(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(file)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn is_program(file: &Path) -> bool {
+pub(crate) fn is_program(file: &Path) -> bool {
     file.is_file()
 }

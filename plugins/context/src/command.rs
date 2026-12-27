@@ -42,7 +42,8 @@ unpin      withdraw a pin.
 
 An id is one `context usage` lists. A tool result is edited with the message that
 made its call. Nothing is deleted: the session log keeps every message, and an edit
-only changes what you are sent from the next request on.";
+only changes what you are sent from the next request on. With some models, dropping or
+summarizing a message also leaves out your earlier thinking that came after it.";
 
 /// The `context` command.
 #[derive(Clone, Copy, Debug, Default)]
@@ -216,11 +217,21 @@ const REFUSED_FOR_LENGTH: &str = "refused: the endpoint took the last request as
 
 /// How full the context is, and every message an edit can name.
 fn usage(held: &ContextInfo) -> String {
+    let from = held
+        .limit_source
+        .as_deref()
+        .map(|source| format!(" from {source}"))
+        .unwrap_or_default();
     let mut report = match (held.last_input_tokens, held.limit) {
         (Some(used), Some(limit)) => {
             format!(
-                "context: {used} of {limit} tokens ({}%)\n",
-                used * 100 / limit
+                "context: {used} of {limit} tokens ({}%){}\n",
+                used * 100 / limit,
+                if from.is_empty() {
+                    String::new()
+                } else {
+                    format!(", window{from}")
+                }
             )
         }
         (Some(used), None) => format!(
@@ -228,7 +239,7 @@ fn usage(held: &ContextInfo) -> String {
              providers.<name>.models.<id>.context_window)\n"
         ),
         (None, Some(limit)) => {
-            format!("context: window {limit} tokens; no reply has reported its usage yet\n")
+            format!("context: window {limit} tokens{from}; no reply has reported its usage yet\n")
         }
         (None, None) => "context: usage unknown: no reply has reported it and the model's \
              window is not set\n"

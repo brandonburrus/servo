@@ -3,6 +3,7 @@ use servo_agent_sdk::EventPayload;
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::AtomicUsize;
 
+use servo_agent_sdk::{ApprovalPolicy, ApprovalReport};
 use servo_agent_sdk::{CommittedPayload, Event, SessionId, SessionOps, SessionRef};
 use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
 use tokio::io::AsyncReadExt as _;
@@ -11,7 +12,10 @@ use tokio::sync::Notify;
 mod checkpoint;
 
 use super::*;
+use crate::attention::tests::Heard;
+use crate::config::OnAskDetached;
 use crate::events::{DiscardEvents, EventSink, Fanout};
+use crate::session::nobody_at;
 
 struct Echo;
 
@@ -1313,10 +1317,10 @@ async fn a_shutdown_aborts_a_connection_waiting_on_a_request_line() {
     assert!(text.is_empty(), "{text}");
 }
 
-/// A client that opens more connections than the dispatcher serves has the
-/// next one closed instead of taking more room from the session.
+/// A client that opens more connections than the dispatcher serves cannot shut
+/// the others out: the one that has said nothing longest is closed to make room.
 #[tokio::test]
-async fn a_connection_over_the_cap_is_closed_without_a_frame() {
+async fn an_idle_connection_gives_way_to_one_over_the_cap() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
     let mut idle = Vec::with_capacity(MAX_CONNECTIONS);
     for _ in 0..MAX_CONNECTIONS {
@@ -1329,26 +1333,19 @@ async fn a_connection_over_the_cap_is_closed_without_a_frame() {
     // Let the listener accept every connection before asking for one more.
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    let stream = UnixStream::connect(dispatcher.socket())
+    let line = request_line(invoke_params("echo", dispatcher.token()));
+    let text = tokio::time::timeout(Duration::from_secs(2), raw(&dispatcher, line.trim()))
         .await
-        .expect("the socket is still listening");
-    let (mut read, mut write) = stream.into_split();
-    let _ = write
-        .write_all(request_line(invoke_params("echo", dispatcher.token())).as_bytes())
-        .await;
-    let mut text = String::new();
-    let read_result = tokio::time::timeout(Duration::from_secs(2), read.read_to_string(&mut text))
+        .expect("the connection over the cap is answered");
+    assert!(!text.is_empty(), "the dispatcher answered");
+
+    let mut left = String::new();
+    let mut first = idle.remove(0);
+    tokio::time::timeout(Duration::from_secs(1), first.read_to_string(&mut left))
         .await
-        .expect("the over-cap connection is closed");
-    if let Err(error) = read_result {
-        assert_eq!(
-            error.kind(),
-            std::io::ErrorKind::ConnectionReset,
-            "the over-cap connection closes without a frame: {error}"
-        );
-    }
-    assert!(text.is_empty(), "the dispatcher sent no frames: {text}");
-    drop(idle);
+        .expect("the oldest idle connection is closed")
+        .expect("read");
+    assert!(left.is_empty(), "{left}");
 }
 
 /// A child is built inside a command, so the runtime that is ambient while it
@@ -2747,6 +2744,7 @@ fn model_host(
         live: Arc::new(AtomicBool::new(true)),
         emitter: Emitter::new(Arc::new(log.clone())),
         redaction,
+        permissions: None,
     }
 }
 
@@ -2817,6 +2815,28 @@ async fn a_model_question_is_recorded_without_its_answer_and_returns_the_reply()
 struct QuestionIdText(String);
 
 #[tokio::test]
+async fn a_model_question_that_nobody_is_there_for_says_so() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let _there = nobody_at(&requests, OnAskDetached::Refuse);
+    let clocks = Arc::new(CallClocks::default());
+    let host = model_host(&log, &requests, &CallId::from("call_1"), &clocks, None);
+    let question = QuestionRequest::new("which branch?");
+    let asked = tokio::time::timeout(Duration::from_secs(20), host.ask_question(&question)).await;
+    let refused = asked.expect("nobody is waited for").expect_err("no answer");
+    assert_eq!(refused.to_string(), "Invalid: nobody is there to answer");
+    let payloads = events(&log);
+    let [
+        EventPayload::QuestionRequested { .. },
+        EventPayload::QuestionResolved { outcome, .. },
+    ] = payloads.as_slice()
+    else {
+        panic!("a question and its end: {payloads:?}");
+    };
+    assert_eq!(*outcome, QuestionOutcome::Declined);
+}
+
+#[tokio::test]
 async fn a_question_refuses_blank_dead_and_cancelled_calls_without_recording() {
     let log = QuestionLog::default();
     let requests = Arc::new(OwnerRequests::default());
@@ -2877,6 +2897,7 @@ async fn a_question_refuses_a_failed_log_before_registering() {
         live: Arc::new(AtomicBool::new(true)),
         emitter: fail,
         redaction: None,
+        permissions: None,
     };
     assert!(
         host.ask_question(&QuestionRequest::new("anyone?"))
@@ -3654,4 +3675,72 @@ async fn a_linked_program_stays_beside_the_shims_through_a_reload_and_goes_with_
         std::fs::symlink_metadata(&link).is_err(),
         "gone with the shims"
     );
+}
+
+#[tokio::test]
+async fn the_owner_is_told_that_a_question_of_the_model_waits() {
+    let log = QuestionLog::default();
+    let report = ApprovalReport::new(ApprovalPolicy::Never).with_asks(true);
+    let requests = Arc::new(OwnerRequests::new(report));
+    let heard = Heard::by(&requests);
+    let call = CallId::from("call_1");
+    let clocks = Arc::new(CallClocks::default());
+    let host = model_host(&log, &requests, &call, &clocks, None);
+    let asking = tokio::spawn(async move {
+        host.ask_question(&QuestionRequest::new("which branch?"))
+            .await
+    });
+    let id = loop {
+        if let Some(EventPayload::QuestionRequested { question_id, .. }) = events(&log).first() {
+            break question_id.clone();
+        }
+        tokio::task::yield_now().await;
+    };
+    requests
+        .resolve_question(&id, QuestionReply::Answered("main".to_owned()))
+        .expect("the owner answers");
+    asking.await.expect("task").expect("answered");
+
+    assert_eq!(heard.lines(), ["Needs you: question"]);
+}
+
+#[tokio::test]
+async fn a_token_whose_call_is_over_can_neither_rename_nor_inherit() {
+    let session = Arc::new(Nameable::default());
+    let (_home, dispatcher, _) = hosting(Arc::clone(&session) as Arc<dyn SessionOps>);
+    let (running, token) = persons_command(&dispatcher);
+    drop(running);
+
+    for (method, params) in [
+        (
+            METHOD_SESSION_RENAME,
+            serde_json::json!({ "token": token, "title": "late" }),
+        ),
+        (
+            crate::permissions::METHOD_INHERIT,
+            serde_json::json!({ "token": token }),
+        ),
+    ] {
+        let answer = ask(&dispatcher, method, params).await;
+        assert!(answer["error"].is_object(), "{method}: {answer}");
+    }
+    assert!(session.0.lock().expect("names").is_empty());
+}
+
+#[tokio::test]
+async fn a_question_that_hides_characters_is_refused() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let call = CallId::from("call_1");
+    let host = model_host(&log, &requests, &call, &clocks, None);
+    let tagged = "go on?\u{e0041}";
+    for request in [
+        QuestionRequest::new(tagged),
+        QuestionRequest::new("go on?").with_choices(vec!["yes\u{202e}".to_owned()], false),
+        QuestionRequest::new("go on?").with_choices(vec!["yes\u{200b}".to_owned()], false),
+    ] {
+        assert!(host.ask_question(&request).await.is_err(), "{request:?}");
+    }
+    assert!(events(&log).is_empty());
 }

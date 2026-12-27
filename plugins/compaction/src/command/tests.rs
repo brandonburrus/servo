@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_sdk::{
     ContextInfo, CreateOpts, EndReason, ForkOpts, Forked, HookOutcome, ListFilter, Listing, Opened,
@@ -30,6 +31,8 @@ struct Surface {
     refusal: Option<&'static str>,
     /// Finds the file already saying what is asked.
     unchanged: bool,
+    /// Whether the command said that it did its work.
+    done: AtomicBool,
 }
 
 struct Manager(Arc<Surface>);
@@ -126,6 +129,10 @@ impl FrontendServices for Shown {
         self.tell(Told::Progress(message.to_owned()));
     }
 
+    fn done(&self) {
+        self.0.done.store(true, Ordering::SeqCst);
+    }
+
     async fn ask(&self, _: &str) -> Result<String> {
         unreachable!()
     }
@@ -216,6 +223,12 @@ async fn a_failure_says_so_and_that_nothing_changed() {
         warning.contains("changed nothing") && warning.contains("no route"),
         "{warning}"
     );
+    let logged = session.logged.lock().unwrap().clone();
+    let [(code, kept)] = &logged[..] else {
+        panic!("{logged:?}");
+    };
+    assert_eq!(code, "compaction");
+    assert!(kept.contains("no route"), "{kept}");
     assert!(session.edits.lock().unwrap().is_empty());
 }
 
@@ -406,6 +419,36 @@ async fn a_refused_edit_is_the_commands_error_and_changes_nothing() {
     assert!(ran.unwrap_err().to_string().contains("not trusted"));
     assert!(surface.told().is_empty());
     assert!(!command.auto.is_on());
+}
+
+/// The file says what was asked, whether or not it did before or another one wins.
+#[tokio::test]
+async fn an_automatic_compaction_that_was_set_is_work_done() {
+    let session = Fake::new(conversation(), answers("x"));
+    let command = command();
+    for (args, unchanged) in [("auto", false), ("auto", true), ("auto off -g", false)] {
+        let surface = Surface {
+            unchanged,
+            ..Surface::default()
+        };
+        let (ran, surface) = typed(&command, args, &session, surface).await;
+        ran.expect("runs");
+        assert!(surface.done.load(Ordering::SeqCst), "/compact {args}");
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_compaction_that_was_not_set_is_not_work_done() {
+    let session = Fake::new(conversation(), answers("x"));
+    for args in ["auto", "auto maybe"] {
+        let surface = Surface {
+            refusal: Some("the project is not trusted"),
+            ..Surface::default()
+        };
+        let (ran, surface) = typed(&command(), args, &session, surface).await;
+        ran.expect_err("refused");
+        assert!(!surface.done.load(Ordering::SeqCst), "/compact {args}");
+    }
 }
 
 #[test]

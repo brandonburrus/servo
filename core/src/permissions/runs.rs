@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::NAMES_IGNORE_CASE;
+use servo_agent_sdk::folded_name;
 
 use super::find::{FindWord, read_find};
 use super::line::{Text, Word};
@@ -111,11 +111,7 @@ pub(super) fn program(name: &str) -> String {
         Some(last) if !last.is_empty() => last,
         _ => name,
     };
-    if NAMES_IGNORE_CASE {
-        last.to_lowercase()
-    } else {
-        last.to_owned()
-    }
+    folded_name(last)
 }
 
 /// Whether `name` is a setting that leaves reading a line as it is.
@@ -283,8 +279,9 @@ impl Walker<'_> {
             while let Some(word) = rest.get(at) {
                 if word.known() == Some("-") {
                     scope.servo_env = true;
-                } else if let Some((name, _)) = word.lead().split_once('=') {
-                    scope.servo_env |= self.set(name, false);
+                } else if let Some((name, value)) = word.lead().split_once('=') {
+                    let value = word.known().map(|_| value);
+                    scope.servo_env |= self.set_to(name, false, value);
                 } else {
                     break;
                 }
@@ -641,8 +638,12 @@ impl Walker<'_> {
     pub(super) fn declared(&mut self, word: &Word) -> bool {
         const WHY: &str = "it names a variable that is not plain";
         let text = word.lead();
+        let mut adds = false;
         let (name, value) = match text.split_once('=') {
-            Some((name, value)) => (name.strip_suffix('+').unwrap_or(name), Some(value)),
+            Some((name, value)) => {
+                adds = name.ends_with('+');
+                (name.strip_suffix('+').unwrap_or(name), Some(value))
+            }
             None if word.known().is_some() => (text, None),
             None => {
                 self.fail(WHY);
@@ -661,7 +662,8 @@ impl Walker<'_> {
             }
             Some(value) => {
                 let number = word.known().is_some() && is_number(&Text::Known(value.to_owned()));
-                self.set(name, number)
+                let known = word.known().is_some() && !adds;
+                self.set_to(name, number, known.then_some(value))
             }
             None => name.starts_with("SERVO_"),
         }

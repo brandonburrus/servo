@@ -1,0 +1,30 @@
+name: Question
+description: Ask a usage question or clarify how Servo is expected to work.
+title: "[Question]: "
+labels:
+  - question
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the documentation at https://getservo.dev and search existing issues first. Servo is maintained on a best-effort basis; a question may go unanswered.
+
+        Do not include API keys, tokens, credentials, or private project contents.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to understand or accomplish?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: What have you read or tried? Include your Servo version and OS when relevant.
+  - type: textarea
+    id: details
+    attributes:
+      label: Relevant configuration or output
+      description: Paste only the relevant lines, with secrets removed.
+      render: text

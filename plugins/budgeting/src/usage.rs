@@ -465,7 +465,7 @@ impl Report {
         if let Heading::Here { root } = &self.heading {
             report["scope"]["root"] = json!(root);
         }
-        report
+        servo_agent_sdk::json::sorted(report)
     }
 }
 
@@ -611,7 +611,7 @@ impl Tally {
         {
             self.turns += 1;
         }
-        self.requests += 1;
+        self.requests += u64::from(record.counted());
         let usage = record.usage.unwrap_or_default();
         if record
             .usage
@@ -637,10 +637,10 @@ impl Tally {
             self.cache_write_tokens =
                 Some(self.cache_write_tokens.unwrap_or(0).saturating_add(written));
         }
-        match price {
-            Some(price) => {
+        match cost::of_usage(usage, price) {
+            Some(cost) => {
                 self.priced += 1;
-                self.cost_units = self.cost_units.saturating_add(cost::of_usage(usage, price));
+                self.cost_units = self.cost_units.saturating_add(cost);
             }
             None => self.unpriced += 1,
         }

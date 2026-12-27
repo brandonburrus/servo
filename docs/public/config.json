@@ -27,7 +27,7 @@
     },
     "agents": {
       "additionalProperties": false,
-      "description": "Subagents: the model's `agent` command, `/agents`, and agent definition files",
+      "description": "Lets the model start other agents, and adds /agents.",
       "properties": {
         "allow_unenforced_read_only": {
           "default": false,
@@ -192,7 +192,7 @@
     },
     "btw": {
       "additionalProperties": false,
-      "description": "Side questions: /btw asks the model about the conversation without adding to it",
+      "description": "Answers a side question without touching the conversation.",
       "properties": {
         "disabled": {
           "default": false,
@@ -209,7 +209,7 @@
     },
     "budgeting": {
       "additionalProperties": false,
-      "description": "Session budgets: stops further turns and model requests at the turns, requests, tokens, or cost limits the owner sets",
+      "description": "Stops a session at the cost or token limits you set.",
       "properties": {
         "disabled": {
           "default": false,
@@ -289,7 +289,7 @@
     },
     "checkpoints": {
       "additionalProperties": false,
-      "description": "Checkpoints: a shadow git repository of each tool call's changes, and /undo",
+      "description": "Records the files before each change, so you can go back.",
       "properties": {
         "disabled": {
           "default": false,
@@ -311,6 +311,14 @@
           "minimum": 0,
           "type": "integer"
         },
+        "max_file_size": {
+          "default": "50MiB",
+          "description": "A file larger than this is left out of checkpoints, so `/undo` does not cover it. A size is a number with `KB`, `MB`, `GB`, `KiB`, `MiB`, or `GiB`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "max_history": {
           "default": 50,
           "description": "The restore points kept for a session. A new one past this drops the oldest.",
@@ -325,9 +333,26 @@
       },
       "type": "object"
     },
+    "commands": {
+      "additionalProperties": false,
+      "description": "The commands that act on the session.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "compaction": {
       "additionalProperties": false,
-      "description": "Context compaction: /compact and optional automatic summarizing of older turns",
+      "description": "Summarizes old parts of a long conversation to make room.",
       "properties": {
         "auto": {
           "default": false,
@@ -373,7 +398,7 @@
     },
     "context": {
       "additionalProperties": false,
-      "description": "Model-managed context: usage, drop, summarize, pin, and a context meter",
+      "description": "Gives the model a command to look at its own context.",
       "properties": {
         "disabled": {
           "default": false,
@@ -390,7 +415,7 @@
     },
     "context_files": {
       "additionalProperties": false,
-      "description": "Repository context files and rule files in the prompt",
+      "description": "Reads AGENTS.md and rule files into the system prompt.",
       "properties": {
         "disabled": {
           "default": false,
@@ -484,9 +509,26 @@
       },
       "type": "object"
     },
+    "copilot": {
+      "additionalProperties": false,
+      "description": "GitHub Copilot: its models and Copilot Fusion as a provider, through the copilot program",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "core": {
       "additionalProperties": false,
-      "description": "The agent loop, the built-in provider and executor, and the system prompt",
+      "description": "Runs the agent loop and reaches the built-in model providers.",
       "properties": {
         "disabled": {
           "default": false,
@@ -509,7 +551,7 @@
     },
     "hooks": {
       "additionalProperties": false,
-      "description": "User-configured command and HTTP hooks at lifecycle points",
+      "description": "Runs your own scripts when something happens in a session.",
       "properties": {
         "disabled": {
           "default": false,
@@ -623,7 +665,7 @@
     },
     "jobs": {
       "additionalProperties": false,
-      "description": "Background jobs: the model's `job` command, `/jobs`, and job lifecycle bookkeeping",
+      "description": "Lets the model keep commands running in the background.",
       "properties": {
         "disabled": {
           "default": false,
@@ -677,7 +719,7 @@
     },
     "mcp": {
       "additionalProperties": false,
-      "description": "MCP client: one mcp-<server> command per configured MCP server",
+      "description": "Connects MCP servers.",
       "properties": {
         "disabled": {
           "default": false,
@@ -902,12 +944,32 @@
       "additionalProperties": false,
       "description": "Which model each role uses.",
       "properties": {
+        "backup": {
+          "description": "Models to go on with, in order, when the provider of the one in use is down or limits the rate. A model's own `backup` list is used instead of this one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "backup_switch": {
+          "default": "auto",
+          "description": "`auto` goes on with a backup model by itself. `ask` asks you first, and does not switch when nobody can answer.",
+          "enum": [
+            "auto",
+            "ask"
+          ],
+          "type": "string"
+        },
         "decision": {
-          "description": "Lightweight decision calls. Default: the default model.",
+          "description": "Lightweight decision calls. It takes a decision model too, which is one asked over the `systemone` API. Default: the default model.",
           "type": "string"
         },
         "default": {
           "description": "The session's primary work.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "The model that reviews commands when `permissions.mode` is `auto`. It takes a decision model too. What a project file sets for the other roles is not used for this. Default: your own `model.decision`, then your default model.",
           "type": "string"
         },
         "summarizer": {
@@ -945,6 +1007,39 @@
             "roots": {
               "default": [],
               "description": "Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "auto": {
+          "additionalProperties": false,
+          "description": "How commands are reviewed when `mode` is `auto`.",
+          "properties": {
+            "allow": {
+              "default": [],
+              "description": "What is fine, in plain words, such as `Pushing to feature branches`. It is advice the reviewer interprets. At most 50 entries of 500 characters.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "context": {
+              "default": "commands",
+              "description": "What the reviewing model sees. `minimal` is the command, what you typed, and facts about the project. `commands` adds the earlier commands of the session, and `scripts` adds the text of a script the command runs.",
+              "enum": [
+                "minimal",
+                "commands",
+                "scripts"
+              ],
+              "type": "string"
+            },
+            "flag": {
+              "default": [],
+              "description": "What to be careful about, in plain words. It wins over `allow`. A project can add entries. To stop a command whatever the reviewer says, use `deny` in `permissions.commands`. At most 50 entries of 500 characters.",
               "items": {
                 "type": "string"
               },
@@ -1009,16 +1104,17 @@
         },
         "mode": {
           "default": "all",
-          "description": "What happens to a command no entry decides. `all` runs it, and `manual` asks you first. A project can choose `manual`, but not `all` when you chose `manual`.",
+          "description": "What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else.",
           "enum": [
             "all",
+            "auto",
             "manual"
           ],
           "type": "string"
         },
         "read_only_commands": {
           "default": true,
-          "description": "Whether `manual` runs a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on.",
+          "description": "Whether `auto` and `manual` run a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on.",
           "type": "boolean"
         }
       },
@@ -1032,28 +1128,43 @@
         "additionalProperties": false,
         "properties": {
           "api": {
-            "default": "chat_completions",
-            "description": "The encoder that speaks this endpoint's dialect.",
+            "description": "The encoder that speaks this endpoint's dialect. Default: What the built-in provider prefers, else `chat_completions`.",
             "type": "string"
+          },
+          "api_by_model": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The API of the models a pattern matches, over `api`. `*` is any run of characters, `/` included, and the pattern with the most other characters wins.",
+            "type": "object"
           },
           "api_key_env": {
             "description": "The environment variable holding the key.",
             "type": "string"
           },
           "api_key_secret": {
-            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too.",
+            "description": "The secret name holding the key. Default: `provider/<name>` when `api_key_env` is unset too, and no key for a built-in provider on this machine.",
             "type": "string"
           },
           "base_url": {
-            "description": "The endpoint root, including its API prefix.",
+            "description": "The endpoint root, including its API prefix. Default: The built-in provider's, when `preset` names one.",
             "type": "string"
+          },
+          "base_url_by_api": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The endpoint root of one API, for a provider that serves each at its own.",
+            "type": "object"
           },
           "caching": {
             "additionalProperties": false,
             "description": "The cache mode and rates of this endpoint.",
             "properties": {
               "mode": {
-                "description": "How the endpoint's prompt cache is fed. Default: `prefix`.",
+                "description": "How the endpoint's prompt cache is fed. Default: `markers` for the `messages` API, else `prefix`.",
                 "enum": [
                   "prefix",
                   "markers",
@@ -1065,6 +1176,10 @@
                 "description": "USD per million tokens read from the cache.",
                 "minimum": 0,
                 "type": "number"
+              },
+              "ttl": {
+                "description": "How long the `messages` API keeps a cache entry: `5m` or `1h`. Default: `5m`.",
+                "type": "string"
               },
               "write_per_mtok": {
                 "description": "USD per million tokens written to the cache.",
@@ -1141,6 +1256,10 @@
             },
             "type": "object"
           },
+          "display_name": {
+            "description": "What Servo calls the provider where a person reads it. Commands, flags, and this file keep its name here. Default: The provider's own name, when Servo knows it.",
+            "type": "string"
+          },
           "extra_body": {
             "default": {},
             "description": "Merged into every request body.",
@@ -1159,12 +1278,19 @@
             "additionalProperties": {
               "additionalProperties": false,
               "properties": {
+                "backup": {
+                  "description": "Models to go on with, in order, when this one's provider is down or limits the rate. An empty list means none. Default: `model.backup`.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "caching": {
                   "additionalProperties": false,
                   "description": "This model's cache mode and rates, over the provider's.",
                   "properties": {
                     "mode": {
-                      "description": "How the endpoint's prompt cache is fed. Default: `prefix`.",
+                      "description": "How the endpoint's prompt cache is fed. Default: `markers` for the `messages` API, else `prefix`.",
                       "enum": [
                         "prefix",
                         "markers",
@@ -1176,6 +1302,10 @@
                       "description": "USD per million tokens read from the cache.",
                       "minimum": 0,
                       "type": "number"
+                    },
+                    "ttl": {
+                      "description": "How long the `messages` API keeps a cache entry: `5m` or `1h`. Default: `5m`.",
+                      "type": "string"
                     },
                     "write_per_mtok": {
                       "description": "USD per million tokens written to the cache.",
@@ -1260,6 +1390,15 @@
                 "default_reasoning_effort": {
                   "description": "The reasoning level asked for unless a session picks one.",
                   "type": "string"
+                },
+                "display_name": {
+                  "description": "What Servo calls the model where a person reads it, such as the status line. Default: The model's own name, when Servo knows it, else its ID.",
+                  "type": "string"
+                },
+                "flag_above": {
+                  "description": "For a decision model that reviews commands: the probability from which its answer counts as a risk, above 0 and at most 0.5. An answer that excuses something counts from one minus it. Default: `0.22` for Jev and `0.2` for any other decision model.",
+                  "minimum": 0,
+                  "type": "number"
                 },
                 "pricing": {
                   "additionalProperties": false,
@@ -1362,6 +1501,10 @@
             "description": "Per-model profiles keyed by model id.",
             "type": "object"
           },
+          "preset": {
+            "description": "The built-in provider this entry takes its API, address, and caching from. Any key beside it wins. `servo provider add` lists the names. Default: The built-in provider at `base_url`, when `api` is unset too and Servo has one there.",
+            "type": "string"
+          },
           "pricing": {
             "additionalProperties": false,
             "description": "What every model of this provider charges.",
@@ -1390,6 +1533,23 @@
       "type": "object"
     },
     "reasoning": false,
+    "reviewer": {
+      "additionalProperties": false,
+      "description": "The model that reviews commands in auto mode.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "sandbox": {
       "additionalProperties": false,
       "description": "How confined a command runs.",
@@ -1462,7 +1622,7 @@
     },
     "secrets": {
       "additionalProperties": false,
-      "description": "OS keychain secret storage and redaction for provider credentials and command output",
+      "description": "Keeps keys in your keychain and out of the transcript.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1485,13 +1645,74 @@
           "default": true,
           "description": "Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request.",
           "type": "boolean"
+        },
+        "on_ask_detached": {
+          "default": "wait",
+          "description": "What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count, and it does not run out while you preview the session in `/sessions`. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal.",
+          "pattern": "^(wait|refuse|0*[1-9][0-9]*[smh])$",
+          "type": "string"
+        },
+        "on_disconnect": {
+          "default": "detach",
+          "description": "What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case.",
+          "enum": [
+            "detach",
+            "finish_turn",
+            "stop"
+          ],
+          "type": "string"
+        },
+        "storage": {
+          "additionalProperties": false,
+          "description": "How much disk space stored sessions may take, and what Servo removes to stay under it. Conversations are never removed.",
+          "properties": {
+            "limit": {
+              "default": "16GiB",
+              "description": "The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024).",
+              "type": "string"
+            },
+            "over_limit": {
+              "default": "trim",
+              "description": "`trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes none of it by itself, whatever its age, and says when the total is over.",
+              "enum": [
+                "trim",
+                "warn"
+              ],
+              "type": "string"
+            },
+            "session_limit": {
+              "default": "1GiB",
+              "description": "The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the files of the oldest turns go first, then the oldest checkpoints, then the saved output and job logs of agents that have ended.",
+              "type": "string"
+            },
+            "trim": {
+              "default": [
+                "checkpoints",
+                "snapshots",
+                "outputs",
+                "jobs"
+              ],
+              "description": "What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `snapshots` is the files of each turn for a fork that starts there, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "trim_after_days": {
+              "default": 30,
+              "description": "Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off.",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
     },
     "skills": {
       "additionalProperties": false,
-      "description": "Agent skills: loads instructions from skill directories on demand",
+      "description": "Loads your skills and suggests them.",
       "properties": {
         "disabled": {
           "default": false,
@@ -1595,16 +1816,470 @@
           ],
           "type": "string"
         },
+        "components": {
+          "additionalProperties": false,
+          "description": "What the title line and the status line show. A project may arrange values, and only user config may name a program.",
+          "properties": {
+            "statusline": {
+              "additionalProperties": false,
+              "description": "The last row of the terminal.",
+              "properties": {
+                "args": {
+                  "description": "The arguments of that program.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "center": {
+                  "default": [],
+                  "description": "Templates in the middle, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "command": {
+                  "description": "The absolute path of a program that prints the whole line, in place of the three lists.",
+                  "type": "string"
+                },
+                "every_s": {
+                  "description": "Run it again after this many seconds though nothing it reads has changed, 1 to 3600.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "left": {
+                  "default": [
+                    "{vim}",
+                    "{model}",
+                    "{effort}"
+                  ],
+                  "description": "Templates at the left edge, such as `\"{model}\"`, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "refresh_s": {
+                  "description": "The fewest seconds between two runs, 1 to 3600. 5 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "right": {
+                  "default": [
+                    "{hints}"
+                  ],
+                  "description": "Templates at the right edge, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "timeout_s": {
+                  "description": "The seconds after which a run is stopped, 1 to 30. 2 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "titleline": {
+              "additionalProperties": false,
+              "description": "The first row of the terminal.",
+              "properties": {
+                "args": {
+                  "description": "The arguments of that program.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "center": {
+                  "default": [],
+                  "description": "Templates in the middle, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "command": {
+                  "description": "The absolute path of a program that prints the whole line, in place of the three lists.",
+                  "type": "string"
+                },
+                "every_s": {
+                  "description": "Run it again after this many seconds though nothing it reads has changed, 1 to 3600.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "left": {
+                  "default": [
+                    "{cwd} {branch}"
+                  ],
+                  "description": "Templates at the left edge, such as `\"{model}\"`, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "refresh_s": {
+                  "description": "The fewest seconds between two runs, 1 to 3600. 5 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "right": {
+                  "default": [
+                    "{context.percent} context",
+                    "{cost}"
+                  ],
+                  "description": "Templates at the right edge, or programs.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "args": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "every_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "refresh_s": {
+                            "maximum": 3600,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "timeout_s": {
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "timeout_s": {
+                  "description": "The seconds after which a run is stopped, 1 to 30. 2 when left out.",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "diff_tint": {
+          "default": true,
+          "description": "Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens.",
+          "type": "boolean"
+        },
         "disabled": {
           "default": false,
           "description": "Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings.",
           "type": "boolean"
+        },
+        "editing_mode": {
+          "default": "default",
+          "description": "How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens.",
+          "enum": [
+            "default",
+            "vim"
+          ],
+          "type": "string"
         },
         "hook_timeout_s": {
           "default": 5,
           "description": "Seconds a hook may run before it is disabled for the session.",
           "minimum": 0,
           "type": "integer"
+        },
+        "max_completions": {
+          "default": 8,
+          "description": "The most options the list over the prompt shows at once while you type a command, a skill, or a file, up to 32. The rest scroll. `0` turns the list off.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_width": {
+          "anyOf": [
+            {
+              "minimum": 60,
+              "type": "integer"
+            },
+            {
+              "enum": [
+                "full"
+              ],
+              "type": "string"
+            }
+          ],
+          "default": 120,
+          "description": "The most columns the conversation takes, 60 or more. In a wider terminal it sits in the middle. `\"full\"` takes the whole width. A screen that a command opens, such as `/diff`, always takes the whole width."
+        },
+        "notifications": {
+          "additionalProperties": false,
+          "description": "How you are told that a session wants you while you look elsewhere.",
+          "properties": {
+            "detached": {
+              "default": "system",
+              "description": "What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none.",
+              "enum": [
+                "system",
+                "off"
+              ],
+              "type": "string"
+            },
+            "method": {
+              "default": "auto",
+              "description": "How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing.",
+              "enum": [
+                "auto",
+                "bell",
+                "off"
+              ],
+              "type": "string"
+            },
+            "min_work_s": {
+              "default": 30,
+              "description": "Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "on": {
+              "default": [
+                "needs_you",
+                "error",
+                "finished"
+              ],
+              "description": "What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done.",
+              "items": {
+                "enum": [
+                  "needs_you",
+                  "error",
+                  "finished"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "start": {
+          "default": "new",
+          "description": "What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the list of sessions, where `Ctrl+N` starts one. It opens a new session when an option or a prompt comes with it.",
+          "enum": [
+            "new",
+            "sessions"
+          ],
+          "type": "string"
         },
         "submit_while_running": {
           "default": "steer",
@@ -1614,6 +2289,20 @@
             "queue"
           ],
           "type": "string"
+        },
+        "thinking_verbosity": {
+          "default": "line",
+          "description": "How much of a thought shows while the model has it. `line` keeps to one row and shows the start of the thought's newest line; `block` shows the thought as it arrives, in at most half the height of the terminal.",
+          "enum": [
+            "line",
+            "block"
+          ],
+          "type": "string"
+        },
+        "tips": {
+          "default": true,
+          "description": "Whether a new session shows a tip above the prompt until the first message.",
+          "type": "boolean"
         },
         "transcript_verbosity": {
           "default": "condensed",
@@ -1627,9 +2316,57 @@
       },
       "type": "object"
     },
+    "voice": {
+      "additionalProperties": false,
+      "description": "Lets you speak a message.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "language": {
+          "default": "en",
+          "description": "What you speak: `en`, a locale such as `de-DE`, or `auto` to detect it. Anything but `en` uses the multilingual model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_recording_s": {
+          "default": 300,
+          "description": "The longest one recording runs, in seconds.",
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "record": {
+          "default": "toggle",
+          "description": "`toggle` starts and stops with a press. `hold` records while the key is held.",
+          "enum": [
+            "toggle",
+            "hold",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "worktree": {
       "additionalProperties": false,
-      "description": "Git worktrees: /worktree, /branch, and a checkout of its own per session",
+      "description": "Works with git worktrees.",
       "properties": {
         "auto": {
           "default": false,
@@ -1657,6 +2394,13 @@
             "string",
             "null"
           ]
+        },
+        "snapshots": {
+          "default": 100,
+          "description": "For how many of its latest turns a session keeps the files as they were then, so that a fork can start with them. `0` keeps none.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

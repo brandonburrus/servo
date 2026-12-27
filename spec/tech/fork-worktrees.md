@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Fork worktrees
-description: "The planned isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup."
+description: "The isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup."
 tags: [spec, tech, sessions, git]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,11 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Fork worktrees
 
-**Status**: Approved by the owner on 2026-12-22, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. Built, with the [performance targets](#performance-targets) still to be met (`S840`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F8`) · **Decisions**: [ADR-0059](../adr/0059-forks-get-a-worktree.md), [ADR-0028](../adr/0028-worktree-plugin.md)
 
-`/fork` copies a conversation, but today the copy keeps editing the same files. This spec gives
-each fork files of its own, so two attempts at a problem can run side by side.
+`/fork` copies a conversation, and a copy that edited the same files would get in the way of its
+source. So each fork has files of its own, so two attempts at a problem can run side by side.
 [Sessions](sessions.md#forks) covers how the conversation is copied, which does not change.
 
 The owner approved the commands, flags, fields, and events below. A change to one goes back to the
@@ -38,8 +38,9 @@ servo session take <id> [--yes | --undo]
 - **`--here`** keeps the source's folder, as today. It cannot be combined with `--files turn`, which
   would rewrite files the source is using.
 - Both commands print the worktree, the branch, and which files it started with.
-- **From a `bash` call**, `fork` and `take` are refused. They write outside the sandbox. Today
-  `servo session fork` is allowed there, so this changes it.
+- **From a `bash` call**, `fork` and `take` are refused. They write outside the sandbox.
+- **`worktree_create` hooks are not asked**, as for the worktree of an agent. `servo session fork` has
+  no session to ask them in.
 
 **When a worktree cannot be made**, the fork works in place and says why: the folder is not a Git
 checkout, has no commit, is in the middle of a merge or rebase, or the `worktree` plugin is off.
@@ -97,19 +98,25 @@ record files and one to restore them.
   contents without the repository's filters. A branch made from one would delete those files when
   merged, and could commit a decrypted file.
 - **It runs in the session's sandbox**, able to write only to that store. Git runs the repository's
-  configured filters, and one could be a script in the project that the model has changed.
+  configured filters, and one could be a script in the project that the model has changed. Where the
+  session has no sandbox, a turn is not recorded while the repository's own config, and not the owner's,
+  names a filter: nobody asked for this program to run.
 - **The store is in the plugin's own state folder**, which the sandbox lets no command write
   ([executors](executors.md#macos-containment)). So a spawn that a plugin starts itself may name one folder
-  inside that plugin's state folder as writable, for that spawn only. The host checks that the folder is
-  the plugin's own, a `bash` call cannot ask for one, and it is never offered when a refused command is
-  asked about. This is an addition to `SpawnSpec` and to the `macos` profile.
-- **It needs to be told that a turn ended.** Only the hooks a user configures have that point today. The
-  typed hook comes with [agent visibility](visibility.md) (`F125`), which takes its own snapshots then.
-- The next command waits for it. After 10 seconds it is given up, and that turn is not known.
+  inside that plugin's state folder as writable, for that spawn only: `SpawnSpec.own_state`, which
+  `SessionCtx::spawn` checks is the plugin's own. A `bash` call cannot ask for one, and it is never offered
+  when a refused command is asked about.
+- **`turns.json`, beside the store, says which turn has which commits**, or why one is not known. Only Servo
+  writes it. Turns keep their ids in a fork, so the entries of those it keeps are copied with the objects.
+- **It runs in the background**, started by the `TurnEnd` hook. The next command waits for it, and so does
+  the end of the session. After 10 seconds it is given up, and that turn is not known.
 - Only top-level sessions take them. A fork copies those of the turns it keeps, so it can be forked at
-  an old turn too.
+  an old turn too. `-r --fork` always takes the files as they are now, since it cannot ask.
 - **`worktree.snapshots` sets how many are kept**, 100 by default, and `0` turns them off. One adds at
   most 100 MiB, and old ones are trimmed. The setting is user-only. [Storage](storage.md) has the rules.
+- **It asks for room first**, through `SessionCtx::storage()`. Over the session's limit, a quarter of the
+  turns that take space go at a time, the oldest first, until there is enough. A turn that there is no room
+  for is not known, with the reason, and the question about a fork's files shows it.
 - The store uses the repository's own hash format, or nothing could be borrowed.
 
 ## What the fork is told
@@ -132,7 +139,8 @@ forks.
 
 1. It compares the fork's files, committed or not, with what it started from or what was last
    taken.
-2. It shows each file with its line counts, and asks. `--yes` skips this in a script.
+2. It shows each file with its lines, and asks. `/fork take` does so on a [page](#the-pages), and
+   `servo session take` prints the files with their counts. `--yes` skips this in a script.
 3. It applies them all or, if one does not fit, none. Then it names the files that conflict and the
    branch to merge instead.
 
@@ -141,23 +149,47 @@ forks.
   list that was shown.
 - **It only adds what is new.** A second `take` brings what changed since the first.
 - **`--undo` reverses the last take**, all or none, and the changes can be taken again.
-- **The two sessions are held still.** A session holds a second lock while it runs a turn. `take`
-  holds both, so it is refused while either is running one, in any process, and a turn started
-  meanwhile waits. A running job or agent in either is named in the question, since it may be
+- **The two sessions are held still.** A session holds a second lock, `turn.lock`, while it runs a turn.
+  Turns share it, because a `/btw` question runs beside the turn it is about. `take`
+  holds both alone, so it is refused while either is running one, in any process, and a turn started
+  meanwhile waits. Nothing is held while the question is open, so what is new is compared again after a yes. A running job or agent in either is named in the question, since it may be
   writing files.
 - **The source's model is told** which files came from the fork, with the owner's next message. The
   note is kept in the source session's protected folder, because the source is usually closed.
+
+**The files are written in the sandbox of a session in the source's checkout**, with the owner's file
+permissions, because git runs the repository's filters. A changed submodule, `.servo.json`, and a path that
+looks like a repository of its own (`*.git`) stay in the fork and are named: no command may write those files.
 
 **It is refused**, naming `git merge` where that works, when:
 
 - the fork's branch now contains source commits it did not start with, after a merge or rebase. The
   comparison would include them.
 - the fork was made with `--here`, or the source's folder is gone.
+- the fork is open, for `servo session take`. Only the process that has a session open writes its log. From
+  `/fork take`, `fork.taken` goes through that session's handle (`SessionOps::record_take`), which for one in
+  another process is [`session.take`](detached-sessions.md). It does not wait for the turn: whoever takes
+  holds `turn.lock`, and a turn that waits for it would wait forever.
 
 For a fork of a fork, the source is the first fork.
 
 **Git works too.** The branch is an ordinary one. Uncommitted work has to be committed in the fork
 first, and `take` says so when it names the branch.
+
+### The pages
+
+`/fork` and `/fork take` show [pages](plugin-system.md#a-page-that-can-be-acted-on) that the owner approved as a
+mock. Only what is described here reads or writes.
+
+- **`Fork from turn N`** has a row for each version of the files, with what changed since the turn. Enter forks.
+- **`Take from a fork`** lists the forks of the session that have a worktree. The list is up before the
+  comparisons are done, and each row fills in as its own is.
+- **What is new in one fork** has a row for all of it and one for each file, with its lines
+  (`Sessions::fork_file`, read when the person gets there). `t` takes all of it, with no second question unless a job or
+  an agent works in either session. With a file that does not fit there is no `t`, and the page says what to
+  run instead.
+- **When the fork changed after it was shown**, nothing is taken and the page shows what is new now.
+- **`--undo` from the source** goes to the fork that was taken from last.
 
 ## Cleanup
 
@@ -165,9 +197,10 @@ first, and `take` says so when it names the branch.
   uncommitted work and asks first ([ADR-0073](../adr/0073-confirmed-forced-worktree-removal.md)).
 - **One that was never used is removed when its session closes**, with its branch. It counts as unused
   when nothing changed since the start, it holds no ignored file, which could be something the
-  owner put there, and no other stored session works in it. A folder that is ignored as a whole, such
+  owner put there, and no other stored session works in it or was forked from it. A file git was told to
+  pass over (`--assume-unchanged`, `--skip-worktree`) counts as a change, because git does not look at it. A folder that is ignored as a whole, such
   as `target/`, is build output and does not count, as with [agents](subagents.md).
-- **What it started from is kept** under `refs/servo/forks/<session>/`, with what was last taken, until
+- **What it started from is kept** under `refs/servo/forks/<session>/`, with what was taken (`taken/<commit>`), until
   the session is deleted. Git would otherwise clean them up, and the start can be the only copy of
   the owner's uncommitted work from that moment.
 - **Resuming the fork makes its worktree again** at the same path, from its branch, or from its start
@@ -176,9 +209,13 @@ first, and `take` says so when it names the branch.
 
 ## Records
 
-`forked_from`, on `session.created` and in `meta.json`, gains `workspace`: the source folder, the
-branch, the commit the fork started at, and `turn`, `now`, or `here`. `fork.taken`, in the fork's log,
-holds the snapshot that was taken, the target, and the files, and `fork.untaken` reverses it.
+`forked_from`, on `session.created` and in `meta.json`, has `workspace`: `source`, the folder the source
+worked in; `worktree`, the root of the fork's own; `branch`; `start`, the commit the fork started at;
+and `files`, which is `turn`, `now`, or `here`. A fork put in a worktree also logs
+`session.moved` with that record as `fork`, so its model is told in the same words after every resume, and
+a fork of it is told where that one works. `fork.taken`, in the fork's log, holds the `snapshot` that was
+taken, the checkout it went `to`, and the `files`, and `fork.untaken` reverses the last one that stands. A fork
+of a fork counts only those after its own `session.moved`.
 
 ## Failure modes
 
@@ -191,6 +228,9 @@ holds the snapshot that was taken, the target, and the files, and `fork.untaken`
 | A submodule changed in the fork | It is listed as not taken |
 
 ## Performance targets
+
+A debug build in a cloud container, measured once on 2026-12-26, took about 520 ms for the first and 670 ms for the
+last. A release build has not been measured (`S840`).
 
 | Metric | Target | Measured by |
 |---|---|---|

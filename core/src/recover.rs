@@ -543,6 +543,7 @@ fn turn_recovery(
         recovery.repair.push(CommittedPayload::ToolFinished {
             call_id: call.clone(),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(
                 0,
@@ -887,6 +888,7 @@ fn counter_of(event: &Event) -> u64 {
     }
     let id = match &event.payload {
         EventPayload::UserMessage { msg_id, .. }
+        | EventPayload::OutsideMessage { msg_id, .. }
         | EventPayload::DeveloperMessage { msg_id, .. }
         | EventPayload::AgentReport { msg_id, .. }
         | EventPayload::ModelResponse { msg_id, .. } => msg_id.as_str(),

@@ -1,5 +1,5 @@
 //! The strict-tool rewrite, frozen with the encoder versions that call it (v4
-//! and v6): changing it changes the bytes a stored request re-encodes to.
+//! and v6, and v1 of the Responses encoder): changing it changes the bytes a stored request re-encodes to.
 
 use std::collections::BTreeSet;
 
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 /// "not given". The rewrite is idempotent and runs on the serialized copy, so the
 /// constant the model is documented against stays as it is. Only top-level
 /// properties are rewritten; nested objects keep the schema their tool declared.
-pub(super) fn make_strict(tool: &mut Value) {
+pub(in crate::provider) fn make_strict(tool: &mut Value) {
     let Some(function) = tool.get_mut("function").and_then(Value::as_object_mut) else {
         return;
     };
@@ -32,12 +32,13 @@ pub(super) fn make_strict(tool: &mut Value) {
         .flatten()
         .filter_map(|name| name.as_str().map(str::to_owned))
         .collect();
-    // The map is sorted, so the order of `required` is the same on every run.
+    // Sorted, so the order of `required` is the same on every run.
     let mut names = Vec::new();
     if let Some(properties) = parameters
         .get_mut("properties")
         .and_then(Value::as_object_mut)
     {
+        properties.sort_keys();
         for (name, property) in properties {
             names.push(Value::String(name.clone()));
             if !required.contains(name) {

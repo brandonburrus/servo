@@ -775,8 +775,8 @@ async fn the_executor_is_handed_the_command_as_typed() {
 
     let specs = spy.0.lock().expect("specs").clone();
     assert_eq!(specs.len(), 1);
-    assert_eq!(specs[0].program, "bash");
-    assert_eq!(specs[0].args, ["-c", "ls -la"]);
+    assert!(specs[0].program.ends_with("/bash"), "{}", specs[0].program);
+    assert_eq!(specs[0].args, ["-c", "ls -la", "bash"]);
     assert_eq!(specs[0].command_id.as_deref(), Some("shell_9"));
     assert!(specs[0].grant.is_none());
 }

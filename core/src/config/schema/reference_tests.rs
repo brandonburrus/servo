@@ -115,6 +115,7 @@ fn kind(node: &Node) -> String {
             .map(|value| format!("`{value}`"))
             .collect::<Vec<_>>()
             .join(" | "),
+        Node::OneOfOrTime(values) => format!("{} | time", kind(&Node::OneOf(values))),
         Node::Integer => "integer".to_owned(),
         Node::Number => "number".to_owned(),
         Node::Bool => "boolean".to_owned(),
@@ -169,6 +170,7 @@ fn base() -> Value {
         "model": {"default": "openai/m"},
         "providers": {"openai": {
             "base_url": "https://api.openai.com/v1",
+            "api": "chat_completions",
             "api_key_env": "K",
             "models": {"m": {}}
         }},
@@ -208,6 +210,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         sandbox,
         bash,
         model_roles,
+        backups,
         budgets,
         tui,
         telemetry,
@@ -219,8 +222,12 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         // started are not core settings.
         plugins: _,
         catalog: _,
+        listings: _,
         overridden: _,
         key_env_named: _,
+        env_provider: _,
+        reviewer,
+        owner_extra_body,
     } = one;
     *model == other.model
         && *endpoint == other.endpoint
@@ -228,6 +235,9 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         && *sandbox == other.sandbox
         && *bash == other.bash
         && *model_roles == other.model_roles
+        && *backups == other.backups
+        && *reviewer == other.reviewer
+        && *owner_extra_body == other.owner_extra_body
         && *budgets == other.budgets
         && *tui == other.tui
         && *telemetry == other.telemetry
@@ -377,6 +387,7 @@ fn every_listed_value_loads_and_no_other_does() {
         let (values, listed) = match entry.node {
             Node::OneOf(values)
             | Node::OneOfOrObject(values, _)
+            | Node::OneOfOrTime(values)
             | Node::Any(Form::Token(values)) => (values, false),
             Node::StringsOf(values) => (values, true),
             _ => continue,
@@ -435,6 +446,12 @@ fn a_field_with_no_row_in_its_own_section_is_named() {
     let model = fields_of(&find(ROOTS, "model").expect("a core root").node);
     assert_eq!(
         undocumented(page, "## `model`", model),
-        vec!["summarizer", "decision"]
+        vec![
+            "summarizer",
+            "decision",
+            "permissions",
+            "backup",
+            "backup_switch"
+        ]
     );
 }

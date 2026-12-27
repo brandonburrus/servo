@@ -12,6 +12,7 @@ mod agents;
 mod command;
 mod hooks;
 mod manager;
+mod page;
 mod render;
 mod settings;
 mod slash;
@@ -20,7 +21,9 @@ mod stubs;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+};
 
 use command::JobCommand;
 pub use settings::ID;
@@ -46,7 +49,7 @@ impl Plugin for Jobs {
         Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Background jobs: the model's `job` command, `/jobs`, and job lifecycle bookkeeping",
+            "Lets the model keep commands running in the background.",
         )
         .with_hook_timeout_s(HOOK_TIMEOUT_S)
     }
@@ -54,7 +57,10 @@ impl Plugin for Jobs {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         registry.command(Arc::new(JobCommand::new(settings.clone())));
-        registry.slash_command(Arc::new(JobsSlash));
+        registry.slash_command_with(
+            Arc::new(JobsSlash),
+            SlashCommandOptions::new().topic(HelpTopic::Background),
+        );
         for hook in hooks::all(settings) {
             registry.register(hook);
         }

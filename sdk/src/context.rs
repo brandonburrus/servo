@@ -96,9 +96,10 @@ impl ContextPolicy for EditContextPolicy {
                 Message::Tool { tool_call_id, .. } => {
                     call_owner.get(tool_call_id).and_then(|owner| id_of(*owner))
                 }
-                Message::User { .. } | Message::Developer { .. } | Message::Report { .. } => {
-                    id_of(index)
-                }
+                Message::User { .. }
+                | Message::Developer { .. }
+                | Message::Report { .. }
+                | Message::Outside { .. } => id_of(index),
             };
             match governing.and_then(|id| fates.get(id)) {
                 None => view.push(message.clone()),

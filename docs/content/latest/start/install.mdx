@@ -32,16 +32,30 @@ macOS and Linux, on arm64 and x86_64 processors.
 `servo docs` lists the manual built into the version you installed, and
 `servo docs <page>` prints one page. It needs no network.
 
-## Choose a version or folder
+## Complete commands with Tab
 
-Pass options to the script after `sh -s --`. This installs release 0.13.0 into
-`~/bin`:
+For zsh, add this line to `~/.zshrc` and open a new terminal:
 
 ```sh
-curl -fsSL https://getservo.dev/install.sh | sh -s -- --version 0.13.0 --dir ~/bin
+eval "$(servo completions zsh)"
 ```
 
-Releases before 0.13.0 have no binaries. Install those with Cargo.
+Tab then completes commands, flags, and names such as your sessions. The
+[completions reference](/reference/commands/completions/) has the lines for bash
+and fish.
+
+## Choose a version or folder
+
+Pass options to the script after `sh -s --`. `--version` takes the number of a
+[release](https://github.com/brandonburrus/servo/releases), and `--dir` the folder
+to install into:
+
+```sh
+curl -fsSL https://getservo.dev/install.sh | sh -s -- --version <version> --dir ~/bin
+```
+
+Older releases have no binaries. For one of those the script installs nothing and
+prints the Cargo command to use instead.
 
 ## Install with Cargo
 
@@ -86,13 +100,17 @@ With Cargo:
 cargo install servo-agent --force
 ```
 
+Sessions that are running go on with the version they were started with. If the new version
+cannot open one, it says so and tells you how to
+[end it and open it again](/docs/use/detach/#if-it-does-not-work).
+
 To move from Cargo to the script, run `cargo uninstall servo-agent` first. Your
 settings and sessions stay.
 
 ## Download a file yourself
 
-Each [release on GitHub](https://github.com/brandonburrus/servo/releases) from
-0.13.0 on holds an archive for each system and a `SHA256SUMS` file.
+A [release on GitHub](https://github.com/brandonburrus/servo/releases) that has
+binaries holds an archive for each system and a `SHA256SUMS` file.
 
 macOS blocks a program that a browser downloaded, because Servo has no Apple
 signature. After you unpack the archive, remove the mark that the browser left:

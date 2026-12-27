@@ -1835,10 +1835,6 @@ fn fit_table_widths(
         };
         widths[index] -= 1;
     }
-    let used = widths.iter().sum::<usize>().saturating_add(overhead);
-    if let Some(last) = widths.last_mut() {
-        *last += available.saturating_sub(used);
-    }
     widths
 }
 
@@ -2548,7 +2544,7 @@ fn is_safe_block_start(line: &str) -> bool {
     true
 }
 
-fn syntaxes() -> &'static SyntaxSet {
+pub(crate) fn syntaxes() -> &'static SyntaxSet {
     static SET: OnceLock<SyntaxSet> = OnceLock::new();
     // Highlighted a line at a time, so the set is the one without newlines: a set
     // built for whole newline-terminated files lets a newline-delimited scope, a

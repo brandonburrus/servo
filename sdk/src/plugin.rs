@@ -7,11 +7,14 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::changes::ChangeSource;
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
+use crate::dictation::Dictation;
 use crate::extensions::Extensions;
 use crate::frontend::{
     Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
+    SlashCommandSource,
 };
 use crate::hooks::{
     ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
@@ -21,9 +24,12 @@ use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
 use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
+use crate::reference::ReferenceSource;
+use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
 use crate::spend::SpendCap;
+use crate::spending::SpendingSource;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
 use crate::{Error, Result};
@@ -143,8 +149,8 @@ pub struct HostContext {
 
 /// What a plugin may know about the host build without reading process globals.
 ///
-/// The version line is the exact line the CLI prints for itself. The embedded
-/// changelog is `None` when this build has no snapshot for its version.
+/// The version line is the exact line the CLI prints for itself. The changelog has the
+/// notes of every release up to this build, and is `None` when the host gave none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuildInfo {
     version_line: Option<String>,
@@ -167,7 +173,8 @@ impl BuildInfo {
         self
     }
 
-    /// Set the embedded changelog snapshot for this build.
+    /// Set the changelog this build ships: every release under a `## [<version>] - <date>`
+    /// heading, the newest first, in the form of Keep a Changelog.
     #[cfg(any(feature = "host", test))]
     #[must_use]
     pub fn with_changelog(mut self, changelog: impl Into<String>) -> Self {
@@ -181,7 +188,7 @@ impl BuildInfo {
         self.version_line.as_deref()
     }
 
-    /// The embedded changelog, when this build shipped one.
+    /// The changelog this build shipped, as Markdown with every release, the newest first.
     #[must_use]
     pub fn changelog(&self) -> Option<&str> {
         self.changelog.as_deref()
@@ -574,6 +581,9 @@ impl Registry {
         for provider in &mut self.contributions.providers {
             provider.priority = priority.get();
         }
+        for provider in &mut self.contributions.decision_providers {
+            provider.priority = priority.get();
+        }
         for executor in &mut self.contributions.executors {
             executor.priority = priority.get();
         }
@@ -737,6 +747,30 @@ impl Registry {
         ));
     }
 
+    /// Install a source of slash commands that come and go while a session runs, such as
+    /// one for each prompt of an MCP server.
+    ///
+    /// Each of its names has a colon in it, which no command registered with
+    /// [`slash_command`](Self::slash_command) can have, so the two never meet.
+    pub fn slash_command_source(&mut self, source: Arc<dyn SlashCommandSource>) {
+        self.contributions
+            .slash_command_sources
+            .push(Registered::new(
+                self.plugin.clone(),
+                self.priority.get(),
+                source,
+            ));
+    }
+
+    /// Install a source of names a message can hold after an `@` besides those of files.
+    pub fn reference_source(&mut self, source: Arc<dyn ReferenceSource>) {
+        self.contributions.reference_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
+        ));
+    }
+
     /// Install an adornment a prompt surface draws around its input field.
     ///
     /// Adornments are ordered by [`PromptAdornmentSlot`], then by
@@ -804,6 +838,36 @@ impl Registry {
         ));
     }
 
+    /// Install a decision API selected by `providers.*.api`: one for models that
+    /// answer questions with probabilities and hold no conversation.
+    pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>) {
+        self.contributions.decision_providers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            factory,
+        ));
+    }
+
+    /// Install the reviewer that decides commands in the permission mode `auto`.
+    /// One can be enabled at a time.
+    pub fn reviewer(&mut self, reviewer: Arc<dyn Reviewer>) {
+        self.contributions.reviewers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            reviewer,
+        ));
+    }
+
+    /// Say that this plugin knows whether a change to the project could be taken
+    /// back. An edit runs without a review only when every check agrees.
+    pub fn undo_check(&mut self, check: Arc<dyn UndoCheck>) {
+        self.contributions.undo_checks.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            check,
+        ));
+    }
+
     /// Install a context policy.
     pub fn context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.contributions
@@ -820,6 +884,40 @@ impl Registry {
             self.plugin.clone(),
             self.priority.get(),
             status,
+        ));
+    }
+
+    /// Install a source of spoken text for the prompt field.
+    ///
+    /// At most one enabled plugin may contribute one; a second is a startup
+    /// error naming both plugins.
+    pub fn dictation(&mut self, source: Arc<dyn Dictation>) {
+        self.contributions.dictations.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
+        ));
+    }
+
+    /// Install a source of what changed in the session's files.
+    ///
+    /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
+    pub fn change_source(&mut self, source: Arc<dyn ChangeSource>) {
+        self.contributions.change_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
+        ));
+    }
+
+    /// Install a source of what the session and everything below it spent.
+    ///
+    /// The first one that a plugin registered is asked.
+    pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>) {
+        self.contributions.spending_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            source,
         ));
     }
 
@@ -858,13 +956,21 @@ pub struct Contributions {
     spend_cap: Option<SpendCap>,
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
+    slash_command_sources: Vec<RegisteredSlashCommandSource>,
+    reference_sources: Vec<RegisteredReferenceSource>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
     executors: Vec<RegisteredExecutor>,
     providers: Vec<RegisteredProvider>,
+    decision_providers: Vec<RegisteredDecisionProvider>,
+    reviewers: Vec<RegisteredReviewer>,
+    undo_checks: Vec<RegisteredUndoCheck>,
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
+    dictations: Vec<RegisteredDictation>,
+    change_sources: Vec<RegisteredChangeSource>,
+    spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
     warnings: Vec<PluginWarning>,
 }
@@ -880,13 +986,21 @@ impl Contributions {
             spend_cap,
             frontends,
             slash_commands,
+            slash_command_sources,
+            reference_sources,
             prompt_adornments,
             secret_stores,
             redactors,
             executors,
             providers,
+            decision_providers,
+            reviewers,
+            undo_checks,
             context_policies,
             statuses,
+            dictations,
+            change_sources,
+            spending_sources,
             external_commands,
             warnings,
         } = registry.contributions;
@@ -897,13 +1011,21 @@ impl Contributions {
         self.spend_cap = self.spend_cap.or(spend_cap);
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
+        self.slash_command_sources.extend(slash_command_sources);
+        self.reference_sources.extend(reference_sources);
         self.prompt_adornments.extend(prompt_adornments);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
         self.executors.extend(executors);
         self.providers.extend(providers);
+        self.decision_providers.extend(decision_providers);
+        self.reviewers.extend(reviewers);
+        self.undo_checks.extend(undo_checks);
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
+        self.dictations.extend(dictations);
+        self.change_sources.extend(change_sources);
+        self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
         self.warnings.extend(warnings);
     }
@@ -953,6 +1075,18 @@ impl Contributions {
         &self.slash_commands
     }
 
+    /// Every source of slash commands, in the order the plugins registered them.
+    #[must_use]
+    pub fn slash_command_sources(&self) -> &[RegisteredSlashCommandSource] {
+        &self.slash_command_sources
+    }
+
+    /// Every source of names after an `@`, in the order the plugins registered them.
+    #[must_use]
+    pub fn reference_sources(&self) -> &[RegisteredReferenceSource] {
+        &self.reference_sources
+    }
+
     /// Every prompt adornment, in the order the plugins registered them.
     #[must_use]
     pub fn prompt_adornments(&self) -> &[RegisteredPromptAdornment] {
@@ -980,6 +1114,25 @@ impl Contributions {
         &self.secret_stores
     }
 
+    /// Every source of spoken text, in the order the plugins registered them.
+    #[must_use]
+    pub fn dictations(&self) -> &[RegisteredDictation] {
+        &self.dictations
+    }
+
+    /// Every source of what changed in the files, in the order the plugins registered
+    /// them.
+    #[must_use]
+    pub fn change_sources(&self) -> &[RegisteredChangeSource] {
+        &self.change_sources
+    }
+
+    /// Every source of what was spent, in the order the plugins registered them.
+    #[must_use]
+    pub fn spending_sources(&self) -> &[RegisteredSpendingSource] {
+        &self.spending_sources
+    }
+
     /// Every redactor, in the order the plugins registered them.
     #[must_use]
     pub fn redactors(&self) -> &[RegisteredRedactor] {
@@ -996,6 +1149,24 @@ impl Contributions {
     #[must_use]
     pub fn providers(&self) -> &[RegisteredProvider] {
         &self.providers
+    }
+
+    /// Every decision API a plugin registered.
+    #[must_use]
+    pub fn decision_providers(&self) -> &[RegisteredDecisionProvider] {
+        &self.decision_providers
+    }
+
+    /// Every permission reviewer a plugin registered.
+    #[must_use]
+    pub fn reviewers(&self) -> &[RegisteredReviewer] {
+        &self.reviewers
+    }
+
+    /// Every check of whether a change could be taken back.
+    #[must_use]
+    pub fn undo_checks(&self) -> &[RegisteredUndoCheck] {
+        &self.undo_checks
     }
 
     /// Every context policy a plugin registered.
@@ -1143,6 +1314,12 @@ pub struct CommandEntry {
     command: Arc<dyn Command>,
 }
 
+impl fmt::Debug for dyn Plugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Plugin").field(&self.manifest().id).finish()
+    }
+}
+
 impl fmt::Debug for CommandEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CommandEntry")
@@ -1203,6 +1380,10 @@ pub type RegisteredFrontend = Registered<dyn Frontend>;
 /// A [`SlashCommand`] with its registration options, and the plugin that
 /// registered it.
 pub type RegisteredSlashCommand = Registered<SlashCommandEntry>;
+/// A [`SlashCommandSource`] and the plugin that registered it.
+pub type RegisteredSlashCommandSource = Registered<dyn SlashCommandSource>;
+/// A [`ReferenceSource`] and the plugin that registered it.
+pub type RegisteredReferenceSource = Registered<dyn ReferenceSource>;
 /// A [`PromptAdornment`] and the plugin that registered it.
 pub type RegisteredPromptAdornment = Registered<dyn PromptAdornment>;
 /// A [`PromptContribution`] and the plugin that registered it.
@@ -1210,6 +1391,15 @@ pub type RegisteredPrompt = Registered<dyn PromptContribution>;
 
 /// A [`StatusContribution`] and the plugin that registered it.
 pub type RegisteredStatus = Registered<dyn StatusContribution>;
+
+/// A [`Dictation`] source and the plugin that registered it.
+pub type RegisteredDictation = Registered<dyn Dictation>;
+
+/// A [`ChangeSource`] and the plugin that registered it.
+pub type RegisteredChangeSource = Registered<dyn ChangeSource>;
+
+/// A [`SpendingSource`] and the plugin that registered it.
+pub type RegisteredSpendingSource = Registered<dyn SpendingSource>;
 
 /// A [`SecretStore`] and the plugin that registered it.
 pub type RegisteredSecretStore = Registered<dyn SecretStore>;
@@ -1219,6 +1409,12 @@ pub type RegisteredRedactor = Registered<dyn Redactor>;
 pub type RegisteredExecutor = Registered<dyn ExecutorFactory>;
 /// A provider factory and the plugin that registered it.
 pub type RegisteredProvider = Registered<dyn ProviderFactory>;
+/// A decision API and the plugin that registered it.
+pub type RegisteredDecisionProvider = Registered<dyn DecisionFactory>;
+/// A [`Reviewer`] and the plugin that registered it.
+pub type RegisteredReviewer = Registered<dyn Reviewer>;
+/// An [`UndoCheck`] and the plugin that registered it.
+pub type RegisteredUndoCheck = Registered<dyn UndoCheck>;
 /// A context policy and the plugin that registered it.
 pub type RegisteredContextPolicy = Registered<dyn ContextPolicy>;
 /// An external command and the plugin that registered it.

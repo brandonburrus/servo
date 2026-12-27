@@ -53,6 +53,22 @@ fn a_manifest_declares_no_hook_timeout_unless_asked_to() {
 }
 
 #[test]
+fn a_manifest_lists_the_files_that_can_go_only_when_asked_to() {
+    let plain = Manifest::new("jobs", "0.0.0", "background jobs");
+    assert!(plain.extras.is_empty());
+
+    let listed = plain.with_extras(&[Extra::new("results", &["old", "index"])]);
+    assert_eq!(listed.extras[0].name, "results");
+    assert_eq!(listed.extras[0].paths, ["old", "index"]);
+    let wire = serde_json::to_value(&listed).unwrap();
+    assert_eq!(
+        wire["extras"],
+        serde_json::json!([{"name": "results", "paths": ["old", "index"]}])
+    );
+    assert_eq!(serde_json::from_value::<Manifest>(wire).unwrap(), listed);
+}
+
+#[test]
 fn a_manifest_declares_no_narrowing_unless_asked_to() {
     let plain = Manifest::new("jobs", "0.0.0", "background jobs");
     assert!(plain.narrow.is_empty());

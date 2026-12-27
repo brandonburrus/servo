@@ -320,3 +320,27 @@ fn an_input_carries_its_text_and_attachments() {
     assert_eq!(Input::from(String::from("hi")), Input::new("hi"));
     assert!(Input::default().attachments.is_empty());
 }
+
+#[test]
+fn an_input_goes_behind_what_waits_unless_it_says_otherwise() {
+    assert!(!Input::new("hi").front);
+    assert!(Input::new("hi").with_front(true).front);
+    assert!(!Input::new("hi").with_front(true).with_front(false).front);
+}
+
+/// Text that nobody marked names nothing, whatever it looks like.
+#[test]
+fn an_input_names_only_what_its_ranges_say() {
+    assert!(Input::new("read @notes.txt").expand.is_empty());
+    let typed = 5..15;
+    let input = Input::new("read @notes.txt").with_expand(vec![typed]);
+    assert_eq!(&input.text[input.expand[0].clone()], "@notes.txt");
+}
+
+#[test]
+fn an_input_is_the_senders_own_unless_it_says_where_it_came_from() {
+    assert_eq!(Input::new("hi").from, None);
+    let from = Input::new("hi").with_from(Some("acme/app#7".to_owned()));
+    assert_eq!(from.from.as_deref(), Some("acme/app#7"));
+    assert_eq!(from.with_from(None), Input::new("hi"));
+}

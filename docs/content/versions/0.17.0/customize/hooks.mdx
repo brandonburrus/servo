@@ -1,0 +1,165 @@
+---
+title: Hooks
+description: "Run your own command or HTTP handler when something happens in a session."
+order: 24
+---
+
+A hook runs your own program or HTTP endpoint at a chosen moment in a session.
+It can watch what happens, refuse an action, answer a permission request, or
+decline a question from an MCP server.
+
+You add hooks under `hooks.handlers` in your user config or a trusted project's
+`.servo.json`. A hook is how you add a team policy or connect an outside service
+without changing Servo itself. The model cannot add or change one.
+
+## What a hook can do
+
+Many events only report what happened. A few can make a decision:
+
+- `user_message`, `tool_before`, `pre_compaction`, `worktree_create`,
+  `worktree_remove`, and `pre_model_switch` can block the action with a reason.
+- `permission_request` can allow once, deny, ask, or defer to your normal
+  permission flow. It fires when a command
+  [needs your permission](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+  and when the sandbox refused one that could be rerun.
+- `mcp_elicitation` can decline a request from an MCP server.
+
+A hook cannot rewrite the prompt, tool call, or request. It can only let the
+action continue or stop it. The
+[hooks reference](/reference/built-in-plugins/hooks/) lists every event and
+what each one accepts.
+
+## Add a handler
+
+Each handler names an event and one of two ways to reach it, a `command` or an
+`http` endpoint:
+
+```jsonc title="~/.servo/config.json"
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "tool_before",
+        "type": "command",
+        "command": "/usr/local/bin/audit-tool",
+        "matcher": "^bash$",
+        "timeout_s": 10
+      },
+      {
+        "event": "permission_request",
+        "type": "http",
+        "url": "https://hooks.example.com/permission",
+        "headers": { "Authorization": { "secret": "hooks-token" } }
+      }
+    ]
+  }
+}
+```
+
+A `command` handler runs an absolute executable path directly, never through a
+shell. The event arrives as JSON on stdin, and the handler may print a JSON
+decision on stdout. Its environment is a short allowlist rather than your whole
+shell environment.
+
+An `http` handler POSTs the same JSON to an `https` URL or a loopback `http`
+URL. It sends only the headers you list, which can be literal values or names of
+stored secrets. It does not use a proxy or follow redirects.
+
+A `user_message` event says in `source` where the message came from. `user` is a
+message that opens a turn, and `steered` is one sent into a running turn. `outside` is
+text that was passed on with
+[`--from`](/docs/use/scripting/#send-a-message-to-a-session), such as an issue, and
+`name` holds the name given there. A handler can hold such text to a stricter rule than
+your own words.
+
+Set `matcher` to a regular expression when the handler should see only some
+subjects. `timeout_s` accepts 1 through 600 seconds and defaults to 30. The
+user-only `hooks.hook_timeout_s` caps every handler, and the smaller limit wins.
+
+## Make a decision
+
+A handler replies with JSON. To stop a block-capable action, return
+`"decision": "block"` with a `reason`, or `"continue": false` with
+`stopReason`.
+
+For `permission_request`, return the decision under
+`hookSpecificOutput.permissionDecision`. `deny` refuses, and `ask` or `defer`
+hands the question back to you or the headless policy. What `allow` does depends
+on the `kind` in the event:
+
+- For `command.permission`, it runs that line once. Only a handler in your own
+  config can do this. From a project's handler the question still comes to you.
+- For `sandbox.escalation`, it reruns the command once with only the access on
+  offer, never without the sandbox.
+
+A command that a `deny` entry refuses never reaches a hook, so a hook cannot
+allow it. In `servo run` without `--detach`, where nobody can be asked, or in a session
+that no terminal shows, your hook can answer instead:
+
+```jsonc title="~/.servo/config.json"
+{
+  "hooks": {
+    "handlers": [
+      {
+        "event": "permission_request",
+        "matcher": "^command\\.permission$",
+        "type": "command",
+        "command": "/usr/local/bin/check-command"
+      }
+    ]
+  }
+}
+```
+
+`tool_before` and `mcp_elicitation` use the same field with `deny` to refuse a
+call or decline a request.
+
+When a command handler exits with status 2 on a decision event, its stderr text
+becomes the reason. Unknown fields or a reply with no recognized decision are
+ignored. A handler error does not block the action and leaves the handler on. A
+timeout disables only that handler until `/reload`. The first blocking decision
+ends checking for that event.
+
+Blocking a `user_message` stops the turn before the prompt reaches the model. A
+steered message that a hook blocks is removed from the steering dock while later
+lines stay. The first refusal supplies the reason.
+
+## Turn hooks off
+
+Run `servo plugin disable hooks`, or set `"hooks": { "disabled": true }`, and
+reload or start a new session. No configured handlers run. `hooks.disabled` and
+`hooks.hook_timeout_s` are user-only settings and are refused in a project file.
+
+## Trust, privacy, and limits
+
+Hooks from your user config are your own choice. A project's `.servo.json` may
+set `hooks` only after a
+[project trust grant](/docs/customize/configuration-and-trust/#trust-a-project).
+Without one, the project's whole `hooks` block is skipped and your user handlers
+still run.
+
+A handler runs on your machine with your rights and outside the sandbox, so read
+a project's `.servo.json` before trusting it. The session removes secrets from
+the data before a handler sees it. A command handler gets only its allowlisted
+environment, not provider keys or your ambient variables. An HTTP handler sends
+only the headers you configure.
+
+When an MCP server asks for a form or a URL confirmation, `mcp_elicitation`
+handlers see the request first and may decline it. If no handler declines, Servo
+asks you. In `servo run` without `--detach`, where nobody can answer, Servo declines. It never
+accepts a request on its own, and accepted answers are not logged.
+
+## Recap
+
+- Hooks run your command or HTTP endpoint at a session event, outside the
+  sandbox.
+- They can observe, block, or decide permissions, but cannot rewrite a request or
+  allow what a `deny` entry refuses.
+- A reply of `"decision": "block"` or a command exit of 2 stops the action.
+- Project hooks wait for project trust; `hooks.disabled` turns hooks off.
+
+## Next
+
+- [Hooks plugin reference](/reference/built-in-plugins/hooks/)
+- [Hooks SDK reference](/reference/plugin-sdk/hooks/)
+- [MCP Servers](/docs/customize/mcp/)

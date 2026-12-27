@@ -28,19 +28,19 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{
-    ApprovalBy, AskingAgent, CallId, PermissionAccess, PermissionAnswer, PermissionCause,
-    PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
-    PermissionPattern, PermissionReport, ToolCallDelta,
+    ApprovalBy, AskingAgent, AskingShell, CallId, PermissionAccess, PermissionAnswer,
+    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
+    PermissionMode, PermissionPattern, PermissionReport, ToolCallDelta, is_hidden,
 };
 
 use super::{
-    Action, App, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval, shorten,
+    Action, App, Block, Conversation, Front, PATH_CELLS, Standing, cut, holds_through_approval,
+    shorten,
 };
 use crate::input::Input;
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{Context, KeyAction, Keymap};
 use crate::view::permission::Row;
 use glob::Field;
-use spell::hidden;
 
 /// One question, waiting in the prompt slot.
 pub(crate) struct Ask {
@@ -58,6 +58,8 @@ pub(crate) struct Ask {
     /// The folder the call asked to run in, as the model wrote it, when it is not
     /// the session's own. The same line does something else in another project.
     pub(crate) dir: Option<String>,
+    /// The named shell it runs in.
+    pub(crate) shell: Option<AskingShell>,
     /// What can be answered, in the order it is drawn. Refusing comes first, so a
     /// stray `Enter` allows nothing.
     pub(crate) answers: Vec<PermissionDecision>,
@@ -131,6 +133,7 @@ impl Ask {
             rerun,
             agent: None,
             dir: None,
+            shell: None,
             answers,
             pick: 0,
             stage: Stage::Answering,
@@ -150,6 +153,15 @@ impl Ask {
             .and_then(|agent| agent.dir.as_deref())
             .map(|dir| shorten(Path::new(dir)));
         self.agent = agent;
+        self
+    }
+
+    /// The same question, about a line that runs in `shell`.
+    pub(super) fn in_shell(mut self, shell: Option<AskingShell>) -> Self {
+        if let Some(shell) = &shell {
+            self.dir = Some(shorten(Path::new(&shell.dir)));
+        }
+        self.shell = shell;
         self
     }
 
@@ -369,6 +381,21 @@ fn because(cause: &PermissionCause) -> String {
             format!("asked by permission mode {}{}", mode.as_str(), from(source))
         }
         PermissionCause::Guard { reason, .. } => reason.clone(),
+        PermissionCause::Reviewer {
+            reason,
+            failed: true,
+            ..
+        } => format!("the permission reviewer could not check it: {reason}"),
+        PermissionCause::Reviewer {
+            reason, flagged, ..
+        } => {
+            let before = match flagged.saturating_sub(1) {
+                0 => String::new(),
+                1 => ", after 1 other command".to_owned(),
+                others => format!(", after {others} other commands"),
+            };
+            format!("flagged by the permission reviewer{before}: {reason}")
+        }
         _ => "asked by a permission rule".to_owned(),
     }
 }
@@ -383,7 +410,7 @@ fn type_line(input: &mut Input, text: &str) {
             space if space.is_whitespace() => ' ',
             other => other,
         })
-        .filter(|character| !hidden(*character))
+        .filter(|character| !is_hidden(*character))
         .collect();
     input.insert(&line);
 }
@@ -465,7 +492,7 @@ impl Conversation {
     /// Take what decides this session's commands from the session itself.
     pub(crate) fn permitted(&mut self, report: &PermissionReport) {
         self.mode = report.mode;
-        self.project_mode = report.project_mode.as_ref().map(|(mode, _)| *mode);
+        self.project_mode = report.project_mode.as_ref().map(|project| project.mode);
     }
 
     /// Take a mode the log records. The project's is known only while it is another
@@ -476,18 +503,19 @@ impl Conversation {
         true
     }
 
-    /// The mode as the status row names it: nothing while everything runs and the
-    /// project asks for nothing else.
-    pub(crate) fn mode_label(&self) -> Option<String> {
-        let mode = self.mode.as_str();
-        let mode = format!("{}{}", mode[..1].to_uppercase(), &mode[1..]);
-        match self.project_mode {
-            Some(project) => Some(format!(
-                "{mode} permissions (project: {})",
-                project.as_str()
-            )),
-            None if self.mode == PermissionMode::All => None,
-            None => Some(format!("{mode} permissions")),
+    /// Say in the transcript which mode is in force, in place of the last time when nothing
+    /// came after it.
+    pub(crate) fn say_mode(&mut self) {
+        const SAID: &str = "Permission mode: ";
+        let text = format!("{SAID}{}", self.mode.as_str());
+        let last = self.blocks.end().saturating_sub(1);
+        if let Some(Block::Note { text: said, .. }) = self.blocks.get_mut(last)
+            && said.starts_with(SAID)
+        {
+            *said = text;
+            self.touch(last);
+        } else {
+            self.feedback(text);
         }
     }
 
@@ -503,7 +531,7 @@ impl Conversation {
             }
             // A command inside a running call has a folder of its own, which only the
             // line that is the whole call is sure to share.
-            if vetoed || ask.rerun {
+            if ask.shell.is_none() && (vetoed || ask.rerun) {
                 ask.dir = self.dir_of(call_id);
             }
         }
@@ -615,7 +643,8 @@ impl App {
     /// nothing is in front of the prompt field, and nothing is in the field unless they
     /// asked for the question.
     pub(crate) fn bring_agents_forward(&mut self) {
-        if self.front() != Front::Prompt || !(self.taking_agents || self.input.text().is_empty()) {
+        let writes = !self.input.text().is_empty() || self.recalling().is_some();
+        if self.front() != Front::Prompt || (writes && !self.taking_agents) {
             return;
         }
         if let Some(ask) = self.agent_asks.pop_front() {
@@ -629,7 +658,7 @@ impl App {
     ///
     /// The box is there from this key on, so an `Enter` right behind it cannot send
     /// the line it was pressed over.
-    pub(super) fn take_agents(&mut self) {
+    pub(crate) fn take_agents(&mut self) {
         self.taking_agents = !self.agent_asks.is_empty();
         self.bring_agents_forward();
     }
@@ -664,6 +693,9 @@ impl App {
             return Action::None;
         }
         if ask.stage != Stage::Answering {
+            if self.scroll_behind(keymap, key, Context::Approval) {
+                return Action::None;
+            }
             return self.permission_typed(boxed.or_else(|| keymap.question(key)), key);
         }
         match boxed {

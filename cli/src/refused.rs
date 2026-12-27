@@ -76,6 +76,8 @@ fn described(item: &PermissionItem) -> String {
             None => format!("\"{entry}\""),
         },
         PermissionCause::Mode { mode, .. } => format!("permission mode {}", mode.as_str()),
+        PermissionCause::Reviewer { failed: true, .. } => "not reviewed".to_owned(),
+        PermissionCause::Reviewer { reason, .. } => format!("flagged: {reason}"),
         _ => return what,
     };
     format!("{what} ({why})")
@@ -103,6 +105,7 @@ mod tests {
             unreadable: unreadable.map(str::to_owned),
             rerun: false,
             agent: None,
+            shell: None,
         }
     }
 
@@ -112,6 +115,27 @@ mod tests {
             answer,
             by,
             reason: None,
+        }
+    }
+
+    #[test]
+    fn a_reviewed_command_says_what_the_reviewer_made_of_it() {
+        let push = |failed| {
+            let cause = PermissionCause::reviewer("it publishes", 2, failed);
+            command(&[Some("npm"), Some("publish")], cause)
+        };
+        for (failed, said) in [
+            (false, "npm publish (flagged: it publishes)"),
+            (true, "npm publish (not reviewed)"),
+        ] {
+            let mut refused = Refused::default();
+            refused.note(&asked("perm_1", vec![push(failed)], None));
+            refused.note(&answered(
+                "perm_1",
+                PermissionDecision::Deny,
+                ApprovalBy::Policy,
+            ));
+            assert_eq!(refused.lines(), [said]);
         }
     }
 

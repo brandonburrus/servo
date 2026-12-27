@@ -6,10 +6,14 @@
 //! implementation of them would drift.
 
 pub mod agent;
+pub(crate) mod compared;
+pub mod take;
+pub mod turns;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
@@ -135,7 +139,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn new(problem: impl Into<String>) -> Self {
+    pub(crate) fn new(problem: impl Into<String>) -> Self {
         Self {
             problem: problem.into(),
             hint: None,
@@ -282,6 +286,47 @@ impl Checkout {
     }
 }
 
+/// Refuse a link on the way to `place`, where git is about to make or has a worktree of the
+/// repository `checkout` is of. One below `root`, or anywhere in the checkout, can have
+/// been made by a command, and would lead what is written there somewhere else. Links
+/// further up are the owner's own.
+fn no_link_on_the_way(
+    place: &Path,
+    root: Option<&Path>,
+    checkout: &Checkout,
+) -> Result<(), Refusal> {
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let roots: Vec<PathBuf> = root
+        .iter()
+        .flat_map(|root| [root.to_path_buf(), real(root)])
+        .collect();
+    let projects: Vec<PathBuf> = [Some(checkout.root.clone()), checkout.main()]
+        .into_iter()
+        .flatten()
+        .map(|project| real(&project))
+        .collect();
+    let link = place.ancestors().filter(|at| at.is_symlink()).find(|at| {
+        let below_root = roots
+            .iter()
+            .any(|root| at.starts_with(root) && *at != root.as_path());
+        below_root
+            || at.parent().is_some_and(|parent| {
+                let parent = real(parent);
+                projects.iter().any(|project| parent.starts_with(project))
+            })
+    });
+    match link {
+        None => Ok(()),
+        Some(link) => Err(Refusal::hinted(
+            format!(
+                "{} is a link, and the worktree would be where it leads",
+                link.display()
+            ),
+            "remove the link, or set worktree.root to another folder",
+        )),
+    }
+}
+
 /// The branch `dir`'s checkout is on, for a listing.
 #[must_use]
 pub fn branch_at(dir: &Path) -> Option<String> {
@@ -292,7 +337,8 @@ pub fn branch_at(dir: &Path) -> Option<String> {
 /// answer: a command can put a FIFO or a device there, and reading one never ends.
 fn read_small(path: &Path) -> Option<String> {
     const MOST: u64 = 4096;
-    let meta = fs::metadata(path).ok()?;
+    // git writes none of these as a link, which would read some other file.
+    let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MOST {
         return None;
     }
@@ -345,7 +391,7 @@ pub fn validate_name(name: &str) -> Result<(), Refusal> {
         byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
     };
     if !name.bytes().all(allowed) {
-        return refuse("it has a character outside the allowed set");
+        return refuse("it can only have lowercase letters, digits, ., _, and -");
     }
     // The rules of `git check-ref-format` the allowed set does not already rule out.
     if name.contains("..") || name.ends_with('.') || name.ends_with(".lock") {
@@ -422,12 +468,23 @@ fn run_command_limited(
     command: &mut Command,
     timeout: Duration,
     stdout_limit: Option<usize>,
+    stdin: &[u8],
 ) -> std::io::Result<RunOutcome> {
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if stdin.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    if let Some(mut pipe) = child.stdin.take() {
+        let stdin = stdin.to_vec();
+        // Git answers while it still reads. A write that fails is git ending early, which
+        // its status says.
+        thread::spawn(move || pipe.write_all(&stdin));
+    }
     let stdout = child.stdout.take().expect("stdout was piped");
     let stderr = child.stderr.take().expect("stderr was piped");
     let stdout_reader = thread::spawn(move || read_output(stdout, stdout_limit));
@@ -473,6 +530,8 @@ struct With<'a> {
     env: &'a [(&'a str, &'a str)],
     /// How many bytes of standard output to keep.
     stdout_limit: Option<usize>,
+    /// What it reads.
+    stdin: &'a [u8],
 }
 
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
@@ -505,7 +564,17 @@ fn run_git_with(
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(with.env.iter().copied());
-    let run = run_command_limited(&mut command, GIT_TIMEOUT, with.stdout_limit);
+    finished(&mut command, args, with.stdout_limit, with.stdin)
+}
+
+/// Run `command`, a git with `args` that reads `stdin`: see [`run_git_with`].
+fn finished(
+    command: &mut Command,
+    args: &[&str],
+    stdout_limit: Option<usize>,
+    stdin: &[u8],
+) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
+    let run = run_command_limited(command, GIT_TIMEOUT, stdout_limit, stdin);
     let (output, truncated) = match run {
         Ok(RunOutcome::Completed { output, truncated }) => (output, truncated),
         Ok(RunOutcome::TimedOut) => {
@@ -575,7 +644,8 @@ pub struct Created {
     pub branch: String,
     /// The commit it branched from, abbreviated.
     pub base: String,
-    /// What the source checkout was on: its branch, or `detached`.
+    /// What it was asked to start from, or else what the source checkout was on: its
+    /// branch, or `detached`.
     pub from: String,
     /// Whether the source checkout had uncommitted changes to tracked files,
     /// which stay there and are not in the new worktree.
@@ -598,9 +668,29 @@ pub fn add(
     name: Option<&str>,
     prefix: &str,
 ) -> Result<Created, Refusal> {
+    add_from(source, root, name, prefix, None)
+}
+
+/// [`add`], on a new branch from `base`, a branch, tag, or commit the repository already
+/// has. Nothing is fetched. `None` is `source`'s HEAD.
+///
+/// # Errors
+///
+/// As for [`add`], and `base` names no commit the repository has.
+pub fn add_from(
+    source: &Path,
+    root: &Path,
+    name: Option<&str>,
+    prefix: &str,
+    base: Option<&str>,
+) -> Result<Created, Refusal> {
     let _busy = ACTIVITY.adding();
     let checkout = checkout_of(source)?;
-    let base = head_commit(&checkout, git(source, HEAD_COMMIT))?;
+    let from = base;
+    let base = match from {
+        Some(named) => named_commit(source, named)?,
+        None => head_commit(&checkout, git(source, HEAD_COMMIT))?,
+    };
     let group = root.join(checkout.repo_name());
     let (path, branch) = match name {
         Some(name) => {
@@ -626,6 +716,7 @@ pub fn add(
     // `path` may sit a `prefix` segment deeper than `group`, so its own parent,
     // not `group`, is what has to exist before git creates the leaf itself.
     let parent = path.parent().unwrap_or(&group);
+    no_link_on_the_way(&path, Some(root), &checkout)?;
     fs::create_dir_all(parent)
         .map_err(|error| Refusal::new(format!("could not create {}: {error}", parent.display())))?;
     // Read before `git worktree add` runs, which is the one step this can
@@ -653,8 +744,8 @@ pub fn add(
         path: fs::canonicalize(&path).unwrap_or(path),
         branch,
         base: short,
-        from: checkout
-            .branch()
+        from: from
+            .or(checkout.branch())
             .map_or_else(|| "detached".to_owned(), str::to_owned),
         left_changes,
     })
@@ -687,6 +778,23 @@ fn head_commit(checkout: &Checkout, said: Result<String, Refusal>) -> Result<Str
         )),
         Err(refusal) => Err(refusal),
     }
+}
+
+/// The commit `named` is, when the repository `source` is in has it.
+fn named_commit(source: &Path, named: &str) -> Result<String, Refusal> {
+    // No ref starts with a dash, which git would read as an option.
+    let said = if named.starts_with('-') {
+        None
+    } else {
+        let commit = format!("{named}^{{commit}}");
+        run_git(source, &["rev-parse", "--verify", "--quiet", &commit])?.ok()
+    };
+    said.map(|sha| sha.trim().to_owned()).ok_or_else(|| {
+        Refusal::hinted(
+            format!("git knows no branch, tag, or commit {named} here"),
+            "check the name, or run git fetch first: servo does not fetch",
+        )
+    })
 }
 
 fn free_name(source: &Path, group: &Path, prefix: &str) -> Result<(PathBuf, String), Refusal> {
@@ -723,7 +831,7 @@ pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
         .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
-fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
+pub(crate) fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
     git_ok(
         dir,
         &[
@@ -967,7 +1075,8 @@ pub fn upstream(dir: &Path) -> Result<Option<String>, Refusal> {
     upstream_of(dir, "")
 }
 
-fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
+/// What `branch` tracks, or what the branch of `dir` does when it is empty.
+pub(crate) fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
     Ok(run_git(
         dir,
         &[
@@ -1074,6 +1183,61 @@ pub struct Switched {
     pub unchanged: bool,
     /// The upstream it tracks, if any.
     pub upstream: Option<String>,
+}
+
+/// A branch [`switch`] could go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    /// The name [`switch`] takes.
+    pub name: String,
+    /// Whether only `origin` has it.
+    pub remote: bool,
+    /// How long ago its last commit was made, in git's words.
+    pub age: String,
+}
+
+/// The branches `dir`'s checkout could switch to, the newest commit first: the local ones
+/// that no checkout is on, this one included, and those only `origin` has.
+///
+/// # Errors
+///
+/// `dir` is not in a repository, or git refused.
+pub fn branches(dir: &Path) -> Result<Vec<Branch>, Refusal> {
+    let out = git(
+        dir,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%00%(symref)%00%(worktreepath)%00%(committerdate:relative)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    )?;
+    // The name git gives a ref cannot hold a line break; a path can, and then its row is
+    // not read, which only leaves out a branch that is not offered anyway.
+    let refs: Vec<[&str; 4]> = out
+        .lines()
+        .filter_map(|line| line.split('\0').collect::<Vec<_>>().try_into().ok())
+        .collect();
+    let local: HashSet<&str> = refs
+        .iter()
+        .filter_map(|[name, ..]| name.strip_prefix("refs/heads/"))
+        .collect();
+    Ok(refs
+        .iter()
+        .filter(|[_, symref, worktree, _]| symref.is_empty() && worktree.is_empty())
+        .filter_map(|[name, _, _, age]| {
+            let (name, remote) = match name.strip_prefix("refs/heads/") {
+                Some(name) => (name, false),
+                None => (name.strip_prefix("refs/remotes/origin/")?, true),
+            };
+            (!remote || !local.contains(name)).then(|| Branch {
+                name: name.to_owned(),
+                remote,
+                age: (*age).to_owned(),
+            })
+        })
+        .collect())
 }
 
 /// Switch `dir`'s checkout to `name` in place: the local branch, else

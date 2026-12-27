@@ -2,6 +2,7 @@
 
 mod admin;
 mod args;
+mod changes;
 mod client;
 mod command;
 mod config;
@@ -11,10 +12,14 @@ pub use escape::escape_json;
 mod escape;
 mod http;
 mod oauth;
+mod offers;
 mod pids;
 mod plugin;
+mod prompts;
 mod remote;
 mod render;
+mod resources;
+mod screen;
 mod slash;
 mod sse;
 mod stdio;
@@ -23,7 +28,7 @@ mod surface;
 mod testing;
 
 pub use admin::{
-    Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, overview, remove_edit,
+    Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, logout, overview, remove_edit,
     toggle_edit, tools,
 };
 pub use config::{
@@ -33,5 +38,6 @@ pub use config::{
 pub use error::{Kind, McpError};
 pub use plugin::plugin;
 pub use surface::{
-    AddRequest, forget_removed_login, login_report, parse_scope, status_text, tool_listing,
+    AddRequest, forget_removed_login, login_report, logout_report, parse_scope, server_from_json,
+    status_text, tool_listing,
 };

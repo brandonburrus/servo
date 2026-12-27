@@ -15,14 +15,10 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::files::Index;
+use crate::files::Files;
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
-
-/// The most rows the list shows before it stops growing. A box that filled the
-/// window would be a list to scroll through, and choosing a command is not that.
-pub(crate) const SHOWN: usize = 5;
 
 /// What a row is, which decides how it is spelled in the line and in the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,11 +94,10 @@ pub(crate) struct Offered {
 }
 
 /// The command and what is typed after it, when `text` is one line that names a
-/// command and has started on its arguments.
+/// command and is past its name. Nothing may be typed after it yet.
 pub(crate) fn arguments_of(text: &str) -> Option<(&str, &str)> {
     let (name, args) = text.strip_prefix('/')?.split_once(' ')?;
-    let args = args.trim_start();
-    (!args.is_empty() && !text.contains('\n')).then_some((name, args))
+    (!text.contains('\n')).then_some((name, args.trim_start()))
 }
 
 /// The rows the field is offering, and which of them `Enter` would take.
@@ -112,10 +107,15 @@ pub(crate) struct Menu {
     /// What the line has typed of the name, lower-cased: the part of a row drawn
     /// bold, because it is the part the row answered.
     pub(crate) typed: String,
-    /// The row `Enter` takes, counted in `rows`.
+    /// The row a key takes, counted in `rows`.
     pub(crate) picked: usize,
+    /// Whether the picked row is drawn as the choice. What a command offers is not until
+    /// a row is moved to, since `Enter` runs the line as typed until then.
+    pub(crate) marked: bool,
     /// The first row drawn, once the list is longer than the box.
     pub(crate) first: usize,
+    /// The most rows the box shows at once.
+    pub(crate) most: usize,
     pub(crate) source: Source,
     /// Whether the rows are still being read, which an empty list says rather than
     /// claiming nothing is there.
@@ -165,14 +165,14 @@ pub(crate) fn slash_at(text: &str, cursor: usize) -> Option<Slash> {
     })
 }
 
-/// The typed mid-prompt `/word` words that name a skill of `candidates`, exact
-/// or by alias, with the canonical skill name and the byte range of the spelling.
+/// The byte ranges of the typed mid-prompt `/word` words that name a skill of
+/// `candidates`, exact or by alias.
 /// A word only matches when the `/` begins a word, as the completion list reads
 /// it, and a slash that arrived in a paste is text.
 pub(crate) fn inline_skills(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
-) -> Vec<(Range<usize>, String)> {
+) -> Vec<Range<usize>> {
     let text = draft.text.as_str();
     let mut skills = Vec::new();
     let mut at = 0;
@@ -198,10 +198,10 @@ pub(crate) fn inline_skills(
                 .any(|range| range.start < end && at < range.end);
         if typed
             && !word.is_empty()
-            && let Some(name) = candidates
+            && candidates
                 .iter()
                 .filter(|candidate| candidate.kind == Kind::Skill)
-                .find(|candidate| {
+                .any(|candidate| {
                     candidate.name.eq_ignore_ascii_case(word)
                         || candidate
                             .aliases
@@ -209,7 +209,7 @@ pub(crate) fn inline_skills(
                             .any(|alias| alias.eq_ignore_ascii_case(word))
                 })
         {
-            skills.push((at..end, name.name.clone()));
+            skills.push(at..end);
         }
         at = end.max(at + 1);
     }
@@ -289,7 +289,7 @@ impl Menu {
     /// names a skill, the same way an `@` in the line names a file.
     pub(crate) fn of(
         candidates: &[Candidate],
-        files: &Index,
+        files: &Files,
         text: &str,
         cursor: usize,
     ) -> Option<Self> {
@@ -320,7 +320,9 @@ impl Menu {
             rows: offered.rows.clone(),
             typed: typed.to_ascii_lowercase(),
             picked: 0,
+            marked: false,
             first: 0,
+            most: 0,
             source: Source::Arguments,
             scanning: false,
             range: 0..text.len(),
@@ -352,7 +354,12 @@ impl Menu {
         let rows: Vec<Candidate> = candidates
             .iter()
             .filter(|candidate| {
-                candidate.name.to_ascii_lowercase().starts_with(&needle)
+                let name = candidate.name.to_ascii_lowercase();
+                // A prompt of a server is known by its own name as much as by the server's.
+                name.starts_with(&needle)
+                    || name
+                        .split_once(':')
+                        .is_some_and(|(_, own)| own.starts_with(&needle))
                     || candidate
                         .aliases
                         .iter()
@@ -364,7 +371,9 @@ impl Menu {
             rows,
             typed: needle,
             picked: 0,
+            marked: true,
             first: 0,
+            most: 0,
             source: Source::Commands,
             scanning: false,
             range: 0..text.len(),
@@ -399,40 +408,49 @@ impl Menu {
             rows,
             typed: needle,
             picked: 0,
+            marked: true,
             first: 0,
+            most: 0,
             source: Source::Skills,
             scanning: false,
             range: slash.range,
         })
     }
 
-    fn files(files: &Index, text: &str, cursor: usize) -> Option<Self> {
+    fn files(files: &Files, text: &str, cursor: usize) -> Option<Self> {
         let mention = mention_at(text, cursor)?;
+        let rows = files.matching(&mention.query);
         // A file spelled in full is the same thing a command spelled in full is:
         // nothing is left to choose, and `Enter` sends the line.
-        if files.names_file(&mention.query) {
+        if rows.iter().any(|row| row.name == mention.query) {
             return None;
         }
-        let rows = files
-            .matching(&mention.query)
-            .into_iter()
-            .map(|entry| Candidate {
-                name: entry.path.clone(),
-                summary: String::new(),
-                aliases: Vec::new(),
-                kind: if entry.dir { Kind::Dir } else { Kind::File },
-                label: None,
-            })
-            .collect();
         Some(Self {
             rows,
             typed: mention.query.to_ascii_lowercase(),
             picked: 0,
+            marked: true,
             first: 0,
+            most: 0,
             source: Source::Files,
-            scanning: files.pending(),
+            scanning: files.reading(),
             range: mention.range,
         })
+    }
+
+    /// The same rows in a box that shows no more than `most` of them.
+    pub(crate) fn of_at_most(self, most: usize) -> Self {
+        Self { most, ..self }
+    }
+
+    /// What the box calls the rows it holds.
+    fn label(&self) -> &'static str {
+        // Only a resource has something said about it.
+        let resources = self.rows.iter().any(|row| !row.summary.is_empty());
+        match self.source {
+            Source::Files if resources => "Files and resources",
+            source => source.label(),
+        }
     }
 
     /// The row `Enter` would take, when there is one.
@@ -505,10 +523,20 @@ impl Menu {
         self
     }
 
+    /// The same list in a box that has room for `most` rows, with the picked one in it.
+    pub(crate) fn within(mut self, most: usize) -> Self {
+        self.most = self.most.min(most);
+        let height = self.height();
+        self.first = self
+            .first
+            .clamp((self.picked + 1).saturating_sub(height), self.picked);
+        self
+    }
+
     /// How many rows the box draws: at least one, because a list with nothing to
     /// offer still says so.
     pub(crate) fn height(&self) -> usize {
-        self.rows.len().clamp(1, SHOWN)
+        self.rows.len().clamp(1, self.most.max(1))
     }
 
     /// The rows the box draws, in order.
@@ -530,14 +558,14 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, menu: &Menu, palette: &Pal
         '╭',
         '╮',
         width,
-        menu.source.label(),
+        menu.label(),
         palette.style(Role::Dim),
     ));
     if menu.rows.is_empty() {
         drawn.push(nothing(width, menu.source, menu.scanning, palette));
     } else {
         drawn.extend(menu.visible().iter().enumerate().map(|(index, row)| {
-            let selected = menu.first + index == menu.picked;
+            let selected = menu.marked && menu.first + index == menu.picked;
             line(width, row, &menu.typed, selected, palette)
         }));
     }
@@ -618,6 +646,11 @@ fn line(
     // bytes, and the lower-casing that finds them is ASCII only, so they are the
     // same offsets in the name as it is drawn.
     let (from, to) = match row.kind {
+        // One that was found by what comes after its server's name.
+        Kind::Command if !row.name.to_ascii_lowercase().starts_with(typed) => name
+            .to_ascii_lowercase()
+            .find(typed)
+            .map_or((1, 1), |at| (at, at + typed.len())),
         Kind::Command | Kind::Skill => {
             let to = name
                 .char_indices()

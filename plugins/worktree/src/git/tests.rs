@@ -562,7 +562,7 @@ fn a_git_command_that_does_not_finish_times_out() {
     command.args(["-c", "exec sleep 30"]);
     let started = Instant::now();
     let outcome =
-        run_command_limited(&mut command, Duration::from_millis(100), None).expect("spawn");
+        run_command_limited(&mut command, Duration::from_millis(100), None, b"").expect("spawn");
     assert!(matches!(outcome, RunOutcome::TimedOut));
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -576,7 +576,7 @@ fn command_output_larger_than_a_pipe_buffer_is_read_without_deadlock() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "yes x | head -c 200000"]);
     let RunOutcome::Completed { output, truncated } =
-        run_command_limited(&mut command, Duration::from_secs(5), None).expect("spawn")
+        run_command_limited(&mut command, Duration::from_secs(5), None, b"").expect("spawn")
     else {
         panic!("a command that writes and finishes timed out");
     };
@@ -592,7 +592,7 @@ fn command_output_over_a_limit_is_capped_and_reports_truncation() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "yes x | head -c 200000"]);
     let RunOutcome::Completed { output, truncated } =
-        run_command_limited(&mut command, Duration::from_secs(5), Some(1_000)).expect("spawn")
+        run_command_limited(&mut command, Duration::from_secs(5), Some(1_000), b"").expect("spawn")
     else {
         panic!("a capped command timed out");
     };
@@ -694,4 +694,96 @@ fn a_head_that_is_no_file_says_nothing() {
     fs::remove_file(&head).expect("rm");
     fs::write(&head, format!("ref: refs/heads/{}\n", "b".repeat(5_000))).expect("written");
     assert_eq!(Checkout::detect(dir.path()).expect("a checkout").head, None);
+}
+
+#[test]
+fn a_worktree_starts_at_the_branch_tag_or_commit_it_is_asked_to() {
+    let (_temp, repo, root) = tree();
+    let at = |dir: &Path, name: &str| git(dir, &["rev-parse", name]).expect("a commit");
+    git(&repo, &["branch", "old"]).expect("a branch");
+    git(&repo, &["tag", "v1"]).expect("a tag");
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "a newer one",
+        ],
+    )
+    .expect("a commit");
+    let old = at(&repo, "old");
+    assert_ne!(old, at(&repo, "HEAD"));
+
+    for (name, base) in [("branch", "old"), ("tag", "v1"), ("commit", old.trim())] {
+        let made = add_from(&repo, &root, Some(name), "", Some(base)).expect("a worktree");
+        assert_eq!(at(&made.path, "HEAD"), old, "{base}");
+        assert_eq!(made.from, base);
+        assert_eq!(made.branch, name);
+    }
+}
+
+#[test]
+fn a_base_git_does_not_know_is_refused_before_anything_is_made() {
+    let (_temp, repo, root) = tree();
+    for base in ["nowhere", "origin/nowhere", "--help", "HEAD:README"] {
+        let refused = add_from(&repo, &root, Some("fix"), "", Some(base)).unwrap_err();
+        assert!(refused.to_string().contains(base), "{refused}");
+        let hint = refused.hint.as_deref().unwrap_or_default();
+        assert!(hint.contains("git fetch"), "{hint}");
+    }
+    assert!(!root.exists(), "nothing was made");
+    assert!(!branch_exists(&repo, "fix").expect("asked"));
+}
+
+#[test]
+fn branches_are_those_a_checkout_can_switch_to_with_the_newest_commit_first() {
+    let (_temp, repo, root) = tree();
+    let origin = repo.parent().unwrap().join("origin");
+    run(
+        &repo,
+        &["init", "--quiet", "--bare", origin.to_str().unwrap()],
+    );
+    run(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let dated = |name: &str, date: &str| {
+        run(&repo, &["checkout", "--quiet", "-b", name, "main"]);
+        std::fs::write(repo.join("README"), name).unwrap();
+        run(&repo, &["add", "README"]);
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args(["commit", "--quiet", "-m", name])
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    };
+    dated("older", "2020-01-01T00:00:00Z");
+    dated("newer", "2021-01-01T00:00:00Z");
+    dated("theirs", "2022-01-01T00:00:00Z");
+    run(&repo, &["push", "--quiet", "origin", "older", "theirs"]);
+    run(&repo, &["remote", "set-head", "origin", "theirs"]);
+    run(&repo, &["checkout", "--quiet", "main"]);
+    run(&repo, &["branch", "--quiet", "-D", "theirs"]);
+    add(&repo, &root, Some("held"), "").unwrap();
+
+    let found = branches(&repo).unwrap();
+
+    let names: Vec<_> = found.iter().map(|b| (b.name.as_str(), b.remote)).collect();
+    assert_eq!(
+        names,
+        [("theirs", true), ("newer", false), ("older", false)],
+        "neither the branch this checkout is on nor one another holds"
+    );
+    assert!(found[0].age.ends_with("ago"), "{}", found[0].age);
+    assert!(branches(root.parent().unwrap()).is_err());
 }

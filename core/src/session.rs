@@ -17,22 +17,24 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
-    AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
-    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelRequestInput,
-    ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
-    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, ToolAfterInput,
-    ToolBeforeInput, TurnStartInput, UserMessageInput,
+    Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
+    CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
+    ModelReply, ModelRequest, MsgId, OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport,
+    PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort, ReasoningField,
+    ReasoningInfo, ReferenceSource, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord,
+    StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
-    AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId, CommittedPayload, ContentPart,
-    EventPayload, FinishReason, HookPoint, Message, ModelDelta, ModelReply, ModelRequest, MsgId,
-    OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque,
-    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
-    Sha256Hex, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
-    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
+    EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
+    ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
+    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
+    ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput,
 };
 use tokio_util::sync::CancellationToken;
 
+mod backup;
 mod elicit;
 mod escalation;
 mod model_round;
@@ -41,12 +43,19 @@ mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
+mod review;
+pub(crate) use review::KEPT_DIR;
+mod run;
+pub(crate) mod thinking;
 mod turn_state;
 
+use backup::Cause;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
-use model_round::ModelRound;
-pub(crate) use owner::OwnerRequests;
+use model_round::Sent;
+#[cfg(test)]
+pub(crate) use owner::waiting::tests::nobody_at;
+pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
 pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
@@ -54,27 +63,48 @@ use permission::{Asked, Permitted, Settled, Subject};
 pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hosted, spelled};
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+pub(crate) use review::Reviews;
+pub(crate) use run::RunAtWork;
+pub use run::{AnswerCheck, HeldRun};
+use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::TurnState;
 
 use crate::Attachment;
+use crate::accounts::SpendingSources;
 use crate::agents::{AgentTable, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
+use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
+use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
-use crate::config::{CacheMode, PARTS_CAPABILITIES_HINT, Part, ReasoningProfile};
+use crate::config::{
+    CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
+    ResolvedModel,
+};
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
-use crate::permissions::{Permissions, Remembered, Surroundings, hardened_git_env};
+use crate::names::{self, Elsewhere, FirstNames, Names};
+use crate::outside;
+use crate::permissions::{
+    History, InShell, Permissions, Remembered, Surroundings, hardened_git_env,
+};
 use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
+use crate::provider::{signs_text, takes_cache_key, thinking_rule};
+use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{CallClocks, Outcome, OutputTap, Shell, ShellCall, ShellError, Stop};
+use crate::shell::{
+    CallClocks, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError, ShellState,
+    Stop,
+};
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
-use crate::steer::Steering;
+use crate::steer::{Accepted, Steering};
+use crate::store::TurnLock;
+use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
 
@@ -128,6 +158,11 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
 
     /// The bytes `blob` names, for an attachment a resumed session sends again.
     fn read(&self, blob: &BlobRef) -> Result<Vec<u8>>;
+
+    /// How many bytes `blob` names.
+    fn size(&self, blob: &BlobRef) -> Result<u64> {
+        self.read(blob).map(|bytes| bytes.len() as u64)
+    }
 }
 
 impl BlobStore for crate::OpenSession {
@@ -138,6 +173,11 @@ impl BlobStore for crate::OpenSession {
 
     fn read(&self, blob: &BlobRef) -> Result<Vec<u8>> {
         self.read_blob(blob)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn size(&self, blob: &BlobRef) -> Result<u64> {
+        self.blob_size(blob)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }
@@ -234,6 +274,15 @@ struct PreparedModelSwitch {
     withdrawn: bool,
 }
 
+/// What the hooks around a model switch are told.
+struct SwitchHooks {
+    /// Whether the log names the session. No hook runs before.
+    started: bool,
+    from: serde_json::Value,
+    to: serde_json::Value,
+    reasoning_changed: bool,
+}
+
 /// A provider resolved for a model spec, with the model choice and its reasoning
 /// capability.
 pub(crate) type ResolvedProvider = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
@@ -275,6 +324,33 @@ pub trait Providers: Send + Sync + fmt::Debug {
         Ok((provider, choice, reasoning, values))
     }
 
+    /// The models to go on with, in order, when `model` cannot be reached.
+    fn backups(&self, model: &ModelChoice) -> Vec<ResolvedModel> {
+        let _ = model;
+        Vec::new()
+    }
+
+    /// Whether the owner is asked before the first of them is tried.
+    fn asks_before_backup(&self) -> bool {
+        false
+    }
+
+    /// [`resolve_with_redaction`](Self::resolve_with_redaction) for a backup, which is
+    /// served from its own provider's endpoint whatever the environment says of the
+    /// default one.
+    fn resolve_backup(&self, model: &ResolvedModel) -> Result<ResolvedProviderWithRedaction> {
+        self.resolve_with_redaction(&format!("{}/{}", model.provider, model.id))
+    }
+
+    /// The models a session could switch to, as `asked` says it stands. A host that
+    /// has none to offer refuses.
+    fn offers(&self, asked: OffersAsked) -> futures::future::BoxFuture<'_, Result<ModelOffers>> {
+        let _ = asked;
+        Box::pin(std::future::ready(Err(Error::Invalid(
+            "this host has no models to offer".to_owned(),
+        ))))
+    }
+
     /// The provider the summarizer role asks: `model.summarizer`, which is the
     /// default model when none is set.
     ///
@@ -286,11 +362,32 @@ pub trait Providers: Send + Sync + fmt::Debug {
         ))
     }
 
+    /// The models to ask, in order, when the summarizer cannot be reached.
+    fn backup_summarizers(&self) -> Vec<BackupSummarizer> {
+        Vec::new()
+    }
+
     /// The context window of the model [`resolve_summarizer`](Self::resolve_summarizer)
     /// asks, in tokens, when it is known.
     fn summarizer_window(&self) -> Option<u64> {
         None
     }
+}
+
+/// A backup of the summarizer: its name as `provider/model`, and what serves it.
+pub type BackupSummarizer = (String, Result<ResolvedProvider>);
+
+/// What the models a session is offered depend on.
+#[derive(Clone, Debug, Default)]
+pub struct OffersAsked {
+    /// The model it asks now, as `provider/model`.
+    pub current: String,
+    /// The effort level last chosen for each model, by the same name.
+    pub efforts: BTreeMap<String, ReasoningEffort>,
+    /// About how many tokens its conversation holds.
+    pub conversation_tokens: u64,
+    /// Whether to ask every provider for its list again.
+    pub refresh: bool,
 }
 
 /// Everything a refresh rebuilt, ready for the session to install.
@@ -318,13 +415,18 @@ pub struct SessionRefresh {
     /// A dispatcher to adopt when the session had none and now hosts commands.
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
-    pub slash_commands: Vec<Arc<servo_agent_sdk::SlashCommandEntry>>,
+    pub slash_commands: Vec<Arc<SlashCommandEntry>>,
+    /// What a message can name after an `@` besides files.
+    pub reference_sources: Vec<Arc<dyn ReferenceSource>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
     /// The rules the reloaded config sets. `None` for a session that follows its
     /// parent's.
     pub permissions: Option<crate::config::PermissionsConfig>,
+    /// Where the reviewer of the permission mode `auto` comes from. `None` for a session
+    /// that follows its parent's.
+    pub review: Option<crate::review::ReviewSource>,
     /// What the host would have warned about had it started a session on what it
     /// rebuilt.
     pub warnings: Vec<Warning>,
@@ -416,10 +518,27 @@ fn policy_line(network: &NetworkPolicy) -> String {
     text
 }
 
+/// What config says about permissions, read again by itself.
+#[derive(Debug)]
+pub struct RefreshedPermissions {
+    pub rules: crate::config::PermissionsConfig,
+    /// Where the reviewer of the permission mode `auto` comes from.
+    pub review: crate::review::ReviewSource,
+}
+
 /// Rebuilds the host-owned parts of a session for an explicit reload.
 pub trait SessionRefresher: Send + Sync {
     /// Re-read config and environment and build everything `settings` still names.
     fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
+
+    /// Re-read only what config says about permissions, for a session that asks `model`
+    /// and cannot take the rest before its turn ends. `None` when it follows its parent's.
+    ///
+    /// It fails where a refresh would, for a config that does not load.
+    fn permissions(&self, model: &str) -> Result<Option<RefreshedPermissions>> {
+        let _ = model;
+        Ok(None)
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -554,6 +673,9 @@ struct IdentityState {
     /// `model.changed`. The record's own mutex cannot be this lock: the write
     /// runs under it, and a sink that reads the record would deadlock.
     settling: Mutex<()>,
+    /// The key of another session's prompt cache this one shares, where it was
+    /// forked from that session or started by it.
+    cache_key: Mutex<Option<String>>,
 }
 
 impl Identity {
@@ -570,6 +692,7 @@ impl Identity {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(false),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -585,6 +708,7 @@ impl Identity {
                 record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(true),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -595,6 +719,7 @@ impl Identity {
                 record: Mutex::new(records),
                 written: AtomicBool::new(written),
                 settling: Mutex::new(()),
+                cache_key: Mutex::default(),
             }),
         }
     }
@@ -610,6 +735,23 @@ impl Identity {
             .record
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = records;
+    }
+
+    /// The prompt cache this session shares, when it is not its own.
+    pub(crate) fn cache_key(&self) -> Option<String> {
+        self.state
+            .cache_key
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn share_cache(&self, key: Option<String>) {
+        *self
+            .state
+            .cache_key
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = key;
     }
 
     fn mark_written(&self) {
@@ -710,12 +852,51 @@ impl Drop for QuestionCleanup {
 /// instead: the model reads it as conversation, but it is not someone typing.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum TurnOrigin {
-    User,
+    User {
+        /// When they sent it, if the task that drives the session took it from them.
+        sent: Option<Moment>,
+        /// What the log says it waited as, if it does.
+        queue_id: Option<QueueId>,
+        /// Why nobody could read the provider's key, if it waited for that.
+        refused: Option<Error>,
+        /// What they named in it.
+        names: Names,
+        /// Where it came from, when these are not the owner's words.
+        from: Option<String>,
+        /// What they typed, when the message holds more than that.
+        typed: Option<Box<str>>,
+    },
     Developer {
         trigger: Option<WakeTrigger>,
     },
     /// What the session's agents answered, read from its mail.
     Mail,
+}
+
+impl TurnOrigin {
+    /// What the log says the turn's message waited as, if it did.
+    fn queue_id(&self) -> Option<&QueueId> {
+        match self {
+            Self::User { queue_id, .. } => queue_id.as_ref(),
+            Self::Developer { .. } | Self::Mail => None,
+        }
+    }
+
+    /// Where the turn's message came from, if that is not the owner.
+    fn from(&self) -> Option<&str> {
+        match self {
+            Self::User { from, .. } => from.as_deref(),
+            Self::Developer { .. } | Self::Mail => None,
+        }
+    }
+
+    /// Why the provider cannot be prepared, when that was found out before the turn.
+    fn refused(&self) -> Option<Error> {
+        match self {
+            Self::User { refused, .. } => refused.clone(),
+            Self::Developer { .. } | Self::Mail => None,
+        }
+    }
 }
 
 /// One running conversation.
@@ -732,6 +913,8 @@ pub struct Session {
     permissions: Arc<Permissions>,
     /// What the log this session was opened from says the owner chose for it.
     remembered: Remembered,
+    /// The events of that log which reviews go by, until permissions are set.
+    past: Vec<servo_agent_sdk::Event>,
     /// Timeout clocks of the model calls currently running, shared with the
     /// dispatcher so a question can pause one.
     call_clocks: Arc<CallClocks>,
@@ -741,7 +924,12 @@ pub struct Session {
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
     provider: Arc<dyn Provider>,
+    /// The model the owner chose, while the session is on a backup of it.
+    main_model: Option<ModelChoice>,
     shell: Shell,
+    /// What each named shell left for its next command. In memory only, since an
+    /// exported variable can be a secret.
+    shells: NamedShells,
     emitter: Emitter,
     transcript: Transcript,
     /// The bytes of every attachment this session has sent or read back, by blob,
@@ -756,6 +944,8 @@ pub struct Session {
     /// The host boundary that scrubs secrets before anything is stored, shown,
     /// or sent to the model. Inert until a caller installs one.
     redaction: RedactionBoundary,
+    /// Where the names in a message are looked up.
+    names: names::Lookup,
     /// The record that names this session, and the latch that says it is written.
     ///
     /// Shared with the handle a command spawns children through, because a child
@@ -772,11 +962,22 @@ pub struct Session {
     selector: Option<ModelSelector>,
     /// Per-model reasoning effort memory and the selector a surface reads it through.
     reasoning: ReasoningMemory,
+    /// The replies whose thinking can be sent back.
+    thinking: Arc<Mutex<ThinkingMemory>>,
+    /// The replies with thinking a model switch was sending, when its preview
+    /// kept all of them and the first request to the new model still has to
+    /// check after hooks.
+    thinking_switch: Mutex<Option<BTreeSet<Sha256Hex>>>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
     /// Turn-scoped state and the steering inbox.
     turn: TurnState,
+    /// The run it is held to, while that goes on.
+    run: Option<run::Run>,
+    run_at_work: RunAtWork,
+    /// Whether the spend limits of a run that is over still hold.
+    run_limits: bool,
     /// Where it sits in its tree, with the agents it started and its mail.
     place: Place,
     /// The host-selected context policy shaping the messages each round sends.
@@ -784,6 +985,10 @@ pub struct Session {
     /// Where this session publishes its context for the handle a command runs
     /// with, when the host shared one.
     context_share: Option<SharedContext>,
+    /// Who can say what changed in the files. Empty without a plugin that does.
+    change_sources: ChangeSources,
+    /// Who can say what was spent. Empty without a plugin that keeps count.
+    spending_sources: SpendingSources,
     /// The usage the last reply that counted its input reported: the size of the
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
@@ -810,6 +1015,11 @@ pub struct Session {
     /// next reply's is compared with. Forgotten by a model switch and a reload,
     /// and not read back from the log on a resume.
     last_fingerprint: Option<String>,
+    /// The models a session said once that nothing lists the levels of.
+    effort_noted: Mutex<BTreeSet<ModelKey>>,
+    /// The level to go back to when the endpoint rejects the one chosen since. It
+    /// is there from the choice until a request with it is answered.
+    untried_effort: Option<Option<ReasoningEffort>>,
     /// The fingerprints a change to has already been reported, so a gateway that
     /// alternates between backends is not reported on every reply.
     fingerprints_noted: BTreeSet<String>,
@@ -822,12 +1032,16 @@ pub struct Session {
     /// Whether the first message of this session is sent to the summarizer for a
     /// title. See [`Session::set_auto_title`].
     auto_title: bool,
+    /// What the first commit writes besides what the settings say.
+    beside_identity: Vec<CommittedPayload>,
     /// The best-effort title request started for the first message, kept so a
     /// session that ends or drops first cancels it before the emitter is released.
     title_task: Option<tokio::task::JoinHandle<()>>,
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
+    /// The messages that waited when the session was last open.
+    left: Left,
 }
 
 impl fmt::Debug for Session {
@@ -902,25 +1116,34 @@ impl Session {
         settings: SessionSettings,
         prompt: Prompt,
         provider: Arc<dyn Provider>,
-        shell: Shell,
+        mut shell: Shell,
         emitter: Emitter,
         written: bool,
     ) -> Self {
+        let place = Place::default();
+        shell.lent_by(place.tree.attached_env());
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
         Self {
-            hooks: chain_for(&settings, emitter.clone()),
+            hooks: chain_for(&settings, &shell, emitter.clone()),
             approvals: Arc::default(),
             permissions: Arc::default(),
+            past: Vec::new(),
             remembered: Remembered::default(),
             call_clocks: Arc::default(),
             owner_questions: false,
             redaction: RedactionBoundary::default(),
+            names: names::Lookup::of(names::Folder {
+                root: PathBuf::from(&settings.cwd),
+                protected: shell.posture().protected_paths,
+            }),
             settings,
             prompt,
             prompt_sha256,
             provider,
+            main_model: None,
             shell,
+            shells: NamedShells::default(),
             emitter,
             transcript: Transcript::new(),
             media: Mutex::new(Media::default()),
@@ -930,11 +1153,18 @@ impl Session {
             cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             selector: None,
             reasoning: ReasoningMemory::new(),
+            thinking: Arc::default(),
+            thinking_switch: Mutex::default(),
             ids: Ids::new(),
             turn: TurnState::new(),
-            place: Place::default(),
+            run: None,
+            run_at_work: RunAtWork::default(),
+            run_limits: false,
+            place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
+            change_sources: ChangeSources::default(),
+            spending_sources: SpendingSources::default(),
             last_usage: None,
             measured_edits: 0,
             rejected_for_length: false,
@@ -943,12 +1173,16 @@ impl Session {
             response_format_omitted: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
+            effort_noted: Mutex::default(),
+            untried_effort: None,
             fingerprints_noted: BTreeSet::new(),
             turn_started: Mutex::new(None),
             refresher: None,
             auto_title: false,
+            beside_identity: Vec::new(),
             title_task: None,
             aside: AsideSeed::default(),
+            left: Left::default(),
         }
     }
 
@@ -997,6 +1231,35 @@ impl Session {
         let mut transcript = Transcript::from_events_ref(log.events.iter());
         let recorded = transcript.session().cloned();
         let (model, provider_name) = restated_choice(recorded.as_ref(), &settings);
+        // The target the stored conversation last asked, when this resume
+        // changes it, and the dialect and encoder version its last request used.
+        let previous = (model.is_some() || provider_name.is_some())
+            .then(|| {
+                let info = recorded.as_ref()?;
+                let (encoder_version, dialect) = log
+                    .events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match &event.payload {
+                        EventPayload::ModelRequest {
+                            api,
+                            provider,
+                            model,
+                            encoder_version,
+                            dialect,
+                            ..
+                        } if api == &info.api
+                            && provider == &info.provider
+                            && model == &info.model =>
+                        {
+                            Some((*encoder_version, *dialect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or((provider.encoder_version(), settings.reasoning.dialect));
+                Some((info.clone(), encoder_version, dialect))
+            })
+            .flatten();
         // This resume's own switch is a model change too, and its record is not
         // in `log`.
         let measured = (model.is_none() && provider_name.is_none())
@@ -1061,14 +1324,67 @@ impl Session {
         let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, true);
         session.announce_source = "resume";
         session.reasoning = reasoning;
+        session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured.map(|(usage, _)| usage);
         session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
-        session.remembered = Remembered::from_events(&log.events);
-        session.set_permissions(Arc::default());
-        session.publish_aside();
+        // A fork's log starts as a copy, so it goes on in the cache it was cut from.
         session
+            .identity
+            .share_cache(recorded_cache_key(&log.events));
+        session.remembered = Remembered::from_events(&log.events);
+        session.left = Left::by(&log.events);
+        if let Some(blobs) = &session.settings.blobs {
+            session.left.measure(blobs.as_ref());
+        }
+        session.set_permissions(Arc::default());
+        session.past = log
+            .events
+            .iter()
+            .filter(|event| History::reads(&event.payload))
+            .cloned()
+            .collect();
+        session.publish_aside();
+        if let Some((old, encoder_version, dialect)) = previous {
+            let old_request = session.preview_request(dialect);
+            let new_request = session.preview_request(session.settings.reasoning.dialect);
+            let new_encoder_version = session.provider.encoder_version();
+            let switch = session.switch_thinking(
+                &old_request,
+                &Recipient {
+                    api: &old.api,
+                    provider: &old.provider,
+                    model: &old.model,
+                    encoder_version,
+                },
+                &new_request,
+                &Recipient {
+                    api: &session.settings.api,
+                    provider: &session.settings.provider,
+                    model: &session.settings.model,
+                    encoder_version: new_encoder_version,
+                },
+            );
+            match switch {
+                Some(Switch::LeavesOut) => session
+                    .warn_thinking_left_out(&session.settings.provider, &session.settings.model),
+                Some(Switch::Pending(old)) => {
+                    *session
+                        .thinking_switch
+                        .lock()
+                        .expect("no holder of the thinking switch panics") = Some(old);
+                }
+                _ => {}
+            }
+        }
+        session
+    }
+
+    /// The messages that waited when the session was last open, for whoever keeps its
+    /// queue now.
+    pub(crate) fn left(&mut self) -> &mut Left {
+        &mut self.left
     }
 
     /// Record what the previous process left running, and take over the
@@ -1157,7 +1473,17 @@ impl Session {
             place.tree.clone(),
             self.settings.session_id.clone(),
         )));
+        self.shell.lent_by(place.tree.attached_env());
+        if let Some(room) = place.tree.room() {
+            self.hooks.set_room(Arc::clone(&room));
+            self.shell.set_room(room);
+        }
         self.place = place;
+    }
+
+    /// How many sessions sit above this one.
+    pub(crate) fn depth(&self) -> u8 {
+        self.settings.depth
     }
 
     /// Where the session sits.
@@ -1209,6 +1535,96 @@ impl Session {
         }
     }
 
+    /// The request this session would build now for a model with `dialect`,
+    /// before hooks and without a live round.
+    ///
+    /// A model switch compares what goes back under the old target with what
+    /// goes back under the new one using this, so the notice does not depend on
+    /// building or encoding a request the person never sends.
+    fn preview_request(&self, dialect: servo_agent_sdk::Dialect) -> ModelRequest {
+        let snapshot = self.context_snapshot();
+        let mut request = ModelRequest::new(
+            self.prompt.text().to_owned(),
+            self.context_policy.view(&snapshot),
+            self.request_tools(),
+            serde_json::Map::new(),
+            self.effective_effort().cloned(),
+            false,
+            Media::default(),
+        );
+        request.dialect = dialect;
+        if let Some(pass) = self.redaction.pass() {
+            pass.request(&mut request);
+        }
+        request
+    }
+
+    /// What a switch from the current target to `to` does to earlier thinking.
+    fn switch_thinking(
+        &self,
+        old_request: &ModelRequest,
+        old: &Recipient<'_>,
+        new_request: &ModelRequest,
+        new: &Recipient<'_>,
+    ) -> Option<Switch> {
+        self.thinking
+            .lock()
+            .expect("no holder of the memory panics")
+            .switch(old_request, old, new_request, new)
+            .ok()
+    }
+
+    /// Say once that earlier thinking is not being sent to the model now asked.
+    fn warn_thinking_left_out(&self, provider: &str, model: &str) {
+        self.emitter.commit(CommittedPayload::Warning {
+            code: THINKING_WARNING.to_owned(),
+            message: self.redaction.redact_text(&format!(
+                "earlier thinking in this conversation is not being sent to provider {provider} \
+                 model {model}; it stays in the log and is sent again if you switch back"
+            )),
+            hint: Some(
+                "switch back to the model that wrote it to send that thinking again".to_owned(),
+            ),
+        });
+    }
+
+    /// Check the first request to a model reached by a switch whose preview kept
+    /// all earlier thinking: a hook may have left some out after all.
+    pub(super) fn check_thinking_switch(&self, request: &ModelRequest) {
+        let Some(old) = self
+            .thinking_switch
+            .lock()
+            .expect("no holder of the thinking switch panics")
+            .take()
+        else {
+            return;
+        };
+        let to = Recipient {
+            api: &self.settings.api,
+            provider: &self.settings.provider,
+            model: &self.settings.model,
+            encoder_version: self.provider.encoder_version(),
+        };
+        // An edit since the switch, such as a compaction, takes thinking out for any
+        // model, so only what the preview would still send counts.
+        let preview = self.preview_request(self.settings.reasoning.dialect);
+        let memory = self
+            .thinking
+            .lock()
+            .expect("no holder of the memory panics");
+        let kept = memory
+            .sent_thinking(&preview, &to)
+            .and_then(|sendable| {
+                let sent = old.intersection(&sendable).cloned().collect();
+                memory.keeps(request, &to, &sent)
+            })
+            .unwrap_or(false);
+        drop(memory);
+        if !kept {
+            self.warn_thinking_left_out(&self.settings.provider, &self.settings.model);
+        }
+    }
+
     /// Switch the model, and the provider that serves it, for the next turn.
     ///
     /// The switch is a committed `model.changed`, so a reader of the log can tell
@@ -1241,16 +1657,44 @@ impl Session {
             ));
         }
         let Some(prepared) = self.prepare_model_switch(spec)? else {
+            self.adopt_backup()?;
             return Ok(self.model_choice());
         };
+        let hooks = self.ask_switch_hooks(&prepared, cancel).await?;
+        self.commit_switch(prepared, &Cause::Owner)?;
+        self.tell_switch_hooks(hooks, cancel).await;
+        Ok(self.model_choice())
+    }
+
+    /// Make the backup model in use the main one, because the owner has chosen it.
+    fn adopt_backup(&mut self) -> Result<()> {
+        if self.main_model.is_none() {
+            return Ok(());
+        }
+        let choice = self.model_choice();
+        self.emitter
+            .commit(backup::changed(&choice, &Cause::Owner, &choice));
+        if let Some(error) = self.emitter.failure() {
+            return Err(store_error(error));
+        }
+        self.main_model = None;
+        Ok(())
+    }
+
+    /// Let the hooks refuse a switch before it is made.
+    async fn ask_switch_hooks(
+        &self,
+        prepared: &PreparedModelSwitch,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<SwitchHooks> {
         let started = self.identity.written();
         let from = serde_json::json!({
-            "provider": self.settings.provider,
             "model": self.settings.model,
+            "provider": self.settings.provider,
         });
         let to = serde_json::json!({
-            "provider": prepared.choice.provider,
             "model": prepared.choice.model,
+            "provider": prepared.choice.provider,
         });
         let reasoning_changed = prepared.effort_changed || prepared.withdrawn;
         let mut payload = HookPayload::new(HookPoint::PreModelSwitch);
@@ -1275,6 +1719,30 @@ impl Session {
             };
             return Err(Error::Invalid(message));
         }
+        Ok(SwitchHooks {
+            started,
+            from,
+            to,
+            reasoning_changed,
+        })
+    }
+
+    /// Tell the hooks that a switch was made.
+    async fn tell_switch_hooks(&self, hooks: SwitchHooks, cancel: Option<&CancellationToken>) {
+        if !hooks.started {
+            return;
+        }
+        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
+        payload.from = Some(hooks.from);
+        payload.to = Some(hooks.to);
+        payload.reasoning_changed = Some(hooks.reasoning_changed);
+        let _ = self.hooks.observe(payload, cancel).await;
+    }
+
+    /// Record a switch and make it.
+    fn commit_switch(&mut self, prepared: PreparedModelSwitch, cause: &Cause) -> Result<()> {
+        let started = self.identity.written();
+        let left = self.model_choice();
         let PreparedModelSwitch {
             provider,
             choice,
@@ -1285,6 +1753,27 @@ impl Session {
             effort_changed,
             withdrawn,
         } = prepared;
+        // What went back to the old model, compared with what the new one takes
+        // before hooks. A switch whose preview keeps all of it is
+        // checked again on the first request, after they have run.
+        let old_request = self.preview_request(self.settings.reasoning.dialect);
+        let new_request = self.preview_request(reasoning.dialect);
+        let switch = self.switch_thinking(
+            &old_request,
+            &Recipient {
+                api: &self.settings.api,
+                provider: &self.settings.provider,
+                model: &self.settings.model,
+                encoder_version: self.provider.encoder_version(),
+            },
+            &new_request,
+            &Recipient {
+                api: &choice.api,
+                provider: &choice.provider,
+                model: &choice.model,
+                encoder_version: provider.encoder_version(),
+            },
+        );
         self.redaction.add_seeds(redaction);
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
@@ -1294,15 +1783,14 @@ impl Session {
             let identity = self.identity.clone();
             let _settling = identity.settling();
             if self.identity.written() {
-                self.emitter.commit(CommittedPayload::ModelChanged {
-                    provider: choice.provider.clone(),
-                    model: choice.model.clone(),
-                    api: choice.api.clone(),
-                });
+                self.emitter.commit(backup::changed(&choice, cause, &left));
                 if effort_changed || withdrawn {
                     self.emitter.commit(CommittedPayload::ReasoningChanged {
                         reasoning_effort: retained.clone(),
                     });
+                }
+                if started && matches!(switch, Some(Switch::LeavesOut)) {
+                    self.warn_thinking_left_out(&choice.provider, &choice.model);
                 }
                 if let Some(error) = self.emitter.failure() {
                     return Err(store_error(error));
@@ -1319,25 +1807,33 @@ impl Session {
                 self.settings.reasoning_effort = retained;
             }
             self.provider = provider;
+            self.main_model = match cause {
+                Cause::Owner => None,
+                Cause::Backup(_) => {
+                    let main = self.main_model.take().unwrap_or(left);
+                    (main != choice).then_some(main)
+                }
+            };
             // Another model answers from another backend.
             self.last_fingerprint = None;
+            self.untried_effort = None;
             // A switch before the first turn is part of what this session is, so the
             // record waiting to be written says the model it was switched to.
             self.identity.seal(self.identity_records());
         }
+        *self
+            .thinking_switch
+            .lock()
+            .expect("no holder of the thinking switch panics") = match switch {
+            Some(Switch::Pending(old)) if started => Some(old),
+            _ => None,
+        };
         if let Some(selector) = &self.selector {
             selector.set(self.model_selector());
         }
         self.sync_reasoning();
         self.publish_aside();
-        let mut payload = HookPayload::new(HookPoint::PostModelSwitch);
-        payload.from = Some(from);
-        payload.to = Some(to);
-        payload.reasoning_changed = Some(reasoning_changed);
-        if started {
-            let _ = self.hooks.observe(payload, cancel).await;
-        }
-        Ok(choice)
+        Ok(())
     }
 
     /// Resolve, validate, and detect a no-op switch without changing the session.
@@ -1345,8 +1841,9 @@ impl Session {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
-        let (provider, choice, reasoning, redaction) = providers.resolve_with_redaction(spec)?;
-        if choice == self.model_choice() {
+        let resolved = providers.resolve_with_redaction(spec)?;
+        let (provider, choice, reasoning, _) = &resolved;
+        if *choice == self.model_choice() {
             return Ok(None);
         }
         let target = (choice.provider.clone(), choice.model.clone());
@@ -1354,23 +1851,80 @@ impl Session {
         let retained = remembered
             .clone()
             .filter(|effort| reasoning.supports(effort));
+        if retained.is_none() {
+            reasoning
+                .check_default(&choice.provider, &choice.model)
+                .map_err(|(problem, hint)| Error::Invalid(format!("{problem}; {hint}")))?;
+        }
         if let Some(effort) = retained.as_ref().or(reasoning.default.as_ref()) {
             provider
                 .accepts_reasoning_effort(effort)
                 .map_err(|error| Error::Invalid(error.to_string()))?;
         }
-        let effort_changed = self.settings.reasoning_effort != retained;
         let withdrawn = remembered.is_some() && retained.is_none();
-        Ok(Some(PreparedModelSwitch {
+        Ok(Some(self.prepared_switch(resolved, retained, withdrawn)))
+    }
+
+    /// A switch to `resolved` with the effort `retained`. `withdrawn` says that the level
+    /// remembered for the model is one it no longer takes.
+    fn prepared_switch(
+        &self,
+        (provider, choice, reasoning, redaction): ResolvedProviderWithRedaction,
+        retained: Option<ReasoningEffort>,
+        withdrawn: bool,
+    ) -> PreparedModelSwitch {
+        PreparedModelSwitch {
+            target: (choice.provider.clone(), choice.model.clone()),
+            effort_changed: self.settings.reasoning_effort != retained,
             provider,
             choice,
             reasoning,
             redaction,
-            target,
             retained,
-            effort_changed,
             withdrawn,
-        }))
+        }
+    }
+
+    /// Who offers this session other models, and what that depends on.
+    pub(crate) fn offers_asked(&self) -> Result<(Arc<dyn Providers>, OffersAsked)> {
+        let providers = self.settings.providers.clone().ok_or_else(|| {
+            Error::Other("this session cannot change model: it was started without one".to_owned())
+        })?;
+        let current = format!("{}/{}", self.settings.provider, self.settings.model);
+        let mut efforts = self.reasoning.by_name();
+        if let Some(effort) = &self.settings.reasoning_effort {
+            efforts.insert(current.clone(), effort.clone());
+        }
+        let asked = OffersAsked {
+            current,
+            efforts,
+            conversation_tokens: self.conversation_tokens(),
+            refresh: false,
+        };
+        Ok((providers, asked))
+    }
+
+    /// About how many tokens a request carries now.
+    fn conversation_tokens(&self) -> u64 {
+        let snapshot = self.context_snapshot();
+        // What a reply counted stands until an edit changes what is sent. After one, and
+        // before the first reply, the size is worked out from what would be sent.
+        let counted = self
+            .last_usage
+            .filter(|_| snapshot.edits.len() <= self.measured_edits);
+        counted.map_or_else(
+            || {
+                let bytes: usize = self
+                    .context_policy
+                    .view(&snapshot)
+                    .iter()
+                    .filter_map(|message| serde_json::to_string(message).ok())
+                    .map(|message| message.len())
+                    .sum();
+                estimate_tokens(bytes) + self.prompt.total_tokens()
+            },
+            |usage| usage.input_tokens,
+        )
     }
 
     /// The reasoning effort the next turn will ask for, and the levels the
@@ -1393,6 +1947,12 @@ impl Session {
         ReasoningInfo::default()
             .with_effort(effort)
             .with_supported(supported)
+            .with_source(
+                self.settings
+                    .reasoning
+                    .efforts_source
+                    .map(|source| source.as_str().to_owned()),
+            )
     }
 
     /// The effort the next model request carries, if any.
@@ -1517,6 +2077,35 @@ impl Session {
         self.context_share = Some(shared.clone());
         self.sync_context();
         self.publish_prompt();
+        self.publish_surroundings();
+    }
+
+    /// Publish where a line of the session runs. Called when the cell is shared and
+    /// whenever what decides about a line is put in place anew.
+    fn publish_surroundings(&self) {
+        if let Some(shared) = &self.context_share {
+            shared.set_surroundings(self.surroundings(None, None));
+        }
+    }
+
+    /// Hand the session the sources that its handle asks what changed in the files.
+    pub fn share_change_sources(&mut self, sources: &ChangeSources) {
+        self.change_sources = sources.clone();
+    }
+
+    /// The sources this session was handed.
+    pub(crate) fn change_sources(&self) -> ChangeSources {
+        self.change_sources.clone()
+    }
+
+    /// Hand the session the sources that its handle asks what was spent.
+    pub fn share_spending_sources(&mut self, sources: &SpendingSources) {
+        self.spending_sources = sources.clone();
+    }
+
+    /// The sources of what was spent that this session was handed.
+    pub(crate) fn spending_sources(&self) -> SpendingSources {
+        self.spending_sources.clone()
     }
 
     /// Publish the prompt the next request carries and what it costs, for a surface
@@ -1598,6 +2187,12 @@ impl Session {
                     .with_entries(self.context_entries())
                     .with_last_input_tokens(self.last_usage.map(|usage| usage.input_tokens))
                     .with_limit(self.settings.reasoning.context_window)
+                    .with_limit_source(
+                        self.settings
+                            .reasoning
+                            .context_window_source
+                            .map(|source| source.as_str().to_owned()),
+                    )
                     .with_summarizer_limit(
                         self.settings
                             .providers
@@ -1643,6 +2238,7 @@ impl Session {
                 .entries()
                 .iter()
                 .map(|TranscriptEntry { id, message, .. }| (id.as_ref(), message)),
+            &self.settings.api,
             self.settings.reasoning.dialect.reasoning_echo,
         );
         sizes
@@ -1691,6 +2287,14 @@ impl Session {
         if let Some(effort) = &requested {
             self.check_encoder(effort)?;
         }
+        let previous = self.settings.reasoning_effort.clone();
+        self.put_reasoning(requested)?;
+        self.untried_effort.get_or_insert(previous);
+        Ok(self.reasoning_info())
+    }
+
+    /// Record `requested` as the explicit effort and use it from the next request.
+    fn put_reasoning(&mut self, requested: Option<ReasoningEffort>) -> Result<()> {
         let identity = self.identity.clone();
         let _settling = identity.settling();
         if self.identity.written() {
@@ -1706,7 +2310,45 @@ impl Session {
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
-        Ok(self.reasoning_info())
+        Ok(())
+    }
+
+    /// Give up the effort the endpoint has just rejected, so that the next turn does
+    /// not fail the same way, and say where the level came from.
+    ///
+    /// The session goes back to the level it had before the one it rejected. A level
+    /// that came with the model's configured default has none before it.
+    fn give_up_rejected_effort(&mut self) -> Result<()> {
+        let Some(rejected) = self.effective_effort().cloned() else {
+            return Ok(());
+        };
+        let chosen = self.settings.reasoning_effort.is_some();
+        if chosen {
+            let before = self.untried_effort.take().flatten();
+            self.put_reasoning(before.filter(|effort| *effort != rejected))?;
+        }
+        let now = self.effective_effort().cloned();
+        let from = match (chosen, self.settings.reasoning.efforts_source) {
+            (false, _) => "it is the model's default_reasoning_effort in your config".to_owned(),
+            (true, Some(source)) => format!("it is one of the levels from {source}"),
+            (true, None) => "nothing lists the levels this model takes".to_owned(),
+        };
+        let next = match &now {
+            Some(now) if *now == rejected => "the next request asks for it again".to_owned(),
+            Some(now) => format!("the next request asks for {now}"),
+            None => "the next request asks for no level".to_owned(),
+        };
+        self.emitter.commit(CommittedPayload::Warning {
+            code: EFFORT_WARNING.to_owned(),
+            message: format!(
+                "provider {} model {} rejected reasoning effort {rejected}; {from}; {next}",
+                self.settings.provider, self.settings.model
+            ),
+            hint: Some(format!(
+                "choose another level with /effort or --effort, or {REASONING_CAPABILITIES_HINT}"
+            )),
+        });
+        Ok(())
     }
 
     /// Remember or clear the explicit effort for the model this session asks.
@@ -1719,12 +2361,47 @@ impl Session {
     /// What the first commit writes: `session.created` for the model in use,
     /// then, when levels were chosen on other models before the first message,
     /// the switches that replay them and the return to this one. `session.created`
-    /// holds one level, so a resume would otherwise forget the rest.
+    /// holds one level, so a resume would otherwise forget the rest. The name comes
+    /// last, for a session that had one before it had a log.
     fn identity_records(&self) -> Vec<CommittedPayload> {
         let current = (self.settings.provider.clone(), self.settings.model.clone());
         let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
         records.extend(self.reasoning.records(&self.settings, &current));
+        records.extend(self.beside_identity.iter().cloned());
         records
+    }
+
+    /// Record that this session may not write to its project, which a resume
+    /// reads back with [`recorded_read_only`].
+    ///
+    /// Only the record: what holds the session to it is its [`Place`] and its executor.
+    pub fn record_read_only(&mut self) {
+        self.record_beside_identity(CommittedPayload::SessionReadOnly {});
+    }
+
+    /// Give this session the name a person chose for it before its first message,
+    /// which no generated title then replaces. Answers the name as it is shown.
+    pub fn name(&mut self, name: &str) -> std::result::Result<String, NameRefusal> {
+        let title = chosen_title(&self.redaction.redact_text(name))?;
+        self.auto_title = false;
+        self.record_beside_identity(CommittedPayload::SessionRenamed {
+            title: title.clone(),
+            generated: false,
+        });
+        Ok(title)
+    }
+
+    /// Write `record` right after the record that names the session, or now when the
+    /// log already has that one.
+    fn record_beside_identity(&mut self, record: CommittedPayload) {
+        let identity = self.identity.clone();
+        let _settling = identity.settling();
+        if identity.written() {
+            self.emitter.commit(record);
+            return;
+        }
+        self.beside_identity.push(record);
+        identity.seal(self.identity_records());
     }
 
     /// Refuse an effort the current model does not declare.
@@ -1783,6 +2460,7 @@ impl Session {
             self.redaction.clone(),
         );
         permissions.ask_at(self.desk());
+        self.follow_history(&permissions, true);
         permissions.restore(self.remembered.clone());
         let workspace = &self.shell.settings().workspace_root;
         permissions.work_in(permission::checkout_of(workspace, workspace));
@@ -1793,8 +2471,15 @@ impl Session {
     /// Decide this session's commands by what the session that started it has,
     /// answers included. Nothing its own log says is taken up.
     pub fn inherit_permissions(&mut self, permissions: Arc<Permissions>) {
+        self.follow_history(&permissions, false);
         self.permissions = permissions;
         self.install_checkpoint();
+    }
+
+    /// Tell `permissions` what this session does and did, for its reviews.
+    fn follow_history(&mut self, permissions: &Permissions, owners: bool) {
+        let past = std::mem::take(&mut self.past);
+        permissions.follow(&self.settings.session_id, &self.emitter, &past, owners);
     }
 
     pub(crate) fn permissions(&self) -> Arc<Permissions> {
@@ -1804,18 +2489,20 @@ impl Session {
     /// Hold what a script invokes, and what a job is given, to the same
     /// permissions as a line. Again on a reload, because all of it can change.
     fn install_checkpoint(&self) {
+        self.publish_surroundings();
         let Some(dispatcher) = &self.settings.dispatcher else {
             return;
         };
         let checkpoint = Checkpoint {
             gate: self.gate(),
-            around: self.surroundings(None),
+            around: self.surroundings(None, None),
             clocks: Arc::clone(&self.call_clocks),
         };
         dispatcher.install_checkpoint(checkpoint);
         if let Some(background) = self.shell.background() {
             background.set_passes(Arc::new(permission::JobPasses {
                 permissions: Arc::clone(&self.permissions),
+                read_only: self.place.read_only,
                 dispatcher: Arc::downgrade(dispatcher),
             }));
         }
@@ -1830,6 +2517,12 @@ impl Session {
             seat: self.place.seat.clone(),
             hooks: self.hooks.clone(),
             read_only: self.place.read_only,
+            reviews: Reviews {
+                session: self.settings.session_id.clone(),
+                tree: self.place.tree.clone(),
+                posture: self.shell.posture(),
+                session_dir: self.settings.session_dir.clone(),
+            },
         }
     }
 
@@ -1883,11 +2576,12 @@ impl Session {
         };
         let emitter = self.emitter.clone();
         let identity = self.identity.clone();
+        let redaction = self.redaction.clone();
         let prompt = prompt.to_owned();
         self.title_task = Some(tokio::spawn(async move {
             // A title that cannot be had is not an event: the session is fine and
             // the first line of its first message is still its title.
-            let Ok(title) = crate::titler::generate(&*providers, &prompt).await else {
+            let Ok(title) = crate::titler::generate(&*providers, &redaction, &prompt).await else {
                 return;
             };
             // The record that names the session is in the log before a name can
@@ -1927,10 +2621,46 @@ impl Session {
             dispatcher.set_redaction(redaction.clone());
         }
         self.shell.withhold(redaction.withheld());
+        self.hooks.set_confinement(&self.shell);
         self.hooks.set_redaction(&redaction);
         self.redaction = redaction;
         self.redact_job_logs();
         self.publish_aside();
+    }
+
+    /// Install the slash commands of the host, so that a message can name the skills among
+    /// them. A reload replaces them.
+    pub fn set_slash_commands(&mut self, commands: Vec<Arc<SlashCommandEntry>>) {
+        self.names.skills.replace(commands);
+    }
+
+    /// Install what a message can name after an `@` besides files.
+    pub fn set_reference_sources(&mut self, sources: Vec<Arc<dyn ReferenceSource>>) {
+        self.names.references.replace(sources);
+    }
+
+    /// Read the names in the first message this session is sent as `first` says, for a
+    /// session that takes the place of the one the message was typed in. Every later
+    /// message is read where this session works, and so is one that comes after a command
+    /// the person ran, for which the session was moved then.
+    pub fn set_first_names(&mut self, first: FirstNames) {
+        self.names.set_first(first);
+    }
+
+    /// The name that is to be recorded with the first record.
+    pub(crate) fn called(&self) -> Option<&str> {
+        self.beside_identity
+            .iter()
+            .rev()
+            .find_map(|record| match record {
+                CommittedPayload::SessionRenamed { title, .. } => Some(title.as_str()),
+                _ => None,
+            })
+    }
+
+    /// Where names are looked up, shared with the handles that take messages.
+    pub(crate) fn lookup(&self) -> names::Lookup {
+        self.names.clone()
     }
 
     /// Background job logs are redacted as they are written, so the service
@@ -1981,6 +2711,11 @@ impl Session {
     pub fn set_context_policy(&mut self, policy: Arc<dyn ContextPolicy>) {
         self.context_policy = policy;
         self.publish_aside();
+    }
+
+    /// The host's explicit reload entry point, when one was installed.
+    pub(crate) fn refresher(&self) -> Option<Arc<dyn SessionRefresher>> {
+        self.refresher.clone()
     }
 
     /// Install the host's explicit reload entry point.
@@ -2082,7 +2817,12 @@ impl Session {
         // Adopt the surviving background service only once nothing fallible is
         // left: a failed reload must leave the old shell's service untouched.
         refresh.shell.adopt_background(self.shell.background());
+        refresh.shell.lent_by(self.place.tree.attached_env());
+        if let Some(room) = self.place.tree.room() {
+            refresh.shell.set_room(room);
+        }
         self.shell = refresh.shell;
+        self.hooks.set_confinement(&self.shell);
         self.hooks.set_ending(false);
         let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
@@ -2104,13 +2844,20 @@ impl Session {
         if let Some(permissions) = &refresh.permissions {
             self.permissions.configure(permissions);
         }
+        if let Some(review) = refresh.review {
+            self.permissions.review_with(review);
+        }
         if withdrawn {
             self.remember_reasoning(&None);
         }
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
+        self.names.skills.replace(refresh.slash_commands);
+        self.names.references.replace(refresh.reference_sources);
+        self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
+        self.untried_effort = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
         self.publish_aside();
@@ -2158,6 +2905,12 @@ impl Session {
         let retained = chosen
             .clone()
             .filter(|effort| refresh.reasoning.supports(effort));
+        if retained.is_none() {
+            refresh
+                .reasoning
+                .check_default(&self.settings.provider, &self.settings.model)
+                .map_err(|(problem, hint)| Error::Invalid(format!("{problem}; {hint}")))?;
+        }
         if let Some(effort) = retained.as_ref().or(refresh.reasoning.default.as_ref()) {
             refresh
                 .provider
@@ -2361,7 +3114,15 @@ impl Session {
             // A driver answers its sender once the turn's start is recorded, and
             // a refused message records none.
             .inspect_err(|error| self.report_turn_start(Err(error.clone())))?;
-        self.begin_turn(turn_id, input, attachments, TurnOrigin::User, cancel)
+        let origin = TurnOrigin::User {
+            sent: None,
+            queue_id: None,
+            refused: None,
+            names: Names::default(),
+            from: None,
+            typed: None,
+        };
+        self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
     }
 
@@ -2369,14 +3130,25 @@ impl Session {
     /// when it was accepted, for the model the session had then. A model it has since
     /// moved to that does not take them reads of each in words, as it does of any
     /// other file in the transcript.
+    ///
+    /// `refused` says that nobody could read the provider's key while the message waited
+    /// for it, so the turn fails for that without asking again.
     pub(crate) async fn send_accepted(
         &mut self,
         turn_id: TurnId,
-        input: &str,
-        files: Vec<ContentPart>,
+        message: Accepted,
+        refused: Option<Error>,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.begin_turn(turn_id, input, files, TurnOrigin::User, cancel)
+        let origin = TurnOrigin::User {
+            names: message.names(),
+            sent: message.sent,
+            queue_id: message.queue_id,
+            refused,
+            from: message.input.from,
+            typed: message.input.typed.map(Into::into),
+        };
+        self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
     }
 
@@ -2445,6 +3217,14 @@ impl Session {
         // The task that drives the session closes it when the turn is over.
         self.turn.steering.open(turn_id.clone());
         self.announce_start().await;
+        // Whoever changes the files from outside is let finish first.
+        let _files = match &self.settings.session_dir {
+            Some(dir) => tokio::select! {
+                lock = TurnLock::wait(dir) => lock,
+                () = cancel.cancelled() => None,
+            },
+            None => None,
+        };
         let outcome = self
             .run_turn(turn_id, input, attachments, origin, cancel)
             .await;
@@ -2478,6 +3258,25 @@ impl Session {
         self.permissions.settle();
     }
 
+    /// The key this session's requests name their prompt cache by.
+    fn cache_key(&self) -> String {
+        self.identity
+            .cache_key()
+            .unwrap_or_else(|| self.settings.session_id.to_string())
+    }
+
+    /// What does the same as [`ensure_created`](Self::ensure_created) for a message that
+    /// is written down while something else holds the session.
+    pub(crate) fn begins_log(&self) -> impl Fn() + Send + Sync + 'static {
+        let identity = self.identity.clone();
+        let permissions = Arc::clone(&self.permissions);
+        let emitter = self.emitter.clone();
+        move || {
+            identity.ensure_created(&emitter);
+            permissions.settle();
+        }
+    }
+
     /// The record that names this session, for a handle that starts children from it.
     #[must_use]
     pub fn identity(&self) -> Identity {
@@ -2494,6 +3293,7 @@ impl Session {
         let own = self.identity.clone();
         let _settling = identity.settling();
         identity.seal(self.identity_records());
+        identity.share_cache(own.cache_key());
         // Everything a commit raised from here on sees is settled: either the
         // record it is about to write says this session, or the handle it reads
         // finds the record already in the log.
@@ -2573,24 +3373,26 @@ impl Session {
     }
 
     /// Run the user-message point, with configured handlers seeing the edits the
-    /// plugin hooks made to the input.
+    /// plugin hooks made to the input. Input that came `from` somewhere else is said to be
+    /// from outside, whatever its `source`.
     async fn user_message_hooks(
         &self,
         input: &mut String,
         source: &str,
+        from: Option<&str>,
         cancel: &CancellationToken,
     ) -> Verdict {
-        let (edited, verdict) = self
-            .hooks
-            .run_user_message(UserMessageInput::new(std::mem::take(input)), Some(cancel))
-            .await;
+        let from = from.map(str::to_owned);
+        let read = UserMessageInput::new(std::mem::take(input)).with_from(from.clone());
+        let (edited, verdict) = self.hooks.run_user_message(read, Some(cancel)).await;
         *input = edited.input;
         if !matches!(verdict, Verdict::Continue) {
             return verdict;
         }
         let mut payload = self.hook_payload(HookPoint::UserMessage);
         payload.prompt = Some(input.clone());
-        payload.source = Some(source.to_owned());
+        payload.source = Some(if from.is_some() { "outside" } else { source }.to_owned());
+        payload.name = from;
         self.hooks.observe(payload, Some(cancel)).await
     }
 
@@ -2614,6 +3416,79 @@ impl Session {
                     .to_owned(),
             ),
         });
+    }
+
+    /// Read what `names` hold into `text`, or say why the message cannot be
+    /// sent: a skill it names cannot be loaded. `None` when the turn was cancelled
+    /// meanwhile.
+    ///
+    /// Once the provider is prepared, because what is read is recorded, and redaction may
+    /// know its key only then. Before the `user_message` hooks, because they decide about
+    /// all the model is told.
+    async fn read_names(
+        &self,
+        text: String,
+        names: Names,
+        cancel: &CancellationToken,
+    ) -> Option<Result<names::Read, Warning>> {
+        let Names { expand, elsewhere } = names;
+        if expand.is_empty() {
+            return Some(Ok(names::Read::unnamed(text)));
+        }
+        let Elsewhere { folder, skills } = elsewhere.unwrap_or_else(|| self.names.here());
+        let named = names::skills(&text, &expand);
+        let loaded = match skills.load(&named, cancel).await? {
+            Ok(loaded) => loaded,
+            Err(unsent) => return Some(Err(unsent)),
+        };
+        let read = async {
+            let referred = self.names.references.read(&text, &expand).await;
+            blocking(move || Ok(names::read(text, &loaded, &expand, referred, &folder))).await
+        };
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => None,
+            read = read => read.ok().map(Ok),
+        }
+    }
+
+    /// Say what a message that was just recorded does not carry though it names it.
+    fn warn_unread(&self, unread: Option<Warning>) {
+        if let Some(unread) = unread {
+            self.warn_of_names("mention_unread", unread);
+        }
+    }
+
+    /// Say that a changed config was left alone, once nobody waits for the answer.
+    pub(crate) fn config_not_applied(&self, error: &Error) {
+        self.warn_of_names(
+            "config_not_applied",
+            Warning::new(
+                format!(
+                    "the changed config was not applied: {}",
+                    crate::permissions::plain_error(error)
+                ),
+                "the session keeps its settings; fix the config, then run /reload",
+            ),
+        );
+    }
+
+    fn warn_of_names(&self, code: &str, mut warning: Warning) {
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut warning.message);
+        }
+        self.emitter.commit(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: warning.message,
+            hint: Some(warning.hint),
+        });
+    }
+
+    /// Take back a message that names a skill which cannot be loaded, and say so. The log
+    /// has no message of it, as when a `user_message` hook refuses one.
+    fn refuse_unloaded(&self, queue_id: Option<&QueueId>, why: Warning) {
+        self.withdraw(queue_id, Withdrawal::Refused);
+        self.warn_of_names("skill_not_loaded", why);
     }
 
     /// Ask the `session.start` hooks, once, before the first turn.
@@ -2824,6 +3699,8 @@ impl Session {
         stopped_by: Option<StoppedBy>,
     ) {
         self.turn.open = None;
+        // First, so what the log has as steered after this record was not for this turn.
+        self.turn.steering.shut();
         self.emitter.commit(CommittedPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
@@ -2832,6 +3709,9 @@ impl Session {
         // What a surface asks of an idle session is read from here, so it has to
         // include the turn that just ended.
         self.sync_context();
+        self.hooks
+            .run_turn_end(TurnEndInput::new(turn_id.clone(), reason))
+            .await;
         let mut payload = self.hook_payload(HookPoint::TurnEnd);
         payload.turn_id = Some(turn_id.to_string());
         payload.reason = Some(
@@ -2924,6 +3804,18 @@ impl Session {
         }
     }
 
+    /// End a turn that was cut short before its message was recorded.
+    ///
+    /// An interrupt is a person's word on the message too. The end of the session is
+    /// nobody's, so the log goes on saying that the message waits.
+    async fn finish_unread(&mut self, turn_id: &TurnId, origin: &TurnOrigin) -> Turn {
+        if self.interrupt_source() != "session_end" {
+            self.withdraw(origin.queue_id(), Withdrawal::Interrupted);
+        }
+        self.turn_started(turn_id);
+        self.finish_interrupted(turn_id).await
+    }
+
     /// The session as `session.created` recorded it, with this run's prompt and
     /// model: what a hook at either end of the session is shown.
     fn info(&self) -> SessionInfo {
@@ -2940,36 +3832,84 @@ impl Session {
         )
     }
 
-    /// Commit `text` as a message from the person and add it to the transcript.
+    /// Commit `text` as a message from the person and add it to the transcript, or as one
+    /// `from` somewhere else, which the model is told is not theirs.
     ///
     /// The one place a person's words enter the log, so the message that opens a
     /// turn and one steered into it are redacted and recorded alike. `steered` says
     /// only which of the two it was: the model reads both the same way. What comes
     /// back is the text as it was recorded, after redaction.
     ///
+    /// `typed` is what the person typed, which is recorded when it is not the text.
+    ///
     /// `attachments` are the stored files that came with it. They go first, ahead
     /// of the text, which is how the model reads them and how an endpoint expects
     /// them; redaction is a text pass and never reads them.
+    #[allow(clippy::too_many_arguments)]
     fn record_user_message(
         &mut self,
         mut text: String,
         attachments: Vec<ContentPart>,
+        typed: Option<String>,
         steered: bool,
+        sent: Option<Moment>,
+        queue_id: Option<QueueId>,
+        mut from: Option<String>,
     ) -> String {
+        let typed = typed.map(|typed| self.redaction.redact_text(&typed));
+        // An agent's messages belong to the work of the session the owner opened, which
+        // hears of the ones that are the owner's where they are sent.
+        if let Some(sent) = sent
+            && self.depth() == 0
+            && from.is_none()
+        {
+            self.place.tree.attention().owner_spoke(sent);
+        }
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
+            if let Some(from) = &mut from {
+                pass.name(from);
+            }
         }
+        let typed = typed.filter(|typed| *typed != text);
         let msg_id = MsgId::from(self.mint("msg"));
-        let mut content = attachments;
-        content.push(ContentPart::Text { text: text.clone() });
-        let payload = CommittedPayload::UserMessage {
-            msg_id,
-            content,
-            steered,
+        let payload = match from {
+            Some(from) => CommittedPayload::OutsideMessage {
+                msg_id,
+                content: outside::fenced(&from, attachments, text.clone()),
+                from,
+                steered,
+                queue_id,
+            },
+            None => {
+                let mut content = attachments;
+                // A provider may refuse a part that says nothing, and files are a message.
+                if !text.trim().is_empty() || content.is_empty() {
+                    content.push(ContentPart::Text { text: text.clone() });
+                }
+                CommittedPayload::UserMessage {
+                    msg_id,
+                    content,
+                    typed,
+                    steered,
+                    queue_id,
+                }
+            }
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
         text
+    }
+
+    /// Record that the message `queue_id` names leaves the queue without being sent, if
+    /// the log says that it waited.
+    fn withdraw(&self, queue_id: Option<&QueueId>, why: Withdrawal) {
+        if let Some(queue_id) = queue_id {
+            self.emitter.commit(CommittedPayload::MessageWithdrawn {
+                queue_id: queue_id.clone(),
+                why,
+            });
+        }
     }
 
     /// Commit `text` as a developer message: words the harness put in the
@@ -3025,7 +3965,7 @@ impl Session {
     fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
         let mut left_out = BTreeSet::new();
         for message in messages {
-            let Message::User { content, .. } = message else {
+            let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
                 continue;
             };
             for part in content {
@@ -3057,7 +3997,9 @@ impl Session {
             messages
                 .iter()
                 .filter_map(|message| match message {
-                    Message::User { content, .. } => Some(content),
+                    Message::User { content, .. } | Message::Outside { content, .. } => {
+                        Some(content)
+                    }
                     _ => None,
                 })
                 .flatten()
@@ -3112,11 +4054,30 @@ impl Session {
     ) -> ControlFlow<Verdict, bool> {
         let mut delivered = false;
         while !cancel.is_cancelled()
-            && let Some((mut text, listed)) = self.turn.steering.next()
+            && let Some((text, names, from, queue_id)) = self.turn.steering.next()
         {
+            // An interrupt while it is read leaves it as it was typed, for the turn that
+            // the task driving the session makes of it.
+            let Some(read) = self.read_names(text, names, cancel).await else {
+                break;
+            };
+            let names::Read { mut text, warning } = match read {
+                Ok(read) => read,
+                Err(unsent) => {
+                    if let Some(message) = self.turn.steering.read(queue_id.as_ref()) {
+                        self.refuse_unloaded(message.queue_id.as_ref(), unsent);
+                        self.emitter.commit(CommittedPayload::SteerRefused {
+                            turn_id: turn_id.clone(),
+                        });
+                    }
+                    continue;
+                }
+            };
             let mut refused = None;
             if self.hooks.has(HookPoint::UserMessage) {
-                let verdict = self.user_message_hooks(&mut text, "steered", cancel).await;
+                let verdict = self
+                    .user_message_hooks(&mut text, "steered", from.as_deref(), cancel)
+                    .await;
                 // A cancel that landed while the hooks ran leaves the chain
                 // answering `Continue` for hooks that never finished, so the input
                 // cannot be committed as though they had: it stays as typed, for
@@ -3131,17 +4092,34 @@ impl Session {
             }
             // It waited while the hooks read it, so a person may have it back, and
             // then what they made of it no longer matters.
-            let Some(message) = self.turn.steering.read(listed.as_ref()) else {
+            let Some(message) = self.turn.steering.read(queue_id.as_ref()) else {
                 continue;
             };
             if let Some(verdict) = refused {
+                self.withdraw(message.queue_id.as_ref(), Withdrawal::Refused);
                 self.emitter.commit(CommittedPayload::SteerRefused {
                     turn_id: turn_id.clone(),
                 });
                 self.warn_blocked_user_message(&verdict);
                 return ControlFlow::Break(verdict);
             }
-            self.record_user_message(text, message.files, true);
+            let Accepted {
+                input,
+                files,
+                sent,
+                queue_id,
+                ..
+            } = message;
+            self.record_user_message(
+                text,
+                files,
+                Some(input.text),
+                true,
+                sent,
+                queue_id,
+                input.from,
+            );
+            self.warn_unread(warning);
             delivered = true;
         }
         ControlFlow::Continue(delivered)
@@ -3193,35 +4171,66 @@ impl Session {
         turn_id: TurnId,
         input: &str,
         attachments: Vec<ContentPart>,
-        origin: TurnOrigin,
+        mut origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.turn.begin();
-        // A turn cancelled before it starts still records its input, as it did
-        // before preparation existed, and asks nothing of the provider.
+        // A turn cancelled before it starts asks nothing of the provider, so nobody knows
+        // the key that a person's message may have in it. What the harness says is recorded
+        // all the same, because nobody would say it again.
         let preparation = if cancel.is_cancelled() {
+            if matches!(origin, TurnOrigin::User { .. }) {
+                return Ok(self.finish_unread(&turn_id, &origin).await);
+            }
             None
+        } else if let Some(refused) = origin.refused() {
+            Some(Err(refused))
         } else {
             // Resolve anything the provider needs, such as a keychain-backed key,
             // before the input or redaction snapshots are written. The wait runs as
             // an awaited task off the actor so an interrupt still reaches it.
             let Some(result) = prepare_unless_cancelled(self.provider.as_ref(), cancel).await
             else {
-                self.turn_started(&turn_id);
-                return Ok(self.finish_interrupted(&turn_id).await);
+                return Ok(self.finish_unread(&turn_id, &origin).await);
             };
             Some(result)
         };
 
         let mut text = input.to_owned();
+        let mut unread = None;
+        // Not for a turn that was cancelled before it started: nobody waits for it, so
+        // its message is recorded as it was typed.
+        if preparation.is_some()
+            && let TurnOrigin::User { names, .. } = &mut origin
+        {
+            let names = std::mem::take(names);
+            let Some(read) = self.read_names(text, names, cancel).await else {
+                return Ok(self.finish_unread(&turn_id, &origin).await);
+            };
+            let read = match read {
+                Ok(read) => read,
+                Err(unsent) => {
+                    self.refuse_unloaded(origin.queue_id(), unsent);
+                    self.turn_started(&turn_id);
+                    self.turn_finished(&turn_id, TurnReason::Stopped, None)
+                        .await;
+                    return Ok(Turn {
+                        reason: TurnReason::Stopped,
+                        stopped_by: None,
+                    });
+                }
+            };
+            (text, unread) = (read.text, read.warning);
+        }
         if let Some(turn) = self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
             return Ok(turn);
         }
         if matches!(origin, TurnOrigin::Mail) {
             self.deliver_mail(false).await;
         } else {
-            self.record_input(text, attachments, origin);
+            self.record_input(text, input, attachments, origin);
         }
+        self.warn_unread(unread);
 
         self.turn_started(&turn_id);
         let Some(preparation) = preparation else {
@@ -3287,15 +4296,16 @@ impl Session {
                 return Err(self.fail_unprepared(&turn_id, error).await);
             }
 
-            let reply = match ModelRound::new(self, &turn_id)
-                .run(cancel, std::mem::take(&mut opening))
-                .await
-            {
-                Round::Reply(reply) => reply,
+            let first = std::mem::take(&mut opening);
+            let reply = match self.ask_model(&turn_id, cancel, first).await {
+                Round::Reply(reply) => {
+                    self.untried_effort = None;
+                    reply
+                }
                 Round::Interrupted(reply) => {
                     return self.interrupt_round(&turn_id, reply, cancel).await;
                 }
-                Round::Failed { error, said } => {
+                Round::Failed { error, said, .. } => {
                     return self.fail_round(&turn_id, error, said, cancel).await;
                 }
                 Round::Stopped(verdict) => {
@@ -3322,13 +4332,15 @@ impl Session {
         origin: &TurnOrigin,
         cancel: &CancellationToken,
     ) -> Option<Turn> {
-        if matches!(origin, TurnOrigin::User) && self.hooks.has(HookPoint::UserMessage) {
-            let verdict = self.user_message_hooks(text, "user", cancel).await;
+        if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
+            let verdict = self
+                .user_message_hooks(text, "user", origin.from(), cancel)
+                .await;
             if cancel.is_cancelled() {
-                self.turn_started(turn_id);
-                return Some(self.finish_interrupted(turn_id).await);
+                return Some(self.finish_unread(turn_id, origin).await);
             }
             if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
+                self.withdraw(origin.queue_id(), Withdrawal::Refused);
                 self.warn_blocked_user_message(&verdict);
                 return Some(self.stop_turn(turn_id, &verdict).await);
             }
@@ -3345,10 +4357,10 @@ impl Session {
                 .run_turn_start(TurnStartInput::new(turn_id.clone(), messages), Some(cancel))
                 .await;
             if cancel.is_cancelled() {
-                self.turn_started(turn_id);
-                return Some(self.finish_interrupted(turn_id).await);
+                return Some(self.finish_unread(turn_id, origin).await);
             }
             if verdict.is_stop() {
+                self.withdraw(origin.queue_id(), Withdrawal::Refused);
                 return Some(self.stop_turn(turn_id, &verdict).await);
             }
         }
@@ -3356,18 +4368,40 @@ impl Session {
     }
 
     /// Commit the message that opens a turn.
-    fn record_input(&mut self, text: String, attachments: Vec<ContentPart>, origin: TurnOrigin) {
+    fn record_input(
+        &mut self,
+        text: String,
+        input: &str,
+        attachments: Vec<ContentPart>,
+        origin: TurnOrigin,
+    ) {
         match origin {
-            TurnOrigin::User => {
+            TurnOrigin::User {
+                sent,
+                queue_id,
+                from,
+                typed,
+                ..
+            } => {
                 // A session with no message from a person yet starts its title
                 // here, even if a developer turn ran first: a resume or a fork
-                // brings a person's history with it and keeps the title it has.
-                let first = !self
-                    .transcript
-                    .entries()
-                    .iter()
-                    .any(|entry| matches!(entry.message, Message::User { .. }));
-                let text = self.record_user_message(text, attachments, false);
+                // brings a person's history with it and keeps the title it has. One that
+                // began with text from somewhere else is called by where that came from,
+                // which a title a model made of it would not say.
+                let written = |message: &Message| {
+                    matches!(message, Message::User { .. } | Message::Outside { .. })
+                };
+                let entries = self.transcript.entries();
+                let first = from.is_none() && !entries.iter().any(|entry| written(&entry.message));
+                let text = self.record_user_message(
+                    text,
+                    attachments,
+                    Some(typed.map_or_else(|| input.to_owned(), Into::into)),
+                    false,
+                    sent,
+                    queue_id,
+                    from,
+                );
                 if first {
                     self.title_from(&text);
                 } else {
@@ -3455,6 +4489,9 @@ impl Session {
             self.set_rejected_for_length(true);
         } else if error.status().is_some() {
             self.set_rejected_for_length(false);
+        }
+        if crate::provider::rejects_effort(&error) {
+            self.give_up_rejected_effort()?;
         }
         self.turn_finished(turn_id, TurnReason::Error, None).await;
         Err(error)
@@ -3703,15 +4740,23 @@ impl Session {
         let call = BashCall::new(args, call_id.clone());
         let call = self.before_tool(call, &call_id, cancel).await?;
         let args = call.args;
+        // A hook can have named another shell.
+        if let Err(note) = named_well(&args) {
+            self.finish_tool(unrun_finished(call_id, self.scrubbed(note)));
+            return None;
+        }
+        // Every run of the call starts from this, and only the last one's report is
+        // kept.
+        let state = args.shell.as_deref().map(|name| self.shells.state(name));
         // After the hooks, because one of them may have rewritten the command, and
         // before anything of it starts.
-        let permitted = match self.permit(&call_id, &args, cancel).await {
+        let mut permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
             Settled::Runs(permitted) => permitted,
             Settled::Refused(refusal) => return self.refuse(call_id, refusal),
             // Answered as interrupted, the way a call the loop skipped is.
             Settled::Cancelled => return None,
         };
-        if !self.start_tool(&call_id, &args, cancel) {
+        if !self.start_tool(&call_id, &args, permitted.allowed.take(), cancel) {
             return None;
         }
 
@@ -3722,6 +4767,7 @@ impl Session {
             approved,
             commands,
             hardened_git,
+            allowed: _,
         } = permitted;
         let policy = self.permissions.policy();
         let files = permission::file_access(&policy, &approved);
@@ -3739,6 +4785,7 @@ impl Session {
         });
         let mut env = permission::command_env(
             &self.permissions,
+            self.place.read_only,
             scope.as_ref().map(CallScope::env).unwrap_or_default(),
         );
         if hardened_git {
@@ -3761,6 +4808,7 @@ impl Session {
             files: Some(&files),
             watch_files: policy.asks_about_files(),
             env: &env,
+            named: state.as_ref(),
             root: scope.as_ref().map(CallScope::root),
             ..ShellCall::new(call_id.as_str(), &args.command)
         };
@@ -3774,13 +4822,19 @@ impl Session {
                     cancel,
                     live: &tap,
                     clock: Some(clock.clock()),
+                    named: args.shell.as_deref(),
                 },
             )
             .await;
         tap.finish();
 
         let payload = match outcome {
-            Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
+            Ok(mut outcome) => {
+                let after = outcome.state.take();
+                let shell = self.leave_shell(args.shell.as_deref(), state, after);
+                self.ran(&call_id, outcome, shell, note.as_deref(), cancel)
+                    .await
+            }
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
         };
         self.finish_tool(payload);
@@ -3788,19 +4842,48 @@ impl Session {
         self.permissions.unanswered().map(stopped_for)
     }
 
+    /// Hold what a command left for the next one in its named shell, and say so for
+    /// the record. Whether the shell was new comes with it.
+    fn leave_shell(
+        &mut self,
+        name: Option<&str>,
+        before: Option<ShellState>,
+        after: Option<std::result::Result<ShellState, String>>,
+    ) -> (ShellRecord, bool) {
+        let Some(name) = name else {
+            return (ShellRecord::default(), false);
+        };
+        let (state, unsaved) = match after {
+            Some(Ok(state)) => (state, None),
+            Some(Err(why)) => (before.unwrap_or_default(), Some(why)),
+            None => (before.unwrap_or_default(), None),
+        };
+        let cwd = self.shell.start_dir(None, Some(&state));
+        let Kept { new, replaced } = self.shells.keep(name, state);
+        let record = ShellRecord::new(name, self.scrubbed(cwd.display().to_string()))
+            .with_unsaved(unsaved)
+            .with_replaced(replaced);
+        (record, new)
+    }
+
     /// Hold a line against the owner's permissions, and ask when they say to.
     async fn permit(
         &self,
         call_id: &CallId,
         args: &BashArgs,
+        state: Option<&ShellState>,
         cancel: &CancellationToken,
     ) -> Settled {
         let gate = self.gate();
-        let around = self.surroundings(args.dir.as_deref());
+        let around = self.surroundings(args.dir.as_deref(), args.shell.as_deref().zip(state));
         let answers = self.permissions.follow_answers();
         let examined = gate.examine(&args.command, around.clone(), cancel).await;
         let Some(examined) = examined else {
-            return Settled::Runs(Permitted::default());
+            let policy = self.permissions.policy();
+            return Settled::Runs(Permitted {
+                allowed: Some(policy.allowance(AllowedBy::Mode)),
+                ..Permitted::default()
+            });
         };
         gate.settle(
             Asked {
@@ -3817,13 +4900,19 @@ impl Session {
         .await
     }
 
-    /// What a line run in `dir` can reach and call.
-    fn surroundings(&self, dir: Option<&str>) -> Surroundings {
+    /// What a line run in `dir` can reach and call, in a named shell if any.
+    fn surroundings(&self, dir: Option<&str>, shell: Option<(&str, &ShellState)>) -> Surroundings {
         let settings = self.shell.settings();
+        let state = shell.map(|(_, state)| state);
         // A directory that is not there fails the call when it starts, whatever
         // is decided here.
-        let dir =
-            servo_agent_sdk::resolve_dir(&settings.workspace_root, dir, settings.home.as_deref());
+        let dir = self.shell.start_dir(dir, state);
+        let usual_path = self
+            .shell
+            .path()
+            .map(Into::into)
+            .or_else(|| std::env::var_os("PATH"));
+        let own_path = state.filter(|state| state.changes_path());
         let posture = self.shell.posture();
         let mut writable = posture.writable_paths;
         writable.extend(settings.temp_dir.clone());
@@ -3834,11 +4923,11 @@ impl Session {
             dir,
             home: settings.home.clone(),
             writable,
-            path: self
-                .shell
-                .path()
-                .map(Into::into)
-                .or_else(|| std::env::var_os("PATH")),
+            path: match own_path {
+                // Without one, bash still looks in places of its own.
+                Some(state) => Some(self.shell.path_in(state).unwrap_or_default().into()),
+                None => usual_path.clone(),
+            },
             confined: posture.sandboxed,
             hosted: self
                 .settings
@@ -3846,6 +4935,13 @@ impl Session {
                 .as_ref()
                 .map(|dispatcher| Arc::new(dispatcher.hosted()))
                 .unwrap_or_default(),
+            shell: shell.map(|(name, state)| InShell {
+                name: name.to_owned(),
+                changed: state.changed(),
+                may_alter_commands: state.may_alter_commands(),
+                home: state.home(settings.home.as_deref()),
+                usual_path: own_path.map(|_| usual_path.unwrap_or_default()),
+            }),
         }
     }
 
@@ -3877,6 +4973,7 @@ impl Session {
             serde_json::from_str::<BashArgs>(&call.arguments_raw)
                 .map_err(|error| format!("invalid arguments: {error}"))
                 .and_then(described)
+                .and_then(|args| named_well(&args).map(|()| args))
         }
     }
 
@@ -3932,7 +5029,13 @@ impl Session {
     }
 
     /// Commit `tool.started`, answering whether the command may run.
-    fn start_tool(&self, call_id: &CallId, args: &BashArgs, cancel: &CancellationToken) -> bool {
+    fn start_tool(
+        &self,
+        call_id: &CallId,
+        args: &BashArgs,
+        mut allowed: Option<Allowance>,
+        cancel: &CancellationToken,
+    ) -> bool {
         // The hooks and the shell see the executable arguments; only the
         // recorded copy goes through redaction, so a command that needs a
         // credential can still use it while the log keeps the scrubbed text.
@@ -3940,6 +5043,9 @@ impl Session {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut recorded.description);
             pass.text(&mut recorded.command);
+            if let Some(entry) = allowed.as_mut().and_then(|allowed| allowed.entry.as_mut()) {
+                pass.text(entry);
+            }
         }
 
         // A turn can be interrupted while a hook has the call, and the shell runs
@@ -3955,7 +5061,8 @@ impl Session {
             description: recorded.description,
             command: recorded.command,
             timeout_s: self.shell.applied_timeout_s(args.timeout),
-            shell: None,
+            shell: args.shell.clone(),
+            allowed,
         });
         // No command runs without its start in the log: the turn stops here and
         // recovery closes the call the next time the session is opened.
@@ -3996,16 +5103,22 @@ impl Session {
         &self,
         call_id: &CallId,
         outcome: Outcome,
+        (shell, shell_reset): (ShellRecord, bool),
         note: Option<&str>,
         cancel: &CancellationToken,
     ) -> CommittedPayload {
         let (mut output, annotations) = self.after_hooks(call_id, &outcome, cancel).await;
+        if let Some(room) = self.place.tree.room() {
+            // Nothing waits for the answer, and a panic there is not this call's.
+            let _ = tokio::task::spawn_blocking(move || room.tidy()).await;
+        }
         self.keep_output(&mut output, note);
         let annotations = self.keep_annotations(annotations);
         self.observe_tool_output(call_id, &output, cancel).await;
         CommittedPayload::ToolFinished {
             call_id: call_id.clone(),
-            shell_reset: false,
+            shell_reset,
+            shell,
             cwd: Some(outcome.cwd.display().to_string()),
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(
                 output.duration_ms,
@@ -4148,6 +5261,7 @@ impl Session {
             self.finish_tool(CommittedPayload::ToolFinished {
                 call_id: call_id.clone(),
                 shell_reset: false,
+                shell: ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, String::new())
                     .with_exit_code(None)
@@ -4184,7 +5298,7 @@ impl Session {
 
 /// The bytes `blob` names, checked against its hash: the store is on disk, where
 /// something else may have changed them.
-fn stored_attachment(store: &dyn BlobStore, blob: &BlobRef) -> Result<Vec<u8>> {
+pub(crate) fn stored_attachment(store: &dyn BlobStore, blob: &BlobRef) -> Result<Vec<u8>> {
     let bytes = store
         .read(blob)
         .map_err(|error| Error::Other(format!("attachment {blob} could not be read: {error}")))?;
@@ -4198,7 +5312,7 @@ fn stored_attachment(store: &dyn BlobStore, blob: &BlobRef) -> Result<Vec<u8>> {
 
 /// Run blocking or CPU-heavy work on the blocking pool, so the runtime's thread
 /// keeps driving every other session meanwhile. A panic in `work` unwinds here.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     match tokio::task::spawn_blocking(work).await {
@@ -4280,6 +5394,14 @@ fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk:
     Some((usage, edits.unwrap_or(0)))
 }
 
+/// The prompt cache the last request in the log was sent under.
+fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
+    events.iter().rev().find_map(|event| match &event.payload {
+        EventPayload::ModelRequest { cache_key, .. } => cache_key.clone(),
+        _ => None,
+    })
+}
+
 /// Why a resumed session's first request cannot read the cache its last one wrote.
 ///
 /// Both are compared with what the log says the last request was built from: the
@@ -4356,6 +5478,31 @@ pub(crate) fn identity_of(
     }
 }
 
+/// Whether the log of a session says that it may not write to its project.
+///
+/// A record that a fork copied from its source is about the source.
+#[must_use]
+pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
+    let copied_through = copied_through(events);
+    events.iter().any(|event| {
+        matches!(event.payload, EventPayload::SessionReadOnly {})
+            && event.seq().is_some_and(|seq| seq > copied_through)
+    })
+}
+
+/// The last record a fork copied from its source, or 0 for a session that is none.
+pub(crate) fn copied_through(events: &[servo_agent_sdk::Event]) -> u64 {
+    events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::SessionCreated { forked_from, .. } => {
+                Some(forked_from.as_ref().map_or(0, |from| from.seq))
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
 /// Why an effort the model does not declare was refused.
 fn unsupported_effort_message(
     provider: &str,
@@ -4401,6 +5548,7 @@ fn unrun_finished(call_id: CallId, note: String) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id,
         shell_reset: false,
+        shell: ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, note.clone())
             .with_exit_code(None)
@@ -4434,11 +5582,22 @@ fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
     }
 }
 
+/// Whether a call's `shell` is a name a shell can have, or what the model is told.
+fn named_well(args: &BashArgs) -> std::result::Result<(), String> {
+    if args.has_valid_shell() {
+        return Ok(());
+    }
+    Err(
+        "invalid arguments: shell must be 1 to 32 lower-case letters, digits, `-`, or `_`"
+            .to_owned(),
+    )
+}
+
 /// The session's hooks, bound to the session they run in.
 ///
 /// The chain is built once, before the first hook can run, so a point that is never
 /// reached costs nothing and the per-plugin state a hook keeps is the session's own.
-fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
+fn chain_for(settings: &SessionSettings, shell: &Shell, emitter: Emitter) -> HookChain {
     let chain = HookChain::new(
         &settings.hooks,
         &settings.hook_timeouts,
@@ -4457,6 +5616,7 @@ fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
             .with_depth(settings.depth),
     );
     chain.set_session_dir(settings.session_dir.clone());
+    chain.set_confinement(shell);
     chain
 }
 
@@ -4642,6 +5802,13 @@ const MAX_ANNOTATION_BYTES: usize = 16 * 1024;
 /// The `warning` code for what attachments did to a request.
 const ATTACHMENTS_WARNING: &str = "attachments";
 
+/// The `session.warning` code for earlier thinking a model switch left out.
+const THINKING_WARNING: &str = "thinking_omitted";
+
+/// The `session.warning` code for a reasoning level nothing lists, or one the
+/// endpoint rejected.
+const EFFORT_WARNING: &str = "reasoning_effort";
+
 /// The ending an endpoint's content filter gives a reply it cut.
 pub(crate) const CONTENT_FILTER_FINISH: &str = "content_filter";
 
@@ -4655,9 +5822,13 @@ fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
     }
 }
 
-/// Whether a message from the person holds an attachment.
+/// Whether a message holds an attachment that came with it.
 fn carries_attachment(message: &Message) -> bool {
-    matches!(message, Message::User { content, .. } if content.iter().any(|part| attachment_of(part).is_some()))
+    matches!(
+        message,
+        Message::User { content, .. } | Message::Outside { content, .. }
+            if content.iter().any(|part| attachment_of(part).is_some())
+    )
 }
 
 /// What the model is told in place of an attachment it is declared not to take.
@@ -5283,6 +6454,9 @@ enum Round {
     Failed {
         error: Error,
         said: Reply,
+        /// The request, while its failure is not in the log yet. `None` when nothing
+        /// was sent.
+        sent: Option<Sent>,
     },
     /// A `ModelRequest` hook ended the turn before the model was asked.
     Stopped(Verdict),
@@ -5327,7 +6501,7 @@ fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
 /// The turn is not closed: the log cannot take a `turn.finished` it would trust
 /// either, so the session stops mid-turn and recovery finishes it the next time
 /// the session is opened.
-fn store_error(error: SinkError) -> Error {
+pub(crate) fn store_error(error: SinkError) -> Error {
     Error::Other(format!("the session log could not be written: {error}"))
 }
 
@@ -5466,7 +6640,8 @@ impl ToolCallSlots {
                         .next_back()
                         .map_or(0, |max| max.saturating_add(1));
                     while !self.used.insert(candidate) {
-                        candidate = candidate.saturating_add(1);
+                        // Wraps, because an endpoint can use the last index there is.
+                        candidate = candidate.wrapping_add(1);
                     }
                     candidate
                 };
@@ -5489,6 +6664,11 @@ impl ToolCallSlots {
 }
 
 impl Reply {
+    /// Whether nothing of it arrived.
+    fn is_empty(&self) -> bool {
+        self.blocks.is_empty() && self.calls.is_empty()
+    }
+
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
             ModelDelta::Reasoning(ReasoningDelta {

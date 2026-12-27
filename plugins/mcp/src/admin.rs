@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::config::{Resolved, ServerDef, Transport};
 use crate::connection::{Connections, Status, Transports};
-use crate::error::McpError;
+use crate::error::{Kind, McpError};
 use crate::oauth::LoginPlan;
 
 /// How long a listing waits for one server before reporting it as failed.
@@ -248,10 +248,14 @@ pub fn add_edit(
             ),
         ));
     }
+    let mut entry = def.to_json();
+    if def.disabled {
+        entry["disabled"] = Value::Bool(true);
+    }
     Ok(SettingEdit::new(
         "mcp",
         vec!["servers".to_owned(), def.name.clone()],
-        SettingChange::Set(def.to_json()),
+        SettingChange::Set(entry),
         scope,
     ))
 }
@@ -431,6 +435,30 @@ fn open_browser(url: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// Delete the stored login of the configured server called `name` and keep its entry;
+/// whether there was one.
+///
+/// It applies to a server that is off or not approved too: a login can outlive both.
+pub fn logout(resolved: &Resolved, name: &str, secrets: &SecretsHandle) -> Result<bool, McpError> {
+    let Some(entry) = resolved.servers.get(name) else {
+        return Err(unknown_server(resolved, name));
+    };
+    // Never logged in to, so a locked keychain is not asked.
+    if matches!(entry.def.transport, Transport::Stdio { .. }) {
+        return Ok(false);
+    }
+    if secrets.store().is_none() {
+        return Err(McpError::new(
+            Kind::Config,
+            format!(
+                "the login of the mcp server {name} cannot be looked for: this build has no secret store"
+            ),
+            "enable the secrets plugin, then log out again",
+        ));
+    }
+    forget_login(name, secrets)
 }
 
 /// Delete the stored login for the server called `name`; whether there was one.

@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use servo_agent_sdk::REVIEW_PURPOSE;
 use servo_agent_sdk::protocol::{EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage};
 
 use crate::usage::Day;
@@ -29,12 +30,24 @@ pub(crate) struct RequestRecord {
     pub turn_id: Option<TurnId>,
     /// The first attempt's id, which names the round.
     pub req_id: ReqId,
+    /// What it was for, when it is one beside the conversation.
+    pub purpose: Option<String>,
     pub provider: String,
     pub model: String,
+    /// When it was recorded, as the log writes it.
+    pub at: Option<String>,
     /// The UTC day the round was sent, as `YYYY-MM-DD`.
     pub day: String,
     /// Absent when the round got no reply (an error, or a crash before the reply).
     pub usage: Option<Usage>,
+}
+
+impl RequestRecord {
+    /// Whether it counts as a request. A review of a command does not: what it used
+    /// and cost does.
+    pub(crate) fn counted(&self) -> bool {
+        self.purpose.as_deref() != Some(REVIEW_PURPOSE)
+    }
 }
 
 /// Why a log could not be read.
@@ -110,8 +123,21 @@ pub(crate) fn log_path(servo_home: &Path, session_id: &str) -> PathBuf {
 /// The file cannot be read, is a link, names an unsupported schema, or has a
 /// committed line that is not a record.
 pub(crate) fn read(path: &Path) -> Result<Ledger, LedgerError> {
+    read_with(path, |_, _| Ok(()))
+}
+
+/// [`read`], with each line also given to `beside`, after what it adds to the ledger is
+/// in it.
+pub(crate) fn read_with(
+    path: &Path,
+    mut beside: impl FnMut(&Ledger, Line<'_>) -> Result<(), LedgerError>,
+) -> Result<Ledger, LedgerError> {
     let mut parser = Parser::new();
-    match servo_agent_sdk::visit_committed(path, |line, bytes| parser.accept(line, bytes)) {
+    let visited = servo_agent_sdk::visit_committed(path, |number, bytes| {
+        parser.accept(number, bytes)?;
+        beside(&parser.ledger, Line { number, bytes })
+    });
+    match visited {
         Ok(()) => parser.finish(),
         Err(servo_agent_sdk::LogReadError::Io(error)) => Err(LedgerError::Io(error)),
         Err(servo_agent_sdk::LogReadError::Link(_)) => Err(LedgerError::Link),
@@ -189,6 +215,28 @@ fn parse_reader<R: io::BufRead>(mut reader: R) -> Result<Ledger, LedgerError> {
         parser.accept(index, &line)?;
     }
     parser.finish()
+}
+
+/// One committed line of a log.
+#[derive(Clone, Copy)]
+pub(crate) struct Line<'a> {
+    /// Counted from 1.
+    number: usize,
+    bytes: &'a [u8],
+}
+
+impl Line<'_> {
+    /// The type of the record, when it can be told without parsing it.
+    pub(crate) fn kind(&self) -> Option<&str> {
+        fast_kind(self.bytes)
+    }
+
+    pub(crate) fn event(&self) -> Result<Event, LedgerError> {
+        serde_json::from_slice(self.bytes).map_err(|error| LedgerError::Line {
+            line: self.number,
+            reason: error.to_string(),
+        })
+    }
 }
 
 struct Parser {
@@ -315,6 +363,8 @@ impl Parser {
                         RequestRecord {
                             turn_id: Some(turn_id),
                             req_id,
+                            purpose: None,
+                            at: ts.clone(),
                             provider,
                             model,
                             day: String::new(),
@@ -327,6 +377,7 @@ impl Parser {
             }
             EventPayload::ModelSideRequest {
                 req_id,
+                purpose,
                 provider,
                 model,
                 usage,
@@ -335,6 +386,8 @@ impl Parser {
                 RequestRecord {
                     turn_id: None,
                     req_id,
+                    purpose: Some(purpose),
+                    at: ts.clone(),
                     provider,
                     model,
                     day: String::new(),

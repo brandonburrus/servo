@@ -1,16 +1,16 @@
 ---
-source: plugins/tui/src/view.rs
+source: plugins/tui/src/view/tests.rs
 expression: "drawn(&view, 12)"
 ---
-~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
-  ⋯
+ ~/src/servo ⤷ agents/tui-visual-design
+ ⋯
  ◆ question 39
 
  ◆ question 40
 
 
-╭──────────────────────────────────────────────────────────────╮
-│                                                            → │
-╰──────────────────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────────╮
+ │ What's next?                                             → │
+ ╰────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5               Shift+Enter Newline  Ctrl+O Expand
+ Sonnet 5                    Shift+Enter Newline  Ctrl+O Expand

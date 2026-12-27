@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::FutureExt;
 use servo_agent_sdk::{
     ConfigAdmin, Error, EventPayload, FrontendServices, PermissionAnswer, PermissionId,
-    PermissionMode, PermissionPattern, PermissionReport, Result, SessionHandle, StreamItem,
-    Warning,
+    PermissionMode, PermissionPattern, PermissionReport, Result, RowValue, SessionHandle,
+    StreamItem, Warning,
 };
 
 use super::{Attended, panicked};
@@ -30,11 +30,18 @@ pub(super) fn touches_mode(item: &StreamItem) -> bool {
     )
 }
 
-/// Move `session` to the mode after the one it is on, and answer with that.
-async fn cycle(session: &dyn SessionHandle) -> Result<PermissionMode> {
+/// Move `session` to the mode after the one it is on. Answers with that mode, and with
+/// why `auto` was passed over when it cannot start.
+async fn cycle(session: &dyn SessionHandle) -> Result<(PermissionMode, Option<String>)> {
     let next = session.permissions().await?.mode.next();
-    session.set_permission_mode(next).await?;
-    Ok(next)
+    match session.set_permission_mode(next).await {
+        Err(Error::Invalid(problem)) if next == PermissionMode::Auto => {
+            let after = next.next();
+            session.set_permission_mode(after).await?;
+            Ok((after, Some(problem)))
+        }
+        set => set.map(|()| (next, None)),
+    }
 }
 
 /// The mode the person moved a session to while the one that takes its place was on the
@@ -57,16 +64,15 @@ impl Chosen {
     }
 }
 
-/// Give the session `answer`.
+/// Refuse question `id` if its answer was not `taken`.
 ///
 /// The box closed when the answer was picked, so a question the session goes on
-/// asking has nobody left to answer it: one whose answer is not taken is refused.
-async fn resolve(
+/// asking has nobody left to answer it.
+async fn or_refuse(
     session: &dyn SessionHandle,
     id: &PermissionId,
-    answer: PermissionAnswer,
+    taken: Result<()>,
 ) -> Result<()> {
-    let taken = session.resolve_permission(id, answer).await;
     if taken.is_err() {
         // Already settled is the usual reason, and then this one is refused too.
         let _ = session
@@ -79,32 +85,56 @@ async fn resolve(
 const NOT_PENDING: &str =
     "the question is no longer pending; answer the prompt that is on screen, or ask again";
 
-/// Write an `allow` entry for each of `patterns`, then answer. A write that fails
-/// still lets the line run, and the answer holds for this session only.
-async fn always(
+/// Answer with "always". The session has an `allow` entry written for each of `patterns`
+/// once the question is this answer's: here, or by its host when it runs in another
+/// process. A write that fails still lets the line run, and the answer holds for this
+/// session only.
+pub(super) async fn always(
     session: Arc<dyn SessionHandle>,
     config: Option<Arc<dyn ConfigAdmin>>,
     id: PermissionId,
     patterns: Vec<PermissionPattern>,
 ) -> Vec<Warning> {
-    let mut added = 0;
-    let writing = AssertUnwindSafe(write(&session, config, &patterns, &mut added)).catch_unwind();
-    // A writer that panicked must not leave the question waiting.
-    let written = writing
-        .await
-        .unwrap_or_else(|panic| Err(Error::Other(panicked(&*panic).to_owned())));
-    let mut warnings = Vec::new();
-    let answer = match written {
-        Ok(()) => PermissionAnswer::Always(patterns),
-        Err(error) => {
-            warnings.push(unwritten(&patterns, added, &error));
-            PermissionAnswer::Session(patterns)
+    let failed = Arc::new(Mutex::new(None));
+    let entries = {
+        let (session, patterns, failed) =
+            (Arc::clone(&session), patterns.clone(), Arc::clone(&failed));
+        async move {
+            let mut added = 0;
+            // A writer that panicked must not leave the question waiting.
+            let writing = write(&session, config, &patterns, &mut added);
+            let written = AssertUnwindSafe(writing)
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|panic| Err(Error::Other(panicked(&*panic).to_owned())));
+            written.inspect_err(|error| {
+                let warning = unwritten(&patterns, added, error);
+                *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(warning);
+            })
         }
     };
-    if let Err(error) = resolve(&*session, &id, answer).await {
-        warnings.push(Warning::new(error.to_string(), NOT_PENDING));
+    let taken = session
+        .resolve_permission_always(&id, patterns, entries.boxed())
+        .await;
+    let taken = or_refuse(&*session, &id, taken).await;
+    let failed = failed.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let refused = taken.err();
+    let refused = refused.map(|error| Warning::new(error.to_string(), NOT_PENDING));
+    failed.into_iter().chain(refused).collect()
+}
+
+/// Answer question `id` of a session that is not the one on screen, and say what went wrong.
+pub(crate) async fn settle(
+    session: Arc<dyn SessionHandle>,
+    config: Option<Arc<dyn ConfigAdmin>>,
+    id: PermissionId,
+    answer: PermissionAnswer,
+) -> Result<Vec<Warning>> {
+    if let PermissionAnswer::Always(patterns) = answer {
+        return Ok(always(session, config, id, patterns).await);
     }
-    warnings
+    let taken = session.resolve_permission(&id, answer).await;
+    or_refuse(&*session, &id, taken).await.map(|()| Vec::new())
 }
 
 /// Add each pattern to the user config, counting the ones that are there.
@@ -199,17 +229,21 @@ impl Attended<'_> {
         let chosen = self.chosen.clone();
         self.call(kind, |session| async move {
             let _turn = modes.lock().await;
+            let mut skipped = None;
             let changed = match kind {
-                Kind::Mode => cycle(&*session).await.map(|mode| {
+                Kind::Mode => cycle(&*session).await.map(|(mode, passed)| {
+                    skipped = passed;
                     if let Some(chosen) = chosen {
                         chosen.is(mode);
                     }
+                    true
                 }),
-                _ => Ok(()),
+                _ => Ok(false),
             };
             Came::Mode {
                 changed,
-                report: session.permissions().await.ok(),
+                skipped,
+                report: session.permissions().await.ok().map(Box::new),
                 since,
             }
         });
@@ -219,17 +253,30 @@ impl Attended<'_> {
     /// sent since the key was meant for that mode, so it does not go in the old one.
     pub(super) fn mode_settled(
         &mut self,
-        changed: Result<()>,
-        report: Option<PermissionReport>,
+        changed: Result<bool>,
+        skipped: Option<String>,
+        report: Option<Box<PermissionReport>>,
         since: Position,
     ) {
         let mut app = self.shared.app();
         if let Some(report) = report {
             app.permitted(&report);
         }
-        if let Err(error) = changed {
-            mode_refused(&mut app, &error);
-            app.give_back_since(since, crate::app::ERROR_ABOVE);
+        if let Some(problem) = skipped {
+            app.report(
+                format!("permission mode auto was skipped: {problem}"),
+                "/permissions auto tries it again once that is fixed",
+            );
+        }
+        let shown = crate::readout::wants(&app.look.rows, &[RowValue::PermissionMode]);
+        match changed {
+            Err(error) => {
+                mode_refused(&mut app, &error);
+                app.give_back_since(since, crate::app::ERROR_ABOVE);
+            }
+            // The key did something, and no line on screen shows it.
+            Ok(true) if !shown => app.say_mode(),
+            Ok(_) => {}
         }
     }
 
@@ -244,7 +291,8 @@ impl Attended<'_> {
             });
         } else {
             self.call(Kind::Ask, |session| async move {
-                Came::Permitted(resolve(&*session, &id, answer).await)
+                let taken = session.resolve_permission(&id, answer).await;
+                Came::Permitted(or_refuse(&*session, &id, taken).await)
             });
         }
     }

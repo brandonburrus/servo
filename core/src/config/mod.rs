@@ -17,20 +17,30 @@
 //!   an unset variable never turns into a failure on the first request.
 
 mod apply;
+mod backup;
 mod diagnose;
 mod edit;
+mod entries;
 mod error;
 mod extract;
+mod facts;
 mod files;
 mod keys;
+mod listings;
 mod load;
 mod loaded;
 mod model;
 mod models_dev;
+mod names;
 mod narrow;
 mod permissions;
+mod presets;
 mod request;
+mod resolved;
+mod rows;
 mod schema;
+mod settings;
+pub(crate) mod source;
 mod theme;
 mod types;
 mod write;
@@ -47,34 +57,46 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
-    NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
-    PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
-    SystemRole, TranscriptVerbosity, redacted_url,
+    CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
+    FileRule, HostPort, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
+    PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
+    ReasoningEffort, ReviewContext, Rows, SubmitWhileRunning, SystemRole, ThinkingVerbosity,
+    TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{
-    ProjectContent, ProjectRoot, ProjectTrust, TrustError, TrustReview, TrustStore,
+    ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, TrustError, TrustReview,
+    TrustStore,
 };
 pub use files::ConfigEdit;
 use files::Origins;
 use servo_agent_sdk::{ApprovalPolicy, ConfigScope, SettingChange, SettingEdit, SettingEditReport};
 
 pub use apply::applies;
+pub use backup::{BackupSwitch, Backups};
 pub use diagnose::{
     ConfigDiagnosis, ConfigDiagnosisSettings, ConfigLayerDiagnosis, ConfigLayerState,
     ProviderDiagnosis, RoleDiagnosis, diagnose,
 };
 pub use error::{ConfigError, ProjectTrustGate};
+pub use facts::KnownFacts;
+pub(crate) use facts::published;
 pub use keys::{display as key_text, parse_value};
+pub(crate) use listings::Rejections;
+pub use listings::{ModelListing, ModelListings};
 pub use loaded::LoadedConfig;
 pub use model::ResolvedModel;
 pub use models_dev::{
-    DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog, ModelFacts,
-    URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
+    CatalogProvider, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog,
+    ModelFacts, URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
+pub(crate) use presets::by_glob;
+pub use presets::{PRESETS, Preset};
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
+pub use resolved::{LayerRule, ResolvedSetting, resolved_value};
 pub use schema::{KeyOwner, config_json_schema, locate as locate_key};
+pub use settings::settings;
+pub use source::FactSource;
 pub use theme::{list_themes, load_theme};
 
 /// Where the JSON Schema of a config file is published (ADR-0077).
@@ -86,8 +108,10 @@ pub(crate) const NEW_CONFIG_FILE: &str =
     "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
 
 pub use edit::*;
+pub use entries::{NewProvider, add_provider, check_provider_name, remove_provider};
 pub use load::*;
 use narrow::*;
+use rows::narrow_project_rows;
 pub use types::*;
 
 #[cfg(test)]
@@ -95,6 +119,8 @@ mod capability_tests;
 
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod reviewer_tests;
 
 #[cfg(test)]
 mod tests;

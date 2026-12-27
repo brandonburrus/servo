@@ -1,4 +1,5 @@
 use servo_agent_sdk::EventPayload;
+use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
@@ -14,8 +15,8 @@ use servo_agent_sdk::{
     ModelResponseHook, ModelResponseInput, SessionCtx, SessionEndAnswer, SessionEndHook,
     SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer,
     ToolAfterHook, ToolAfterInput, ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, UserMessagePatch,
+    TurnEndAnswer, TurnEndHook, TurnEndInput, TurnReason, TurnStartAnswer, TurnStartHook,
+    TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
 fn phase(value: i32) -> servo_agent_sdk::HookPhase {
@@ -151,6 +152,12 @@ read_only_probe!(
     SessionEndAnswer::Continue
 );
 read_only_probe!(
+    TurnEndHook,
+    TurnEndInput,
+    TurnEndAnswer,
+    TurnEndAnswer::Continue
+);
+read_only_probe!(
     ModelResponseHook,
     ModelResponseInput,
     ModelResponseAnswer,
@@ -260,6 +267,7 @@ fn registered(plugin: &'static str, probe: Arc<Probe>) -> RegisteredHook {
         HookPoint::SessionStart => RegisteredHook::session_start(plugin, probe),
         HookPoint::SessionEnd => RegisteredHook::session_end(plugin, probe),
         HookPoint::TurnStart => RegisteredHook::turn_start(plugin, probe),
+        HookPoint::TurnEnd => RegisteredHook::turn_end(plugin, probe),
         HookPoint::UserMessage => RegisteredHook::user_message(plugin, probe),
         HookPoint::ModelRequest => RegisteredHook::model_request(plugin, probe),
         HookPoint::ModelResponse => RegisteredHook::model_response(plugin, probe),
@@ -341,6 +349,11 @@ async fn at(chain: &HookChain, point: HookPoint) -> Verdict {
             chain
                 .run_turn_start(TurnStartInput::new(turn, Vec::new()), None)
                 .await
+        }
+        HookPoint::TurnEnd => {
+            let turn = TurnId::from("turn_1");
+            let reason = TurnReason::Completed;
+            chain.run_turn_end(TurnEndInput::new(turn, reason)).await
         }
         HookPoint::UserMessage => {
             chain
@@ -824,6 +837,24 @@ async fn a_fail_open_fault_disables_only_that_hook() {
     assert_eq!(faults.len(), 1);
     assert_eq!(faults[0].0, "both");
     assert_eq!(faults[0].1, HookPoint::UserMessage);
+}
+
+/// A turn is over whatever a hook says of it, so nothing that goes wrong there stops
+/// anything.
+#[tokio::test]
+async fn every_hook_hears_that_a_turn_ended_whatever_another_does() {
+    let broken = Probe::new(HookPoint::TurnEnd, 0, Answer::Raise);
+    let after = Probe::new(HookPoint::TurnEnd, 1, Answer::Raise);
+    let (chain, log) = chain(
+        vec![
+            ("broken", Arc::clone(&broken)),
+            ("after", Arc::clone(&after)),
+        ],
+        BTreeMap::new(),
+    );
+    assert_eq!(at(&chain, HookPoint::TurnEnd).await, Verdict::Continue);
+    assert_eq!((broken.asked(), after.asked()), (1, 1));
+    assert_eq!(log.faults().len(), 2);
 }
 
 #[tokio::test]
@@ -1502,6 +1533,128 @@ async fn configured_handler_completion_redacts_its_reason() {
     let entries = completed(&log);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].3.as_deref(), Some("the [redacted] is out"));
+}
+
+/// Scrub what the hooks of `chain` say with [`Redactor`].
+fn scrubbed(chain: HookChain) -> HookChain {
+    let boundary = crate::RedactionBoundary::new(Some(Arc::new(Redactor)), None);
+    chain.set_redaction(&boundary);
+    chain
+}
+
+/// A verdict's reason goes wherever the session puts it: the log, a surface, another
+/// process, the model. So it leaves the chain as any of them may have it.
+#[tokio::test]
+async fn a_configured_handlers_verdict_holds_no_secret() {
+    let reason = || "the secret is out".to_owned();
+    for (point, outcome) in [
+        (HookPoint::TurnStart, HookOutcome::Stop { reason: reason() }),
+        (
+            HookPoint::UserMessage,
+            HookOutcome::Block { reason: reason() },
+        ),
+        (
+            HookPoint::ToolBefore,
+            HookOutcome::Deny { reason: reason() },
+        ),
+        (
+            HookPoint::PermissionRequest,
+            HookOutcome::Allow { reason: reason() },
+        ),
+        (
+            HookPoint::PermissionRequest,
+            HookOutcome::Ask { reason: reason() },
+        ),
+    ] {
+        let handler = Handler::new(point, "command#0", Reply::Outcome(outcome.clone()));
+        let (chain, _) = configured_chain(vec![handler], BTreeMap::new());
+        let chain = scrubbed(chain);
+
+        let verdict = format!("{:?}", observed(&chain, point).await);
+        assert!(verdict.contains("the [redacted] is out"), "{verdict}");
+
+        // A plugin that fires the point is told the same.
+        let ctx = chain
+            .state()
+            .ctx(&SessionId::from("sess_1"), Path::new("/work"), "other");
+        let told = format!("{:?}", ctx.fire_hook(HookPayload::new(point)).await);
+        assert!(told.contains("the [redacted] is out"), "{told}");
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_hooks_verdict_holds_no_secret() {
+    for (point, answer) in [
+        (
+            HookPoint::TurnStart,
+            Answer::Stop("the secret is out".to_owned()),
+        ),
+        (
+            HookPoint::ToolBefore,
+            Answer::Deny("the secret is out".to_owned()),
+        ),
+    ] {
+        let (chain, _) = chain(
+            vec![("guard", Probe::new(point, 0, answer))],
+            BTreeMap::new(),
+        );
+        let verdict = format!("{:?}", at(&scrubbed(chain), point).await);
+        assert!(verdict.contains("the [redacted] is out"), "{verdict}");
+    }
+}
+
+/// The advice that comes with a stop is written by the same plugin as its reason.
+#[tokio::test]
+async fn the_hint_of_a_stop_holds_no_secret() {
+    let probe = Probe::new(HookPoint::TurnStart, 0, Answer::Capped);
+    let (chain, _) = chain(vec![("guard", probe)], BTreeMap::new());
+    let boundary = crate::RedactionBoundary::new(Some(Arc::new(Redactor)), None)
+        .with_seeds(["raise", "capped"]);
+    chain.set_redaction(&boundary);
+    assert_eq!(
+        at(&chain, HookPoint::TurnStart).await,
+        Verdict::Stop {
+            plugin: "guard".to_owned(),
+            reason: "[redacted]".to_owned(),
+            kind: Some(limit()),
+            hint: Some("[redacted] the cap".to_owned()),
+        }
+    );
+}
+
+/// An error a hook raises can quote what it was working on.
+#[tokio::test]
+async fn what_a_hook_faulted_with_holds_no_secret() {
+    for point in [HookPoint::TurnStart, HookPoint::ToolBefore] {
+        let probe = Probe::with_policy(point, Answer::Raise, FaultPolicy::FailClosed);
+        let (chain, log) = chain(vec![("guard", probe)], BTreeMap::new());
+        let boundary = crate::RedactionBoundary::new(Some(Arc::new(Redactor)), None)
+            .with_seeds(["on purpose"]);
+        chain.set_redaction(&boundary);
+
+        let verdict = format!("{:?}", at(&chain, point).await);
+        assert!(verdict.contains("raised [redacted]"), "{verdict}");
+        let faults = log.faults();
+        assert_eq!(faults.len(), 1);
+        assert!(faults[0].2.contains("raised [redacted]"), "{faults:?}");
+    }
+}
+
+/// What a plugin tells the person about its own work is recorded and shown like the rest.
+#[tokio::test]
+async fn a_plugins_warning_and_notice_hold_no_secret() {
+    let (chain, log) = chain(Vec::new(), BTreeMap::new());
+    let chain = scrubbed(chain);
+    let ctx = chain
+        .state()
+        .ctx(&SessionId::from("sess_1"), Path::new("/work"), "guard");
+    ctx.warn("the secret is out", "change the secret");
+    ctx.notice(NoticeKind::Feedback, "the secret is out");
+    ctx.progress(NoticeKind::Feedback, "reading the secret");
+
+    let said = format!("{:?}", log.0.lock().unwrap());
+    assert_eq!(said.matches("[redacted]").count(), 4, "{said}");
+    assert!(!said.contains("secret"), "{said}");
 }
 
 #[tokio::test]

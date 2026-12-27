@@ -246,6 +246,20 @@ async fn usage_reports_the_tokens_the_window_and_every_message() {
 }
 
 #[tokio::test]
+async fn usage_names_who_stated_the_window() {
+    let mut held = info();
+    held.limit_source = Some("the models.dev catalog".to_owned());
+    let ran = run(&["usage"], Some(Holds::new(held.clone()))).await;
+    let expected = "context: 900 of 8000 tokens (11%), window from the models.dev catalog\n";
+    assert!(ran.out.contains(expected), "{}", ran.out);
+
+    held.last_input_tokens = None;
+    let ran = run(&["usage"], Some(Holds::new(held))).await;
+    let expected = "context: window 8000 tokens from the models.dev catalog; no reply";
+    assert!(ran.out.contains(expected), "{}", ran.out);
+}
+
+#[tokio::test]
 async fn bare_context_is_usage() {
     let bare = run(&[], Some(Holds::new(info()))).await;
     let named = run(&["usage"], Some(Holds::new(info()))).await;

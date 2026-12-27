@@ -1,0 +1,148 @@
+---
+title: /compact
+description: "Summarize older work to free the model's context window, once or automatically."
+order: 35
+---
+
+`/compact` summarizes older parts of the conversation, so a long session keeps
+fitting in the model's context window. It comes from the
+[compaction plugin](/reference/built-in-plugins/compaction/) and exists only
+while that plugin is enabled. With `compaction.disabled: true`, or in a build
+without the plugin, `/compact` is an unknown command.
+
+```text
+/compact
+/compact messages
+/compact full
+/compact auto [on|off] [-g|--global]
+```
+
+| Command | Effect |
+|---|---|
+| `/compact` | Compact once with the configured `compaction.strategy`, `per_message` by default. |
+| `/compact messages` | Summarize only the work between your messages, once. |
+| `/compact full` | Fold everything before the last turn into one summary, once. |
+| `/compact auto` | Turn [automatic compaction](#compact-auto) on or off. |
+
+`messages` and `full` do not change your config. Anything else after `/compact`
+is refused with the usage line.
+
+## What it replaces
+
+By default, the work the model did between your earlier messages is replaced:
+its tool calls, their results, and what it said along the way. Your messages and
+the reply that ended each turn stay word for word.
+
+When that would not free enough, a plain `/compact` folds everything before the
+last turn into one summary instead, and says so. `/compact messages` never does.
+[Strategies](/reference/built-in-plugins/compaction/#strategies) has the exact
+rules.
+
+- The last turn stays word for word, so the model keeps its immediate working
+  state.
+- Messages the model pinned with `context pin` stay as they were.
+- The system prompt is not touched.
+- Nothing is deleted. The session log keeps every message and records each
+  replacement as a `context.edit`, so a resumed session sends the model the same
+  view. See [Servo Events](/reference/servo-events/).
+
+## What it reports
+
+While it works, one line in the conversation says `Compaction is running...`.
+When it finishes, the same line gives the outcome:
+
+```text
+Compaction complete, compacted 101,009 tokens down to ~46,956 tokens across 25 messages.
+```
+
+- The first number is the size of the last request. It is an estimate, marked
+  with `~`, when no reply has reported a count or the context was edited since.
+- The second is always an estimate. The next reply's `input_tokens` is the real
+  number.
+- The message count is how many messages the summaries replaced.
+
+A further sentence follows when your earlier messages were folded in, when some
+work could not be summarized, or when older messages did not fit the
+summarizer's window.
+
+With nothing to replace, it says `nothing to compact` and asks no model. After
+`per_message`, that message points to `/compact full`.
+
+## Cancelling it
+
+`Esc` or `Ctrl+C` cancels a running compaction. The summarizer requests are
+abandoned, no `context.edit` is recorded, and the line becomes
+`Compaction cancelled; nothing was changed.` The next turn still sends every
+message, and a later `/compact` works.
+
+Other keys typed while it runs are ignored, so they neither cancel it nor end up
+in the prompt.
+
+## When it fails
+
+If no summary could be had, `/compact` prints
+`compaction failed and changed nothing` with the reason and a hint. This covers a
+summarizer that fails, answers with nothing, refuses, is ended by the endpoint's
+content filter, or is cut off at its output limit. No message is discarded to
+make room, so you can retry or switch `model.summarizer`.
+
+A `pre_compaction` hook that blocks the compaction is reported as
+`compaction was blocked by a hook`, with its reason.
+
+## `/compact auto`
+
+```text
+/compact auto
+/compact auto off -g
+```
+
+`/compact auto` sets `compaction.auto`, which makes Servo compact by itself at
+the start of a turn once the last reply used at least
+`compaction.auto_threshold_percent` of the model's context window, 90 by
+default.
+
+| Form | What it writes |
+|---|---|
+| `/compact auto` or `/compact auto on` | `true` in `.servo.json` at the project root |
+| `/compact auto off` | `false` in the same file |
+| Either form with `-g` or `--global` | The same value in your user config |
+
+It applies from the next turn, with no `/reload`. The rest of the file, comments
+included, stays as it was.
+
+- The project form needs a [trusted project](/docs/customize/configuration-and-trust/).
+  In an untrusted one it is refused, and nothing is written.
+- Trust is tied to the contents of the project's config. After the project form
+  changes the file, Servo asks whether to trust the project again the next time
+  it starts. Until then `/reload` is refused. Run `servo trust grant` in the
+  project to renew the trust now.
+- A project file that sets `compaction.auto` wins over your user config, and a
+  `-c` override wins over both. When something else wins, the command still saves
+  the value and names what overrides it.
+
+See [Automatic compaction](/reference/built-in-plugins/compaction/#automatic-compaction)
+for when it runs and when it skips a turn.
+
+## What it costs
+
+A compaction invalidates the provider's prompt cache from the first replaced
+message on. The next request is billed as a cache miss from there, and later
+requests are cached again.
+
+[`servo usage`](/reference/commands/usage/) counts the summarizer's requests at
+once. A running session's [budget](/docs/use/budgets/) counts them after a resume
+or `/reload`.
+
+## Inspecting the result
+
+`context usage` lists the session's messages and the edits in force, including
+each summary `/compact` committed. See the
+[context plugin](/reference/built-in-plugins/context/).
+
+## Related
+
+- [Slash commands](/reference/slash-commands/)
+- [Context and Compaction](/docs/use/context-management/)
+- [Compaction plugin](/reference/built-in-plugins/compaction/)
+- [Context plugin](/reference/built-in-plugins/context/)
+- [Servo Events](/reference/servo-events/)

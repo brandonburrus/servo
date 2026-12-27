@@ -1,39 +1,72 @@
 //! What a slash command does to the surface it was typed at, over a connection.
 
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::connection::{Aside, Print, ShowPage};
-use servo_agent_sdk::{
-    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, NoticeKind, Page, PickItem,
-    PickParams, PluginAdmin, Result, SessionControl, SessionSurfaces, Sessions, SubmitParams,
-    SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
+use servo_agent_sdk::protocol::connection::{
+    Aside, AskOnPage, Call, ChangePage, FillPrompt, PickModel, Print, Progress, SayOnPage,
+    ShowPage, SlashEnded, SlashOutcome,
 };
+use servo_agent_sdk::{
+    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, ModelOffers, ModelPick,
+    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion, PickItem, PickParams,
+    PluginAdmin, ProviderAdmin, Result, SessionControl, SessionSurfaces, Sessions, StorageAdmin,
+    SubmitParams, SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
+};
+use tokio::sync::mpsc;
 
-use super::link::{Link, Unanswered};
+use super::link::{Act, Link, Unanswered};
+use super::placing::Ready;
 use super::server::Shared;
 
 /// The surface at the other end of `link`, for one slash command.
 pub(super) struct Services {
     link: Arc<Link>,
+    /// The host of the session it runs in.
     host: Arc<Shared>,
+    person: Arc<Person>,
     /// Turns the command asked for, which are sent only if it succeeds.
     submitted: Mutex<Vec<String>>,
+    /// What the command has for the person to go on typing, sent like those.
+    fill: Mutex<Option<String>>,
+    /// Whether the command said that it did what was asked of it.
+    done: AtomicBool,
 }
 
 impl Services {
-    pub(super) fn new(link: Arc<Link>, host: Arc<Shared>) -> Self {
+    pub(super) fn new(link: Arc<Link>, typed_at: Arc<Shared>, ready: Ready) -> Self {
         Self {
             link,
-            host,
+            host: Arc::clone(&ready.host),
+            person: Arc::new(Person {
+                host: Arc::clone(&ready.host),
+                typed_at,
+                stays: tokio::sync::Mutex::new(Some(ready)),
+            }),
             submitted: Mutex::default(),
+            fill: Mutex::default(),
+            done: AtomicBool::new(false),
         }
     }
 
-    /// Hand the client the turns the command asked for, now that it has succeeded.
+    /// Ask the person. If another session took the place of this one meanwhile, nobody
+    /// answered.
+    async fn ask_person<C: Call>(&self, call: &C) -> std::result::Result<C::Reply, Unanswered> {
+        let answer = self.person.wait(self.link.ask(call)).await;
+        answer.unwrap_or(Err(Unanswered::Left))
+    }
+
+    /// How the command ended, now that it has succeeded.
+    pub(super) fn ended(&self) -> SlashEnded {
+        SlashEnded::new(SlashOutcome::Done).with_done(self.done.load(Ordering::Relaxed))
+    }
+
+    /// Hand the client the turns and the text the command asked for, now that it has
+    /// succeeded.
     pub(super) fn send_submitted(&self) {
         let submitted = std::mem::take(
             &mut *self
@@ -44,6 +77,100 @@ impl Services {
         for text in submitted {
             self.link
                 .tell(&SubmitParams::new(self.link.session(), text));
+        }
+        if let Some(text) = lock(&self.fill).take() {
+            self.link.tell(&FillPrompt::new(text));
+        }
+    }
+}
+
+/// The person a command waits for.
+struct Person {
+    /// The host of the session the command runs in.
+    host: Arc<Shared>,
+    /// The one its client is connected to, which can be another.
+    typed_at: Arc<Shared>,
+    /// Held while the command is at work, so that no other session takes the place of its
+    /// own.
+    stays: tokio::sync::Mutex<Option<Ready>>,
+}
+
+impl Person {
+    /// Wait for `answer`. They may take for ever, so what others send does not wait for
+    /// that. Nothing when another session took the place of the command's meanwhile.
+    async fn wait<T>(&self, answer: impl Future<Output = T>) -> Option<T> {
+        *self.stays.lock().await = None;
+        let answer = answer.await;
+        let mut stays = self.stays.lock().await;
+        // Another wait of the command can have ended before this one did.
+        let ready = match stays.take() {
+            Some(ready) => ready,
+            None => self.typed_at.ready().await,
+        };
+        let same = Arc::ptr_eq(&ready.host, &self.host);
+        *stays = Some(ready);
+        same.then_some(answer)
+    }
+}
+
+/// A page that the client shows while the command goes on.
+struct Opened {
+    link: Arc<Link>,
+    person: Arc<Person>,
+    page_id: u64,
+    acts: tokio::sync::Mutex<mpsc::UnboundedReceiver<Act>>,
+    /// What came for a [`next`](OpenPage::next) that was dropped before it could say so.
+    came: Mutex<Option<Act>>,
+    /// What the command does now, until it asks for the next.
+    doing: Mutex<Option<Act>>,
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[async_trait]
+impl OpenPage for Opened {
+    async fn next(&self) -> Option<PageAct> {
+        lock(&self.doing).take();
+        let came = async {
+            let mut acts = self.acts.lock().await;
+            if lock(&self.came).is_none() {
+                let act = acts.recv().await;
+                *lock(&self.came) = act;
+            }
+        };
+        self.person.wait(came).await?;
+        let act = lock(&self.came).take()?;
+        let said = act.act.clone();
+        *lock(&self.doing) = Some(act);
+        Some(said)
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        let field = question.field.as_ref();
+        let preview = field.and_then(|field| field.preview.clone());
+        self.link.previews(self.page_id, preview);
+        let asked = AskOnPage::new(self.page_id, question);
+        self.person.wait(self.link.ask(&asked)).await?.ok()?.answer
+    }
+
+    fn show(&self, page: Page) {
+        let change = ChangePage::new(self.page_id, &page);
+        if self.link.change(self.page_id, page) {
+            self.link.tell(&change);
+        }
+    }
+
+    fn say(&self, text: &str) {
+        self.link.tell(&SayOnPage::new(self.page_id, text));
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        if self.link.hide(self.page_id) {
+            self.link.tell(&ChangePage::close(self.page_id));
         }
     }
 }
@@ -66,11 +193,26 @@ impl FrontendServices for Services {
         self.link.tell(&Print::new(message).with_notice(Some(kind)));
     }
 
+    fn progress(&self, kind: NoticeKind, message: &str) {
+        self.link.tell(&Progress::new(kind, message));
+    }
+
+    /// It crosses with the answer: only a command that succeeded has done its work.
+    fn done(&self) {
+        self.done.store(true, Ordering::Relaxed);
+    }
+
     fn submit(&self, text: String) -> Result<()> {
         self.submitted
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(text);
+        Ok(())
+    }
+
+    /// Whether the field is free is the client's to say, once it has the text.
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        *lock(&self.fill) = Some(text.to_owned());
         Ok(())
     }
 
@@ -98,7 +240,7 @@ impl FrontendServices for Services {
     /// cannot ask gives the same.
     async fn ask(&self, question: &str) -> Result<String> {
         let asked = AskParams::new(self.link.session(), question);
-        Ok(match self.link.ask(&asked).await {
+        Ok(match self.ask_person(&asked).await {
             Ok(reply) => reply.answer,
             Err(_) => String::new(),
         })
@@ -107,22 +249,55 @@ impl FrontendServices for Services {
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
         let rows = items.len();
         let asked = PickParams::new(self.link.session(), title, items);
-        Ok(match self.link.ask(&asked).await {
+        Ok(match self.ask_person(&asked).await {
             Ok(reply) => reply.index.filter(|index| *index < rows),
             Err(_) => None,
         })
     }
 
+    async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
+        match self.ask_person(&PickModel::new(offers)).await {
+            Ok(reply) => Ok(reply.pick),
+            Err(Unanswered::Left) => Ok(None),
+            Err(Unanswered::Refused(error)) => Err(error),
+        }
+    }
+
     async fn page(&self, page: Page) -> Result<()> {
         let page_id = self.link.number();
         let shown = ShowPage::new(page_id, &page);
-        self.link.show(page_id, page);
-        let closed = self.link.ask(&shown).await;
+        self.link.show(page_id, page, None);
+        let closed = self.ask_person(&shown).await;
         self.link.hide(page_id);
         match closed {
             Ok(_) | Err(Unanswered::Left) => Ok(()),
             Err(Unanswered::Refused(error)) => Err(error),
         }
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        let page_id = self.link.number();
+        let shown = ShowPage::new(page_id, &page).with_open(true);
+        let (tell, acts) = mpsc::unbounded_channel();
+        self.link.show(page_id, page, Some(tell));
+        let link = Arc::clone(&self.link);
+        // The client answers once the page is closed, which is all there is to hear.
+        let mut closed = Box::pin(async move {
+            let _ = link.ask(&shown).await;
+            link.hide(page_id);
+        });
+        // The page is asked for here, so that it is before whatever is said of it.
+        if closed.as_mut().now_or_never().is_none() {
+            tokio::spawn(closed);
+        }
+        Ok(Box::new(Opened {
+            link: Arc::clone(&self.link),
+            person: Arc::clone(&self.person),
+            page_id,
+            acts: tokio::sync::Mutex::new(acts),
+            came: Mutex::default(),
+            doing: Mutex::default(),
+        }))
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {
@@ -145,8 +320,16 @@ impl FrontendServices for Services {
         self.host.frontend.plugins()
     }
 
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.host.frontend.providers()
+    }
+
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.host.frontend.worktrees()
+    }
+
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.host.frontend.storage()
     }
 
     /// The client opens it: a host has one session, and the client is what shows

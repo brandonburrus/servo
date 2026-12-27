@@ -439,10 +439,11 @@ fn a_run_lists_each_command_a_job_went_without() {
 fn a_script_reaches_a_servo_command_only_with_the_permission_its_line_would_need() {
     let world = World::new(
         &unconfined(json!({"commands": {"job start": "deny", "sh": "allow"}})),
-        &["sh ./x.sh", "sh ./y.sh"],
+        &["sh ./x.sh", "sh ./y.sh", "sh ./z.sh"],
     );
     world.write("x.sh", "job start -- touch made; echo code=$?\n");
     world.write("y.sh", "job list && echo listed\n");
+    world.write("z.sh", "job start --help; echo code=$?\n");
 
     world.servo(&["run", "go"]);
 
@@ -452,6 +453,10 @@ fn a_script_reaches_a_servo_command_only_with_the_permission_its_line_would_need
         "{results:?}"
     );
     assert!(results[1].contains("listed"), "{results:?}");
+    assert!(
+        results[2].contains("refused by the entry \"job start\""),
+        "{results:?}"
+    );
     assert!(!world.has("made"));
 }
 
@@ -635,7 +640,7 @@ fn a_bad_entry_stops_the_start_and_names_its_key() {
     for (permissions, key) in [
         (json!({"commands": {"git push": "maybe"}}), "git push"),
         (json!({"files": {"a/../b": "deny"}}), "a/../b"),
-        (json!({"mode": "auto"}), "permissions.mode"),
+        (json!({"mode": "sometimes"}), "permissions.mode"),
         (json!({"rules": []}), "permissions.commands"),
     ] {
         let world = World::new(&unconfined(permissions), &[]);

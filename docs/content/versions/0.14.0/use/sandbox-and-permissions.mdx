@@ -1,0 +1,712 @@
+---
+title: Sandbox and Permissions
+description: "Choose which commands run, which ask first, and which are refused, and see what a running command can read, write, and reach."
+order: 40
+---
+
+Servo gives you two separate controls over the commands the model runs:
+
+- Permission decides whether a command may run. You name commands and files, and
+  Servo runs, asks about, or refuses them before anything starts.
+- The sandbox limits what a running command can reach: files, other processes,
+  and the network.
+
+Permission to run a command never widens the sandbox. A `git push` you allow
+still fails while the sandbox keeps the network off.
+
+By default every command runs without a question. On macOS it runs in the
+[sandbox](#what-the-sandbox-allows). This build has no sandbox for other
+platforms, so permission is the control you have there.
+
+## Ask before a command runs
+
+Name the commands you care about in your user config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "git push": "ask",
+      "rm": "deny"
+    }
+  }
+}
+```
+
+`git push origin main` now waits for your answer, `rm -rf build` is refused, and
+everything else runs as before. The model is told which entry refused a command,
+so it can try another way.
+
+You can add an entry from your shell too. Quote the part that holds a space:
+
+```sh
+servo config set 'permissions.commands."git push"' ask
+```
+
+Run `/reload` to apply a config change to a session that is already open.
+
+| Value | Effect |
+|---|---|
+| `allow` | The command runs without a question. |
+| `ask` | Servo asks you first. |
+| `deny` | The command is refused. No mode and no answer allows it. |
+
+### What an entry matches
+
+An entry names a command, and anything may follow it. `git push` covers
+`git push origin main` but not `git pushy`.
+
+- `*` matches any characters, spaces included. `npm*` covers `npm` and
+  `npmrc-tool`, and `git * push` covers `git -C api push`.
+- Words match in the order you write them. `git push --force` misses
+  `git push origin main --force`, and `git push*--force` covers both.
+- A command counts wherever the line puts it. `cd api && git push`,
+  `echo $(git push)`, and `bash -c 'git push'` all match `git push`.
+  `echo 'git push'` does not, because it only prints the words.
+- A path in front of the name does not hide it: `rm` covers `/bin/rm`. An
+  `allow` entry is stricter. It covers a path only when that is the program your
+  `PATH` would find, or when the entry spells out the path.
+- A word that is known only when the line runs counts against the command.
+  `git $ACTION` could be a push, so `"git push": "ask"` asks about it.
+- Servo's own commands match too, such as `mcp-github`, even when a script calls
+  them. A command started as a [background job](/docs/use/background-jobs/) is
+  checked as well, so `"npm install": "ask"` still asks.
+
+One refused command refuses the whole line, and nothing on the line runs.
+
+Some lines cannot be read ahead of time, such as `eval "$CMD"`, a command whose
+name is a variable, or `curl ... | bash`. Servo asks about those once you have
+any `ask` or `deny` entry, and always in `manual` mode. You can refuse one or run
+it once.
+
+### Which entry wins
+
+The strictest match wins: `deny`, then `ask`, then `allow`. The order in the file
+does not matter, so `"git": "allow"` never cancels `"git push": "ask"`. To make an
+exception to a `deny`, narrow it: deny `npm publish` instead of `npm`.
+
+## Choose what happens to everything else
+
+The permission mode decides a command that no entry names:
+
+| Mode | A command no entry names |
+|---|---|
+| `all` (default) | Runs. |
+| `manual` | Asks you, unless it [only reads](#what-manual-runs-without-asking). |
+
+| Set it with | Applies to |
+|---|---|
+| `permissions.mode` in your config | Every new session. |
+| `servo --permissions manual`, or the same flag on `servo run` | The session it starts. |
+| `/permissions manual` or `/permissions all` | This session, from its next command. |
+| `Ctrl+P` in the prompt | This session, moving to the next mode. |
+
+You can switch while a turn is running. A mode you choose for a session stays
+with it when you resume or fork it.
+
+In `manual`, allow the commands you never want to be asked about:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "mode": "manual",
+    "commands": {
+      "cargo test": "allow",
+      "npm run lint": "allow",
+      "git push*--force": "deny"
+    }
+  }
+}
+```
+
+### What `manual` runs without asking
+
+A short built-in list of commands that only read runs without a question: `ls`,
+`cat`, `grep`, `rg`, `find`, `git status`, `git diff`, and similar.
+`/permissions` prints the whole list.
+
+The list accepts known options only, so `sort` runs and `sort -o out.txt` asks.
+These also ask:
+
+- Writing to a file with `>`, even with no command in front of it.
+- Setting a variable on the line.
+- Running a program of the same name from your project.
+
+When commands [share a shell](/docs/understand/how-a-turn-works/#one-tool-many-commands), a
+variable that one exports can change what a later one runs. For example,
+`GIT_EXTERNAL_DIFF` names a program that `git diff` starts. Once a command there
+changes a variable Servo does not know to be harmless, every later command in that
+shell asks. Activating a virtual environment does not turn the list off, but `git`
+asks afterwards.
+
+`git` counts only in the sandbox, on a line where every command only reads. It
+still asks in a repository that has submodules or whose configuration names a
+program `git` would run.
+
+Servo's own actions that stay inside the session run too, such as the model
+editing its context or reading a job's log. So does an MCP tool that its server
+marks as read-only. Starting a job or an agent asks, and so does sending an
+agent a message.
+
+An `ask` or `deny` entry still applies to a listed command. Set
+`permissions.read_only_commands` to `false` to turn the list off.
+
+## Answer a permission question
+
+The question takes the prompt's place and shows the whole line with the part
+that raised it. A `Folder:` row follows when the command asks to run somewhere
+other than the session's folder. Nothing on the line has run yet, and its time
+limit does not start until you answer.
+
+A `Shell:` row names the shell the command shares with earlier ones. If those
+changed any variables, the box lists their names, so you can tell when a familiar
+command might do something else.
+
+| Answer | Effect |
+|---|---|
+| `No` | Refuses the line. Press `Tab` first to give the model a reason. |
+| `Once` | Runs this line. |
+| `This session` | Runs it and stops asking about that command in this session. |
+| `Always` | Runs it and adds an `allow` entry to your user config, in force at once. If the file cannot be written, the answer holds for this session and Servo says why. |
+
+`This session` and `Always` suggest what to allow, such as `cargo test`. Edit it
+before you accept: a shorter entry covers more. When one line raises several
+questions, you answer once and settle on one entry for each command.
+
+`Always` for an MCP tool, such as `mcp-github search_issues`, can also open the tool to
+[read-only agents](/docs/use/agents/#take-away-write-access). Choose `This session` if
+you only want the question to stop.
+
+`Always` is missing when an `ask` entry raised the question, because that entry
+would still win, and when the question is about a file.
+
+`Esc` answers no, and `Ctrl+C` also stops the turn. A long line has to be
+scrolled to its end with `PageDown` before any answer but `No` is offered.
+
+### See and take back answers
+
+`/permissions` lists the mode, every entry with the file it came from, and what
+you allowed for this session. Take back one answer, spelled as it is listed, or
+all of them:
+
+```text
+/permissions forget cargo test
+/permissions forget --all
+```
+
+Answers belong to the session. They hold for the [agents](#what-agents-may-run)
+it starts and are still in force after you quit and resume. A new session or a fork starts
+without them. An answer beats an `ask` entry, and a `deny` entry beats an answer,
+even a `deny` you add later.
+
+To undo `Always`, remove the entry from your config, then run `/reload`:
+
+```sh
+servo config unset 'permissions.commands."cargo test"'
+```
+
+## Protect files
+
+`permissions.files` takes the same three values for files, wherever a command
+would touch them:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "files": {
+      "migrations/**": "ask",
+      "**/*.pem": { "read": "deny", "write": "deny" },
+      "config/production.json": { "read": "ask" }
+    }
+  }
+}
+```
+
+A plain value covers writing, which includes moving and removing. Use an object
+to cover `read`, `write`, or both.
+
+- `*` stays within one part of a path, and `**` crosses folders.
+- A relative entry starts at the root of the checkout, so it also holds in a
+  worktree. `~/` starts at your home directory.
+- An entry that starts with `**` holds everywhere a command can write, such as
+  the session's temporary folder.
+- An entry with no wildcard at its end covers what is inside it: `secrets` covers
+  every file in that folder.
+
+A file no entry names raises no question. Allowing a command says nothing about
+the files it touches: with `"rm": "allow"`, `rm migrations/1.sql` still asks.
+File entries add to the [paths the sandbox protects](#what-the-sandbox-allows)
+and cannot open one of them.
+
+### When file entries are checked
+
+Servo checks them twice. Before a line runs, it checks the paths written in it,
+including `rm -rf migrations` and `cd migrations && touch 2.sql`. While the line
+runs, the macOS sandbox blocks the same files, so a script that never named the
+file is stopped too.
+
+When the sandbox stops a command at an `ask` file, Servo asks whether to run the
+whole command again with that file allowed. It asks even when the command hid the
+failure, as `./migrate.sh || true` does. Anything the command did the first time
+happens twice. A `deny` file is never offered.
+
+<Callout type="warning" label="Without a sandbox">
+With `sandbox.mode` set to `none`, which is the default off macOS, only the paths
+written in a command are checked. A script can still reach the files.
+`/permissions` and `servo doctor` say so.
+</Callout>
+
+## Let a project add restrictions
+
+A project's `.servo.json` can make permission stricter for everyone who works in
+it. It can add `ask` and `deny` entries, choose `manual`, and turn the read-only
+list off:
+
+```jsonc title=".servo.json"
+{
+  "permissions": {
+    "commands": { "terraform apply": "ask" },
+    "files": { "migrations/**": "ask" }
+  }
+}
+```
+
+These apply before you trust the project, because they can only cost you a
+question. If you decline trust and start without the project's settings, they are
+skipped with the rest.
+
+They stand beside your own entries, so a project's `"rm": "ask"` does not replace
+your `"rm": "deny"`. An `allow` entry or a looser mode in a project file stops
+Servo at startup with an error that names the file and key.
+
+You can still choose a looser mode for your own session with `/permissions all`.
+Servo then names the mode the project asks for beside yours.
+
+## What agents may run
+
+Your [agents](/docs/use/agents/) follow the mode, entries, and answers of your
+session, and so do the agents they start. A change you make reaches a running agent
+at its next command. Neither an agent's own file nor the config in its worktree can
+loosen them.
+
+An agent in a worktree of its own is held to a relative file entry there and in the
+checkout you work in.
+
+### When an agent asks
+
+A command that would ask makes the agent wait for you, while your other agents go on.
+With `"git push": "ask"`, an agent that wants to push asks in the session you have open,
+with its number, its name, and the folder it works in.
+
+The question never opens over something you are typing. The status row says how many
+agents need permission, and the question opens once the prompt is empty. To answer
+sooner, press `Ctrl+Y`. What you typed is still there afterwards.
+
+Several questions wait in order, oldest first. `This session` and `Always` cover every
+agent, so one answer also settles the other waiting questions it covers. `Ctrl+C` here
+refuses the agent's command and leaves your own turn running. Stopping an agent
+withdraws its question.
+
+## Runs with nobody to answer
+
+A session that no terminal shows [keeps its question](/docs/use/detach/#do-not-wait-for-an-answer)
+until you come back, and so does a run you started with
+[`--detach`](/docs/use/scripting/#start-a-run-and-leave-it).
+
+`servo run` without `--detach` cannot ask, so a command that needs an answer is refused. The model
+is told that nobody can give permission and goes on without it. When the run
+ends, stderr lists what it went without:
+
+```text
+warning: 1 command needed permission, and nobody could give it:
+  git push origin main ("git push" in /Users/you/.servo/config.json)
+Hint: change the entry or mode that asked for it, or start servo without a command to be asked
+```
+
+The exit code is still the turn's. In a script where a missing command makes the
+result useless, end the run at the first one, with exit code `5`:
+
+```sh
+servo run --on-ask fail "Publish the release notes"
+```
+
+A `servo run` that a command starts follows the session it came from: the same
+mode, entries, and answers. It can add restrictions of its own, and a looser
+`--permissions` is refused. In the macOS sandbox such a run does not start,
+because commands cannot reach your Servo home.
+
+A [hook](/docs/customize/hooks/) in your user config can answer permission
+questions, in a headless run too.
+
+## What permission does not stop
+
+Permission reads the line before it runs, so it is a guardrail in front of the
+sandbox. It does not cover:
+
+- Programs no line names. A script the model wrote, `make`, `python -c`, or a
+  changed `PATH` runs programs no entry sees. File entries still hold for those
+  on macOS.
+- A command inside a program Servo does not look through, such as `ssh` or
+  `docker exec`. Name that program in an entry instead, as `"ssh": "ask"`.
+- A model that sets out to get around it with no sandbox on. A script can edit
+  your config or the session's record of your answers. In the sandbox both are
+  protected.
+- MCP servers, hooks, and commands that plugins host. They run outside the
+  sandbox and can touch a file you guard.
+- A guarded file that is in git history, which can be read from there.
+- Lines you type with `!`. They are yours, so neither command nor file entries
+  apply, though they still run in the sandbox.
+
+## What the sandbox allows
+
+The sandbox confines every command the model runs, and every line you run with
+`!`.
+
+<Callout type="warning" label="Platform availability">
+The `macos` executor is the only sandbox executor in this build. On macOS,
+`sandbox.mode` defaults to `macos`; on other platforms it defaults to `none`,
+where commands run with your user permissions.
+</Callout>
+
+By default on macOS, a command can:
+
+- Read files generally, except under the protected and `read_deny` paths
+  below.
+- Read its own session directory. Servo's records in it stay write-protected.
+- Write inside the project workspace and the session's private `tmp/`
+  directory, which commands see as `TMPDIR`, and to device nodes such as
+  `/dev/null`. Shared temporary directories such as `/private/tmp` are not
+  writable.
+- Create processes and signal only processes in the same sandbox.
+
+A command can also read the command line and environment of only the processes
+it started. Keys often sit in another program's environment, including Servo's
+own. `launchctl print`, which shows what `launchctl setenv` stored, is refused.
+
+The same rule limits `lsof` and tools like it. They leave out your own programs
+and anything an earlier command or a background job started, so `lsof` can print
+nothing for a port that is in use. `netstat -anv` still names the process
+listening there.
+
+Protected paths are denied for reading and writing. Your user home protects
+`~/.ssh`, `~/.gnupg`, and `~/Library/Keychains`. Your Servo home (defaulting to
+`~/.servo`) protects `config.json`, `keybinds.json`, `secrets.json`,
+`credentials.json`, `trust.json`, `run`, `sessions` except the command's own
+directory, `deleted`, `history`, `logs`, `locks`, and its `*.lock` files. The
+resolved config file and the `.lock` file beside it are protected wherever the
+path points. A protected path is denied even when it does not exist yet.
+
+Nothing else in your Servo home is writable either, apart from the session's
+`tmp/` and, in a [worktree](/docs/use/worktrees/) at the default location, the
+worktree you are working in. That includes the cached model prices a cost limit
+uses, so a command cannot zero a price.
+
+Commands cannot write git metadata such as hooks and configuration in your
+workspace, nested repositories, or a linked worktree's data. In a linked
+worktree, a command may write only what a commit needs in the main repository,
+while the main checkout's index and other worktrees stay read-only.
+`git worktree add`, `git worktree remove`, and `git gc` in a linked worktree are
+refused.
+
+`.servo.json` files in the project are write-protected so a command cannot add
+configuration Servo would later act on outside the sandbox. Moving a whole
+directory that already holds one is not stopped.
+
+`sandbox.read_deny` lists more paths that commands cannot read. By default it
+covers credential files and shell history, such as `~/.aws`, `~/.config/gh`,
+`~/.netrc`, and `~/.zsh_history`. Setting it replaces that list, and protected
+paths stay protected either way. The
+[config.json reference](/reference/configuration/config-json/#sandbox) lists the
+defaults.
+
+A command also cannot move or remove those paths, or clone a folder that holds
+one, because a copy under another name would be readable. A copy that already
+exists elsewhere is an ordinary file, so list its path too. If you keep dotfiles
+in a repository and a listed folder holds links into it, list the files those
+links lead to.
+
+Commands also inherit only the environment variables that `sandbox.env_allow`
+names, so anything else in your shell does not reach them. Servo then removes
+the variables named by `api_key_env` and `bash.env_strip`, and sets its own
+last. This filter applies in every sandbox mode.
+
+Everything else is denied, including writes outside the workspace and the
+session's `tmp/`. Outbound network follows `sandbox.network`.
+
+## Check the current posture
+
+Before starting a task, inspect what would confine its commands:
+
+```sh
+servo sandbox status
+```
+
+The command reads user and project configuration for the current directory
+without opening a session. It reports the executor, whether it is available, the
+network policy, writable and protected paths, and whether hosted plugin commands
+run outside containment. Add `--json` for a machine-readable report.
+
+Inside a session, `/sandbox` reports the running session's actual executor and
+posture:
+
+<TuiMock
+  cwd="~/projects/todo-api"
+  branch="main"
+  label="A completed /sandbox command showing the session's containment posture"
+  caption="The /sandbox command echoes the line it ran and prints a read-only posture table without starting a model turn."
+>
+  <TuiTurn>/sandbox</TuiTurn>
+  <TuiOutput>
+
+    | | |
+    | - | - |
+    | Executor | `macos` |
+    | Containment | macOS seatbelt: workspace, scratch, and linked history writes only |
+    | Network | `off` |
+    | Writable | `/Users/you/projects/todo-api`, `/Users/you/.servo/sessions/01J.../tmp` |
+    | Protected | `/Users/you/.ssh`, `/Users/you/.gnupg`, `/Users/you/Library/Keychains`, `/Users/you/.servo/config.json`, `/Users/you/.servo/keybinds.json`, `/Users/you/.servo/secrets.json`, `/Users/you/.servo/credentials.json`, `/Users/you/.servo/trust.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/deleted`, `/Users/you/.servo/history`, `/Users/you/.servo/logs`, `/Users/you/.servo/run`, `/Users/you/.servo/locks` |
+    | Hosted commands outside containment | yes |
+
+  </TuiOutput>
+</TuiMock>
+
+Both checks are read-only. To change the policy, edit configuration and start or
+resume the session.
+
+## Try it in a session
+
+With the default macOS configuration, ask Servo:
+
+<TuiMock
+  cwd="~/projects/todo-api"
+  branch="main"
+  prompt="Try to write a file at ~/servo-sandbox-demo.txt and run curl --max-time 5 https://example.com. Then explain what succeeded and what the sandbox blocked."
+  label="The sandbox demo prompt typed in the Servo prompt"
+  caption="A demo prompt that asks Servo to test a home-directory write and an outbound request under the default macOS sandbox."
+/>
+
+The write to your home folder falls outside the writable paths. `curl` fails
+because `sandbox.network.mode` defaults to `off`. When a refused command fails,
+Servo asks whether to rerun it. A refused connection has no narrow choice, so
+the question offers `Deny` or a run without the sandbox. Choose `Deny` to keep
+the boundary and see what was blocked. With `allowlist` or `open` network mode,
+the network half behaves differently.
+
+## Approve a rerun of a refused command
+
+When a command fails and the sandbox refused something while it ran, Servo can
+run that whole command once more with more access. It asks only when the command
+exits unsuccessfully on its own. It does not ask after a timeout or interrupt,
+or when the command succeeded despite a refusal. A refused write to your
+terminal, `/dev/tty`, never raises the question and is not listed in it.
+
+This question is about access and not about permission to run, so your
+`permissions.commands` entries do not answer it. A stop at a file you guard with
+an `ask` entry gets [its own question](#when-file-entries-are-checked) instead.
+
+The question takes the prompt's place and lists what was refused. It appears for
+a command you ran with `!` too. It also shows the whole command in a box you
+scroll with `PageUp` and `PageDown`. When the command does not fit, running it
+without the sandbox is offered only after you scroll to the end.
+
+Nothing runs again until you choose:
+
+| Choice | Effect |
+|---|---|
+| `Deny` | The command is not run again. |
+| `Allow once: ...` | Run it again with only the named access added. Offered only when such access exists. |
+| `Run once without the sandbox` | Run it again with no confinement, including access to protected paths. Not offered when a `deny` file entry covers part of what was refused. |
+
+The whole command runs again, so anything it did before the refusal happens a
+second time. A command is rerun at most once, and an approval never applies to a
+later command. The model sees one result, starting with a note that says what
+was refused and what the second run was given.
+
+The narrow choice adds only what the refusals call for:
+
+- A refused write normally makes its parent folder writable, so files written
+  beside it are covered. When that folder is or holds your home, a writable,
+  protected, or write-protected location, `.git`, or `.servo.json`, only the
+  refused path itself is added.
+- In `allowlist` mode, destinations the proxy refused can be added for that run.
+  Each must name a host and a port, and you must have no hostname deny rules.
+  This reaches proxy-aware HTTP and HTTPS clients only.
+- Network access is never opened. A direct connection the sandbox refused,
+  including every connection refused while `network.mode` is `off`, has no
+  narrow choice.
+
+A granted folder still keeps git metadata and `.servo.json` write-protected.
+
+A narrow choice is withheld when it would name more than three paths or hosts,
+or when any refusal involves:
+
+- A protected path, a file read, or a clone of a folder that holds something
+  unreadable.
+- A write to a `read_deny` path, or moving or removing a folder that holds one.
+- A file one of your `permissions.files` entries names.
+- Git metadata, `.servo.json`, or anywhere in shared temporary space.
+- A write-protected path in the workspace, such as git hooks and config.
+- A direct network connection, a deny rule, or another program's Unix socket.
+
+When a narrowly granted or unsandboxed run ends, Servo stops its process group
+so a background process it left does not keep access.
+
+One rerun may not be enough for a tool that writes to several folders one after
+another. Change configuration to grant broader access to every command.
+
+### Before a `!` line reads a secret
+
+The sandbox keeps commands away from the keychain, so a `!` line that names
+`servo secret get` would fail to read. In a pipeline it would not even fail: the
+line's status is the last program's, and that program would receive nothing.
+Servo asks before such a line runs, with two choices:
+
+| Choice | Effect |
+|---|---|
+| `Deny` | Nothing runs. |
+| `Run once without the sandbox` | The whole line runs with no confinement, including any script it calls. |
+
+Servo reads the words of the line, so it does not ask about a read hidden in a
+script, a variable, or an alias.
+
+### Reruns in a headless run
+
+`servo run` without `--detach` never waits for an answer. `permissions.approval.headless`
+decides whether a refused command is rerun:
+
+| Policy | Effect |
+|---|---|
+| `never` (default) | The command is not rerun. |
+| `always` | The command is rerun once with the narrow grant, only when every folder it would write is inside `permissions.approval.roots` and every host is in `permissions.approval.hosts`. It never runs unsandboxed or opens the network. |
+
+Both lists start empty and cover nothing, so `always` alone approves no write or
+host. Name what you accept in your user config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "approval": {
+      "headless": "always",
+      "roots": ["/Users/you/projects/todo-api"],
+      "hosts": ["api.github.com:443"]
+    }
+  }
+}
+```
+
+`servo run --approve never|always` sets the policy for one run and still uses
+those lists. It never answers a permission question or opens a file you guard. A project file cannot set the policy or the lists, and
+`--approve always` is refused from a model-run command. Helper sessions follow
+their parent's policy and lists.
+
+<Callout type="warning" label="The always policy">
+`always` is only as tight as your lists. With a broad folder or host, a model
+that is steered into asking can write anywhere inside it, though never to a
+protected path and never with an open network.
+</Callout>
+
+`/permissions` also shows who is asked about a rerun, the headless policy, its
+folders and hosts, and every rerun the session was allowed.
+
+If Servo cannot read sandbox refusals from the macOS log, the session warns
+once and offers no rerun for file or direct network refusals. Commands stay
+confined.
+
+## Configure network access
+
+Set `sandbox.network` in user configuration:
+
+```jsonc title="~/.servo/config.json"
+{
+  "sandbox": {
+    "mode": "macos",
+    "network": {
+      "mode": "allowlist",
+      "allow": ["api.github.com:443", "*.npmjs.org:443"]
+    }
+  }
+}
+```
+
+| `network.mode` | Behavior |
+|---|---|
+| `off` (default; alias `deny`) | Deny outbound network. |
+| `allowlist` | Deny direct egress and route HTTP and HTTPS traffic through a per-session proxy. |
+| `open` | Allow direct outbound network and host name lookups. User configuration only. |
+
+Rules take `host`, `host:port`, or `[ipv6]:port`. A leading `*.` matches strict
+subdomains, and port `0` is rejected. Deny rules always win over allow rules. A
+non-empty `network.deny` with `mode: "open"` is a configuration error.
+
+An HTTPS allow rule needs an explicit port, such as `api.github.com:443`. Be
+careful with `network.deny`: a rule there that names a host, not an IP address,
+makes Servo refuse every HTTPS connection, because it cannot check the hostname
+inside the encrypted tunnel.
+
+In `allowlist` mode, each command gets a fresh proxy credential through
+`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and their lowercase forms. Direct
+egress, DNS, and non-HTTP protocols are not proxied and fail closed. Denied
+destinations are logged as metadata only. See the
+[sandbox reference](/reference/built-in-plugins/sandbox/) for proxy and audit
+details.
+
+## Project configuration can narrow the policy
+
+A project's `.servo.json` may tighten user policy but never widen it. It can
+replace `mode: "none"` with a confined executor, lower `network.mode` (`off` <
+`allowlist` < `open`), allow destinations already on the user allowlist, append
+deny rules and `read_deny` paths, and narrow `env_allow` to a subset of yours.
+
+It cannot weaken a confined mode to `none`, swap executors, raise the network
+mode, allow a destination outside the user allowlist, remove your deny or
+read-deny rules, or allow a variable your `env_allow` does not cover. A widening
+attempt is a configuration error naming the file and key.
+
+## Opting out and limits
+
+- To run commands unconfined, set `"sandbox": { "mode": "none" }` in user
+  configuration. A project file cannot do this. Disabling the `sandbox` plugin
+  while `mode` still resolves to `macos` makes startup fail; set `mode: "none"`
+  explicitly to opt out.
+- An unconfined command can read the environment of your other programs, Servo
+  included, so keeping a key out of the command's own environment does not hide
+  it. This covers `mode: "none"`, the default outside macOS, and a rerun you
+  approve to run without the sandbox.
+- Reads are broadly allowed outside the protected and `read_deny` paths, so a
+  command can read ordinary files your account can read. The sandbox restricts
+  writes, credential and history paths, process signalling, and egress. It is
+  not a file confidentiality boundary for the rest of your home directory.
+- Hosted plugin commands run outside this containment, and `/sandbox` reports
+  it.
+- MCP servers run on the host, outside the sandbox. A stdio server runs with
+  your user's rights and environment, and requests to a remote server leave from
+  the host instead of through the proxy, so `sandbox.network` governs neither. A
+  server runs because it is in your user config, or because you trusted the
+  project and approved that server.
+- A rerun approval covers one run. Change the policy in configuration for
+  broader access.
+- `SERVO_BASH`, which hides `servo secret` from model-started commands (not from
+  a command you run with `!`), is a guardrail rather than a security boundary.
+  The executor's confinement and the OS keychain's access controls are the
+  boundary.
+
+## Recap
+
+- `permissions.commands` and `permissions.files` take `allow`, `ask`, or `deny`,
+  and the strictest match wins.
+- `manual` mode asks about every command no entry names; `Ctrl+P` or
+  `/permissions` switches modes.
+- `/permissions` shows what decides a command and takes back what you allowed for
+  the session.
+- Agents ask in the session you have open, and `Ctrl+Y` opens what they ask.
+- `servo run` refuses what it cannot ask about and lists it on stderr;
+  `--on-ask fail` exits `5` instead.
+- On macOS the sandbox limits writes, protected paths, signalling, and network
+  access, and a refused command can be rerun once if you approve.
+- A project can tighten permission and the sandbox but never loosen them.
+
+## Next
+
+- [`/permissions`](/reference/slash-commands/permissions/)
+- [Hooks](/docs/customize/hooks/)
+- [Sandbox plugin reference](/reference/built-in-plugins/sandbox/)

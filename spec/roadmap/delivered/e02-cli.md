@@ -48,7 +48,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S286** — Add repeatable `-c <key>=<value>` overrides below dedicated flags and refuse them under `SERVO_BASH`. ([E2E](../../../testing/e2e/scenarios/config-override.yaml))
   - [x] **S287** — Report whether each changed config key applies after `/reload`, next session, or restart. ([table](../../../core/src/config/schema.rs))
   - [x] **S325** — Add `servo config edit` opening an editor, validating JSONC, preserving failed drafts, and reporting apply timing. ([E2E](../../../testing/e2e/scenarios/config-edit.yaml))
-  - [x] **S352** — Add `/config get|set|list|unset` over the same user file without applying changes to the running session. ([slash command](../../../plugins/tui/src/commands.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S352** — Add `/config get|set|list|unset` over the same user file without applying changes to the running session. ([slash command](../../../plugins/commands/src/config.rs), [E2E](../../../testing/e2e/tests/tui.rs))
 - [x] **F105 — Command surface conventions** (M13) (P2) (after `F89`) ([verb table and inventory test](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/scenarios/command-aliases.yaml), [TUI E2E](../../../testing/e2e/tests/tui.rs), `list_is_ls_on_the_slash_commands_that_list`)
   - [x] **S377** — Resolve conventional command aliases everywhere and list them in each surface’s help.
   - [x] **S378** — Test one command inventory covering every CLI verb and slash command, its aliases, and help line.
@@ -83,3 +83,45 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S771** — Refuse with exit `2`, before any request, to resume a session whose folder is gone, and give a closed session and its agents another folder with `servo session move <id> <dir>`.
   - [x] **S772** — Open the terminal and send a message as if typed there, slash commands and `!` included, with `servo -p|--prompt`.
   - [x] **S773** — Stop a headless run after a time with `servo run --max-time`.
+- [x] **F172 — Further start options** (M12) (P2) (after `F169`) ([options](../../../cli/src/args.rs), [end-to-end tests](../../../testing/e2e/tests/start_options.rs), [ADR-0093](../../adr/0093-a-run-can-be-trusted-without-saving-it.md), [spec](../../tech/starting-sessions.md#further-options))
+  - [x] **S782** — Send what is piped into `servo run` with a task that is an argument, instead of ignoring it.
+  - [x] **S783** — Start or continue a session that cannot write to the project with `--read-only`, enforced by the sandbox where it can be, with a warning where not, and stored with the session.
+  - [x] **S784** — Continue a copy with `-r --fork`, leaving the original as it is.
+  - [x] **S785** — Start a worktree from another commit with `--worktree --base REF`, without fetching.
+  - [x] **S786** — Take `--agent`, `--attach`, and `--name` on plain `servo`.
+  - [x] **S787** — Start without skills, hooks, MCP servers, instructions, and optional plugins with `--simple`, keeping the sandbox, permission rules, redaction, and budgets.
+  - [x] **S792** — Trust a project for one run with `servo run --trust`, saving nothing.
+  - [x] **S793** — Add permission entries for one run with `servo run --allow` and `--deny`.
+- [x] **F170 — Administration from the shell** (M12) (P2) ([spec](../../tech/surfaces.md#cli-surface), [config](../../../core/src/config/resolved.rs), [MCP](../../../plugins/mcp/src/surface.rs), [trust tests](../../../testing/e2e/tests/trust.rs), [MCP tests](../../../testing/e2e/tests/mcp.rs))
+  - [x] **S774** — List and remove worktrees with `servo worktree ls|rm`.
+  - [x] **S775** — List what is trusted with `servo trust ls`, and revoke any folder with `servo trust revoke <path>`.
+  - [x] **S776** — Turn one MCP server off and on with `servo mcp enable|disable <name>`.
+  - [x] **S777** — Report one project's usage with `servo usage --here`.
+  - [x] **S778** — Say what decides a command with `servo permissions check`.
+  - [x] **S788** — Show every setting in force and where it came from with `servo config ls --resolved`.
+  - [x] **S789** — Forget a server's login and keep its entry with `servo mcp logout <name>`.
+  - [x] **S790** — Add a server from the JSON its documentation gives with `servo mcp add-json`.
+  - [x] **S794** — Show only the newest sessions with `servo session ls --limit N`.
+- [x] **F171 — Shell completions** (M12) (P3) (after `F169`, `F170`) ([spec](../../tech/surfaces.md#shell-completions), [answers](../../../cli/src/completions.rs), [verb table](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/tests/completions.rs))
+  - [x] **S780** — Print a completion script for zsh, bash, or fish with `servo completions <shell>`, covering every command, alias, and flag, made from the table of verbs so that it cannot fall behind.
+  - [x] **S781** — Complete what is stored here, such as session IDs with their titles, models, skills, and MCP servers, without a request to the network or reading a secret.
+- [x] **F103 — Provider management** (M11) (P2) (after `F13`, `F89`, `F9`, `F126`) ([spec](../../tech/provider-setup.md))
+  - [x] **S557** — Open a guided setup when no model is configured, and with `/provider add`: provider, key, check, and model, writing nothing until the end.
+  - [x] **S528** — Ship sixteen hosted presets and three local ones, with the catalog's other providers searchable and marked as from there, so adding one needs only a key.
+  - [x] **S558** — Find Ollama, LM Studio, and llama.cpp when they run on this machine, while setup is open.
+  - [x] **S559** — Choose a provider's API and URL by model, with `api_by_model` and `base_url_by_api`, so a gateway serves each model over its maker's API.
+  - [x] **S798** — Give each built-in provider a preferred API, `messages` for Anthropic, and a default prompt caching strategy, chosen automatically and replaced by what the config says ([spec](../../tech/provider-setup.md#defaults-by-provider)).
+  - [x] **S360** — Provide `servo provider ls|show|add|rm|test` for scripts, asking nothing and never printing a key or taking one as an argument.
+  - [x] **S361** — List providers and add, remove, and test one with `/provider`, applying a change to the open session at once.
+  - [x] **S362** — Keep a pasted key in the keychain and never in config, and check a key with one free request that tells a bad key, a bad URL, and no network apart, and no credit where the provider can say.
+  - [x] **S363** — Refuse a scripted `servo provider add` whose API no enabled plugin implements or whose name is already configured, and offer `<name>-2` in the guided setup.
+  - [x] **S364** — Open a searchable picker with `/model`, grouped by provider, with window, price, and effort levels, and nothing guessed.
+- [x] **F179 — Setting up a permission reviewer** (M11) (P2) (after `F103`, `F124`) ([spec](../../tech/auto-permissions.md#systemone))
+  - [x] **S819** — Ship a `typesafe` preset with Jev's price, offered only when a reviewer is being chosen, and say who receives the commands before it is.
+  - [x] **S820** — Ask Jev over `systemone` behind the OpenRouter and OpenCode presets without naming it in `api_by_model`.
+- [x] **F23 — Session library** (M12) (P2) (after `F19`, `F37`, `F139`) ([spec](../../tech/session-library.md))
+  - [x] **S284** — Search titles, what the owner typed, replies, and commands in every project, with `servo session search` and by typing in `/sessions`, and open a session at the match, with no index.
+  - [x] **S580** — Recall a prompt from any session with `Ctrl+R`, into the field and never sent.
+  - [x] **S60** — Export a session as Markdown, or as its events with `--json`, without changing it, with the secrets Servo knows removed.
+  - [x] **S61** — Archive a session with its agents, hiding it from lists until it is used again.
+  - [x] **S283** — Delete a session and its agents for good with `servo session rm`, after a yes or no that names what is lost, keeping any worktree or branch that holds something, and finishing after a crash. Automatic trimming is defined separately by `F135`.

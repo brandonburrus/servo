@@ -65,7 +65,7 @@ pub(super) fn held_by(id: &SessionId, path: &Path, file: File) -> Result<Option<
 }
 
 /// Whether `file` is the file at `path`, or `None` when nothing is there.
-fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
+pub(crate) fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
     use std::os::unix::fs::MetadataExt as _;
 
     let opened = file.metadata()?;
@@ -75,6 +75,45 @@ fn is_at(file: &File, path: &Path) -> io::Result<Option<bool>> {
         )),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+/// Held while a session runs a turn, and by whoever changes the files of its folder from
+/// outside. Turns share it, since a side question runs beside the turn it asks about, and a
+/// change from outside has it alone. A turn that starts meanwhile waits.
+#[derive(Debug)]
+pub struct TurnLock(#[allow(dead_code, reason = "held, never read")] Flock<File>);
+
+/// How often a turn looks whether the lock it waits for is free.
+const LOOKS_EVERY: Duration = Duration::from_millis(50);
+
+impl TurnLock {
+    /// The one of the session in `dir` for a change from outside, or `None` while somebody
+    /// has it.
+    pub(crate) fn take(dir: &Path) -> io::Result<Option<Self>> {
+        Self::lock(dir, FlockArg::LockExclusiveNonblock)
+    }
+
+    fn lock(dir: &Path, how: FlockArg) -> io::Result<Option<Self>> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        let file = open_private(&dir.join(TURN_LOCK_FILE), &mut options)?;
+        match Flock::lock(file, how) {
+            Ok(lock) => Ok(Some(Self(lock))),
+            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => Ok(None),
+            Err((_, error)) => Err(io::Error::from(error)),
+        }
+    }
+
+    /// A turn's share of the one in `dir`, once no change from outside has it. `None` where
+    /// there can be none: a folder that takes no file is no reason to refuse a turn.
+    pub(crate) async fn wait(dir: &Path) -> Option<Self> {
+        loop {
+            match Self::lock(dir, FlockArg::LockSharedNonblock) {
+                Ok(None) => tokio::time::sleep(LOOKS_EVERY).await,
+                taken => return taken.ok().flatten(),
+            }
+        }
     }
 }
 
@@ -105,6 +144,16 @@ impl LockedDir {
     #[must_use]
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The directory the session works in, when its index can say so before
+    /// [`into_session`](Self::into_session) has read or rebuilt it.
+    #[must_use]
+    pub fn cwd(&self) -> Option<String> {
+        read_meta(&self.dir)
+            .ok()
+            .filter(|meta| meta.id == self.id)
+            .map(|meta| meta.cwd)
     }
 
     /// Whether the session belongs to a run that is not saved.

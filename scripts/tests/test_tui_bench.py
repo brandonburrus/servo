@@ -198,6 +198,16 @@ class OptionsTest(unittest.TestCase):
             self.fails("--agents", "2", "--project", "large"),
         )
         self.assertIn("invalid choice: 'huge'", self.fails("--project", "huge"))
+        self.assertIn(
+            "--messages needs a --resume", self.fails("--project", "empty", "--messages", "10")
+        )
+
+    def test_a_session_without_a_message_is_refused(self) -> None:
+        for number in ("0", "-1"):
+            self.assertIn(
+                "--messages takes at least one message",
+                self.fails("--project", "empty", "--resume", "--messages", number),
+            )
 
     def test_a_limit_that_no_frame_could_meet_is_refused(self) -> None:
         for limit in ("0", "-5", "nan"):
@@ -269,13 +279,29 @@ SERVO = """#!{python}
 import json, os, sys, time, tty
 
 told = {{name: os.environ.get(name) for name in ("HOME", "SERVO_HOME", "SERVO_MODEL")}}
+if sys.argv[1:3] == ["session", "resume"]:
+    stored = os.path.join(os.environ["SERVO_HOME"], "sessions", sys.argv[3], "events.jsonl")
+    told["stored"] = [json.loads(line) for line in open(stored)]
 with open({log!r}, "a") as log:
     call = [sys.argv[1:], os.getcwd(), {{"names": sorted(os.environ), **told}}]
     log.write(json.dumps(call) + "\\n")
 if sys.argv[1:] == ["trust", "grant"]:
     sys.exit({refusal!r})
 if sys.argv[1:2] == ["run"]:
-    print(json.dumps({{"type": "session.created", "session_id": "S1"}}))
+    turn = [
+        {{"type": "user.message", "msg_id": "m1", "content": [{{"type": "text", "text": "Hi"}}]}},
+        {{"type": "turn.started", "turn_id": "t1"}},
+        {{"type": "model.response", "msg_id": "m2", "blocks": [{{"type": "text", "text": "Hi."}}]}},
+        {{"type": "turn.finished", "turn_id": "t1"}},
+    ]
+    created = {{"type": "session.created", "session_id": "S1"}}
+    events = [created, *turn, {{"type": "session.closed"}}]
+    stored = os.path.join(os.environ["SERVO_HOME"], "sessions", "S1")
+    os.makedirs(stored)
+    with open(os.path.join(stored, "events.jsonl"), "w") as events_log:
+        for seq, event in enumerate(events, 1):
+            events_log.write(json.dumps({{"seq": seq, **event}}) + "\\n")
+    print(json.dumps(events[0]))
     sys.exit()
 
 def frame(text, read, ready):
@@ -356,8 +382,22 @@ class ProjectTest(unittest.TestCase):
 
     def calls(self) -> list[tuple[list[str], Path, dict]]:
         """How the stand-in was started, in order: its arguments, place, and settings."""
+        return [call for call in self.all_calls() if call[0][:2] != ["session", "stop"]]
+
+    def all_calls(self) -> list[tuple[list[str], Path, dict]]:
+        """The same, with those that ended what a run left behind."""
         logged = (self.scratch / "log").read_text().splitlines()
         return [(args, Path(cwd), env) for args, cwd, env in map(json.loads, logged)]
+
+    def test_what_a_run_leaves_behind_is_ended_in_its_own_home(self) -> None:
+        code, said, _ = self.main("--project", "empty", "--runs", "2")
+        self.assertEqual(code, 0, said)
+        stop = ["session", "stop", "--all"]
+        self.assertEqual(
+            [args for args, *_ in self.all_calls()], [["trust", "grant"], [], stop, [], stop]
+        )
+        for _, _, env in self.all_calls():
+            self.assertTrue(Path(env["SERVO_HOME"]).is_relative_to(self.temporary))
 
     def test_a_large_project_is_built_and_trusted_once_for_every_run(self) -> None:
         with mock.patch.object(bench, "tree", wraps=bench.tree) as built:
@@ -378,7 +418,7 @@ class ProjectTest(unittest.TestCase):
     def test_nothing_of_the_person_reaches_the_child_and_nothing_is_left_behind(self) -> None:
         code, said, _ = self.main("--project", "empty", "--runs", "1")
         self.assertEqual(code, 0, said)
-        for _, cwd, env in self.calls():
+        for _, cwd, env in self.all_calls():
             self.assertNotIn("REAL_API_KEY", env["names"])
             self.assertNotIn("real", env["SERVO_MODEL"])
             for home in (env["HOME"], env["SERVO_HOME"]):
@@ -404,6 +444,32 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(self.calls()[-1][0], ["session", "resume", "S1"])
         self.assertTrue(result["resume"])
         self.assertIn("in an empty project, resumed", said)
+
+    def test_a_resumed_session_has_as_many_messages_as_asked_for(self) -> None:
+        for asked, turns in (("10", 5), ("3", 2), ("1", 1)):
+            (self.scratch / "log").unlink(missing_ok=True)
+            code, said, result = self.main(
+                *("--project", "empty", "--resume", "--runs", "1", "--messages", asked)
+            )
+            self.assertEqual(code, 0, said)
+            self.assertEqual(result["messages"], int(asked))
+            self.assertIn(f"in an empty project, resumed with {asked} messages", said)
+            stored = self.calls()[-1][2]["stored"]
+            self.assertEqual([event["seq"] for event in stored], [*range(1, len(stored) + 1)])
+            kinds = [event["type"] for event in stored]
+            turn = ["user.message", "turn.started", "model.response", "turn.finished"]
+            self.assertEqual(kinds, ["session.created", *turn * turns])
+            for name in ("msg_id", "turn_id"):
+                kind = "turn.started" if name == "turn_id" else "user.message"
+                ids = {event[name] for event in stored if event["type"] == kind}
+                self.assertEqual(len(ids), turns, "each turn has its own")
+
+    def test_a_resume_that_says_no_number_is_of_the_session_as_it_was_stored(self) -> None:
+        code, said, result = self.main("--project", "empty", "--resume", "--runs", "1")
+        self.assertEqual(code, 0, said)
+        self.assertNotIn("messages", result)
+        kinds = [event["type"] for event in self.calls()[-1][2]["stored"]]
+        self.assertEqual(kinds[-1], "session.closed", "nothing was written over it")
 
     def test_a_key_the_surface_drops_is_reported_as_no_frame(self) -> None:
         code, said, result = self.main("--project", "empty", "--runs", "1", wait=1, drops=True)
@@ -496,6 +562,8 @@ class ResultTest(unittest.TestCase):
         large = {"runs": 1, "project": "large", "resume": True}
         code, _ = self.compared(large)
         self.assertIn("was measured in a large project, resumed", str(code))
+        long = {"runs": 1, "project": "empty", "resume": True, "messages": 1000}
+        self.assertEqual(bench.where(long), "in an empty project, resumed with 1000 messages")
         self.assertIn("not in the current directory", str(code))
 
 

@@ -1,0 +1,57 @@
+---
+title: What Is Servo?
+description: "An AI agent for your terminal that reads your project, runs commands, and edits files."
+order: 5
+---
+
+Servo is an AI agent you run in your terminal. You describe a task, and Servo
+reads your project, runs commands, changes files, and reports what it found.
+
+You can ask Servo to fix a failing test, explain an unfamiliar module, update a
+dependency, or carry out a multi-step change. It works in the folder where you
+start it. On macOS, it runs commands under a sandbox by default.
+
+## What you can do with Servo
+
+- Explore a codebase and explain how its parts connect.
+- Make changes and run the tests that cover them.
+- Run long tasks in the background while you keep talking.
+- Work on several branches at once with separate worktrees.
+- Undo file changes when a session takes a wrong turn.
+
+## How Servo works
+
+Servo sends your messages to the model provider you configure. The model replies
+with text or asks to run a command. Servo runs the command, shows you the
+result, and sends it back to the model for the next step.
+
+The model works with the same shell tools you already use, such as `git`, `rg`,
+or `npm`. It can combine them in one command and see what failed before trying
+again.
+
+## What stays under your control
+
+Servo keeps you in the loop. On macOS, commands run under a sandbox that limits
+writes and network access by default. Other platforms run commands with your
+user permissions. When the sandbox refuses a command, Servo asks whether to deny
+it, allow the named access once, or run it without the sandbox. You can also have
+Servo ask before chosen commands run, or refuse them.
+
+Every session is saved, unless you run it with `servo run --no-session`. Every
+change to a git checkout gets a restore point, and you can inspect the requests the
+model saw.
+[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) and
+[Checkpoints](/docs/use/checkpoints/) cover those controls in detail.
+
+## Make Servo fit your project
+
+You can teach Servo how your repository works with instruction files, reusable
+skills, MCP servers, hooks, and plugins. Start with
+[How to Customize](/docs/customize/choose-your-approach/) to pick the
+smallest change that solves your problem.
+
+## Next
+
+- [Installing Servo](/docs/install/)
+- [Set Up a Model Provider](/docs/setup-provider/)
+- [Starting Your First Session](/docs/first-session/)

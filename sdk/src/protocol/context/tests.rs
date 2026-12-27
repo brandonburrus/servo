@@ -13,6 +13,7 @@ fn a_full_context_report_round_trips() {
         }],
         last_input_tokens: Some(900),
         limit: Some(200_000),
+        limit_source: Some("your config".into()),
         summarizer_limit: Some(8_000),
         edits: vec![ContextEdit::new(
             ContextOp::Drop,

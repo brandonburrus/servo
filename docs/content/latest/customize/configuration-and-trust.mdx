@@ -32,10 +32,19 @@ Objects merge key by key. Scalars and arrays replace the earlier value whole, so
 a later `bash.env_strip` list replaces an earlier one rather than adding to it.
 
 Edit the user file with [`servo config`](/reference/commands/config/) or
-`/config` inside a session. It changes one key at a time, keeps your comments
-and formatting, refuses a value Servo would reject at startup, and says whether
-a running session picks the change up. `servo config edit` opens the whole file
+`/config` inside a session, which lists every setting with what it does. Both
+change one key at a time, keep your comments and formatting, refuse a value Servo
+would reject at startup, and say when the change applies. `servo config edit` opens the whole file
 in your editor with the same checks.
+
+When a setting is not what you expect, list what is in force in the folder you
+are in and which layer set it:
+
+```sh
+servo config ls --resolved
+```
+
+It also shows what a project sets that waits for your trust.
 
 ## File syntax and errors
 
@@ -78,9 +87,10 @@ A project `.servo.json` can set:
   your deny or `read_deny` entries, or add an environment variable your
   `env_allow` does not cover. Its deny rules are added to yours.
 - `permissions`, only to restrict. A project can add `ask` and `deny` entries for
-  commands and files, choose the `manual` mode, and turn the read-only list off.
-  Its entries are added to yours and never replace one. An `allow` entry or a
-  looser mode is refused, and `permissions.approval` stays yours. See
+  commands and files, choose the `manual` mode, add `auto.flag` entries, and turn the
+  read-only list off.
+  Its entries are added to yours and never replace one. An `allow` entry, a
+  looser mode, or `auto` is refused, and `permissions.approval` stays yours. See
   [Sandbox and Permissions](/docs/use/sandbox-and-permissions/#let-a-project-add-restrictions).
 - `budgeting`, only to tighten limits. A project can add a limit you left
   unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise
@@ -97,8 +107,9 @@ that covers everything but `extra_body`, including `base_url`, `api_key_env`,
 `api_key_secret`, `api`, `headers`, `pricing`, and `caching`. It also covers
 `telemetry`, `logging`, `experimental`, `trust.*`, `permissions.approval.*`,
 `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`,
-`tui.submit_while_running`, the `disabled` and `hook_timeout_s` keys on plugins
-and hooks, and `theme`, so a repository cannot change how your terminal looks.
+`tui.submit_while_running`, `tui.editing_mode`, `tui.diff_tint`,
+`tui.notifications`, the `disabled` and `hook_timeout_s` keys on plugins and hooks, and `theme`, so a
+repository cannot change how your terminal looks.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or the matching environment
@@ -160,7 +171,8 @@ main checkout's. When one does not, Servo names it. See
 ### What trust unlocks
 
 - **MCP servers**: a project's `mcp.servers` load only after the grant, and each
-  one also needs `servo mcp approve <name>` for its exact definition. Changing
+  one also needs your approval for its exact definition, in `/mcp` or with
+  `servo mcp approve <name>`. Changing
   the definition cancels the approval, and revoking trust removes approvals. An
   approved server runs with your rights, outside the sandbox, so read the
   definition first. `servo mcp add --scope project` needs the project trusted.
@@ -230,7 +242,7 @@ session starts or resumes; `/reload` does not apply them.
   some only to make limits tighter.
 - Project plugin settings, MCP servers, hooks, skills, and agent definitions wait
   for `servo trust grant`, and a change to one of their files asks again.
-- A project MCP server also needs `servo mcp approve`.
+- A project MCP server also needs your approval, in `/mcp` or with `servo mcp approve`.
 - Credentials live in the secret store and are never written to config.
 - Config errors name the file and key and exit with status 2.
 

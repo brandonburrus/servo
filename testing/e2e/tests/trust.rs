@@ -398,3 +398,65 @@ fn trust_is_listed_and_revoked_from_anywhere_and_never_by_an_agent() {
     let again = servo(&["trust", "revoke", "../project"], false);
     assert_eq!(again.status.code(), Some(2), "{again:?}");
 }
+
+/// What is in force names the layer that set it: the project's file, the
+/// environment, or `-c`. A project's gated key waits until the project is trusted.
+#[test]
+fn a_resolved_listing_says_what_set_each_key_before_and_after_trust() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let (home, project) = project(&scratch);
+    std::fs::write(
+        project.join(".servo.json"),
+        r#"{"bash": {"default_timeout_s": 60}, "mcp": {"servers": {"docs": {"command": "docs"}}}}"#,
+    )
+    .expect("a project config");
+    let mock = Mock::start(Vec::new());
+    let servo = |args: &[&str]| {
+        let out = harness::command(&project, &mock.base_url())
+            .env("HOME", &home)
+            .env("SERVO_HOME", &home)
+            .env("SERVO_LOG_LEVEL", "warn")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("servo runs");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).expect("utf8")
+    };
+    // The file of a key, and whether it waits, in one listing.
+    let row = |listing: &str, key: &str| {
+        let row = listing
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a row"))
+            .find(|row| row["key"] == key)
+            .unwrap_or_else(|| panic!("no {key} in {listing}"));
+        (
+            row["source"].as_str().expect("a source").to_owned(),
+            row["waits_for_trust"].as_bool().expect("a flag"),
+        )
+    };
+    let list = [
+        "-c",
+        "tui.bash_verbosity=output",
+        "config",
+        "ls",
+        "--resolved",
+        "--json",
+    ];
+
+    let before = servo(&list);
+    let (file, waits) = row(&before, "bash.default_timeout_s");
+    assert!(file.ends_with(".servo.json") && !waits, "{before}");
+    assert_eq!(row(&before, "tui.bash_verbosity"), ("-c".into(), false));
+    assert_eq!(
+        row(&before, "logging.level"),
+        ("$SERVO_LOG_LEVEL".into(), false)
+    );
+    assert!(row(&before, "mcp.servers.docs.command").1, "{before}");
+
+    servo(&["trust", "grant"]);
+    let after = servo(&list);
+    assert!(!row(&after, "mcp.servers.docs.command").1, "{after}");
+    let command = servo(&["config", "get", "--resolved", "mcp.servers.docs.command"]);
+    assert_eq!(command, "docs\n");
+}

@@ -11,6 +11,7 @@
 mod catalog;
 mod command;
 mod definition;
+mod help;
 mod limits;
 mod prompt;
 mod render;
@@ -23,7 +24,10 @@ mod transcript;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{ChildSpec, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    ChildSpec, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+    SlashCommandOptions,
+};
 
 use crate::catalog::Catalog;
 use crate::command::AgentCommand;
@@ -71,6 +75,19 @@ pub fn definition(config: &PluginConfig, name: &str, model: Option<String>) -> R
     Agents::load(config)?.defined(name, model)
 }
 
+/// The name and description of every definition [`definition`] takes, sorted by name.
+///
+/// # Errors
+///
+/// Settings that cannot be read.
+pub fn definitions(config: &PluginConfig) -> Result<Vec<(String, String)>> {
+    let catalog = Agents::load(config)?.catalog;
+    let described = catalog.definitions.into_iter();
+    Ok(described
+        .map(|definition| (definition.name, definition.description))
+        .collect())
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct AgentsPlugin;
 
@@ -80,7 +97,7 @@ impl Plugin for AgentsPlugin {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Subagents: the model's `agent` command, `/agents`, and agent definition files",
+            "Lets the model start other agents, and adds /agents.",
         )
         .with_narrow(NARROW_RULES)
     }
@@ -88,7 +105,10 @@ impl Plugin for AgentsPlugin {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let agents = Arc::new(Agents::load(config)?);
         // Kept when agents are off, so the ones a stored session has stay readable.
-        registry.slash_command(Arc::new(AgentsSlash::new(Arc::clone(&agents))));
+        registry.slash_command_with(
+            Arc::new(AgentsSlash::new(Arc::clone(&agents))),
+            SlashCommandOptions::new().topic(HelpTopic::Background),
+        );
         if agents.settings.max_depth == 0 {
             return Ok(());
         }

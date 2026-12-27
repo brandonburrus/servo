@@ -138,7 +138,9 @@ are cached again.
 
 ## Failures
 
-If no summary could be had, nothing is changed and a warning gives the reason.
+If no summary could be had, nothing is changed and a warning gives the reason. The
+warning is kept in the session log, and
+[`/inspect`](/reference/slash-commands/inspect/#compactions) shows it.
 That covers a summarizer that fails, answers with nothing, refuses, is ended by
 the endpoint's content filter, or is cut off at its output limit. A
 [`pre_compaction` hook](/reference/built-in-plugins/hooks/) can block a

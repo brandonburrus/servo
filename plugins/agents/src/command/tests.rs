@@ -68,10 +68,13 @@ fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
     let spec = command.spec();
     assert_eq!(spec.name, "agent");
     assert!(spec.summary_words() <= 60);
-    assert!(
-        spec.summary
-            .contains("(prefer `agent wake` over using `sleep`)")
-    );
+    for hint in [
+        "prefer `agent wake` over using `sleep`",
+        "prefer `start` over `run` for most uses",
+        "use `run` to pipe the answer into another command",
+    ] {
+        assert!(spec.summary.contains(hint), "{hint}");
+    }
     let help = spec.help.split_whitespace().collect::<Vec<_>>().join(" ");
     for fact in [
         "usage: agent start [options] \"<task>\"",
@@ -79,6 +82,7 @@ fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
         "works in the directory of this session and can change the same files",
         "with `agent list` in a loop, keeps its place, so to wait, end the turn after `agent wake` or use `agent run`",
         "Prefer `agent wake` over `sleep`",
+        "Prefer `agent start` over `agent run` for most uses. Use `agent run` to pipe the answer into another command.",
         "--max-cost <usd>",
         "4 when a limit ended it",
     ] {

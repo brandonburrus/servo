@@ -18,7 +18,7 @@ fn first_ink(line: &str, page: Option<(u8, u8, u8)>) -> Option<Color> {
         .fg
 }
 
-const DARK_PAGE: (u8, u8, u8) = (0x20, 0x1d, 0x26);
+const DARK_PAGE: (u8, u8, u8) = (0x17, 0x15, 0x1c);
 const PAPER: (u8, u8, u8) = (0xfd, 0xf6, 0xe3);
 
 /// A colour a program picked for its own background can be the page's: black

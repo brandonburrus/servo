@@ -1,5 +1,6 @@
 //! The `skill` command: what the model runs, and what `servo skill` runs.
 
+use servo_agent_sdk::json::sorted;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -107,7 +108,7 @@ impl SkillCommand {
 
     fn list(&self, json: bool) -> String {
         if json {
-            let mut text = serde_json::to_string(&self.listing()).unwrap_or_default();
+            let mut text = serde_json::to_string(&sorted(self.listing())).unwrap_or_default();
             text.push('\n');
             text
         } else {

@@ -1,6 +1,6 @@
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, CommittedPayload, Escalation, PermissionDecision, QueueId, ReqId,
-    ToolCallDelta, TurnId, TurnReason,
+    ToolCallDelta, TurnId, TurnReason, UnsentInput,
 };
 
 use super::*;
@@ -230,6 +230,7 @@ fn a_permission_question_waits_until_it_is_answered() {
                 unreadable: None,
                 rerun: false,
                 agent: None,
+                shell: None,
             },
         );
     }
@@ -254,8 +255,10 @@ fn a_permission_question_waits_until_it_is_answered() {
 fn the_queue_is_the_last_one_told() {
     let queued =
         |text: &str| QueuedInput::new(QueueId::new("queue_1"), TurnId::new("turn_2"), text);
+    let unsent = |text: &str| UnsentInput::new("queue_1".into(), text);
     let live = after(["a", "b"].map(|text| TransientPayload::QueueChanged {
         queue: vec![queued(text)],
+        unsent: vec![unsent(text)],
     }));
-    assert_eq!(live.queue(), [queued("b")]);
+    assert_eq!(live.queue(), (vec![queued("b")], vec![unsent("b")]));
 }

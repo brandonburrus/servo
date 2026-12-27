@@ -8,12 +8,21 @@
 //! Nothing here decides when a session runs apart from its surface: a host does, and
 //! this is what it serves.
 
+mod agents;
+mod attendance;
 mod client;
+mod completing;
 mod link;
+mod permission;
+mod placing;
+mod remote;
 mod server;
 mod services;
 mod state;
 mod wire;
 
+pub use attendance::{Attendance, Door, Left};
 pub use client::{Answering, Client, Connected, FromHost, HostSaid};
-pub use server::{Left, Listener, Server, socket_path};
+pub use placing::{Asker, Goes, Placing};
+pub use remote::{RemoteSession, Waited};
+pub use server::{Listener, Server, socket_path};

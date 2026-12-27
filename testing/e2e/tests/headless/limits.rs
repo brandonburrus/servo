@@ -44,6 +44,20 @@ fn each_limit_stops_a_new_run_and_says_which_flag_to_change() {
     }
 }
 
+/// Whoever read the words may be gone, and the exit code still says why the run ended.
+#[test]
+fn a_limit_told_to_nobody_keeps_its_exit_code() {
+    let mock = Mock::start(vec![large(), says("never asked")]);
+    let (nobody, stderr) = std::io::pipe().expect("a pipe");
+    drop(nobody);
+    let status = priced()
+        .command(&mock)
+        .args(["run", "--max-requests", "1", "work"])
+        .stderr(stderr)
+        .status();
+    assert_eq!(status.expect("it ran").code(), Some(4));
+}
+
 #[test]
 fn what_a_session_used_before_does_not_count() {
     let workspace = priced();

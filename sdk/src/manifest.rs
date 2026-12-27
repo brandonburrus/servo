@@ -213,6 +213,35 @@ pub struct Manifest {
     pub hook_timeout_s: Option<u64>,
     /// Settings a repository may only make stricter than the owner left them.
     pub narrow: Cow<'static, [NarrowRule]>,
+    /// What the plugin keeps for a session that can go while the conversation stays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Extra>,
+}
+
+/// Files a plugin keeps for a session, which the host may remove to free disk space.
+///
+/// The host removes them from a session that nobody has open, without asking the
+/// plugin, which may be turned off. So a plugin has to work when they are gone: it
+/// starts over, and tells the person what is missing where they look for it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct Extra {
+    /// What `session.storage.trim` calls it, in the shape of [`Manifest::is_valid_id`].
+    pub name: Cow<'static, str>,
+    /// The files and folders, each relative to the plugin's own folder of the session
+    /// (`SessionHandle::plugin_dir`). They go together.
+    pub paths: Vec<Cow<'static, str>>,
+}
+
+impl Extra {
+    /// Files and folders that the person knows as `name`.
+    #[must_use]
+    pub fn new(name: &'static str, paths: &[&'static str]) -> Self {
+        Self {
+            name: Cow::Borrowed(name),
+            paths: paths.iter().copied().map(Cow::Borrowed).collect(),
+        }
+    }
 }
 
 /// How a project layer may change one setting declared by a plugin.
@@ -304,6 +333,7 @@ impl Manifest {
             priority: PluginPriority::DEFAULT,
             hook_timeout_s: None,
             narrow: Cow::Borrowed(&[]),
+            extras: Vec::new(),
         }
     }
 
@@ -330,6 +360,14 @@ impl Manifest {
     #[must_use]
     pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self {
         self.narrow = Cow::Borrowed(narrow);
+        self
+    }
+
+    /// The same manifest, declaring what the host may remove from a stored session to
+    /// free disk space.
+    #[must_use]
+    pub fn with_extras(mut self, extras: &[Extra]) -> Self {
+        self.extras = extras.to_vec();
         self
     }
 

@@ -7,21 +7,22 @@
 //! Dropping the handle ends the child, which is what fires its `session.end` hooks;
 //! so does the process ending, which is why `Children` outlives every handle.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter, EndReason,
     Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
-    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome,
+    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
-    ContextInfo, Event, Message, MsgId, PromptReport, SessionId, SessionSnapshot, TranscriptEntry,
-    TurnId, TurnReason,
+    ContextInfo, Event, ForkTake, Message, MsgId, PromptReport, SessionId, SessionSnapshot,
+    TranscriptEntry, TurnId, TurnReason,
 };
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -29,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
@@ -432,12 +433,18 @@ impl ReasoningSelector {
 #[derive(Clone, Debug, Default)]
 pub struct SharedContext(Arc<Published>);
 
+/// The commands a session hosts. They can hold the session, which would then never end
+/// if what it publishes held them.
+type HostedWeakly = BTreeMap<String, Weak<dyn servo_agent_sdk::Command>>;
+
 #[derive(Debug, Default)]
 struct Published {
     info: Mutex<ContextInfo>,
     /// The prompt the next request carries and what it costs, set when the session
     /// starts and each time a reload rebuilds it. `None` until the session has one.
     prompt: Mutex<Option<PromptReport>>,
+    /// Where a line of the session runs, for whoever asks what would come of one.
+    surroundings: Mutex<Option<(Surroundings, HostedWeakly)>>,
     /// A copy of the session's transcript, kept so a plugin can read the messages
     /// it is about to summarize. It only ever grows by what the session appended.
     transcript: Mutex<Vec<TranscriptEntry>>,
@@ -469,6 +476,31 @@ impl SharedContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Where a line of the session would run now, or `None` before it has started.
+    pub(crate) fn surroundings(&self) -> Option<Surroundings> {
+        let published = self.0.surroundings.lock();
+        let (mut around, hosted) = published
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()?;
+        let hosted = hosted.into_iter();
+        let there = hosted.filter_map(|(name, command)| Some((name, command.upgrade()?)));
+        around.hosted = Arc::new(there.collect());
+        Some(around)
+    }
+
+    pub(crate) fn set_surroundings(&self, mut around: Surroundings) {
+        let hosted = std::mem::take(&mut around.hosted);
+        let hosted = hosted
+            .iter()
+            .map(|(name, command)| (name.clone(), Arc::downgrade(command)))
+            .collect();
+        *self
+            .0
+            .surroundings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((around, hosted));
     }
 
     /// Publish the prompt as the next request carries it.
@@ -566,6 +598,7 @@ impl SharedContext {
                     }
                 }
                 Message::User { .. }
+                | Message::Outside { .. }
                 | Message::Developer { .. }
                 | Message::Report { .. }
                 | Message::Assistant { .. } => {
@@ -583,6 +616,10 @@ impl SharedContext {
                     match message {
                         Message::User { .. } => {
                             let _ = writeln!(text, "[{id} user]\n{}", shortened(&message.text()));
+                        }
+                        Message::Outside { from, .. } => {
+                            let said = shortened(&message.text());
+                            let _ = writeln!(text, "[{id} outside, from {from}]\n{said}");
                         }
                         Message::Developer { .. } => {
                             let _ =
@@ -738,6 +775,9 @@ pub struct Hosting {
     /// What confines this session's commands, filled in once the shell exists
     /// and replaced when a reload rebuilds the executor.
     posture: Option<Arc<Mutex<Option<servo_agent_sdk::SandboxPosture>>>>,
+    /// What a file a person attaches may not be read from, replaced when a reload changes
+    /// the settings it comes from.
+    read_denied: Arc<Mutex<Option<Vec<PathBuf>>>>,
     /// The plugins whose hooks the session has turned off, written by its hook
     /// chain and read here to answer `hooks_active`.
     faults: crate::HookFaults,
@@ -819,6 +859,17 @@ pub struct CurrentSession {
 }
 
 impl CurrentSession {
+    /// Add `payload` to the log now, also while a turn runs.
+    fn committed(&self, payload: CommittedPayload) -> Result<()> {
+        self.lineage.emitter.commit(payload);
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The handle to hand a command that runs inside `hosting`'s session.
     ///
     /// `emitter` must be the one that writes the session's log: `child.spawned`
@@ -927,6 +978,7 @@ impl Hosting {
             identity: Identity::pending(),
             redaction: Arc::new(Mutex::new(RedactionBoundary::default())),
             posture: None,
+            read_denied: Arc::default(),
             faults: crate::HookFaults::default(),
             background: BackgroundSlot::default(),
             hooks: HookService::default(),
@@ -1042,6 +1094,24 @@ impl Hosting {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone()
         })
+    }
+
+    /// Say what a file a person attaches may not be read from, here and in every handle
+    /// built over this hosting.
+    pub fn set_read_denied(&self, denied: Vec<PathBuf>) {
+        *self
+            .read_denied
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(denied);
+    }
+
+    /// The paths a file a person attaches may not be read from, when they are known.
+    #[must_use]
+    pub fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        self.read_denied
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The same session, hosting `commands`.
@@ -1181,6 +1251,10 @@ impl SessionRef for CurrentSession {
         self.lineage.hosting.posture()
     }
 
+    fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        self.lineage.hosting.read_denied()
+    }
+
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
         self.lineage.hosting.background()
     }
@@ -1300,6 +1374,24 @@ impl SessionOps for CurrentSession {
         }
     }
 
+    async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
+        let hosting = &self.lineage.hosting;
+        let redaction = hosting.redaction();
+        // A log opens with the session's own record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        self.lineage.emitter.commit(CommittedPayload::Warning {
+            code: code.to_owned(),
+            message: redaction.redact_text(&warning.message),
+            hint: Some(redaction.redact_text(&warning.hint)),
+        });
+        match self.lineage.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
         let hosting = &self.lineage.hosting;
         let summarizer = hosting.context.summarizer().ok_or_else(|| {
@@ -1312,6 +1404,7 @@ impl SessionOps for CurrentSession {
             &summarizer,
             &hosting.redaction(),
             &self.lineage.emitter,
+            |model| hosting.place().tree.counts_cost(&hosting.id, model),
             |bill| hosting.place().tree.beside(&hosting.id, bill),
             request,
         )
@@ -1333,18 +1426,42 @@ impl SessionOps for CurrentSession {
                 "the session has no log yet: send a message, then rename it".to_owned(),
             ));
         }
-        self.lineage
-            .emitter
-            .commit(CommittedPayload::SessionRenamed {
-                title,
-                generated: false,
-            });
-        match self.lineage.emitter.failure() {
-            Some(error) => Err(Error::Other(format!(
-                "the session log could not be written: {error}"
-            ))),
-            None => Ok(()),
+        self.committed(CommittedPayload::SessionRenamed {
+            title,
+            generated: false,
+        })
+    }
+
+    // From here for the same reason. Whoever asks keeps every turn of the fork from
+    // starting, so one that waits must not be waited for.
+    async fn record_take(&self, take: ForkTake) -> Result<()> {
+        if !self.lineage.hosting.identity.written() {
+            return Err(Error::Invalid("the session has no log yet".to_owned()));
         }
+        self.committed(taken(take)?)
+    }
+}
+
+/// What the log of a fork says of `take`.
+///
+/// # Errors
+///
+/// It is of a kind that this version does not know.
+pub fn taken(take: ForkTake) -> Result<CommittedPayload> {
+    match take {
+        ForkTake::Taken {
+            snapshot,
+            to,
+            files,
+        } => Ok(CommittedPayload::ForkTaken {
+            snapshot,
+            to,
+            files,
+        }),
+        ForkTake::Untaken { snapshot } => Ok(CommittedPayload::ForkUntaken { snapshot }),
+        _ => Err(Error::Invalid(
+            "the log has no record for that take".to_owned(),
+        )),
     }
 }
 
@@ -1391,6 +1508,10 @@ impl SessionRef for ChildSession {
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.lineage.hosting.posture()
+    }
+
+    fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        self.lineage.hosting.read_denied()
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
@@ -1585,6 +1706,11 @@ async fn build_child(
     if spec.model_role == servo_agent_sdk::ModelRole::Summarizer {
         session.omit_response_format();
     }
+    let hosting = &lineage.hosting;
+    let cache = hosting.identity.cache_key();
+    session
+        .identity()
+        .share_cache(Some(cache.unwrap_or_else(|| hosting.id.to_string())));
     Ok(session)
 }
 
@@ -1645,6 +1771,8 @@ pub(crate) fn child_hosting(session: &Session, depth: u8, commands: Vec<String>)
         identity: session.identity(),
         redaction: Arc::new(Mutex::new(session.redaction())),
         posture: None,
+        // An agent is sent text only.
+        read_denied: Arc::default(),
         faults: session.faults(),
         background: BackgroundSlot::from_option(
             background.map(|service| service as Arc<dyn BackgroundProcesses>),
@@ -1809,14 +1937,17 @@ pub(crate) fn answered(
 /// what a caller waiting on a session wants.
 ///
 /// Sliced at the length the transcript had before the turn was sent, and then at
-/// the message the turn asked: a user message or a developer wake, since both
+/// the message the turn asked: whoever wrote it, or a developer wake, since both
 /// open turns. A turn a hook stopped asked nothing, so it has no answer -- and
 /// one it does not have must not be taken from an earlier turn.
 pub(crate) fn answer_since(entries: &[TranscriptEntry], before: usize) -> Option<String> {
     let asked = entries.get(before..)?.iter().rposition(|entry| {
         matches!(
             entry.message,
-            Message::User { .. } | Message::Developer { .. } | Message::Report { .. }
+            Message::User { .. }
+                | Message::Outside { .. }
+                | Message::Developer { .. }
+                | Message::Report { .. }
         )
     })?;
     entries[before + asked + 1..]

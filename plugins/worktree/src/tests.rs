@@ -1,4 +1,4 @@
-use servo_agent_sdk::Contributions;
+use servo_agent_sdk::{Contributions, HookPoint, NarrowRule};
 
 use super::*;
 
@@ -35,7 +35,34 @@ fn it_adds_the_two_slash_commands_and_nothing_the_model_can_run() {
         .collect();
     assert_eq!(statuses, ["activity"]);
     assert!(contributions.commands().is_empty());
-    assert!(contributions.hooks().is_empty());
+    // What `/diff` compares, the hook that takes its files away with the session, the one
+    // that says what a take changed, and those that keep the files of each turn.
+    let sources: Vec<&str> = contributions
+        .change_sources()
+        .iter()
+        .map(|registered| registered.item().id())
+        .collect();
+    assert_eq!(sources, ["commits"]);
+    let points = |contributions: &Contributions| -> Vec<HookPoint> {
+        let hooks = contributions.hooks().iter();
+        hooks.map(|hook| hook.point()).collect()
+    };
+    assert_eq!(
+        points(&contributions),
+        [
+            HookPoint::SessionEnd,
+            HookPoint::UserMessage,
+            HookPoint::TurnEnd,
+            HookPoint::TurnStart,
+            HookPoint::ToolBefore,
+            HookPoint::ToolAfter
+        ]
+    );
+    let none = registered(serde_json::json!({"snapshots": 0})).unwrap();
+    assert_eq!(
+        points(&none),
+        [HookPoint::SessionEnd, HookPoint::UserMessage]
+    );
 }
 
 #[test]
@@ -43,4 +70,16 @@ fn settings_it_does_not_have_stop_the_registration() {
     let error = registered(serde_json::json!({"root": "relative"})).unwrap_err();
     assert!(error.to_string().contains("worktree.root"), "{error}");
     assert!(registered(serde_json::json!({"unknown": 1})).is_err());
+}
+
+#[test]
+fn where_worktrees_go_and_how_many_snapshots_are_kept_are_the_owners_to_say() {
+    let manifest = super::plugin().manifest();
+    assert_eq!(
+        manifest.narrow[..],
+        [
+            NarrowRule::user_only("root"),
+            NarrowRule::user_only("snapshots")
+        ]
+    );
 }

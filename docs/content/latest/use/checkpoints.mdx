@@ -64,11 +64,25 @@ any other directory, Servo says once that checkpoints are off and records
 nothing.
 </Callout>
 
+## See what changed
+
+Run [`/diff`](/reference/slash-commands/diff/) to read what the last turn changed,
+file by file, before you decide what to undo. Each file names the command that last
+changed it, which is also the label of its restore point in `/undo`.
+
+To ask for something different, open a file, press `c` on a line, and write a comment.
+`s` puts your comments in the prompt with the lines they are about.
+
 ## Undo a change
 
-Run `/undo` to list restore points, newest first. Pick one, then pick
-**Restore** when Servo asks, and the files go back to just before that
-checkpoint.
+Say the agent's last command rewrote a file you wanted to keep. To get it back:
+
+1. Run `/undo`. It lists the changes, newest first, under the message of yours
+   that led to each. Beside a change are the files that going back would change
+   back, re-create, or remove.
+2. Press `Enter` to read the lines that would come back and go away.
+3. Press `r`, then pick **Restore**. The files go back to just before that
+   change.
 
 Servo reports what it did: which files it changed back, which it re-created
 because the change deleted them, and which it removed because the change created
@@ -88,7 +102,17 @@ See [/undo](/reference/slash-commands/undo/) for the list, report, and refusals.
 - Servo keeps the last 50 restore points by default. `checkpoints.max_history`
   takes a number from 1 to 1000. Older points are dropped when the cap is
   reached.
-- The cap counts changes, not bytes.
+- The first point after your latest message is always kept, so you can take back a
+  long run in one step.
+- A session and its agents may store 1 GiB of restore points, saved output, and
+  job logs. Over that, the oldest points go first. Points made since your latest
+  message stay, and a warning tells you if no more can be made.
+- A file over 50 MiB is not covered. A warning names it, and
+  `checkpoints.max_file_size` changes the size.
+- Servo removes the restore points of sessions
+  you have not used for 30 days to
+  [save disk space](/docs/use/sessions/#limit-what-sessions-take-on-disk), and
+  `/undo` says so.
 - The first look reads every file your checkout does not ignore, so a very large
   checkout can take a while.
 - A fork starts with no checkpoints from its source. A resumed session keeps its
@@ -115,7 +139,8 @@ You can also run `servo plugin disable checkpoints`.
 ## Recap
 
 - Servo records a checkpoint after each change and before your own edits.
-- `/undo` restores files to just before a chosen checkpoint.
+- `/diff` shows what the last turn changed.
+- `/undo` shows what going back to a checkpoint changes, then restores files to just before it.
 - Picking a checkpoint also reverts every later change.
 - Ignored files are never saved, so an ignored file deleted by the model is
   gone.

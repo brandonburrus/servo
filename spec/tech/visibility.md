@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent visibility
-description: "The planned /diff and /cost screens, cost and line counts in the title row, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
+description: "The /diff and /cost screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags."
 tags: [spec, tech, tui, cli, notifications]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Agent visibility
 
-**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`), the rest is not (`F125`, `F154`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. The [headless flags](#headless-runs) are built (`F91`). So are [notifications](#notifications) (`F154`), and the system notification for a session that [nobody is attached to](detached-sessions.md#while-nobody-is-attached) (`F136`). [`/diff`](#diff), [`/cost`](#cost), and the figures of the [title line](#the-title-line) are built (`F125`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F125`, `F154`, `F91`) · **Decisions**: [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md), [ADR-0034](../adr/0034-checkpoints-plugin.md), [ADR-0053](../adr/0053-discover-models-and-capabilities.md)
 
 Once several agents run at once, the owner needs to see what changed, what it cost, and when
@@ -17,30 +17,37 @@ something needs them, without watching the terminal. This spec covers that, and 
 that let a script do the same.
 
 The owner approved the commands, flags, config keys, key bindings, and SDK names below. A
-change to one goes back to the owner before it is built.
+change to one goes back to the owner before it is built. They approved a mock of `/diff` and `/cost` on
+2026-12-26, with the changes to the earlier design that it lists.
 
 ## `/diff`
 
-`/diff` opens a screen over the transcript that shows changed files. It never changes one.
+`/diff` (`S80`) opens a screen over the transcript that shows changed files. It never changes one.
+The [design](../DESIGN.md#the-diff-screen) owns how it looks.
 
 | Command | View | Compares |
 |---|---|---|
 | `/diff` | Last turn | The files when the last turn started, with when it ended, or with now while it runs |
 | `/diff uncommitted` | Uncommitted | `HEAD` with the files now, new files included |
-| `/diff session` | Session | The files when the session first ran a command, with now |
+| `/diff session` | Session | The files before the session's first turn, with now |
 | `/diff branch` | Branch | Where this branch left the default branch, with the files now |
 
-`Tab` and `Shift+Tab` move between the views from inside.
+`Tab` and `Shift+Tab` move between the views from inside. A line under their names says in
+words what is compared, such as what the owner asked in the last turn.
 
 - **"Last turn" is the last turn that ended or is running.** If it changed no files, the
   screen says so and names the key for the uncommitted view.
 - **It shows what changed while the turn ran, whoever changed it.** That includes the owner's
-  own edits, jobs, and agents working in the same checkout. The screen's first line says so.
-- **An agent's own worktree is not included** until its work is taken into this one.
+  own edits, jobs, and agents working in the same checkout. The line about the view says so.
+- **An agent's own worktree is a row of its own**, below the files, for each agent that has
+  one with changes. Enter goes into it, as one more level. No view of the session includes
+  its files. The row is there until the agent's branch is gone.
 - **The turn and session views need checkpoints.** With `checkpoints` off they are not
-  offered, and `/diff` opens on uncommitted changes and says why. The other two need the
-  `worktree` plugin in the same way. Outside a git checkout, or with neither plugin, there is
-  nothing to show, and `/diff` says that.
+  offered, and `/diff` opens on uncommitted changes and says why. The other two, and the work of
+  agents, need the `worktree` plugin in the same way. Outside a git checkout, or with neither
+  plugin, there is nothing to show, and `/diff` says that. A file that is
+  [too large](storage.md#writing-less) for a checkpoint is in neither view, and a turn that started
+  with no room to keep the files has no turn view, which says so.
 - **The branch view needs a default branch**: what `origin/HEAD` names, else `main`, else
   `master`. Without one it is not offered. In a repository with no commits, only the
   uncommitted view is, and every file is new.
@@ -48,43 +55,55 @@ change to one goes back to the owner before it is built.
 
 ### The screen
 
-The first level lists files with their status and line counts. Enter opens one, as a unified
-diff with syntax colors and line numbers.
+The files are listed with their status and line counts, grouped by folder, and the selected one
+shows beside the list from 110 columns up. In a narrower terminal the list has the screen
+first. Enter opens a file at full width, as a unified diff with syntax colors and line numbers.
+Breadcrumbs on the first line name the view, the agent, the file, and the change.
 
-| Key | In a file |
+| Key | Does |
 |---|---|
-| `Up`, `Down`, `PageUp`, `PageDown` | Move |
-| `n`, `p` | Next and previous file |
-| `]`, `[` | Next and previous change |
+| `Up`, `Down`, and the [scrolling keys](surfaces.md#scroll-keys) | Move between files, or between lines in an open file |
+| `Left`, `Right` | Previous and next file |
+| `[`, `]` | Previous and next change |
+| `/` | Find text in file names and changed lines |
+| `Ctrl+R` | Take the view again |
 | `Space` | Start or end a selection of lines |
 | `c` | Comment on the line or selection |
 | `s` | Send the comments to the prompt field |
-| `e` | Open the file at this line in the editor |
-| `r` | Take the view again |
-| `Esc` | Back, then close |
+| `e` | Open the file at this line in the editor, or from the list at its first change |
+| `i` | Open the command that last changed the file in `/inspect`, over the screen |
+| `Esc` | End a selection, back, then close |
 
+- **What changed a file** is named above its lines: the description of the last command of the
+  session that did, and when. A file that no command changed says that the owner or another
+  program did. When the row that would say is gone from the history of `checkpoints`, or while
+  a command that may have changed it still runs, nothing is said.
+- **Changed lines have a tint**, green or red, where the terminal takes exact tones.
+  `tui.diff_tint` turns it off ([config](config.md)). The signs and the dimmed removed lines
+  stay either way.
 - A binary file shows its size before and after. Binary is decided from the file's contents. A
   `.gitattributes` that marks a file as not to be compared is ignored, since the model could
   write one to hide a change.
-- A file that a git filter handles, such as one in Git LFS, shows its size only. The filter is
-  a program, and is not run.
-- A file over 1 MiB or 20,000 changed lines shows its counts and says to open it in the
-  editor.
-- The view is taken when the screen opens. If files change after that, the first line says so
-  and `r` takes it again.
+- A file that a git filter handles, such as one in Git LFS, says so and shows no lines. The
+  filter is a program, and is not run.
+- A file over 1 MiB or 20,000 changed lines shows its counts and says that it is too large.
+- The view is taken when the screen opens. If files change after that, the screen says so
+  and `Ctrl+R` takes it again. It looks every two seconds, and never moves what is on screen by itself.
 - Control characters and invisible or direction-changing characters in file contents and names
   are spelled out, as `/inspect` spells them, and never sent to the terminal.
-- **A question that arrives while the screen is open** shows as a notice on its first line.
+- **A question that arrives while the screen is open** shows as a notice.
   `Esc` leads back to it. The screen holds every key, so nothing typed here can answer it.
 
 ### Comments
 
 A comment is a note on one or more lines. Comments stay with the session until they are sent
-or deleted, in memory only, and the file list shows how many each file has.
+or deleted, in memory only, and the file list shows how many each file has. One is written under
+its last line, `c` on that line edits it, and saving it empty deletes it. The files are not
+compared again while one is written.
 
 `s` closes the screen and puts them in the prompt field as pasted text. Pasted text is never
-read for `@` mentions, `!`, or `/`, so a line of code or a file name cannot attach a file or
-run a command. Nothing is sent until the owner presses Enter:
+read for `@` mentions, `#` references, `!`, or `/`, so a line of code or a file name cannot
+attach a file, reference an issue, or run a command. Nothing is sent until the owner presses Enter:
 
 ```
 src/parser.rs:90
@@ -92,8 +111,12 @@ src/parser.rs:90
 Return the error instead of panicking.
 ```
 
-Each quotes at most 20 lines. If a commented line has changed since, the comment keeps the
-text it was written about and says it may be out of date.
+Each quotes at most 20 lines, and one on an agent's own copy starts with the agent's name. If a
+commented line has changed since, the comment keeps the text it was written about and says it may
+be out of date. That is read from the file itself, when the view is taken and again when `s` is
+pressed. Lines that only moved, and are in the file once, give the comment their new number. A line
+that was removed is in no file, so nothing is said of it. In a view that does not show the line, the
+comment is under the closest line before it and names its own.
 
 ### The editor
 
@@ -108,7 +131,9 @@ between turns. The line is passed in the form the editor takes:
 | Any other | `<file>` |
 
 The file is always an absolute path in an argument of its own, so a name such as `+q` is not
-read as an option. A deleted file cannot be opened.
+read as an option. A deleted file cannot be opened, and neither can one of an agent whose worktree
+is gone. The source of the view says which folder its files are in (`ChangeSet::root`). The view is
+taken again once the editor closes.
 
 ### Where changes come from
 
@@ -118,13 +143,15 @@ views:
 - **`checkpoints`** contributes the turn and session views, from the shadow repository it
   already keeps for `/undo`. Its restore points are taken around commands, so they miss edits
   made before a turn's first command and after its last. It therefore also takes a snapshot
-  when a turn starts and when it ends, and one before the session's first turn. The end of a turn needs a
-  new typed hook, since only the hooks a user configures have that point today. These have
+  when a turn starts and when it ends, through the `TurnEnd` hook, and keeps the one of the
+  session's first turn. These have
   their own refs, which `max_history` does not drop: the session's start, and the start and
-  end of the latest turn. A turn that Servo did not see end, after a crash, is compared with
-  the files at the next start, and the first line says so.
-- **`worktree`** contributes the uncommitted and branch views, since it is the plugin that
-  runs git.
+  end of the latest turn. The first request does not wait for the snapshot at the start, and the
+  first command does. A turn that Servo did not see end, after a crash, is compared with
+  the files now, and the screen says so. Its restore points also say which command changed a file.
+- **`worktree`** contributes the uncommitted and branch views and the work of agents, since it is
+  the plugin that runs git. It writes what it compares to a repository of its own in the
+  session's folder, which borrows the checkout's objects and goes when the session ends.
 
 **The checkout's configuration is not trusted to run anything.** Every git command for these
 views turns off external diff programs, text conversion, hooks, the file-system monitor, and
@@ -133,43 +160,38 @@ the owner's index.
 
 ## `/cost`
 
-`/cost` opens a screen with what this session and everything below it has spent.
+`/cost` (`S74`) opens a screen with what this session and everything below it has spent. The
+[design](../DESIGN.md#the-cost-screen) owns how it looks.
 
-```
-Cost                                              $1.84 of $5.00
+| View | Rows | Beside a row |
+|---|---|---|
+| By agent | The session itself, then each agent under the one that started it, each with its own cost | An agent's task, its cost with the agents it started, and its models |
+| By message | Each message of the owner's, with the work of agents for it | Who worked on it, when several did |
+| By model | The most expensive first, one with no known price before it | The same |
 
- this session   anthropic/claude-opus-5-6   41 requests   $1.12
- 1 callers      openai/gpt-5-mini            6 requests   $0.0418
- 2 parser       anthropic/claude-opus-5-6   14 requests   $0.6782
-
- requests   61 of 200        tokens   1.9M
- cache      82% of input read from cache, $3.10 saved
-```
-
-- **One row for each session and model.** Agents are indented under the one that started them.
-- **Limits** show what is used of each one that is set, and whose it is when it is an agent's.
+- **`Whole session` is the first row of each view**, and where the cursor starts.
+- **Every row has** what the money went on (output, cache reads, cache writes, new input, and what a
+  provider like [Copilot](copilot.md#cost) charged without a breakdown), its
+  tokens, the share of its input that came from the cache, and what the cache saved.
+- **Limits** show what is used of each one that is set: the session's in `Whole session`, and one
+  an agent was started with in that agent's row. From 80% they take the warning tone.
 - **Cache savings** are what the cached input would have cost at the plain input price, less
   what it did cost, writes included. A negative figure is shown as such.
+- **An agent works for the message that was the last one when it was told.** One that is told more
+  later counts for the later message from then on.
+- **`Enter` goes on to [`/inspect`](surfaces.md)** on its `Cost & time` view, at the message or inside
+  the agent. A model has no place there. Where the details are not beside the list, the first
+  `Enter` shows them.
 - The figures come from the `budgeting` plugin and match `servo usage --session` for each session,
   except where a price is missing. There `servo usage` gives the part it can price. With it
   disabled, `/cost` says that the plugin is needed.
-- The screen updates while it is open.
+- The screen asks again a second after each answer. A row keeps its cursor when others appear.
 
 **A model with no known price makes the total unknown.** A partial sum would look like the
-real cost, so none is given:
-
-```
-Cost                                                    Unknown
-
- this session   anthropic/claude-opus-5-6   41 requests   $1.12
- 1 callers      local/team-finetune          6 requests   Unknown
-
- local/team-finetune has no known price. Set one:
- https://getservo.dev/reference/configuration/config-json/#pricing
-```
-
-Priced rows still show their cost. Requests, tokens, and the cache rate are still given, and
-savings are not. Every model without a price is named. A price of `0` is a known price.
+real cost, so none is given. Priced rows still show their cost. Requests, tokens, and the cache
+rate are still given, and savings are not. Every model without a price is named, with
+https://getservo.dev/reference/configuration/config-json/#pricing. A price of `0` is a known price.
+A log that cannot be read makes the total unknown too, and is named.
 
 ## The `/usage` page
 
@@ -185,23 +207,27 @@ The owner approved this page on 2026-12-24.
 - **All sessions are read in the background**, with a count while it goes on, and `Esc` stops it. Nothing is asked of a
   provider.
 
-## The title row
+## The title line
 
-The right side of the title row gains two figures, with cost last, at the edge:
+The right side of the title line ends with the cost:
 
 ```
-~/servo ⤷ servo-parser           +142 -31 · 820 in · 1.2k out · $1.84
+~/servo ⤷ servo-parser                                      24% context  $1.84
 ```
 
 - **Cost** is the tree's, as `/cost` totals it. It is left out before the first priced reply,
   when any model used has no known price, and with `budgeting` disabled. It takes the warning
-  tone at 80% of a cost limit.
-- **Line counts** are the session view's added and removed lines. They are left out when they
-  are zero or when that view is not available. They are counted again after each command.
-- **When the row is narrow**, line counts go first, then the token counts, then cost.
-- They are the `lines` and `cost` components of the [title row](title-and-status-rows.md), and join its
-  default right group as `["lines", "tokens", "cost"]`.
-- Money is written as `servo usage` writes it: four places under a dollar, two from there up.
+  tone at 80% of a cost limit. It is asked for after each reply, and every two seconds while
+  agents work.
+- **Line counts** are the session view's added and removed lines, for a template that shows
+  them. They are left out when nothing changed or when that view is not available. They are
+  counted again after each command, and only while a line shows them.
+- They are the values `cost`, `diff.added`, `diff.removed`, and `diff.files` of the
+  [title line and the status line](title-and-status-rows.md).
+- **A turn closes with its own** ([DESIGN](../DESIGN.md#the-readout)): the lines that it changed, and what its
+  messages cost as `/cost` has it by message. That goes on growing while an agent works for
+  them. A turn that a resumed session shows has its cost too, and no line counts.
+- Money is written in cents, since it is read at a glance. `/cost` has the rest.
 
 ## Notifications
 
@@ -220,18 +246,31 @@ Servo can tell the owner that something happened while they are in another windo
 The keys are user-only. [Detached sessions](detached-sessions.md#while-nobody-is-attached) add one more,
 `detached`, for a session that nobody is attached to.
 
-Notifications are their own feature (`F154`). They ship before detached sessions, which use these events,
-delays, and wording.
+A terminal sends them for the session it shows. The
+[system notification](detached-sessions.md#while-nobody-is-attached) for a session that nobody is attached
+to has the same events, delays, and wording, and follows `on` and `min_work_s` too. A host sends that only
+while no terminal shows its session, so the owner is told of a thing once. `method` is the terminal's alone.
 
 | Event | Fires when |
 |---|---|
-| `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)) |
+| `needs_you` | A question or a permission request waits for an answer, from this session or an agent, or a sandbox rerun from this session. An agent's sandbox rerun never waits: the headless policy answers it ([subagents](subagents.md)). Also a keychain that has been locked for two seconds while something reads it |
 | `error` | A turn fails, or a limit or a hook fault stops it |
-| `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work since the owner's last message took at least `min_work_s` |
+| `finished` | The session is idle, no agent is live, no `job wake` is armed, and every result has been read, and either an agent ran or the work took at least `min_work_s` |
 
+- **Core decides them all, and says so with `session.attention`**
+  ([protocols](protocols.md#event-schema)). A surface turns it into a notification. It is sent
+  even when the terminal is in front or the work was short, with how long the work took and how many
+  agents ended during it. The surface applies the rules about focus and `min_work_s`.
+- **Work counts from the last thing the owner asked for**: a message to the session or to one of its
+  agents, or an agent they started. A message counts from when it was sent, once it has been read, so
+  one that is taken back does not. What the model tells its agents does not count.
+- **The session that the owner has open sends them**, also when it is an agent's own, opened by its ID.
 - **`finished` is one event for turns and agents.** A turn that ends while agents still run is
   not the end of the work, and neither is the last agent ending, because its result starts
-  another turn. Waiting for all of it gives one notification, at the end.
+  another turn. Waiting for all of it gives one notification, at the end. Work whose last turn ended
+  in an error gives `error` alone.
+- **Each terminal goes by its own focus.** One in the background tells the owner also of a session that
+  another terminal shows in front, because neither knows of the other.
 - **Only when the terminal is not in front.** Servo asks the terminal to report when it gains
   and loses focus. Terminals report only changes, so in one known to support this (Ghostty,
   kitty, WezTerm, and iTerm2) the owner counts as present until the first report. Anywhere
@@ -243,9 +282,10 @@ delays, and wording.
 - **Nothing for what the owner did**: an interrupted turn, a stopped agent, or a command typed
   with `!`.
 - **What it says:** the session's title, and one fixed line: `Needs you: permission`,
-  `Needs you: question`, `Stopped: error`, or `Finished in 4m 12s`. It can show on a locked
-  screen, so it never holds a command, a question, or an answer. The title is redacted, has
-  control and invisible characters removed, and is cut to 80 characters.
+  `Needs you: question`, `Needs you: keychain`, `Stopped: error`, or `Finished in 4m 12s`. A
+  sandbox rerun counts as permission. It can show on a locked screen, so it never holds a command, a
+  question, or an answer. The title is redacted, has control and invisible characters removed, and is
+  cut to 80 characters.
 - Headless runs send none. The `turn_end` and `permission_request` hooks already let a script
   pass the news on, to a phone for example.
 
@@ -257,14 +297,15 @@ With `auto`, Servo uses the first that applies:
 |---|---|
 | kitty | OSC 99, with title and body |
 | Ghostty, WezTerm | OSC 777, with title and body |
-| iTerm2 | OSC 9, one line |
+| iTerm2 | OSC 9, one line: the fixed line, then the title |
 | tmux, or anything else | The bell |
 
-A terminal is recognized by `TERM_PROGRAM` or `TERM`, and `TERM` also arrives over SSH. It is
-never asked, because the reply would arrive as typed characters. tmux
+A terminal is recognized by `TERM`, which also arrives over SSH, and otherwise by `TERM_PROGRAM`, which
+a terminal can inherit from the one it was started in. It is never asked, because the reply would arrive as typed characters. tmux
 drops these sequences unless it is set to pass them through, and it shows a bell in its own
 way, so the bell is used there. An OSC 9 message never starts with a digit and a semicolon,
-which terminals read as a progress report.
+which terminals read as a progress report. A semicolon in a title becomes a comma in OSC 777, where it
+would end the title.
 
 With no terminal attached, [detached sessions](detached-sessions.md#while-nobody-is-attached) says
 how the owner is told. Otherwise, native macOS notifications wait for the desktop app. A
@@ -298,8 +339,8 @@ from standard input, when the task does not come from there.
 - **Only where the provider enforces it.** The schema goes with every request in the
   provider's own form, in strict mode, under the name `answer`. The run is refused before
   anything is stored or sent when the model is known not to support it, and also when nothing
-  says whether it does. A declaration in `capabilities.request_params` decides, and the
-  models.dev catalog where there is none
+  says whether it does. A declaration in `capabilities.request_params` decides, and where there is
+  none, one yes from the endpoint's saved model list or the models.dev catalog
   ([ADR-0053](../adr/0053-discover-models-and-capabilities.md)). The refusal names that key,
   where the owner can add `response_format`. When a fact is missing and the catalog is due to
   be fetched, the run waits for it once, so a first run on a new machine is not refused for
@@ -319,7 +360,7 @@ from standard input, when the task does not come from there.
 - **`run.result` is the last event** of the log and of `--json`, whatever else is still at work: `valid`, then `value`, or
   `errors`, a list of a path and a message, and the `answer`
   ([protocols](protocols.md#event-schema)). The log has it so that
-  [`servo session wait`](detached-sessions.md#servo-run---detach) can give it later.
+  [`servo session wait`](detached-sessions.md#waiting-from-a-script) can give it later.
 - It replaces a `response_format` from config for this run. It does not apply to agents.
 - A schema that is not valid, uses a feature Servo's checker does not know, or refers to
   another file or address exits `2`. Servo loads nothing a schema names. A provider's strict
@@ -371,28 +412,69 @@ from standard input, when the task does not come from there.
 
 ```rust
 pub trait ChangeSource: Send + Sync {
-    fn views(&self) -> Vec<ChangeView>;                  // Turn, Session, Uncommitted, Branch
-    async fn files(&self, view: ChangeView) -> Result<ChangeSet>;
-    async fn hunks(&self, set: &ChangeSet, file: usize) -> Result<FileDiff>;
+    fn id(&self) -> &str;
+    async fn views(&self, session: &dyn SessionOps) -> Vec<ChangeView>;      // to offer now
+    async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool; // also an agent's
+    async fn files(&self, session: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet>;
+    async fn hunks(&self, session: &dyn SessionOps, set: &ChangeSet, file: usize) -> Result<FileDiff>;
+    async fn causes(&self, session: &dyn SessionOps, paths: &[String])       // oldest first
+        -> Option<Vec<Option<Vec<ChangeCause>>>>;                            // None: not known
 }
-pub struct ChangeSet { pub files: Vec<ChangedFile>, pub notes: Vec<String> }
+pub enum ChangeView { Turn, Session, Uncommitted, Branch, Agent { id: String } }
+pub struct ChangeSet { pub view: ChangeView, pub about: String, pub files: Vec<ChangedFile>, pub notes: Vec<String> }
 pub struct ChangedFile {
-    pub path: PathBuf, pub renamed_from: Option<PathBuf>,
+    pub path: String, pub renamed_from: Option<String>,
     pub status: ChangeStatus,                            // Added, Modified, Deleted, Renamed
     pub counts: Option<LineCounts>,                      // None: binary, filtered
     pub sizes: (Option<u64>, Option<u64>),
+    pub content: (Option<String>, Option<String>),       // what the source calls each side
+    pub filtered: bool,
+    pub causes: Option<Vec<ChangeCause>>,
 }
-pub enum FileDiff { Hunks(Vec<Hunk>), Binary, Filtered, TooLarge }
+pub struct ChangeCause { pub label: String, pub at_ms: u64, pub call: Option<String> } // no label: no command
+pub enum FileDiff { Hunks { hunks: Vec<Hunk> }, Binary, Filtered, TooLarge }
 
 pub trait SpendingSource: Send + Sync {
-    async fn report(&self) -> Result<SpendingReport>;    // rows, limits, unpriced models
+    fn id(&self) -> &str;
+    async fn report(&self, session: &dyn SessionOps) -> Result<SpendingReport>;
 }
+pub struct SpendingReport {
+    pub entries: Vec<SpendingEntry>, pub limits: Vec<SpendingLimit>,
+    pub sessions: Vec<SpendingSession>,                  // the session first, each other after the one above it
+    pub messages: Vec<SpendingMessage>,                  // those the entries name
+    pub unpriced_models: Vec<String>, pub unreadable: Vec<SessionId>,
+}
+pub struct SpendingEntry {                               // one session, message, model, and purpose
+    pub session: SessionId, pub message: Option<MsgId>, pub model: String, pub purpose: Option<String>,
+    pub requests: u64, pub usage: Usage, pub cost: Option<SpendingCost>, // None: no known price
+}
+pub struct SpendingCost { pub input: u64, pub cache_reads: u64, pub cache_writes: u64, pub output: u64, pub charged: u64, pub saved: i64 }
+pub struct SpendingLimit { pub session: SessionId, pub kind: SpendingLimitKind, pub used: Option<u64>, pub limit: u64 }
+pub enum SpendingLimitKind { Cost, Requests, Tokens, Turns }
+pub struct SpendingSession { pub id: SessionId, pub above: Option<SessionId>, pub label: String, pub task: String }
+pub struct SpendingMessage { pub id: MsgId, pub text: String }
 ```
 
+- `Registry::change_source` registers one, and each view is given by the first source that has it.
+  `changes::git` compares two trees for a source that has them in a git repository.
+- A surface reads them with `change_views`, `changes`, and `file_changes` of `SessionDriver`, and over a
+  [connection](detached-sessions.md) with `changes.views`, `changes`, and `changes.file`. All of them
+  answer while a turn runs. A set that comes back from a surface is checked: a name in it that
+  git did not give never reaches git.
+- `Registry::spending_source` registers one that keeps count, and the first by plugin priority is asked.
+  A surface reads it with `spending_report` of `SessionDriver`, and over a connection with `spending`.
+  `spending_totals` and `spending.totals` give `SpendingTotals`, its sums alone (`cost`, `cost_limit`, and `messages`), which
+  stay small in a long session. The terminal asks for them after each reply.
+  Money is in trillionths of a dollar, and `Pricing::spending_of` splits what a reply cost.
+- `Browser::view` is the view a page to look through opens on, which is how `/inspect cost` does.
+- `Palette::tint(role)` gives the fill of a changed line, and `Presentation::diff_tint` says whether to draw it.
 - A source that cannot give a view returns an error with a reason the screen shows. `notes`
-  carries what the first line says, such as a turn whose end was not seen.
+  carries what the screen says once, such as a turn whose end was not seen.
 - A run takes three options: `OpenOptions` has its limits and an output schema, and
   `CreateOpts::unsaved` is only for a new session.
+
+- `Presentation` has `notifications: Notifications`: `method` (`NotifyMethod`), `needs_you`, `error`,
+  `finished`, and `min_work_s`. `Notifications::notice` gives the `OwnerNotice` that an event is worth.
 
 Each is additive, and every struct and enum is open to new fields and variants.
 
@@ -420,11 +502,11 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 
 | Area | Cases |
 |---|---|
-| `/diff` | Each view; a turn with no changes; a running turn; edits between turns, before a turn's first command, and after its last; a turn with more changes than `max_history`; new, deleted, renamed, binary, filtered, and large files; each plugin off; no commits; outside a checkout; a question that arrives |
+| `/diff` | Each view; a turn with no changes; a running turn; edits between turns, before a turn's first command, and after its last; a turn with more changes than `max_history`; new, deleted, renamed, binary, filtered, and large files; each plugin off; no commits; outside a checkout; a question that arrives; an agent's own copy; the command that changed a file |
 | Hostile repository | A configured filter, external diff, and text conversion never run; `* -diff` hides nothing; escape sequences and direction overrides in contents and names are spelled out |
 | Diff actions | Comments on one line and several; a quoted `@path` attaches nothing and a file named `!x` runs nothing; nothing sent without Enter; a line that changed since; the editor's line forms; a file named `+q`; the editor during a turn |
 | `/cost` | Agents and models; limits; savings; an unpriced model anywhere in the tree gives `Unknown` and the link; a price of zero; `budgeting` off |
-| Title row | Each figure alone and together; narrow rows; an unpriced model; near a limit |
+| Title line | Each figure alone and together; narrow rows; an unpriced model; near a limit |
 | Notifications | Each event; one `finished` after agents, and none while one runs; in front, away, and before any focus report; several at once; each terminal's sequence; tmux; nothing from a command or an answer in the text; focus reports off after a panic |
 | Headless | Each limit, on a new and a resumed session and with agents; an unpriced model |
 | Structured | A fit, a misfit, a refusal; a run with several turns; unsupported and unknown models; a bad schema; one the provider rejects; `--json` |
@@ -435,6 +517,8 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 | Decision | Why |
 |---|---|
 | `/diff` opens on the last turn | It answers what the model just did |
+| An agent's own worktree is a row, and in no view | Its work is not in the owner's folder yet, and would otherwise be missing |
+| A snapshot at each end of a turn | Restore points are taken around commands, and miss an edit before the first and after the last |
 | An unknown price gives no total | A partial total reads as the real one |
 | Notifications go through the terminal | They work over SSH and return the owner to the right tab |
 | Structured answers need provider support | A guarantee, not a request |
@@ -442,7 +526,6 @@ End-to-end tests must cover every row. They are the acceptance test for `F125`, 
 
 ## Out of scope
 
-- **A diff of one agent's worktree.** `git diff` shows it.
 - **Changing files from `/diff`.** Accept and reject come with `F115`.
 - **Built-in alerts to a phone or chat.** A hook runs the owner's script.
 - **A budget over several sessions.** [`/usage`](#the-usage-page) shows what they cost and limits nothing.

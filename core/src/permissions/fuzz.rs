@@ -3,11 +3,14 @@
 use std::path::Path;
 
 use servo_agent_sdk::{
-    CommandGlob, FileRule, PathGlob, PermissionAccess, PermissionMode, PermissionVerdict,
+    CommandGlob, EarlierCommand, FileRule, PathGlob, PermissionAccess, PermissionMode,
+    PermissionVerdict, ReviewPlace, Said, Speaker,
 };
 
 use super::{Policy, Surroundings, examine};
-use crate::config::{CommandRule, GuardedFile};
+use crate::RedactionBoundary;
+use crate::config::{AutoConfig, CommandRule, GuardedFile};
+use crate::review::seen::Seen;
 
 /// A policy to decide lines with, none of which run.
 #[derive(Debug)]
@@ -56,6 +59,52 @@ impl LineCheck {
                 ..Surroundings::default()
             },
         }
+    }
+
+    /// The same in the mode `auto`, in a sandbox.
+    #[must_use]
+    pub fn in_auto(mut self) -> Self {
+        self.policy.mode = PermissionMode::Auto;
+        self.around.confined = true;
+        self
+    }
+
+    /// Whether `line` is a plain edit of the project's own files.
+    #[must_use]
+    pub fn edits(&self, line: &str) -> bool {
+        examine(line, &self.policy, &self.around)
+            .review
+            .is_some_and(|review| review.edits.is_some())
+    }
+
+    /// Decide that `line` is reviewed and gather what its reviewer is shown, after
+    /// `earlier` commands and a tenth as many messages. How much of them it is shown.
+    ///
+    /// # Panics
+    ///
+    /// When the line needs no review, or does not fit in one.
+    #[must_use]
+    pub fn gathers(&self, line: &str, earlier: usize) -> usize {
+        let examined = examine(line, &self.policy, &self.around);
+        let review = examined.review.expect("a line to review");
+        let seen = Seen {
+            line: review.line,
+            parts: vec![line.to_owned()],
+            facts: Vec::new(),
+            place: ReviewPlace::default(),
+            said: vec![Said::new(Speaker::Owner, line); earlier / 10],
+            earlier: vec![EarlierCommand::new(line, true); earlier],
+            refused: Vec::new(),
+            scripts: Vec::new(),
+        };
+        let request = seen
+            .request(
+                &AutoConfig::default(),
+                None,
+                &RedactionBoundary::new(None, None),
+            )
+            .expect("it fits");
+        request.said.len() + request.earlier.len()
     }
 
     /// Whether `line` would run without a question.

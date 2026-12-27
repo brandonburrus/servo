@@ -26,7 +26,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::PickItem;
 
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{By, KeyAction, Keymap, Scroll};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -109,6 +109,14 @@ impl Picker {
         self.follow();
     }
 
+    /// Move the cursor as far as `scroll` says, stopping at the ends.
+    pub(crate) fn scroll(&mut self, scroll: Scroll) {
+        if std::mem::replace(&mut self.marked, true) || scroll.by != By::Line {
+            self.window.scroll(self.rows.len(), self.room, scroll);
+        }
+        self.follow();
+    }
+
     /// Whether a row lies beyond the cursor that way: what the wheel moves onto,
     /// which unlike a key does not wrap from one end to the other.
     pub(crate) fn has_row(&self, down: bool) -> bool {
@@ -146,7 +154,7 @@ impl Picker {
     /// shorter than the room the terminal last reported — a resize that has not
     /// reached the box yet. Then the window is pulled up rather than cut, so the row
     /// the cursor is on is the one thing that is never the row that falls off.
-    fn shown(&self, capacity: usize) -> Vec<(usize, &PickItem)> {
+    pub(crate) fn shown(&self, capacity: usize) -> Vec<(usize, &PickItem)> {
         let len = self.rows.len();
         let room = capacity.min(self.room).max(1);
         let mut first = self.window.first.min(len);
@@ -276,6 +284,26 @@ pub(crate) fn draw(
     frame.render_widget(Paragraph::new(drawn), area);
 }
 
+/// Draw the list in the prompt field's place, as wide as that is. Its keys are on the status
+/// line.
+pub(crate) fn draw_in_field(frame: &mut Frame<'_>, area: Rect, picker: &Picker, palette: &Palette) {
+    if area.width < 8 || area.height < 3 {
+        return;
+    }
+    let width = area.width as usize;
+    let shown = picker.shown(area.height as usize - 2);
+    let first = shown.first().map_or(0, |(index, _)| *index);
+    let last = shown.last().map_or(0, |(index, _)| *index);
+    let mut drawn = vec![top(width, picker, "", palette)];
+    for (index, row) in shown {
+        drawn.push(line(width, row, picker.picked() == Some(index), palette));
+    }
+    drawn.push(bottom(width, picker.range(first, last), palette));
+    frame.render_widget(Clear, area);
+    frame.buffer_mut().set_style(area, palette.page_style());
+    frame.render_widget(Paragraph::new(drawn), area);
+}
+
 /// One edge of the box, exactly `width` cells wide.
 ///
 /// Every edge is built here and nowhere else, and the rule is what is left after the
@@ -327,7 +355,7 @@ pub(crate) fn keys_of(typing: bool) -> [KeyAction; 3] {
 /// The keys the box answers to, on its top edge so that no row of the box is spent
 /// saying what to do with it: `↑↓ choose · Enter select · Esc cancel` until a person
 /// moves one.
-fn keys_line(keymap: &Keymap, typing: bool) -> String {
+pub(crate) fn keys_line(keymap: &Keymap, typing: bool) -> String {
     let first = |action: KeyAction| keymap.first(action).map(|key| key.caps().join("+"));
     let [previous, next, choose] = keys_of(typing);
     [
@@ -370,13 +398,13 @@ fn top(width: usize, picker: &Picker, keys: &str, palette: &Palette) -> Line<'st
     let dim = palette.style(Role::Dim);
     // The question is the box; the keys are the same on every box. The rule gives
     // way first, then the keys, and the question is what stays.
-    let with_keys = width > 8 + list::cells(&picker.title) + list::cells(keys);
+    let with_keys = !keys.is_empty() && width > 8 + list::cells(&picker.title) + list::cells(keys);
     let question = match with_keys {
         true => picker.title.clone(),
         false => list::fit(&picker.title, width.saturating_sub(5)),
     };
     let mut ahead = vec![
-        Span::raw(" "),
+        Span::styled("─ ", dim),
         Span::styled(question, palette.style(Role::Prose)),
     ];
     match with_keys {
@@ -406,7 +434,12 @@ pub(crate) fn bottom(width: usize, range: Option<String>, palette: &Palette) -> 
 
 /// One row of the list: the label, what the row is known by beside it, and the
 /// column it is known by against the right edge.
-fn line(width: usize, row: &PickItem, selected: bool, palette: &Palette) -> Line<'static> {
+pub(crate) fn line(
+    width: usize,
+    row: &PickItem,
+    selected: bool,
+    palette: &Palette,
+) -> Line<'static> {
     let inner = width.saturating_sub(2);
     // The trailing column gives up its cells before the label does, and keeps both
     // its ends when it does: an id cut in the middle still reads as an id. It never

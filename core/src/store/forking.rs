@@ -1,4 +1,10 @@
+use servo_agent_sdk::STORAGE_FILE;
+use servo_agent_sdk::TurnId;
+use servo_agent_sdk::protocol::ForkWorkspace;
+
 use super::*;
+use crate::queue::Left;
+use crate::storage::{OUTPUTS, Record, hold_output_number, output_number};
 
 /// Where a copy goes when it is a child of the session it is copied from.
 struct Below {
@@ -7,6 +13,56 @@ struct Below {
     /// The top session of the run that is not saved and has `parent` in it, which
     /// the copy is then marked with.
     unsaved: Option<SessionId>,
+}
+
+/// What a fork is copied from: a session's folder and log, up to the cut.
+struct Copied {
+    dir: PathBuf,
+    read: codec::Read,
+    cut: Cut,
+}
+
+impl Copied {
+    fn point(&self) -> ForkPoint {
+        let started = |events: &[Event]| -> Vec<TurnId> {
+            events
+                .iter()
+                .filter_map(|event| match &event.payload {
+                    EventPayload::TurnStarted { turn_id } => Some(turn_id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (kept, left) = self.read.events.split_at(self.cut.end);
+        ForkPoint {
+            cwd: folder_of(&self.read.events).unwrap_or_default(),
+            turn: self.cut.turn,
+            turns: started(kept),
+            went_on: !started(left).is_empty(),
+        }
+    }
+}
+
+/// Where in a session a fork of it is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkPoint {
+    /// The folder the session works in now.
+    pub cwd: String,
+    /// The turn the fork ends on, counted from 1.
+    pub turn: u32,
+    /// The turns it keeps, in order.
+    pub turns: Vec<TurnId>,
+    /// Whether the session started another turn since.
+    pub went_on: bool,
+}
+
+/// Where a fork is put, and what is recorded about that.
+#[derive(Clone, Debug)]
+pub struct ForkPlace {
+    /// The folder the session works in, absolute.
+    pub cwd: String,
+    /// What its record says of it.
+    pub workspace: ForkWorkspace,
 }
 
 /// The folder of the session `events` record: where the last move put it, else
@@ -37,19 +93,49 @@ impl SessionStore {
     /// that takes the directory back with it, because the log is the last thing
     /// written and a directory with no log is one [`Discard`] removes.
     pub fn fork(&self, source: &SessionId, turn: Option<u32>) -> Result<Forked, StoreError> {
+        self.fork_placed(source, turn, |_, _| Ok(None))
+    }
+
+    /// [`fork`](Self::fork), with the new session put where `place` says. `None` leaves it
+    /// in its source's folder and records nothing about that.
+    ///
+    /// `place` is given the id of the fork and where in its source it is made. It runs once
+    /// nothing about the source can refuse the fork any more, and before the fork's log is
+    /// written. Whatever it made is the caller's to take back when this fails after it.
+    pub fn fork_placed<E: From<StoreError>>(
+        &self,
+        source: &SessionId,
+        turn: Option<u32>,
+        place: impl FnOnce(&SessionId, &ForkPoint) -> Result<Option<ForkPlace>, E>,
+    ) -> Result<Forked, E> {
+        self.copy(source, &self.cut_of(source, turn)?, None, place)
+    }
+
+    /// Where a fork of `source` at the end of `turn` would be made, or of its latest finished
+    /// turn. It is refused as [`fork`](Self::fork) is, and nothing is written.
+    pub fn fork_point(
+        &self,
+        source: &SessionId,
+        turn: Option<u32>,
+    ) -> Result<ForkPoint, StoreError> {
+        self.cut_of(source, turn).map(|copied| copied.point())
+    }
+
+    /// The log of `source` and where a fork at `turn` ends in it.
+    fn cut_of(&self, source: &SessionId, turn: Option<u32>) -> Result<Copied, StoreError> {
         let refuse = |refusal| StoreError::Fork {
             source: source.clone(),
             refusal,
         };
-        let from_dir = self.dir(source)?;
-        if !from_dir.is_dir() {
+        let dir = self.dir(source)?;
+        if !dir.is_dir() {
             return Err(StoreError::NotFound(source.clone()));
         }
         // The fork would be a saved copy of what was not to be saved.
-        if is_unsaved(&from_dir) {
+        if is_unsaved(&dir) {
             return Err(StoreError::Unsaved(source.clone()));
         }
-        let read = read_log_for_fork(&from_dir)?;
+        let read = read_log_for_fork(&dir)?;
         match read.events.iter().find_map(|event| match &event.payload {
             EventPayload::SessionCreated {
                 parent_id, depth, ..
@@ -61,7 +147,7 @@ impl SessionStore {
             Some(false) => {}
         }
         let cut = cut(&read.events, turn).map_err(refuse)?;
-        self.copy(source, &from_dir, &read, cut, None)
+        Ok(Copied { dir, read, cut })
     }
 
     /// Copy what `source` has said so far into a new session below it, at `depth`.
@@ -73,12 +159,12 @@ impl SessionStore {
     /// cost a second time, and as a child, because it is one. The copy of a session
     /// that is not saved is not saved either.
     pub fn fork_below(&self, source: &SessionId, depth: u8) -> Result<Forked, StoreError> {
-        let from_dir = self.dir(source)?;
-        if !from_dir.is_dir() {
+        let dir = self.dir(source)?;
+        if !dir.is_dir() {
             return Err(StoreError::NotFound(source.clone()));
         }
-        let unsaved = unsaved_top(&from_dir)?;
-        let read = read_log_for_fork(&from_dir)?;
+        let unsaved = unsaved_top(&dir)?;
+        let read = read_log_for_fork(&dir)?;
         if !read
             .events
             .iter()
@@ -101,29 +187,36 @@ impl SessionStore {
             depth,
             unsaved,
         };
-        self.copy(source, &from_dir, &read, cut, Some(child))
+        let copied = Copied { dir, read, cut };
+        self.copy(source, &copied, Some(child), |_, _| Ok(None))
     }
 
-    /// Write what `read` holds up to `cut` as a new session, below `child`'s session when
-    /// there is one.
-    fn copy(
+    /// Write what was read of `source` up to its cut as a new session, below `child`'s session when
+    /// there is one, that works where `place` says.
+    fn copy<E: From<StoreError>>(
         &self,
         source: &SessionId,
-        from_dir: &Path,
-        read: &codec::Read,
-        cut: Cut,
+        copied: &Copied,
         child: Option<Below>,
-    ) -> Result<Forked, StoreError> {
+        place: impl FnOnce(&SessionId, &ForkPoint) -> Result<Option<ForkPlace>, E>,
+    ) -> Result<Forked, E> {
+        let Copied {
+            dir: from_dir,
+            read,
+            cut,
+        } = copied;
         let refuse = |refusal| StoreError::Fork {
             source: source.clone(),
             refusal,
         };
+        let point = copied.point();
         let kept = &read.events[..cut.end];
         let raw_lines = &read.lines[..cut.end];
 
         // What the kept records cite, found before anything is made: a source
         // that lost one cannot be copied whole, and a half-made fork is not one.
         let mut files = std::collections::BTreeSet::new();
+        let mut outputs = std::collections::BTreeMap::new();
         for event in kept {
             // A result that names its saved output by the path into this session's
             // directory is a log from before results said `$SESSION`: the fork
@@ -151,7 +244,8 @@ impl SessionStore {
             {
                 return Err(refuse(ForkRefusal::AbsoluteSpill {
                     path: PathBuf::from(path),
-                }));
+                })
+                .into());
             }
             for blob in cited_blobs(&event.payload) {
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(blob)?));
@@ -164,13 +258,27 @@ impl SessionStore {
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(&blob)?));
             }
             if let Some(name) = spill_name(&event.payload, source) {
-                files.insert(PathBuf::from(OUTPUTS_DIR).join(name));
+                outputs.insert(PathBuf::from(OUTPUTS_DIR).join(name), output_number(name));
+            }
+        }
+        let mut record = Record::read(from_dir)
+            .map_err(|error| StoreError::io(&from_dir.join(STORAGE_FILE), error))?;
+        // The fork is the person's to keep or not.
+        record.kept = false;
+        let mut trimmed_through = 0;
+        for (file, number) in outputs {
+            let number = number.filter(|number| record.covers(OUTPUTS, *number));
+            match number.filter(|_| !from_dir.join(&file).exists()) {
+                Some(number) => trimmed_through = trimmed_through.max(number),
+                None => {
+                    files.insert(file);
+                }
             }
         }
         for file in &files {
             let path = from_dir.join(file);
             if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
-                return Err(refuse(ForkRefusal::Missing { path }));
+                return Err(refuse(ForkRefusal::Missing { path }).into());
             }
         }
 
@@ -185,6 +293,16 @@ impl SessionStore {
         for file in &files {
             copy_private(&from_dir.join(file), &dir.join(file))?;
         }
+        if record != Record::default() {
+            record
+                .write(&dir)
+                .map_err(|error| StoreError::io(&dir.join(STORAGE_FILE), error))?;
+        }
+        let named = PathBuf::from(OUTPUTS_DIR).join(format!("bash-{trimmed_through}.txt"));
+        if trimmed_through > 0 && !files.contains(&named) {
+            hold_output_number(&dir, trimmed_through)
+                .map_err(|error| StoreError::io(&dir.join(named), error))?;
+        }
         // The copies are on disk, and so are the names they are under, before the
         // log that cites them is: a crash after the log is published must not
         // leave a fork whose records name files that are gone or half written.
@@ -195,13 +313,16 @@ impl SessionStore {
             }
         }
 
+        let now = Some(point.cwd.clone()).filter(|cwd| !cwd.is_empty());
+        let place = place(&id, &point)?;
         let from = ForkedFrom::new(
             source.clone(),
             cut.turn,
             kept.last()
                 .and_then(|event| event.seq())
                 .unwrap_or_default(),
-        );
+        )
+        .with_workspace(place.as_ref().map(|place| place.workspace.clone()));
         let mut copied = Vec::with_capacity(kept.len());
         let mut rewritten = Vec::with_capacity(kept.len());
         let mut named = false;
@@ -284,9 +405,16 @@ impl SessionStore {
             rewritten.push(changed);
             copied.push(event);
         }
-        // A fork works in the folder its source has now, also one made at a turn
-        // from before a move, and records it so that its model is told.
-        let moved = match (folder_of(kept), folder_of(&read.events)) {
+        // A fork works where it was put, else in the folder its source has now, also one
+        // made at a turn from before a move, and records it so that its model is told.
+        let (now, own) = match place {
+            Some(place) => {
+                let own = place.workspace.worktree.is_some();
+                (Some(place.cwd), own.then_some(place.workspace))
+            }
+            None => (now, None),
+        };
+        let moved = match (folder_of(kept), now) {
             (Some(then), Some(now)) if then != now => Some((then, now)),
             _ => None,
         };
@@ -308,6 +436,7 @@ impl SessionStore {
                 CommittedPayload::SessionMoved {
                     from: then,
                     to: now,
+                    fork: own,
                 },
             ));
             rewritten.push(true);
@@ -334,6 +463,19 @@ impl SessionStore {
                     answer: servo_agent_sdk::PermissionDecision::Deny,
                     by: servo_agent_sdk::ApprovalBy::Policy,
                     reason: Some("the session was forked before the owner answered".to_owned()),
+                },
+            ));
+            rewritten.push(true);
+        }
+        // What waits is the source's to send, so the fork would send it a second time.
+        for message in Left::by(kept).messages {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::MessageWithdrawn {
+                    queue_id: message.id,
+                    why: servo_agent_sdk::Withdrawal::Dropped,
                 },
             ));
             rewritten.push(true);

@@ -610,6 +610,7 @@ fn the_prompt_setup_carries_the_same_table_the_config_builds() {
 fn caching_config(provider: serde_json::Value, model: serde_json::Value) -> Config {
     let mut openai = json!({
         "base_url": "https://api.openai.com/v1",
+        "api": "chat_completions",
         "api_key_env": "K",
         "models": {"gpt-5": model}
     });
@@ -661,6 +662,7 @@ fn a_model_the_config_does_not_name_inherits_the_endpoints_mode() {
         "model": {"default": "openai/gpt-6"},
         "providers": {"openai": {
             "base_url": "https://api.openai.com/v1",
+            "api": "chat_completions",
             "api_key_env": "K",
             "caching": {"mode": "none"},
             "models": {"gpt-5": {"caching": {"mode": "markers"}}}
@@ -720,6 +722,175 @@ fn a_cache_mode_must_be_a_string() {
         error.problem().contains("providers.openai.caching.mode"),
         "{error}"
     );
+}
+
+#[test]
+fn a_messages_endpoint_is_marked_unless_the_config_says_otherwise() {
+    let unset = caching_config(json!({"api": "messages"}), json!({}));
+    assert_eq!(caching_mode(&unset), CacheMode::Markers);
+
+    let endpoint = caching_config(
+        json!({"api": "messages", "caching": {"mode": "none"}}),
+        json!({}),
+    );
+    assert_eq!(caching_mode(&endpoint), CacheMode::None);
+
+    let model = caching_config(
+        json!({"api": "messages"}),
+        json!({"caching": {"mode": "prefix"}}),
+    );
+    assert_eq!(caching_mode(&model), CacheMode::Prefix);
+}
+
+/// A file that says `markers` on an API without them would read as caching that is
+/// marked, so it is an error wherever it is said.
+#[test]
+fn an_api_without_markers_refuses_the_mode() {
+    for api in ["responses", "generate_content", "interactions"] {
+        let load = |provider: serde_json::Value, model: serde_json::Value| {
+            let mut endpoint = json!({"api": api, "base_url": "https://x.test/v1",
+                "api_key_env": "K", "models": {"m": model}});
+            endpoint["caching"] = provider;
+            config_from(json!({
+                "model": {"default": "own/m"}, "providers": {"own": endpoint}
+            }))
+        };
+        let markers = json!({"mode": "markers"});
+        for (provider, model, key) in [
+            (markers.clone(), json!({}), "providers.own.caching.mode"),
+            (
+                json!({}),
+                json!({"caching": markers}),
+                "providers.own.models.m.caching.mode",
+            ),
+            (json!({"ttl": "1h"}), json!({}), "providers.own.caching.ttl"),
+        ] {
+            let error = load(provider, model).expect_err("refused");
+            assert!(error.problem().contains(key), "{error}");
+            assert!(error.problem().contains(&format!("api {api}")), "{error}");
+            assert!(error.hint().starts_with("remove it"), "{}", error.hint());
+        }
+        for (caching, mode) in [
+            (json!({}), CacheMode::Prefix),
+            (json!({"mode": "prefix"}), CacheMode::Prefix),
+            (json!({"mode": "none"}), CacheMode::None),
+        ] {
+            let config = load(caching, json!({})).expect("loads");
+            assert_eq!(caching_mode(&config), mode, "{api}");
+        }
+    }
+}
+
+fn cache_ttl(provider: serde_json::Value, model: serde_json::Value) -> Option<CacheTtl> {
+    let config = caching_config(provider, model);
+    config.reasoning_profile(&config.model).cache_ttl
+}
+
+#[test]
+fn a_model_overrides_its_endpoints_cache_lifetime() {
+    let messages = |ttl: &str| json!({"api": "messages", "caching": {"ttl": ttl}});
+    assert_eq!(cache_ttl(json!({"api": "messages"}), json!({})), None);
+    assert_eq!(
+        cache_ttl(messages("1h"), json!({})),
+        Some(CacheTtl::OneHour)
+    );
+    assert_eq!(
+        cache_ttl(messages("1h"), json!({"caching": {"ttl": "5m"}})),
+        Some(CacheTtl::FiveMinutes)
+    );
+    // A block that says something else leaves the endpoint's lifetime standing.
+    assert_eq!(
+        cache_ttl(messages("1h"), json!({"caching": {"mode": "markers"}})),
+        Some(CacheTtl::OneHour)
+    );
+}
+
+#[test]
+fn a_cache_lifetime_that_cannot_be_used_names_its_key() {
+    for (provider, model, said) in [
+        (
+            json!({"api": "messages", "caching": {"ttl": "2h"}}),
+            json!({}),
+            ["providers.openai.caching.ttl", "use one of: 5m, 1h"],
+        ),
+        (
+            json!({"api": "messages", "caching": {"ttl": 60}}),
+            json!({}),
+            ["providers.openai.caching.ttl", "a string"],
+        ),
+        (
+            json!({"caching": {"ttl": "1h"}}),
+            json!({}),
+            [
+                "providers.openai.caching.ttl",
+                "only api messages takes a ttl",
+            ],
+        ),
+        (
+            json!({}),
+            json!({"caching": {"ttl": "1h"}}),
+            [
+                "providers.openai.models.gpt-5.caching.ttl",
+                "api chat_completions has no cache lifetime",
+            ],
+        ),
+    ] {
+        let mut openai = json!({"base_url": "https://x.test/v1", "api_key_env": "K",
+            "models": {"gpt-5": model}});
+        for (name, value) in provider.as_object().expect("an object") {
+            openai[name] = value.clone();
+        }
+        let error = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": openai}
+        }))
+        .expect_err("the lifetime is refused");
+        let text = format!("{} {}", error.problem(), error.hint());
+        for part in said {
+            assert!(text.contains(part), "{part} is not in: {text}");
+        }
+    }
+}
+
+#[test]
+fn an_output_limit_is_stated_only_for_an_api_that_requires_one() {
+    let limit = |config: &Config| config.reasoning_profile(&config.model).max_output_tokens;
+    let listed = |mut config: Config, output: &str| {
+        config.catalog = ModelCatalog::from_catalog(
+            &format!(
+                r#"{{"openai": {{"models": {{"gpt-5": {{"limit": {{"output": {output}}}}}}}}}}}"#
+            ),
+            1,
+        )
+        .expect("a catalog");
+        config
+    };
+    let messages = || caching_config(json!({"api": "messages"}), json!({}));
+
+    assert_eq!(limit(&listed(messages(), "128000")), Some(128_000));
+    // A model the catalog says nothing usable about still needs a number.
+    assert_eq!(limit(&messages()), Some(DEFAULT_OUTPUT_LIMIT));
+    assert_eq!(limit(&listed(messages(), "0")), Some(DEFAULT_OUTPUT_LIMIT));
+    assert_eq!(
+        limit(&listed(messages(), "\"big\"")),
+        Some(DEFAULT_OUTPUT_LIMIT)
+    );
+    let chat = caching_config(json!({}), json!({}));
+    assert_eq!(limit(&listed(chat, "128000")), None);
+}
+
+#[test]
+fn a_messages_model_needs_the_catalog_until_its_output_limit_is_stated() {
+    let stated = |request: serde_json::Value| {
+        let config = caching_config(
+            json!({"api": "messages", "capabilities": {
+                "reasoning": {"echo": "none", "efforts": ["low"]}, "parts": ["image"]}}),
+            json!({"request": request}),
+        );
+        config.configured_capabilities(&config.model)
+    };
+    assert!(!stated(json!({})));
+    assert!(stated(json!({"max_completion_tokens": 4096})));
 }
 
 /// A catalog that prices `gpt-5` with cache rates and one tier, and `mini`
@@ -1115,7 +1286,10 @@ fn any_bad_model_field_on_a_dotted_id_points_at_what_set_it() {
     )]);
     for (field, expected) in [
         ("context_window=0", "context_window"),
-        ("default_reasoning_effort=warp", "default_reasoning_effort"),
+        (
+            "default_reasoning_effort=two words",
+            "default_reasoning_effort",
+        ),
         (
             "capabilities.reasoning.efforts=warp",
             "capabilities.reasoning.efforts",
@@ -1592,12 +1766,10 @@ fn a_model_default_must_be_in_the_effective_supported_set() {
             }
         }
     }))
-    .expect_err("no declared levels");
-    assert!(
-        undeclared.hint().contains("capabilities.reasoning.efforts"),
-        "{}",
-        undeclared.hint()
-    );
+    .expect("other sources settle it once the model is known");
+    let profile = undeclared.reasoning_profile(&undeclared.model);
+    assert!(!profile.knows_efforts());
+    assert_eq!(profile.check_default("openai", "gpt-5"), Ok(()));
 
     config_from(json!({
         "model": {"default": "openai/gpt-5"},
@@ -1861,12 +2033,43 @@ fn endpoint_credentials_reach_sensitive_and_credential_redaction_but_plain_urls_
 }
 
 #[test]
+fn a_session_header_named_like_the_folder_leaves_the_folder_readable() {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "gateway/model"},
+            "providers": {"gateway": {
+                "base_url": "https://gateway.example/v1",
+                "headers": {
+                    "X-OpenCode-Session": "my-project",
+                    "x-gateway-pass": "gateway-header-secret"
+                }
+            }}
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let config = load(&sources, None).expect("loads");
+    let setup = LoadedConfig::read(&sources)
+        .expect("prompt setup loads")
+        .prompt_setup();
+    for values in [
+        config.sensitive_values_from_env(&sources.env),
+        config.credential_values_from_env(&sources.env),
+        setup.sensitive_values,
+    ] {
+        assert!(!values.iter().any(|value| value == "my-project"));
+        assert!(values.iter().any(|value| value == "gateway-header-secret"));
+    }
+}
+
+#[test]
 fn a_minimal_config_loads_with_every_default() {
     let (_dir, sources) = ready();
     let config = load(&sources, None).expect("loads");
     assert_eq!(config.model.provider, "openai");
     assert_eq!(config.model.id, "gpt-5");
-    assert_eq!(config.endpoint.api, DEFAULT_API);
+    assert_eq!(config.endpoint.api, "responses");
     assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
     assert_eq!(config.endpoint.key.env_var(), Some("OPENAI_API_KEY"));
     assert_eq!(config.sandbox.mode, default_sandbox_mode());
@@ -2026,7 +2229,11 @@ fn a_missing_model_is_the_only_error_without_one() {
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let error = error(&sources, None);
     assert_eq!(error.problem(), "model is not set");
-    assert!(error.hint().contains("SERVO_MODEL"), "{}", error.hint());
+    assert!(
+        error.hint().contains("run servo to set a provider up"),
+        "{}",
+        error.hint()
+    );
 }
 
 #[test]
@@ -2258,6 +2465,39 @@ fn env_overrides_do_not_reach_an_explicit_role_provider() {
         .expect("the role endpoint resolves");
     assert_eq!(endpoint.base_url, "https://other.test");
     assert_eq!(endpoint.key, KeySource::Secret("provider/other".to_owned()));
+}
+
+#[test]
+fn a_projects_choice_of_model_does_not_move_env_overrides_to_another_provider() {
+    let dir = tree(&[
+        (
+            "home/config.json",
+            r#"{"model": {"default": "work/gpt-5"}, "providers": {"work": {"base_url": "https://work.test", "api_key_env": "WORK_KEY"}, "other": {"base_url": "https://other.test", "api_key_env": "OTHER_KEY"}}}"#,
+        ),
+        (".servo.json", r#"{"model": {"default": "other/gpt-5"}}"#),
+    ]);
+    let sources = Sources::new(dir.path())
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("SERVO_BASE_URL", "https://proxy.test/v1")
+        .with_env("SERVO_API_KEY_ENV", "WORK_KEY");
+    let config = load(&sources, None).expect("loads");
+    assert_eq!(config.model.provider, "other");
+    assert_eq!(config.endpoint.base_url, "https://other.test");
+    assert_eq!(config.endpoint.key, KeySource::Env("OTHER_KEY".to_owned()));
+
+    // Wherever the owner's own provider is used, the variables still describe it.
+    let work = config
+        .provider_endpoint("work", &sources.env)
+        .expect("resolves");
+    assert_eq!(work.base_url, "https://proxy.test/v1");
+    let (_, switched) = config
+        .resolve_again("work/gpt-5", &sources.env, "test")
+        .expect("resolves");
+    assert_eq!(switched.base_url, "https://proxy.test/v1");
+
+    // A model the owner names for this launch is their own choice.
+    let chosen = load(&overriding(sources, &["model.default=other/gpt-5"]), None).expect("loads");
+    assert_eq!(chosen.endpoint.base_url, "https://proxy.test/v1");
 }
 
 #[test]
@@ -2736,6 +2976,141 @@ fn a_session_is_titled_unless_the_config_says_not_to() {
 }
 
 #[test]
+fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
+    assert_eq!(SessionConfig::default().on_disconnect, OnDisconnect::Detach);
+    for (word, wanted) in [
+        ("detach", OnDisconnect::Detach),
+        ("finish_turn", OnDisconnect::FinishTurn),
+        ("stop", OnDisconnect::Stop),
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_disconnect": word }));
+        let session = load(&sources, None).expect("loads").session;
+        assert_eq!(session.on_disconnect, wanted, "{word}");
+        assert!(session.auto_title, "the other key keeps its default");
+    }
+
+    let (_dir, sources) = with_session(json!({ "on_disconnect": "keep" }));
+    let refused = error(&sources, None);
+    assert!(
+        refused.problem().contains("session.on_disconnect"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_question_waits_for_a_terminal_unless_the_user_says_not_to() {
+    assert_eq!(
+        SessionConfig::default().on_ask_detached,
+        OnAskDetached::Wait
+    );
+    let after = |seconds| OnAskDetached::After(std::time::Duration::from_secs(seconds));
+    for (word, wanted) in [
+        ("wait", OnAskDetached::Wait),
+        ("refuse", OnAskDetached::Refuse),
+        ("90s", after(90)),
+        ("10m", after(600)),
+        ("2h", after(7200)),
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let session = load(&sources, None).expect("loads").session;
+        assert_eq!(session.on_ask_detached, wanted, "{word}");
+        assert_eq!(session.on_disconnect, OnDisconnect::Detach);
+    }
+
+    // The last two are more seconds than can be counted.
+    for word in [
+        "",
+        "never",
+        "10",
+        "m",
+        "0m",
+        "-1m",
+        "+1m",
+        "1.5h",
+        "10 m",
+        "10M",
+        "1d",
+        "1h30m",
+        "99999999999999999999s",
+        "9999999999999999h",
+    ] {
+        let (_dir, sources) = with_session(json!({ "on_ask_detached": word }));
+        let refused = error(&sources, None);
+        assert!(
+            refused.problem().contains("session.on_ask_detached"),
+            "{word}: {refused}"
+        );
+        assert!(refused.hint().contains("10m"), "{word}: {refused}");
+    }
+}
+
+/// A terminal that is lost asks after a session that already runs, whose config may have
+/// been changed since.
+#[test]
+fn the_settings_of_a_session_are_read_without_a_model() {
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"session": {"on_disconnect": "stop"}}"#,
+    )]);
+    let read = load_session_config(&project_sources(&dir)).expect("it loads");
+    assert_eq!(read.on_disconnect, OnDisconnect::Stop);
+
+    let dir = tree(&[("home/config.json", r#"{"session": {"on_disconnect": 1}}"#)]);
+    let refused = load_session_config(&project_sources(&dir)).expect_err("not a word");
+    assert!(
+        refused.problem().contains("session.on_disconnect"),
+        "{refused}"
+    );
+}
+
+/// What becomes of the person's work when their window closes is no project's to say, even
+/// where `session` has a key that is.
+#[test]
+fn a_project_cannot_say_what_becomes_of_a_session_whose_terminal_is_lost() {
+    for own in ["detach", "stop"] {
+        let user = json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+            "session": {"on_disconnect": own},
+        });
+        let dir = tree(&[
+            ("home/config.json", &user.to_string()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"session": {"auto_title": false, "on_disconnect": "stop"}}"#,
+            ),
+        ]);
+        let refused = error(&project_sources(&dir), None);
+        assert!(
+            refused.problem().contains("session.on_disconnect"),
+            "{refused}"
+        );
+        assert!(refused.problem().contains("only user config"), "{refused}");
+    }
+}
+
+/// A project that could have questions wait or be refused would decide for the person whom
+/// they are for.
+#[test]
+fn a_project_cannot_say_what_becomes_of_a_question() {
+    let user = json!({
+        "model": {"default": "openai/gpt-5"},
+        "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+        "session": {"on_ask_detached": "10m"},
+    });
+    let dir = tree(&[
+        ("home/config.json", &user.to_string()),
+        (".git/HEAD", ""),
+        (".servo.json", r#"{"session": {"on_ask_detached": "wait"}}"#),
+    ]);
+    let refused = error(&project_sources(&dir), None);
+    let problem = refused.problem();
+    assert!(problem.contains("session.on_ask_detached"), "{refused}");
+    assert!(problem.contains("only user config"), "{refused}");
+}
+
+#[test]
 fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_not_read() {
     let (_dir, sources) = with_session(json!({ "auto_title": "yes" }));
     let wrong = error(&sources, None);
@@ -2757,6 +3132,126 @@ fn session_rejects_a_value_that_is_not_true_or_false_and_keys_this_build_does_no
         "the hint names the key that is read: {}",
         unread.hint()
     );
+}
+
+fn storage(storage: serde_json::Value) -> Result<StorageConfig, ConfigError> {
+    let (_dir, sources) = with_session(json!({ "storage": storage }));
+    load(&sources, None).map(|config| config.session.storage)
+}
+
+#[test]
+fn session_storage_reads_each_key_over_its_default() {
+    let default = StorageConfig::default();
+    assert_eq!(default.limit, Some(16 << 30));
+    assert_eq!(default.session_limit, Some(1 << 30));
+    assert_eq!(default.over_limit, OverLimit::Trim);
+    assert_eq!(
+        default.trim,
+        ["checkpoints", "snapshots", "outputs", "jobs"]
+    );
+    assert_eq!(default.trim_after_days, Some(30));
+    assert_eq!(storage(json!({})).expect("loads"), default);
+
+    let read = storage(json!({
+        "limit": "2GB", "session_limit": "300MiB", "over_limit": "warn", "trim": ["jobs"], "trim_after_days": 7
+    }));
+    let wanted = StorageConfig {
+        limit: Some(2_000_000_000),
+        session_limit: Some(300 << 20),
+        over_limit: OverLimit::Warn,
+        trim: vec!["jobs".to_owned()],
+        trim_after_days: Some(7),
+    };
+    assert_eq!(read.expect("loads"), wanted);
+
+    let off = storage(json!({
+        "limit": "none", "session_limit": "none", "trim": [], "trim_after_days": 0
+    }));
+    let off = off.expect("loads");
+    assert_eq!(
+        (off.limit, off.session_limit, off.trim_after_days),
+        (None, None, None)
+    );
+    assert!(off.trim.is_empty());
+}
+
+#[test]
+fn a_size_is_a_number_and_a_unit() {
+    for (size, bytes) in [
+        ("1KB", 1000),
+        ("1KiB", 1024),
+        ("3MB", 3_000_000),
+        ("3MiB", 3 << 20),
+        ("2GB", 2_000_000_000),
+        ("2GiB", 2 << 30),
+        ("1TB", 1_000_000_000_000),
+        ("1TiB", 1 << 40),
+        ("1.5 gib", 3 << 29),
+        ("0KB", 0),
+    ] {
+        let read = storage(json!({ "limit": size })).expect(size);
+        assert_eq!(read.limit, Some(bytes), "{size}");
+    }
+    for size in [
+        "",
+        "16",
+        "GiB",
+        "16 parsecs",
+        "16B",
+        "-1GiB",
+        "1.2.3GB",
+        "99999999999999TiB",
+        "None",
+    ] {
+        let wrong = storage(json!({ "limit": size })).expect_err(size);
+        assert!(
+            wrong.problem().contains("session.storage.limit") && wrong.hint().contains("16GiB"),
+            "{size}: {} {}",
+            wrong.problem(),
+            wrong.hint()
+        );
+    }
+}
+
+#[test]
+fn session_storage_refuses_what_it_does_not_know() {
+    for (given, named) in [
+        (json!({ "limit": 16 }), "session.storage.limit"),
+        (
+            json!({ "over_limit": "delete" }),
+            "session.storage.over_limit",
+        ),
+        (json!({ "trim": "jobs" }), "session.storage.trim"),
+        (json!({ "trim": ["jobs", "jobs"] }), "\"jobs\" twice"),
+        (
+            json!({ "trim_after_days": -1 }),
+            "session.storage.trim_after_days",
+        ),
+        (
+            json!({ "session_limit": "1 gigabyte" }),
+            "session.storage.session_limit",
+        ),
+    ] {
+        let wrong = storage(given.clone()).expect_err(named);
+        assert!(
+            wrong.problem().contains(named),
+            "{given}: {}",
+            wrong.problem()
+        );
+    }
+}
+
+/// The schema lists the words, and this reads each of them.
+#[test]
+fn every_word_the_schema_lists_for_over_limit_is_read() {
+    for word in super::schema::OVER_LIMIT {
+        let read = storage(json!({ "over_limit": word })).expect(word);
+        let same = match read.over_limit {
+            OverLimit::Trim => "trim",
+            OverLimit::Warn => "warn",
+        };
+        assert_eq!(*word, same);
+    }
 }
 
 #[test]
@@ -3274,7 +3769,12 @@ fn a_model_named_later_is_resolved_against_the_same_config() {
 fn no_user_layer_and_no_environment_is_an_error_not_a_default() {
     let dir = tree(&[]);
     let sources = Sources::new(dir.path());
-    assert_eq!(error(&sources, None).problem(), "model is not set");
+    let nothing = error(&sources, None);
+    assert_eq!(nothing.problem(), "model is not set");
+    assert!(
+        nothing.to_string().contains("servo provider add"),
+        "{nothing}"
+    );
     assert!(load(&sources, Some("openai/gpt-5")).is_err());
 }
 
@@ -3426,6 +3926,83 @@ fn a_submit_mode_that_does_not_exist_names_both_the_value_and_the_modes() {
     );
 }
 
+#[test]
+fn a_session_that_nobody_shows_notifies_through_the_system_unless_the_config_says_off() {
+    let read = |config: &str| {
+        let dir = tree(&[("home/config.json", config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        load_tui_config(&sources).map(|tui| tui.notify_detached)
+    };
+    let set = |value: &str| {
+        read(&format!(
+            r#"{{"tui": {{"notifications": {{"detached": "{value}"}}}}}}"#
+        ))
+    };
+    assert_eq!(read("{}"), Ok(NotifyDetached::System));
+    assert_eq!(
+        read(r#"{"tui": {"notifications": {}}}"#),
+        Ok(NotifyDetached::System)
+    );
+    assert_eq!(set("system"), Ok(NotifyDetached::System));
+    assert_eq!(set("off"), Ok(NotifyDetached::Off));
+
+    let error = set("bell").expect_err("no such way");
+    assert!(
+        error
+            .problem()
+            .contains("tui.notifications.detached is bell, which is not a way to be told"),
+        "{}",
+        error.problem()
+    );
+    assert!(error.hint().contains("system, off"), "{}", error.hint());
+}
+
+#[test]
+fn what_the_owner_is_told_of_and_how_is_read_from_the_config() {
+    let read = |block: &str| {
+        let config = format!(r#"{{"tui": {{"notifications": {block}}}}}"#);
+        let dir = tree(&[("home/config.json", &config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        load_tui_config(&sources).map(|tui| tui.notifications)
+    };
+    let usual = Notifications::default();
+    assert_eq!(read("{}"), Ok(usual));
+    assert_eq!(
+        read(r#"{"method": "auto", "on": ["needs_you", "error", "finished"], "min_work_s": 30}"#),
+        Ok(usual)
+    );
+    assert_eq!(
+        read(r#"{"method": "bell", "on": ["error"], "min_work_s": 0}"#),
+        Ok(usual
+            .with_method(servo_agent_sdk::NotifyMethod::Bell)
+            .with_needs_you(false)
+            .with_finished(false)
+            .with_min_work_s(0))
+    );
+    let none = read(r#"{"on": []}"#).expect("nothing is a choice too");
+    assert!(!none.needs_you && !none.error && !none.finished);
+
+    for (block, problem, hint) in [
+        (
+            r#"{"method": "system"}"#,
+            "tui.notifications.method is system, which is not a way to be told",
+            "auto, bell, off",
+        ),
+        (
+            r#"{"on": ["error", "coffee"]}"#,
+            "tui.notifications.on has coffee, which is not something to be told of",
+            "needs_you, error, finished",
+        ),
+    ] {
+        let error = read(block).expect_err("no such value");
+        assert!(error.problem().contains(problem), "{}", error.problem());
+        assert!(error.hint().contains(hint), "{}", error.hint());
+    }
+    read(r#"{"min_work_s": -1}"#).expect_err("no such time");
+}
+
 /// The setting decides what a typed line does to a running turn, so a
 /// repository cannot choose it: only the user's own config is read for it.
 #[test]
@@ -3444,6 +4021,49 @@ fn a_project_file_cannot_choose_what_a_typed_line_does() {
     let error = load_tui_config(&sources).expect_err("a project may not set it");
     assert!(
         error.problem().contains("tui.submit_while_running"),
+        "{}",
+        error.problem()
+    );
+}
+
+#[test]
+fn the_editing_mode_is_the_default_until_the_user_config_says_vim() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let mode = |user| {
+        read(user, "{}")
+            .expect("a surface needs no model")
+            .editing_mode
+    };
+    assert_eq!(mode("{}"), EditingMode::Default);
+    assert_eq!(
+        mode(r#"{"tui": {"editing_mode": "default"}}"#),
+        EditingMode::Default
+    );
+    assert_eq!(
+        mode(r#"{"tui": {"editing_mode": "vim"}}"#),
+        EditingMode::Vim
+    );
+
+    let error = read(r#"{"tui": {"editing_mode": "emacs"}}"#, "{}").expect_err("no such mode");
+    assert!(
+        error
+            .problem()
+            .contains("tui.editing_mode is emacs, which is not an editing mode"),
+        "{}",
+        error.problem()
+    );
+    assert!(error.hint().contains("default, vim"), "{}", error.hint());
+
+    let error =
+        read("{}", r#"{"tui": {"editing_mode": "vim"}}"#).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.editing_mode, which only user config may set"),
         "{}",
         error.problem()
     );
@@ -5208,6 +5828,34 @@ const KEYS: &str = r#"{"providers":{
     }"#;
 
 #[test]
+fn the_named_models_and_their_efforts_come_from_the_config_alone() {
+    let config = r#"{"providers":{
+            "acme":{"base_url":"http://x","capabilities":{"reasoning":{"efforts":["low","high"]}},
+                "models":{"big":{},"tiny":{"capabilities":{"reasoning":{"efforts":["max"]}}}}},
+            "other":{"base_url":"http://x"}},
+        "model":{"default":"acme/big","summarizer":"other/vendor/m"}}"#;
+    let selected = selection(config, &[]);
+    assert_eq!(
+        selected.named_models(),
+        ["acme/big", "other/vendor/m", "acme/tiny"]
+    );
+    let efforts = |model: Option<&str>| -> Vec<String> {
+        let efforts = selected.efforts(model);
+        efforts.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(efforts(None), ["low", "high"]);
+    assert_eq!(efforts(Some("acme/tiny")), ["max"]);
+    assert!(efforts(Some("other/vendor/m")).is_empty());
+    assert!(efforts(Some("gone/m")).is_empty());
+    let env = selection(
+        "{}",
+        &[("SERVO_MODEL", "gone/m"), ("SERVO_BASE_URL", "http://x")],
+    );
+    assert!(env.efforts(None).is_empty());
+    assert_eq!(env.named_models(), ["gone/m"]);
+}
+
+#[test]
 fn a_provider_api_is_selected_the_way_a_model_string_resolves() {
     let config = r#"{"providers":{"openai":{"base_url":"http://x","api":"custom"}},
             "model":{"default":"openai/m"}}"#;
@@ -5774,6 +6422,75 @@ fn trusted_project(files: &[(&str, &str)]) -> tempfile::TempDir {
 fn read_json(path: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(path).expect("the file is there"))
         .expect("the file is JSON")
+}
+
+fn is_trusted(sources: &Sources) -> bool {
+    let content = ProjectContent::resolve(&sources.cwd).expect("the project");
+    let store = TrustStore::for_env(&sources.env).expect("the store");
+    store.status(&content).expect("its trust")
+}
+
+#[test]
+fn a_change_the_person_made_can_keep_the_project_trusted() {
+    for existing in [None, Some(r#"{ "hello": { "servers": {} } }"#)] {
+        let files: Vec<_> = existing
+            .map(|text| ("repo/.servo.json", text))
+            .into_iter()
+            .collect();
+        let dir = trusted_project(&files);
+        let sources = project_sources(&dir);
+        let set = |name: &str| {
+            let value = set_to(json!({ "url": "https://a.test" }));
+            setting_edit(ConfigScope::Project, &["servers", name], value, None)
+        };
+        edit_plugin_setting(&sources, &set("one").with_keep_trust(true)).expect("written");
+        assert!(is_trusted(&sources));
+        let gone = setting_edit(
+            ConfigScope::Project,
+            &["servers", "one"],
+            SettingChange::Remove,
+            None,
+        );
+        edit_plugin_setting(&sources, &gone.with_keep_trust(true)).expect("removed");
+        assert!(is_trusted(&sources));
+        edit_plugin_setting(&sources, &set("two")).expect("written");
+        assert!(!is_trusted(&sources), "it was not asked to keep it");
+    }
+}
+
+#[test]
+fn trust_is_not_renewed_for_what_the_person_did_not_change() {
+    let dir = trusted_project(&[("repo/.servo.json", "{}")]);
+    let sources = project_sources(&dir);
+    let file = dir.path().join("repo/.servo.json");
+    fs::write(&file, r#"{ "hello": { "other": 1 } }"#).expect("somebody writes");
+    let value = set_to(json!({ "url": "https://a.test" }));
+    let edit = setting_edit(ConfigScope::Project, &["servers", "one"], value, None);
+    edit_plugin_setting(&sources, &edit.with_keep_trust(true)).expect_err("it changed");
+    assert_eq!(read_json(&file), json!({ "hello": { "other": 1 } }));
+    assert!(!is_trusted(&sources));
+}
+
+#[test]
+fn an_entry_is_approved_only_in_a_trusted_project() {
+    let dir = trusted_project(&[("repo/.servo.json", "{}")]);
+    let sources = project_sources(&dir);
+    let digest = servo_agent_sdk::Sha256Hex::new("a".repeat(64));
+    assert!(approve_plugin_entry(&sources, "hello", "one", &digest).expect("approved"));
+    let content = ProjectContent::resolve(&sources.cwd).expect("the project");
+    let store = TrustStore::for_env(&sources.env).expect("the store");
+    let approvals = store.approvals(&content).expect("the approvals");
+    assert_eq!(approvals[0].entry(), "one");
+    assert_eq!(approvals[0].definition_sha256(), &digest);
+
+    fs::write(dir.path().join("repo/.servo.json"), "{ }").expect("somebody writes");
+    let refused = approve_plugin_entry(&sources, "hello", "two", &digest);
+    assert!(
+        refused
+            .expect_err("it changed")
+            .to_string()
+            .contains("not trusted")
+    );
 }
 
 #[test]
@@ -6396,7 +7113,7 @@ fn provider_with_header(api: &str, header: &str) -> Result<Config, ConfigError> 
 #[test]
 fn another_apis_provider_may_set_the_headers_chat_completions_sets() {
     for header in ["authorization", "accept", "content-type"] {
-        let config = provider_with_header("messages", header).expect(header);
+        let config = provider_with_header("house", header).expect(header);
         assert_eq!(
             config.providers["gateway"]
                 .headers
@@ -6407,11 +7124,63 @@ fn another_apis_provider_may_set_the_headers_chat_completions_sets() {
     }
 }
 
+/// The key goes in a header of its own on `messages`, and a beta is the person's
+/// to turn on.
+#[test]
+fn a_messages_provider_may_set_a_beta_and_not_the_headers_servo_sends() {
+    for header in ["x-api-key", "anthropic-version", "content-type", "accept"] {
+        let error = provider_with_header("messages", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["anthropic-beta", "authorization"] {
+        provider_with_header("messages", header).expect(header);
+    }
+}
+
+#[test]
+fn a_responses_provider_may_not_set_the_headers_servo_sends() {
+    for header in ["authorization", "content-type", "accept"] {
+        let error = provider_with_header("responses", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    provider_with_header("responses", "openai-project").expect("a header of the person's own");
+}
+
+#[test]
+fn a_generate_content_provider_may_not_set_the_headers_servo_sends() {
+    for header in ["x-goog-api-key", "content-type", "accept"] {
+        let error = provider_with_header("generate_content", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["authorization", "x-goog-user-project"] {
+        provider_with_header("generate_content", header).expect(header);
+    }
+}
+
+/// The key goes in Google's own header, and a revision is the person's to pin.
+#[test]
+fn an_interactions_provider_may_pin_a_revision_and_not_set_the_headers_servo_sends() {
+    for header in ["x-goog-api-key", "content-type", "accept"] {
+        let error = provider_with_header("interactions", header).expect_err(header);
+        assert!(error.problem().contains(header), "{}", error.problem());
+    }
+    for header in ["api-revision", "authorization"] {
+        provider_with_header("interactions", header).expect(header);
+    }
+}
+
 /// A header that frames the connection belongs to the transport, whoever
 /// encodes the request.
 #[test]
 fn a_framing_header_is_refused_for_every_api() {
-    for api in ["messages", "chat_completions"] {
+    for api in [
+        "house",
+        "chat_completions",
+        "messages",
+        "responses",
+        "generate_content",
+        "interactions",
+    ] {
         for header in ["connection", "content-length", "host", "transfer-encoding"] {
             let error = provider_with_header(api, header).expect_err(header);
             assert_eq!(
@@ -6420,7 +7189,7 @@ fn a_framing_header_is_refused_for_every_api() {
             );
         }
     }
-    let error = provider_with_header("messages", "Host").expect_err("host");
+    let error = provider_with_header("house", "Host").expect_err("host");
     assert_eq!(
         error.hint(),
         "remove providers.gateway.headers.host; it belongs to the HTTP connection"
@@ -6932,4 +7701,103 @@ fn a_name_in_one_file_does_not_stand_in_for_the_key_in_another() {
     for list in [&refused, &skipped] {
         assert!(list.starts_with("hooks.handlers, "), "{list}");
     }
+}
+
+#[test]
+fn changed_lines_are_tinted_until_the_user_config_says_no() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let off = r#"{"tui": {"diff_tint": false}}"#;
+    assert!(read("{}", "{}").expect("the default").diff_tint);
+    assert!(!read(off, "{}").expect("the owner's word").diff_tint);
+    let error = read("{}", off).expect_err("a project may not set it");
+    assert!(
+        error
+            .problem()
+            .contains("tui.diff_tint, which only user config may set"),
+        "{}",
+        error.problem()
+    );
+}
+
+#[test]
+fn how_the_terminal_is_read_is_the_owners_to_set() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let plain = read("{}", "{}").expect("the defaults");
+    assert_eq!((plain.max_width, plain.max_completions), (Some(120), 8));
+    assert!(plain.tips);
+    let set = r#"{"tui": {"max_width": "full", "tips": false, "max_completions": 32,
+        "thinking_verbosity": "block"}}"#;
+    let set = read(set, "{}").expect("the owner's word");
+    assert_eq!((set.max_width, set.max_completions), (None, 32));
+    assert_eq!(set.thinking_verbosity, ThinkingVerbosity::Block);
+    assert!(!set.tips);
+    for (key, value) in [
+        ("max_width", "80"),
+        ("tips", "false"),
+        ("max_completions", "0"),
+    ] {
+        let own = format!(r#"{{"tui": {{"{key}": {value}}}}}"#);
+        read(&own, "{}").expect("the owner's word");
+        let error = read("{}", &own).expect_err("a project may not set it");
+        let wanted = format!("tui.{key}, which only user config may set");
+        assert!(error.problem().contains(&wanted), "{}", error.problem());
+    }
+    for (key, value, hint) in [
+        ("max_width", "59", "60 or more columns"),
+        ("max_width", "\"wide\"", "60 or more columns"),
+        ("max_completions", "33", "use 1 to 32"),
+        ("thinking_verbosity", "\"some\"", "line, block"),
+    ] {
+        let error = read(&format!(r#"{{"tui": {{"{key}": {value}}}}}"#), "{}")
+            .expect_err("a value it does not take");
+        assert!(error.problem().contains(key), "{}", error.problem());
+        assert!(error.hint().contains(hint), "{}", error.hint());
+    }
+}
+
+#[test]
+fn a_project_arranges_the_lines_and_leaves_a_program_of_the_owner_alone() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let line = |value: &str| format!(r#"{{"tui": {{"components": {{"statusline": {value}}}}}}}"#);
+    let arranged = read("{}", &line(r#"{"left": ["{branch}"]}"#)).expect("values alone");
+    assert_ne!(arranged.components, Rows::default());
+    let program = line(r#"{"command": "/bin/status"}"#);
+    let kept = read(&program, &line(r#"{"left": ["{branch}"]}"#)).expect("the owner's program");
+    assert_eq!(kept.components.statusline.scripts().count(), 1);
+    let error = read("{}", &program).expect_err("a program of a project");
+    assert!(
+        error.problem().contains("statusline.command"),
+        "{}",
+        error.problem()
+    );
+}
+
+#[test]
+fn only_the_user_config_says_what_plain_servo_opens() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let list = r#"{"tui": {"start": "sessions"}}"#;
+    assert_eq!(read("{}", "{}").expect("the default").start, TuiStart::New);
+    let start = read(list, "{}").expect("the owner's word").start;
+    assert_eq!(start, TuiStart::Sessions);
+    let refused = read(r#"{"tui": {"start": "last"}}"#, "{}").expect_err("no such start");
+    assert!(refused.hint().contains("new or sessions"), "{refused:?}");
+    let refused = read("{}", list).expect_err("a project may not set it");
+    let only = "tui.start, which only user config may set";
+    assert!(refused.problem().contains(only), "{refused:?}");
 }

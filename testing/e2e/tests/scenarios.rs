@@ -176,8 +176,18 @@ fn the_checkpoints_plugin_lists_what_it_installs_checks_its_settings_and_stays_o
 }
 
 #[test]
+fn a_project_may_say_what_a_checkpoint_skips_and_not_how_many_are_kept() {
+    servo_agent_e2e::common::run("checkpoints-project");
+}
+
+#[test]
 fn the_btw_plugin_installs_one_slash_command_and_can_be_turned_off() {
     servo_agent_e2e::common::run("btw");
+}
+
+#[test]
+fn the_commands_plugin_installs_the_sessions_slash_commands_and_can_be_turned_off() {
+    servo_agent_e2e::common::run("commands");
 }
 
 #[test]

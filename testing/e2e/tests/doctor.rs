@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 
-const CHECK_IDS: [&str; 9] = [
+const CHECK_IDS: [&str; 10] = [
     "install",
     "config",
     "plugins",
@@ -20,11 +20,12 @@ const CHECK_IDS: [&str; 9] = [
     "permissions",
     "terminal",
     "git",
+    "storage",
     "log",
 ];
 
-const CLEAN_STATUSES: [&str; 9] = [
-    "pass", "pass", "pass", "pass", "skip", "pass", "pass", "pass", "pass",
+const CLEAN_STATUSES: [&str; 10] = [
+    "pass", "pass", "pass", "pass", "skip", "pass", "pass", "pass", "pass", "pass",
 ];
 
 fn run(cwd: &Path, mock: &Mock, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -148,6 +149,14 @@ fn json_output_has_the_versioned_fixed_schema() {
     assert_eq!(mock.received(), 0);
 }
 
+/// `bundle` without the free space on the disk, which other processes change between two
+/// runs.
+fn without_free_space(bundle: &str) -> String {
+    let free = regex::Regex::new(r#""free_bytes":\d+|[\d.]+ [KMGT]?i?B free"#).expect("a pattern");
+    assert_eq!(free.find_iter(bundle).count(), 2, "{bundle}");
+    free.replace_all(bundle, "<free>").into_owned()
+}
+
 #[test]
 fn diagnostic_bundle_is_ascii_bounded_and_identical_for_both_flags() {
     let scratch = TempDir::new().expect("a scratch directory");
@@ -161,7 +170,10 @@ fn diagnostic_bundle_is_ascii_bounded_and_identical_for_both_flags() {
         assert!(stderr(output).is_empty());
     }
     let bundle = stdout(&short);
-    assert_eq!(bundle, stdout(&long));
+    assert_eq!(
+        without_free_space(&bundle),
+        without_free_space(&stdout(&long))
+    );
     assert!(bundle.is_ascii());
     assert!(bundle.len() <= 32 * 1024);
     assert!(bundle.ends_with('\n'));

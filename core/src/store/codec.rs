@@ -291,7 +291,7 @@ pub(super) fn truncate(dir: &Path, read: Read) -> Result<(Vec<Event>, u64), Stor
 /// does not parse is passed over rather than ending the search. `None` when the
 /// whole log holds no readable event, which is the caller's cue to fall back to
 /// the cache.
-pub(super) fn last_activity(dir: &Path) -> Option<String> {
+pub(crate) fn last_activity(dir: &Path) -> Option<String> {
     let path = dir.join(EVENTS_FILE);
     let mut options = OpenOptions::new();
     options.read(true);

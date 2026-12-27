@@ -17,19 +17,24 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
+use crate::attention::Standing;
+use crate::changes::{ChangeSet, ChangeView, FileDiff};
+use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, DEFAULT_MAX_DEPTH, Event, ModelRole, PermissionId, PermissionMode, QuestionId,
-    QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot, SpendLimits,
-    StoppedBy, TurnId, TurnReason,
+    ContextInfo, DEFAULT_MAX_DEPTH, Event, ForkTake, ModelRole, PermissionId, PermissionMode,
+    QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId, SessionSnapshot,
+    SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
+use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
 
 use crate::warning::Warning;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionReport, Result};
+use crate::{PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -209,13 +214,20 @@ pub struct Activity {
     /// Whether a turn or a person's command is running, a turn is queued, or the
     /// session is ending.
     pub busy: bool,
-    /// Whether the session has ended: its hooks have run and its log is closed.
+    /// Whether the session has ended: its hooks have run and its log is closed. One that
+    /// this surface left, and that goes on, has not.
     pub ended: bool,
     /// How long the current turn has been running, when one is.
     pub turn_ms: Option<u64>,
+    /// When the current turn started, in milliseconds since the Unix epoch, for a reader
+    /// on another clock than this one.
+    pub turn_started_at_ms: Option<u64>,
     /// The turn that ended last, when one has. Shared, because its text can be long and
     /// this is read often.
     pub last: Option<Arc<TurnOutcome>>,
+    /// How many surfaces show the session, this one included, when it goes on without them
+    /// in a process of its own. `None` for one that ends with the process of its surface.
+    pub surfaces: Option<usize>,
 }
 
 impl Activity {
@@ -223,7 +235,9 @@ impl Activity {
         with_busy => busy: bool,
         with_ended => ended: bool,
         with_turn_ms => turn_ms: Option<u64>,
+        with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
+        with_surfaces => surfaces: Option<usize>,
     );
 }
 
@@ -323,6 +337,16 @@ pub trait SessionRef: Send + Sync {
     fn sandbox(&self) -> Option<crate::SandboxPosture> {
         None
     }
+    /// The paths that a file a person attaches may not be read from: the protected paths
+    /// and the resolved `sandbox.read_deny`, whether or not a sandbox runs.
+    ///
+    /// A denied folder stands for everything below it. A surface that reads a file for a
+    /// person, from a pasted path say, checks the file it opened against these. `None`
+    /// when the handle cannot say, and then only a file inside the session's own folder
+    /// may be read.
+    fn read_denied(&self) -> Option<Vec<PathBuf>> {
+        None
+    }
 
     /// How this session answers approval requests, when the handle can say.
     fn approval_report(&self) -> Option<ApprovalReport> {
@@ -349,6 +373,13 @@ pub trait SessionRef: Send + Sync {
     /// cannot say answers with an idle session that has finished nothing.
     fn activity(&self) -> Activity {
         Activity::default()
+    }
+    /// Whether the session's work is over and anything is left in it.
+    ///
+    /// Unlike [`activity`](Self::activity) it counts what will still have the session take
+    /// a turn, such as an agent that works. A handle that cannot say claims nothing.
+    fn standing(&self) -> Standing {
+        Standing::default()
     }
 }
 
@@ -428,6 +459,15 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot be renamed".to_owned(),
         ))
     }
+    /// Record in the log of this session, which is a fork, that its changes were taken, or
+    /// put back. It changes no file: whoever does that calls this.
+    ///
+    /// Like a name, it needs no turn to be idle.
+    async fn record_take(&self, _take: ForkTake) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle records nothing that is taken from it".to_owned(),
+        ))
+    }
     /// What the session's context holds: the messages an edit can name, how many
     /// tokens the last request used, the model's limit, and the edits so far.
     ///
@@ -448,6 +488,16 @@ pub trait SessionOps: SessionRef {
     async fn edit_context(&self, _edit: ContextEdit) -> Result<()> {
         Err(crate::Error::Invalid(
             "this session handle cannot edit its context".to_owned(),
+        ))
+    }
+    /// Keep `warning` in the log as a `session.warning` under `code`, which is the id of
+    /// the plugin that warns.
+    ///
+    /// It is for what a person has to be able to look up later, such as why something
+    /// they asked for did not happen. A handle that cannot answers with an error.
+    async fn log_warning(&self, _code: &str, _warning: &Warning) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot keep a warning".to_owned(),
         ))
     }
     /// The messages `ids` name, as text a model can read: each with its id and
@@ -480,6 +530,24 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot ask the summarizer".to_owned(),
         ))
     }
+    /// The files and directories of the session's workspace that finish `typed`, which is
+    /// what a person typed after an `@`, without the quotes around it.
+    ///
+    /// Each value is a path from the workspace, with a `/` after the name of a directory.
+    /// A file that `typed` names in full comes first, which leaves nothing to choose.
+    /// Hidden files, what `.gitignore` leaves out, and what the session's sandbox protects
+    /// are not among them.
+    ///
+    /// The answer never waits for the workspace to be read, which begins when this is
+    /// first asked: [`Completions::reading`] says that it goes on. The arguments of a
+    /// slash command are completed by [`SlashCommand::completions`].
+    ///
+    /// [`SlashCommand::completions`]: crate::SlashCommand::completions
+    async fn complete(&self, _typed: &str) -> Result<Completions> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot complete the name of a file".to_owned(),
+        ))
+    }
 }
 
 /// Operations that drive a session: a frontend runs them, a slash command does for
@@ -506,9 +574,10 @@ pub trait SessionDriver: SessionOps {
     /// A send that opens the next turn returns once its `turn.started` is in the
     /// log, so a surface that records something after awaiting it lands inside the
     /// turn. A turn already running is not cancelled: a send then queues behind it
-    /// and returns at once, which is what makes a frontend's send button safe to
-    /// press twice. The answer arrives
-    /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
+    /// and returns once the message is in the log, which is what makes a frontend's
+    /// send button safe to press twice. That can wait for the provider's key, as a
+    /// turn does, and is an error when the session is interrupted first. The answer
+    /// arrives as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
     /// one string waits for it.
     ///
     /// Attached files are checked and kept before this answers, so a file the session
@@ -519,9 +588,9 @@ pub trait SessionDriver: SessionOps {
     /// A steered input joins the running turn: it is committed as a
     /// `user.message` with `steered` set at the turn's next round boundary, so the
     /// model reads it on its next request without the turn restarting. Once the
-    /// turn's last reply is decided, or when the session is idle, there is no turn
-    /// to steer and the input is queued as a turn of its own. The answer says which
-    /// happened, because a surface shows the two differently.
+    /// turn's last reply is decided or the turn is over, or when the session is idle,
+    /// there is no turn to steer and the input is queued as a turn of its own. The
+    /// answer says which happened, because a surface shows the two differently.
     ///
     /// Attached files are checked before this answers, whichever way the input
     /// is delivered: a refused file is an error and nothing of the input is
@@ -569,6 +638,13 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot report its permissions".to_owned(),
         ))
     }
+    /// Say what would happen to `line` if the model ran it now, with the mode the session
+    /// is in and what the owner allowed for it. Nothing of it is run.
+    async fn check_permissions(&self, _line: &str) -> Result<PermissionCheck> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot check a command".to_owned(),
+        ))
+    }
     /// Choose the permission mode for this session and the sessions it started,
     /// from their next command. The choice is recorded, so a resume keeps it.
     async fn set_permission_mode(&self, _mode: PermissionMode) -> Result<()> {
@@ -589,6 +665,23 @@ pub trait SessionDriver: SessionOps {
         &self,
         permission_id: &PermissionId,
         _answer: PermissionAnswer,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve permission {permission_id}"
+        )))
+    }
+    /// Answer it with [`PermissionAnswer::Always`], and add the entries for `patterns` to
+    /// the owner's config with `write` only once the question is this answer's.
+    ///
+    /// For a host that writes on behalf of someone else: writing first would leave an entry
+    /// behind for a question that a hook, an interrupt, or another surface settled in the
+    /// meantime. Answers when `write` is done. One that fails says so itself, and the
+    /// answer then holds for this session. It goes on when the returned future is dropped.
+    async fn resolve_permission_always(
+        &self,
+        permission_id: &PermissionId,
+        _patterns: Vec<PermissionPattern>,
+        _write: BoxFuture<'static, Result<()>>,
     ) -> Result<()> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot resolve permission {permission_id}"
@@ -635,14 +728,32 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot read its history".to_owned(),
         ))
     }
-    /// Take back a message that is queued and not yet read, with its files.
+    /// Take back a message that is queued and not yet read, or unsent, with its files.
     ///
-    /// [`Moment::queue`] and the `queue.changed` event name what can be taken. One the
-    /// session has started on is refused, so a message is either edited or run, never
-    /// both.
+    /// [`Moment::queue`], [`Moment::unsent`], and the `queue.changed` event name what can
+    /// be taken. One the session has started on is refused, so a message is either edited
+    /// or run, never both. An unsent one comes back as the log has it, which is redacted.
     async fn take_queued(&self, id: &QueueId) -> Result<crate::Input> {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot take back message {id}"
+        )))
+    }
+    /// Drop a message that is queued and not yet read, or unsent.
+    ///
+    /// It is refused as [`take_queued`](Self::take_queued) is, and works for an unsent
+    /// message whose files cannot be read any more.
+    async fn drop_queued(&self, id: &QueueId) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot drop message {id}"
+        )))
+    }
+    /// Send a message of [`Moment::unsent`], as [`send`](Self::send) sends a new one.
+    ///
+    /// One that is refused, because the model does not take its files for example, stays
+    /// unsent.
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot send message {id}"
         )))
     }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
@@ -670,12 +781,37 @@ pub trait SessionDriver: SessionOps {
     /// config the session started with. A name that does not resolve leaves the
     /// session on the model it was using.
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    /// The models of every configured provider, for a person to choose from with
+    /// [`set_model`](Self::set_model).
+    ///
+    /// It answers from the lists that are kept, and only waits for a provider that was
+    /// never asked. With `refresh` every provider is asked again, which can unlock the
+    /// keychain. No provider that fails keeps the others from being offered.
+    async fn models(&self, refresh: bool) -> Result<crate::ModelOffers> {
+        let _ = refresh;
+        Err(crate::Error::Invalid(
+            "this session handle cannot list models".to_owned(),
+        ))
+    }
     /// Explicitly reload config, plugins, the prompt, and session wiring for
     /// later turns.
     ///
     /// Refused while a turn is running. On success the session commits
     /// `session.reloaded`; on failure its previous state is untouched.
     async fn reload(&self) -> Result<ReloadReport> {
+        Err(crate::Error::Other(
+            "this session cannot be reloaded from this handle".to_owned(),
+        ))
+    }
+    /// Have a config that was just changed apply, without waiting for a turn that runs.
+    ///
+    /// An idle session [`reload`](Self::reload)s before this returns. A busy one reloads
+    /// when its work ends, before the next message is read, and once however often it was
+    /// asked meanwhile. What it says about permissions applies to the next command
+    /// either way. A config that does not load is refused at once where that shows, and
+    /// one that fails later leaves the session as it was, with a `config_not_applied`
+    /// warning in its log.
+    async fn apply_config(&self) -> Result<ConfigApplied> {
         Err(crate::Error::Other(
             "this session cannot be reloaded from this handle".to_owned(),
         ))
@@ -732,17 +868,59 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot be inspected".to_owned(),
         ))
     }
+
+    /// The states of the files that can be compared now, in the order a surface offers
+    /// them. An agent's own worktree is not among them: whoever knows the agent asks for
+    /// [`ChangeView::Agent`]. Empty when no plugin can compare any.
+    async fn change_views(&self) -> Result<Vec<ChangeView>> {
+        Ok(Vec::new())
+    }
+
+    /// The files that differ in `view` now, whoever changed them. It answers while a turn
+    /// runs. An error says why the view cannot be given.
+    async fn changes(&self, _view: &ChangeView) -> Result<ChangeSet> {
+        Err(crate::Error::Other(
+            "this session handle cannot compare files".to_owned(),
+        ))
+    }
+
+    /// What the session and everything below it spent so far. It answers while a turn runs.
+    /// `None` when no plugin keeps count.
+    async fn spending_report(&self) -> Result<Option<SpendingReport>> {
+        Ok(None)
+    }
+
+    /// The sums of [`SessionDriver::spending_report`] alone, for what is shown all the time:
+    /// the report of a long session is large, and one in another process sends it over.
+    async fn spending_totals(&self) -> Result<Option<SpendingTotals>> {
+        let report = self.spending_report().await?;
+        Ok(report.map(|report| report.totals()))
+    }
+
+    /// How the file at index `file` of `set` differs, as it was when the set was made.
+    async fn file_changes(&self, _set: &ChangeSet, _file: usize) -> Result<FileDiff> {
+        Err(crate::Error::Other(
+            "this session handle cannot compare files".to_owned(),
+        ))
+    }
 }
 
 /// A session's committed messages, for [`SessionHandle::inspect`].
 ///
 /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
 /// frontend from compiling; the session builds one from `Default` and fills it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Inspection {
     /// One per message the log committed, in the order it did.
     pub messages: Vec<InspectedMessage>,
+    /// Everything the session did, in the order it did it. Every record of the log is on
+    /// at least one step.
+    pub steps: Vec<crate::InspectedStep>,
+    /// The agents the session started and the ones those started, each with its own steps.
+    pub agents: Vec<crate::InspectedAgent>,
+    /// What the session sent to its model.
+    pub sent: crate::SentRequests,
     /// What is wrong with the log on disk, when something is: it could not be read, it
     /// is gone, the session keeps none, or some of its lines are not records. Every
     /// record's `json` is `None` when it could not be read at all, and only some are
@@ -761,9 +939,10 @@ pub struct Inspection {
 pub struct InspectedMessage {
     /// The id an edit names it by.
     pub id: crate::protocol::MsgId,
-    /// `user`, `assistant`, or `developer`. A tool result is counted into the
-    /// assistant message that made the call, as it is for a context edit, and a
-    /// finished `!` shell command folds into a `user` message.
+    /// `user`, `assistant`, `developer`, or `outside` for text that came from somewhere
+    /// else. A tool result is counted into the assistant message that made the call, as
+    /// it is for a context edit, and a finished `!` shell command folds into a `user`
+    /// message.
     pub role: String,
     /// The text the message adds to the transcript, in bytes, with the results of
     /// its tool calls: the size `context` reports for it.
@@ -822,6 +1001,10 @@ pub struct StoredRecord {
     /// disk has no such line to give. Shared between records that come from the same
     /// line, so a context edit naming many messages does not copy it for each one.
     pub json: Option<Arc<str>>,
+    /// When it was written, in milliseconds since the Unix epoch, when that was asked.
+    pub at_ms: Option<u64>,
+    /// The same instant as a clock in this place shows it: `18:22:26`.
+    pub clock: String,
 }
 
 impl StoredRecord {
@@ -832,6 +1015,8 @@ impl StoredRecord {
             seq,
             kind: kind.into(),
             json,
+            at_ms: None,
+            clock: String::new(),
         }
     }
 }
@@ -1014,6 +1199,18 @@ impl ReloadReport {
     }
 }
 
+/// When a changed config applies, for [`SessionDriver::apply_config`].
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "when", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ConfigApplied {
+    /// It applies already.
+    Now(ReloadReport),
+    /// It applies when the work that is running ends.
+    AfterTurn,
+}
+
 /// One item from a [`SessionHandle`]'s event stream.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1098,6 +1295,9 @@ pub struct Moment {
     pub waiting: Vec<Event>,
     /// Messages sent and not yet read by the model, in the order they will be.
     pub queue: Vec<QueuedInput>,
+    /// Messages left unsent when the session was last open, in the order they had.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsent: Vec<UnsentInput>,
     /// The `seq` of the last committed event, which is where to ask from again.
     pub position: u64,
 }
@@ -1117,6 +1317,7 @@ impl Moment {
         with_live => live: Vec<Event>,
         with_waiting => waiting: Vec<Event>,
         with_queue => queue: Vec<QueuedInput>,
+        with_unsent => unsent: Vec<UnsentInput>,
     );
 }
 
@@ -1158,7 +1359,7 @@ pub enum Delivery {
     /// session then runs it as the next turn instead of losing it.
     Steered(TurnId),
     /// As a turn of its own, named here: the session was idle, or the running turn
-    /// had already decided its last reply.
+    /// had already decided its last reply or was over.
     Queued(TurnId),
 }
 
@@ -1213,14 +1414,20 @@ pub struct ReasoningInfo {
     /// The effort the next request carries, when one is in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// The levels the model offers, as configured.
+    /// The levels the model offers, as its source lists them.
     pub supported: Vec<String>,
+    /// Who listed `supported`, in words such as `your config`. Absent when nothing
+    /// lists levels for the model, so that any is sent; with a source, an empty
+    /// `supported` is a model that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl ReasoningInfo {
     with_fields!(
         with_effort => effort: Option<String>,
         with_supported => supported: Vec<String>,
+        with_source => source: Option<String>,
     );
 }
 
@@ -1304,6 +1511,9 @@ pub enum ReplyEnd {
     /// The turn was interrupted or stopped: the reply is whatever had arrived.
     Interrupted,
 }
+
+/// The purpose of a [`SummarizerRequest`] whose answer takes the place of older messages.
+pub const COMPACTION_PURPOSE: &str = "compaction";
 
 /// One request for [`SessionOps::ask_summarizer`].
 #[derive(Clone, Debug, PartialEq, Eq)]

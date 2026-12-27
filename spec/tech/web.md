@@ -254,9 +254,9 @@ On a phone the list and the conversation are two screens:
 ```
 
 - **It behaves as the [Mac app](mac-app.md)**, and that document has the rules: the [sidebar's
-  groups](mac-app.md#the-window), [the conversation](mac-app.md#the-conversation), and [being
+  groups](mac-app.md#the-sidebar), [the conversation](mac-app.md#the-conversation), and [being
   asked](mac-app.md#being-asked). Both draw the same [blocks](rpc.md#the-conversation-as-blocks).
-  Below is only what differs.
+  Below is only what differs. The sidebar groups by status first here, as drawn above.
 - **A session has its own address**, `/s/<id>`, so it can be a bookmark, and several can be open in
   tabs.
 - **The browser owns many keys.** `Cmd+K`, or `Ctrl+K`, finds a session or starts one, in place of
@@ -409,7 +409,7 @@ More rules:
 
 `F163`, before the Linux app, which should have them from the start:
 
-- **Changes**, as [in the Mac app](mac-app.md#changes-and-agents), with comments on lines, in one
+- **Changes**, as [in the Mac app](mac-app.md#the-panel), with comments on lines, in one
   column on a phone.
 - **Agents**, as a tree, each of which can be opened, messaged, and stopped, and the background jobs.
 - **[Automations](automations.md)**, listed beside the sessions, once they are there (`F100`).

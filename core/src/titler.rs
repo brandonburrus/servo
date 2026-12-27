@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use servo_agent_sdk::{Message, ModelRequest};
 
+use crate::plugins::RedactionBoundary;
 use crate::session::Providers;
 use crate::side_request::send;
 use crate::title::chosen_title;
@@ -38,13 +39,18 @@ const WAIT: Duration = Duration::from_secs(30);
 ///
 /// The reason a title could not be had is the error, for a caller that wants to
 /// say; the session itself does not.
-pub(crate) async fn generate(providers: &dyn Providers, prompt: &str) -> Result<String, String> {
-    generate_within(providers, prompt, WAIT).await
+pub(crate) async fn generate(
+    providers: &dyn Providers,
+    redaction: &RedactionBoundary,
+    prompt: &str,
+) -> Result<String, String> {
+    generate_within(providers, redaction, prompt, WAIT).await
 }
 
 /// [`generate`], waiting `wait` for the answer.
 async fn generate_within(
     providers: &dyn Providers,
+    redaction: &RedactionBoundary,
     prompt: &str,
     wait: Duration,
 ) -> Result<String, String> {
@@ -67,16 +73,23 @@ async fn generate_within(
         false,
         servo_agent_sdk::Media::default(),
     );
-    // Only the role the summarizer's endpoint wants for instructions: a title
-    // has no reasoning to echo, no knob to send, and no tool to make strict.
+    // Only the role the summarizer's endpoint wants for instructions, and the output
+    // limit its API may require: a title has no reasoning to echo, no knob to send,
+    // and no tool to make strict.
     request.dialect.system_role = profile.dialect.system_role;
-    let said = tokio::time::timeout(wait, send(&*provider, &request))
+    request.max_output_tokens = profile.max_output_tokens;
+    let mut said = tokio::time::timeout(wait, send(&*provider, &request))
         .await
         .map_err(|_| "the summarizer did not answer in time".to_owned())?
         .map_err(|error| error.to_string())?;
     // A refusal arrives as text, and its words are not a title.
     if said.declined() {
         return Err("the summarizer declined to give a title".to_owned());
+    }
+    // Redacted whole, before it is cut to length. The pass is taken now, when the
+    // key the request resolved is known to it.
+    if let Some(pass) = redaction.pass() {
+        pass.text(&mut said.text);
     }
     tidy(&said.text).ok_or_else(|| "the summarizer did not give a title".to_owned())
 }

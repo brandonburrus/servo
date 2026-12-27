@@ -451,6 +451,19 @@ async fn a_fork_answers_and_leaves_the_session_it_was_cut_from_as_it_was() {
     let heard = tokio::time::timeout(Duration::from_millis(50), watching.next()).await;
     assert!(heard.is_err(), "nothing reached the session's subscribers");
 }
+
+#[tokio::test]
+async fn a_session_that_only_text_from_elsewhere_was_sent_to_can_be_forked() {
+    let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
+    let parent = parent(&model);
+    let sent = servo_agent_sdk::Input::new("it crashes").with_from(Some("acme/app#7".to_owned()));
+    parent.handle.send(sent).await.expect("it is taken");
+    parent.handle.wait_idle().await.expect("a turn ran");
+    let fork = parent.handle.ephemeral_fork().await;
+    let answer = fork.expect("it has a transcript").ask("why?").await;
+    assert_eq!(answer.expect("the fork answers"), "a side answer");
+}
+
 /// A session nothing has been said in has no transcript to ask the model
 /// about, so it is refused with what to do instead, and asking leaves nothing
 /// behind: the session is not made one by being asked to fork.

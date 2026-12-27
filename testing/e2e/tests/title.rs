@@ -142,6 +142,31 @@ fn a_config_that_turns_titles_off_sends_no_request() {
     assert!(String::from_utf8_lossy(&listing.stdout).contains("first question"));
 }
 
+/// `--name` is the title of a new session, for which no model is asked then, and the new
+/// one of a session that is resumed.
+#[test]
+fn a_run_calls_its_session_what_it_is_told_to() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(vec![reply("one"), reply("two")]).answering_titles("Never used");
+    let listed = |mock: &Mock| {
+        let listing = run(scratch.path(), mock, &["session", "ls"]);
+        String::from_utf8_lossy(&listing.stdout).into_owned()
+    };
+    let long = format!("Update {}", "dependencies ".repeat(9));
+    let first = ["run", "--name", &long, "first question"];
+    run(scratch.path(), &mock, &first);
+    let named = listed(&mock);
+    assert!(named.contains("Update dependencies"), "{named}");
+    assert!(!named.contains(long.trim_end()), "it is cut: {named}");
+
+    let second = ["run", "-r", "--name", "Lockfiles", "second question"];
+    run(scratch.path(), &mock, &second);
+    let named = listed(&mock);
+    assert!(named.contains("Lockfiles"), "{named}");
+    assert!(!named.contains("Update dependencies"), "{named}");
+    assert!(mock.titles().is_empty(), "{:?}", mock.titles());
+}
+
 /// An endpoint that cannot give a title is not a failed run: the turn is
 /// answered, nothing is said about the title, and the first message is the title.
 #[test]

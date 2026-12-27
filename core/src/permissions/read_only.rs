@@ -13,7 +13,7 @@ use servo_agent_sdk::resolve_links;
 use super::find::{FindWord, read_find};
 use super::git;
 use super::line::{LineCommand, Text, Word};
-use super::options::{Grammar, all};
+use super::options::{Grammar, all, leading};
 use super::tools::Tools;
 
 /// How far a command gets on its own.
@@ -336,7 +336,9 @@ pub(super) fn standing(command: &LineCommand, tools: &Tools<'_>) -> Standing {
         return Standing::Ordinary;
     }
     if name == "git" {
-        return if tools.real(name).is_some() && git::only_reads(arguments) {
+        // Git looks for its own helpers on `PATH`.
+        let trusted = tools.real(name).is_some() && !tools.on_changed_path();
+        return if trusted && git::only_reads(arguments) {
             Standing::Git
         } else {
             Standing::Ordinary
@@ -353,6 +355,27 @@ pub(super) fn standing(command: &LineCommand, tools: &Tools<'_>) -> Standing {
         Standing::ReadOnly
     } else {
         Standing::Ordinary
+    }
+}
+
+/// The words of a command on the list that it may take for files, the values of its
+/// options among them. `None` when that cannot be told.
+pub(super) fn named_paths(command: &LineCommand) -> Option<Vec<Word>> {
+    let arguments = &command.words[1..];
+    let entry = ENTRIES.iter().find(|entry| entry.name == command.name())?;
+    match &entry.accepts {
+        Accepts::Words if entry.name != "test" => Some(Vec::new()),
+        Accepts::Format => Some(Vec::new()),
+        Accepts::Words | Accepts::Find => Some(arguments.to_vec()),
+        Accepts::Options(grammar, _) => {
+            let given = all(arguments, grammar)?;
+            // The file is the second of the two values these take.
+            if given.has(&["rawfile", "slurpfile"]) {
+                return None;
+            }
+            let values = given.options.into_iter().filter_map(|option| option.value);
+            Some(given.operands.into_iter().cloned().chain(values).collect())
+        }
     }
 }
 
@@ -375,6 +398,13 @@ fn accepts(accepts: &Accepts, arguments: &[Word]) -> bool {
         }),
         Accepts::Find => read_find(arguments)
             .is_some_and(|words| words.iter().all(|word| matches!(word, FindWord::Looks))),
+        Accepts::Options(grammar, Operands::One) => {
+            // Options are read up to the first operand, as BSD tools read them.
+            leading(arguments, grammar).is_some_and(|(_, at)| {
+                let given = &arguments[at..];
+                given.len() <= 1 && given.iter().all(Word::is_one)
+            })
+        }
         Accepts::Options(grammar, operands) => {
             let Some(read) = all(arguments, grammar) else {
                 return false;
@@ -383,7 +413,8 @@ fn accepts(accepts: &Accepts, arguments: &[Word]) -> bool {
             match operands {
                 Operands::Any => true,
                 Operands::None => given.is_empty(),
-                Operands::One => given.len() <= 1 && given.iter().all(|word| word.is_one()),
+                // Read above.
+                Operands::One => false,
                 Operands::Formats => given
                     .iter()
                     .all(|word| word.text != Text::Number && word.lead().starts_with('+')),

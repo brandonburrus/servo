@@ -1,0 +1,89 @@
+name: Bug report
+description: Report a reproducible problem with Servo.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Servo is a hobbyist project maintained by one person. Reports are read on a best-effort basis, with no response or fix guarantee.
+
+        **Do not report security vulnerabilities here.** Use [private vulnerability reporting](https://github.com/brandonburrus/servo/security/advisories/new) instead.
+
+        Remove API keys, tokens, credentials, and private project contents before posting.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight
+      options:
+        - label: I searched existing issues and this has not already been reported.
+          required: true
+        - label: I am using the latest release, or I have included the commit I built from below.
+          required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A concise description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that consistently triggers the problem.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact error or unexpected output when possible.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Servo version
+      description: Output of `servo --version`. If you built from source, include the commit.
+      placeholder: servo 0.14.0 (aarch64-apple-darwin)
+    validations:
+      required: true
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Installation method
+      options:
+        - crates.io (`cargo install servo-agent`)
+        - Built from source
+        - Other (describe below)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and architecture
+      placeholder: macOS 15.2, arm64
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics and logs
+      description: |
+        Run `servo doctor -d` and paste the diagnostic bundle here when useful. Review the output before posting. Add any relevant log lines or configuration, with secrets removed.
+      render: text
+    validations:
+      required: false

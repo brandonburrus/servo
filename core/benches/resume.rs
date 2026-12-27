@@ -22,11 +22,13 @@ fn user(seq: u64) -> Event {
         seq,
         "2026-12-09T10:00:01.000Z",
         CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: format!("message {seq}"),
             }],
             steered: false,
+            queue_id: None,
         },
     )
 }

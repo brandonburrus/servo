@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+    CommandDoc, Error, FrontendServices, HelpSection, NoticeKind, Result, SessionHandle,
+    SlashCommand,
 };
 
 use crate::command::{listed, parse_ids, send, stop};
@@ -133,6 +134,10 @@ impl SlashCommand for AgentsSlash {
         ]
     }
 
+    fn help_section(&self) -> Option<HelpSection> {
+        crate::help::section(&self.agents)
+    }
+
     async fn run(
         &self,
         args: &str,
@@ -147,7 +152,10 @@ impl SlashCommand for AgentsSlash {
         };
         match answered {
             Ok(said) if lists && said != NONE => services.print(&said),
-            Ok(said) => services.notice(NoticeKind::Feedback, &said),
+            Ok(said) => {
+                services.done();
+                services.notice(NoticeKind::Feedback, &said);
+            }
             Err(error) => {
                 services.notice(NoticeKind::Feedback, &session.redact_text(error.message()));
             }

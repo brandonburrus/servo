@@ -130,7 +130,7 @@ says that it starts nothing. The host asks for every line, so the method only
 reads `argv`.
 
 `effect(argv)` answers what these arguments can change. The host asks in the
-`manual` mode, when no entry, answer, or built-in list settled the command:
+`manual` and `auto` modes, when no entry, answer, or built-in list settled the command:
 
 | `CommandEffect` | Meaning in `manual` |
 |---|---|
@@ -151,7 +151,8 @@ async fn effect(&self, argv: &[String]) -> CommandEffect {
 ```
 
 An external command cannot override either method, so it is treated as one that
-starts nothing and acts.
+starts nothing and acts. In `auto`, what `manual` would ask about is reviewed, except
+for the `agent` command, whose own commands are.
 
 ## Help computed when asked
 

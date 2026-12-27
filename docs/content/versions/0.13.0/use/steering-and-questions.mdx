@@ -1,0 +1,175 @@
+---
+title: Steering and Answering Questions
+description: "Guide a running turn, interrupt it, answer for a command, or answer the model."
+order: 6
+---
+
+While Servo works, you can still type, stop the turn, or answer the model. This
+page shows the controls for changing direction without starting over.
+
+## Send a steering message
+
+Type in the prompt while a turn runs and press `Enter`. The message waits for
+the turn's next step, and the model reads it after the command or reply in
+progress.
+
+## Queue a message instead
+
+Press `Ctrl+Enter` to queue a message instead of steering. On a terminal that
+cannot send `Ctrl+Enter`, use `Alt+Enter`, or `Option+Enter` on macOS.
+
+Queued messages wait until the turn ends, then each runs as a turn of its own.
+
+Set `tui.submit_while_running` to `"queue"` to swap the two keys.
+
+## Send before Servo is ready
+
+You can type as soon as the prompt appears, while Servo is still checking the
+project and opening the session. A line you send then waits under
+`Queued Messages` and goes out once the session is ready.
+
+Several lines go out in order, each when the work ahead of it has succeeded:
+
+- If that work fails or you stop it, the lines behind it come back unsent.
+- If a `!` shell command exits with an error, the `!` and `/` lines behind it are
+  not run and go to your input history. Your messages to the model still go out.
+- If you decline to trust the project and Servo carries on without its settings,
+  every waiting line comes back unsent.
+
+What comes back is in the prompt again, ready to edit and send. When there is more
+than one line, or you have typed something since, the `!` and `/` lines go to your
+input history instead. Press `Up` to find them.
+
+If you quit before a waiting line goes out, it is not sent. If Servo could not
+start, or quit because you declined to trust the project, the line is in your
+input history the next time.
+
+The same goes for a line you send while a slash command runs: keep typing, and it
+goes out when the command has done its work. Behind `/new` or `/resume`, it goes to
+the session that opens.
+
+## Ask a side question
+
+Use `/btw` to ask about the conversation without adding to it. It works while a
+turn runs, so you can check something without steering the work:
+
+<Prompt>
+  /btw why did you pick a map over a list?
+</Prompt>
+
+The answer appears in a box over the terminal. Scroll it with the arrow keys and
+close it with `Esc`. Neither your question nor the answer joins the
+conversation. No command is run for it, so ask about what the conversation
+already holds. Your provider still bills the request, though Servo leaves it out
+of usage and budgets.
+
+## Interrupt or scroll
+
+Press `Esc` or `Ctrl+C` to stop a running turn.
+
+On an idle session with background jobs running, `Esc` asks
+`Stop background jobs?`. Press `Enter` to force-stop them. Press `Esc`,
+`Ctrl+C`, or any other key to close the question without stopping them. See
+[Background Jobs](/docs/use/background-jobs/).
+
+The transcript follows the newest output while you work. Scroll up to freeze
+earlier output, and press `Ctrl+End` or scroll back to the bottom to follow
+again.
+
+Long command output, reasoning, and replies are folded. Press `Ctrl+O` to open
+or close the newest one in view.
+
+## Use slash commands
+
+Lines that start with `/` control the terminal interface instead of reaching the
+model. Common ones include:
+
+- `/new` or `/resume` to change sessions.
+- `/btw` to ask a side question.
+- `/model` and `/effort` to change the model or reasoning effort between turns.
+- `/permissions` to see what decides a command, switch the permission mode, or take
+  back an answer.
+- `/sandbox` to see what confines the session's commands.
+- `/theme` and `/keybinds` to change colors or keys.
+- `/system-prompt` to see the prompt the model reads.
+- `/inspect` to see the session's stored messages and the records behind them.
+- `/help` to list every command.
+
+The [slash commands reference](/reference/slash-commands/) covers every built-in
+command.
+
+## Answer for a command before it runs
+
+When a command needs your permission, a question shows the line before any of it
+runs. Pick an answer with the arrow keys and press `Enter`:
+
+- `No` refuses it. Press `Tab` first to type a reason, which the model reads.
+- `Once` runs this line.
+- `This session` and `Always` also stop Servo asking about that command, for this
+  session or from now on. You see what will be allowed and can edit it first.
+
+`Esc` answers no, and `Ctrl+C` stops the turn. Take your time: the command's time
+limit does not run while the question is up.
+
+Nothing asks until you set it up. Press `Ctrl+P` to switch the session to
+`manual`, which asks about every command that does more than read, or list the
+commands you care about in your config. See
+[Ask before a command runs](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
+
+## Approve a refused command
+
+When the sandbox refuses a command, a question replaces the prompt and lists
+what was refused. Nothing runs again until you choose.
+
+Move with the arrow keys and choose with `Enter`. You can run the command once
+without the sandbox or deny it. When Servo can grant just the refused access,
+you can allow that for one more run instead. If you approve, Servo runs the
+whole command again.
+
+A long command scrolls with `PageUp` and `PageDown`, and running it without the
+sandbox is offered only after you reach the end.
+
+The question ignores `Enter` briefly after it opens, so a stray keystroke cannot
+approve anything by accident. `Esc` denies, and `Ctrl+C` interrupts the turn.
+Transcript keys still scroll while the question is up.
+
+See [Sandbox and Permissions](/docs/use/sandbox-and-permissions/) for what each
+choice allows.
+
+## Answer a model question
+
+When the model asks you something, a question box replaces the prompt.
+
+A free-form question takes a non-blank multiline answer. Press `Enter` to submit
+and `Shift+Enter` for a newline.
+
+A choice question lists one-line choices. Move with `j` / `k` or the arrow keys.
+Press `Enter` to choose a single option, or `Space` to toggle options and
+`Enter` to submit a multi-select answer.
+
+Every choice question also offers an optional context field below the choices.
+Press `Tab` or `Shift+Tab` to focus it, type with `Shift+Enter` for newlines,
+and press `Enter` to submit.
+
+`Esc` declines, and `Ctrl+C` interrupts the turn and cancels the question.
+
+An approval, permission, or startup question takes precedence. It hides the model's question
+while keeping your draft, chosen options, and context.
+
+## Recap
+
+- Press `Enter` while a turn runs to steer it at the next step.
+- Press `Ctrl+Enter` to queue a message for the next turn.
+- Send a line before the session is ready and it waits its turn.
+- Type `/btw` to ask something that should stay out of the conversation.
+- Press `Esc` or `Ctrl+C` to stop a turn; `Esc` also answers no when a command
+  needs your permission or a rerun.
+- Press `Ctrl+P` to have Servo ask before commands run, and again to stop.
+- Use `Tab` to add optional context to a choice question.
+- Slash commands such as `/model` and `/sandbox` change the session itself.
+
+## Next
+
+- [Managing Sessions](/docs/use/sessions/)
+- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Background Jobs](/docs/use/background-jobs/)

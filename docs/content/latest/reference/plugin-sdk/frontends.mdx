@@ -17,6 +17,7 @@ pub trait Frontend: Send + Sync + 'static {
     fn install(&self, commands: Vec<Arc<SlashCommandEntry>>) {}
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {}
+    fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {}
     async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
@@ -42,10 +43,12 @@ pub trait SlashCommand: Send + Sync + 'static {
 `echoed` says whether the line that ran the command is shown in the
 conversation, where a typed line goes. A command whose answer is kept out of the
 conversation returns `false`, as `/btw` does, so nothing of it is left on
-screen. The line is still kept for recall.
+screen. With `true`, the terminal interface shows the line together with the first
+thing the command leaves in the conversation, and not at all when it leaves nothing. The line is still kept for recall.
 
 `completions` offers ways to finish what is typed after the command's name,
-for a frontend that lists them. `args` is that text. A `Completion` is built with
+for a frontend that lists them. `args` is that text, and is empty when only the
+space after the name is typed. A `Completion` is built with
 `Completion::new(value, detail)`, and `with_label` shows something else in place
 of the value. Taking a row replaces everything after the name with `value`. The
 terminal interface asks as the person types, one question at a time, so the
@@ -77,7 +80,7 @@ terminal interface
 `Ok` from a command that refused, so a line held behind a command goes out only
 when the command was seen to do its work:
 
-- It called `submit`, `switch_to`, or `quit`, or gave a
+- It called `submit`, `switch_to`, `quit`, or `done`, or gave a
   `NoticeKind::Compaction` notice.
 - It called `print` or `page`, and asked nothing with `ask` or `pick`.
 - It called `aside`, and the reply came back `Ok`.
@@ -87,15 +90,20 @@ the person backed out of, and a `NoticeKind::Feedback` notice on its own all do
 that. So does a `warn` from a command whose `cancellable` is `true`, which reads
 as its work having failed.
 
+A command that says it worked with a `NoticeKind::Feedback` notice gives the held
+lines back unless it calls `done` as well, as `/rename` does.
+
 `Frontend::install` is called once before `run` with every slash command the
 enabled plugins contributed, aliases included; a surface that never routes
 `/name` lines can ignore it. `Frontend::install_prompt_adornments` is called
 once before `run` with every prompt adornment the enabled plugins contributed; a
 surface with no prompt can ignore it. `Frontend::install_statuses` is called in
 the same place with the ordered live statuses; see
-[Live statuses](/reference/plugin-sdk/statuses/).
+[Live statuses](/reference/plugin-sdk/statuses/). `Frontend::install_dictations`
+follows with the source of spoken text, if a plugin contributed one; see
+[Dictation](/reference/plugin-sdk/dictation/).
 
-All three hold what the user's own config gives. What the project changes comes
+All four hold what the user's own config gives. What the project changes comes
 later, from [`SessionControl::startup`](#startup-and-presentation).
 
 `run` owns the process for the length of the call and returns the exit code
@@ -103,9 +111,11 @@ written to the shell.
 
 `FrontendStart` carries `resume`, `model`, `effort`, `worktree` (a
 `WorktreeChoice` for a new session), `task` (text to send as the first turn), `prompt` (a
-line to submit as if the person had typed it), `presentation` (the `commands`
-verbosity, `CommandLevel::Command` by default, `transcript`, and
-`submit_while_running`, as the user's own config sets them), and `theme`, the
+line to submit as if the person had typed it), `attachments` (files for the prompt
+field, which wait there with nothing sent), `notice` (a line to show for as long as
+the frontend is open, whichever session it shows), `presentation` (the `commands`
+verbosity, `CommandLevel::Command` by default, `transcript`,
+`submit_while_running`, `editing_mode`, `diff_tint`, and `notifications`, as the user's own config sets them), and `theme`, the
 `Theme` the surface draws in. The theme is user-only and read once when the
 process starts, so it is the same in every workspace the surface opens
 (`Theme::dark()` by default).
@@ -116,14 +126,17 @@ process starts, so it is the same in every workspace the surface opens
 | `warn` | Show a `Warning` (`message` and a required `hint`) as a warning, drawn the way the frontend draws its own. The TUI draws `▲ Warning:` with a `✦ Hint:` row below; the default prints `Warning: <message>`. |
 | `notice` | Show a `NoticeKind` and `message` that needs no action, where the command carried on. `NoticeKind::Compaction` is what became of a compaction, and `NoticeKind::Feedback` is a short status, such as what a command did or why it did nothing. The TUI draws the first behind a dim `▰` and the second behind a dim `✦`, with no label or hint; the default prints the message plainly and ignores the kind. |
 | `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
+| `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
+| `fill_prompt` | Put text in the field the person types in once the command returns, with the cursor at its end. The default refuses, and so does a field that has something in it. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
-| `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float a box returns at once and owns the future, so the conversation keeps drawing and closing the box drops the future, which cancels the work behind it. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
+| `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. A frontend that can float an answer returns at once and owns the future, so the conversation keeps drawing. Dropping the future cancels the work behind it. The TUI does that when the person closes the answer, except for `/btw`, whose last question it keeps. The default waits for the answer and prints it under the title. Nothing is added to the transcript or the log. |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
+| `pick_model` | Shows a `ModelOffers` as a list of models to search, and answers the `ModelPick`: the model, its effort, and whether new sessions start on it too. `None` means the person backed out. The surface changes nothing itself. The default is an error, for a surface that draws no such list. |
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made: the list opens with the cursor on row `start`, and `preview` is called with the row under the cursor each time it moves. A `None` answer means the choice was backed out of, and what the preview changed is still changed, so undoing it is the command's job. The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colours of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colours to change. |
-| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
+| `page` | Show a `Page` until the person closes it. `Page::text(title, text)` is text drawn exactly as given, wrapped and never cut; `Page::parts(title, parts)` is `PagePart` values drawn one under the other: `Text { text, marker }` as given, its `marker` shown at the right and repeated while the part is scrolled through, `Note { text }` dimmed, and `Rule`, a line across the page; `Page::table(title, columns, rows)` is a table whose `PageRow::new(cells)` rows open to a detail given with `with_detail(text)` or built on open with `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the row opens and holds it while it stays open, so a lazy provider does not run for rows never opened. `Page::browser(title, browser, source)` is a [page to look through](#a-page-to-look-through). Nothing on a page is logged. The default refuses, and the command's own error is then what the person sees. |
 | `sessions` | The `Sessions` to create, resume, list, fork, or close sessions. |
 | `control`, `surfaces`, `config`, `plugins`, `worktrees` | The host's optional capabilities, each `None` when the host has none. |
 | `switch_to` | Open a session and move the frontend to it once the command returns. It takes `SwitchTo::Stored(StoredSession::new(id))`, for a stored session's id or a prefix that names one, or `SwitchTo::New(NewSession)`, and returns `Switched { id, cwd }`. The session is opened before it answers, so a command hears `Error::Locked` for one another process is writing. The frontend says the warnings the session was opened with, and what the command printed goes with it. |
@@ -131,17 +144,99 @@ process starts, so it is the same in every workspace the surface opens
 | `replace_slash_commands` | Replace the surface's routable slash commands after a session reload. The default is a no-op. |
 | `replace_prompt_adornments` | Replace the surface's prompt adornments after a reload or session switch. The default is a no-op. |
 | `replace_statuses` | Replace the surface's live statuses after a session reload or session switch. The default is a no-op. |
+| `replace_dictations` | Replace the surface's [source of spoken text](/reference/plugin-sdk/dictation/) after a reload or session switch. The default is a no-op. |
+| `dictate` | Start a recording into the prompt field once the command returns, or stop the one that is on. The default refuses. |
 | `quit` | Ask the frontend to exit. |
+
+#### A page to look through
+
+`Page::browser` takes a `Browser`, which describes the rows, and a `BrowserSource`, which
+reads what is behind one when a person looks. `/inspect` and `/changelog` are built with it.
+
+```rust
+struct Jobs(Vec<Job>);
+
+impl BrowserSource for Jobs {
+    fn read(&self, row: usize, _sheet: Sheet) -> Vec<PagePart> {
+        vec![PagePart::field("Command", &self.0[row].command)]
+    }
+
+    fn find(&self, text: &str) -> Vec<usize> {
+        let says = |job: &Job| job.command.to_lowercase().contains(&text.to_lowercase());
+        (0..self.0.len()).filter(|row| says(&self.0[*row])).collect()
+    }
+}
+
+let mark = || BrowserCell::new("$", Role::Accent);
+let rows = jobs.iter().map(|job| BrowserRow::new(&job.name, mark(), vec![0])).collect();
+let views = vec![BrowserView::new("Everything", Vec::new())];
+let page = Page::browser("Jobs", Browser::new(views, Vec::new(), rows), Jobs(jobs));
+services.page(page).await
+```
+
+- A `BrowserView` names the columns it shows. A page with one view can leave its name empty,
+  and the terminal then shows no line of views. `with_headings` gives them a heading line, and
+  `with_within` also lists the rows that are within other rows.
+- A `BrowserRow` lists the views it is in. `with_under` puts it under a `Head` row, and
+  `with_within` puts it inside a row that a person has to open to see it.
+- `with_faded` marks a row as a thing of the past, such as a step the model is no longer
+  sent. The terminal dims it and draws a dotted line beside it.
+- A `BrowserCell` with a `value` can be sorted when its `BrowserColumn` has `sorted`, the
+  words shown while it is.
+- `Sheet` is what is read: `Details`, `Records`, `Request`,
+  `RequestBody`, `Review`, or `ReviewBody`. A row lists the ones it has in `sheets`,
+  which is only `Details` by default.
+- `read` and `find` can take as long as reading a file does. A frontend calls them away from
+  the thread that draws.
+
+What `read` returns are `PagePart` values. These are the ones a browser adds:
+
+| `PagePart` | What it is |
+|---|---|
+| `Heading { text, note, tone, counts }` | What the parts after it are about, with a dimmed note beside it. `counts` is a `LineCounts` of the lines added and removed under it. |
+| `Field { name, value, tone }` | A name and a value. Fields in a row share a column. |
+| `Command { text }`, `Output { text }` | A command line, and what it printed. |
+| `Markdown { text }` | Markdown, drawn as a reply is. |
+| `Bar { name, fill, value, tone }` | Filled stretches, each a start and a length in thousandths of the width. |
+| `Link { text, row, sheet }` | Leads to a row, a sheet, or both. |
+| `Record { seq, kind, clock, json }` | A log record, which the frontend lays out or shows as it is stored. |
+| `File { path, status, note, counts }` | A changed file: its `ChangeStatus`, what became of it in words, and its `LineCounts`. |
+| `Diff { path, diff }` | The changed lines of a file, as a `FileDiff`. The path says which language to color it as. |
+| `Fold { name, preview, size, new, open, parts }` | Parts that a person opens and closes. |
 
 `Registry::slash_command_with(command, options)` registers a command with a
 `SlashCommandOptions`, and `Registry::slash_command` registers it with the
 defaults. A frontend receives each one as a `SlashCommandEntry`, which pairs the
-command with its options and answers `yields()` and `kind()`.
+command with its options and answers `yields()`, `kind()`, and
+`is_for_surface()`.
 
 A command registered with `SlashCommandOptions::with_kind` and a word such as
 `Skill` is one of a kind: a frontend may mark it with the word where commands are
-completed, and list that kind's commands in a table of their own. Use a
+completed, and list that kind's commands in a section of their own. Use a
 singular, capitalised noun. Without one it is an ordinary command.
+
+A command is for the session unless it says otherwise, so any frontend can offer
+it. Register one with `SlashCommandOptions::for_surface` when it acts only on the
+frontend that runs it, as the terminal's `/theme` and `/copy` do.
+
+`SlashCommandOptions::topic` takes a `HelpTopic` (`Sessions`, `Conversation`,
+`Model`, `Files`, `Background`, `Permissions`, or `Setup`), which is the group
+that `/help` lists the command in. A command without one is listed under Other:
+
+```rust
+registry.slash_command_with(
+    Arc::new(Deploy),
+    SlashCommandOptions::new().topic(HelpTopic::Files),
+);
+```
+
+`help_section` adds a list to `/help` of things a person set up and uses through
+the command. The `agents` plugin lists agent definitions this way. Return a
+`HelpSection` with a name, a sentence or two about the entries, and one
+`HelpEntry` for each: a name, a summary, labelled facts, Markdown text, and the
+`insert` text that choosing the entry writes in the prompt. `with_empty` sets
+what is shown when there are no entries. The default is `None`, which adds
+nothing.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,
@@ -158,6 +253,48 @@ that returns an error sends nothing.
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values
 are lowercase names.
+
+### Commands and names that come and go
+
+`Registry::slash_command_source` installs a `SlashCommandSource`, for commands a
+plugin learns of while a session runs. The `mcp` plugin uses one for the prompts of
+its servers.
+
+```rust
+pub trait SlashCommandSource: Send + Sync + 'static {
+    fn commands(&self) -> Vec<Arc<SlashCommandEntry>>;
+}
+```
+
+- Each name is a command's spelling, a colon, and up to 128 letters, digits, and
+  any of `_`, `-`, `.`, and `/`, such as `github:review_pull_request`. Servo leaves
+  out any other name, and the second of two that are the same.
+- Servo calls `commands` several times a second. Return what you already hold, and the
+  same `Arc` for a command that did not change.
+
+`Registry::reference_source` installs a `ReferenceSource`, for what a message can
+name after `@` besides a file:
+
+```rust
+#[async_trait]
+pub trait ReferenceSource: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn claims(&self, name: &str) -> bool;
+    async fn complete(&self, typed: &str) -> Completions;
+    async fn resolve(&self, name: &str) -> Result<Reference>;
+}
+```
+
+- `claims` says from its spelling whether a name is the source's. The first source that claims a
+  name reads it, and a name no source claims is a file's.
+- `complete` gives rows for the list that opens after `@`. It runs with every key, so
+  answer from memory, and set `reading` on the `Completions` when asking again can find more.
+- `resolve` reads the name when the turn that carries the message starts. An error leaves the
+  name as typed and shows a warning.
+
+A `Reference` has a `tag`, `attributes`, and an optional `body`. Servo writes them after the
+words of the message as one `<tag name="value">` block, and escapes them so that
+the text cannot end the block.
 
 ## Prompt adornments
 
@@ -211,11 +348,13 @@ than it uses. Slash commands reach the same capabilities through
 | Trait | `FrontendHost` builder | Accessor | Covers |
 |---|---|---|---|
 | `Sessions` | `FrontendHost::new` | `sessions()` | Create, resume, list, fork, and close sessions |
-| `SessionControl` | `with_control` | `control()` | Startup and its question, worktree placement, and lock holders |
+| `SessionControl` | `with_control` | `control()` | Startup and its question, worktree placement, lock holders, and what sessions that no surface shows have to tell |
 | `SessionSurfaces` | `with_surfaces` | `surfaces()` | Presentation, slash commands, prompt adornments, and live statuses to read back |
 | `ConfigAdmin` | `with_config` | `config()` | The user config file and themes |
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
 | `WorktreeAdmin` | `with_worktrees` | `worktrees()` | Removing a worktree |
+| `StorageAdmin` | `with_storage` | `storage()` | What stored sessions take on disk, trimming them, and keeping one |
+| `ProviderAdmin` | `with_providers` | `providers()` | Listing, checking, adding, testing, and removing the providers in the user config |
 
 ```rust
 #[async_trait]
@@ -225,7 +364,9 @@ pub trait Sessions: Send + Sync + 'static {
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart>;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
 
 #[async_trait]
@@ -234,6 +375,7 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer>;
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed>;
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>>;
+    async fn news(&self) -> Vec<String>;
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {
@@ -247,6 +389,10 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     fn statuses(
         &self, session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn StatusContribution>>>;
+    fn dictations(
+        &self, session: &Arc<dyn SessionHandle>,
+    ) -> Option<Vec<Arc<dyn Dictation>>>;
+    fn model_names(&self, cwd: &Path) -> ModelNames;
 }
 ```
 
@@ -255,11 +401,21 @@ and returns its id; it does not open it, so a frontend that wants to show the fo
 resumes it by that id. The source is read without its lock, so the session a
 frontend is showing can be forked.
 
+Ask `fork_start` first. When its `ForkStart::is_choice()` is true, the files have changed
+since the turn: show the person `changed`, and set `ForkOpts::files` to `ForkFiles::Turn`
+or `ForkFiles::Now`. With `unknown` set, only `Now` works, and `unknown` says why. `fork`
+refuses a choice that was not made. The default has nothing to choose.
+
+The new session gets a git worktree of its own, unless `ForkOpts::here` is set or none can
+be made. `Forked::from` holds a `ForkWorkspace` in its `workspace`, with the folder, the
+branch, and the commit it started at. `Forked::notes` holds what the person should read
+about it, such as why it shares its source's folder.
+
 `slash_commands` returns the commands of the plugins an open session loaded, which
 the terminal installs when it opens or switches sessions and after `/reload`. It
 defaults to `None`, which leaves the frontend's commands as they are.
-`prompt_adornments` and `statuses` do the same for that session's prompt
-adornments and live statuses.
+`prompt_adornments`, `statuses`, and `dictations` do the same for that session's
+prompt adornments, live statuses, and source of spoken text.
 
 ### Open options
 
@@ -274,7 +430,7 @@ adornments and live statuses.
 | `owner_questions` | `true`; `false` when headless | | A command may ask the owner a question. |
 | `approval` | `None` | `with_approval` | The `ApprovalPolicy` when nobody is asked, over `permissions.approval.headless`. It answers sandbox reruns only, never a permission question. |
 | `params` | empty | `with_params` | Provider request parameters. |
-| `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not declare it. |
+| `effort` | `None` | `with_effort` | The reasoning effort, refused when the model does not support it. |
 | `attachments` | none | `with_attachments` | Files the first turn will carry. A kind the model is declared not to take is refused before a session is stored; the frontend still sends them with the turn. |
 | `limits` | none | `with_limits` | The `SpendLimits` of this run, its agents included. What the session used before does not count. |
 | `output_schema` | `None` | `with_output_schema` | The JSON Schema the answer has to fit, refused when the model is not known to support it. |
@@ -283,6 +439,13 @@ adornments and live statuses.
 `Sessions::close` on a handle that is already closed does nothing. A command can
 close the session it runs in, as `/worktree rm` does, before the surface showing
 it closes it too.
+
+`Sessions::leave` takes the frontend away and lets the session go on, when it runs in a
+process of its own. Pass `EndReason::Completed` for a person who leaves, as `/detach` does.
+Any other reason is a frontend that was lost, and
+[`session.on_disconnect`](/reference/configuration/config-json/#session) then says what the
+session does. A session in the frontend's own process is closed instead, which is also the
+default of the trait.
 
 `EventSink::write` takes one stamped `Event` and must not block;
 `wants_transient` says whether it needs uncommitted events, and `sync` flushes
@@ -300,7 +463,7 @@ everything about the project that a session needs:
 #[non_exhaustive]
 pub enum StartupStep {
     Ask(StartupQuestion),
-    Ready(StartupAnswer),
+    Ready(Box<StartupAnswer>),
 }
 ```
 
@@ -311,8 +474,8 @@ pub enum StartupStep {
 
 `StartupAnswer` says whether to `proceed`. It carries `warnings` as typed
 `Warning` values (message and required hint) and, when they changed, the slash
-`commands`, `prompt_adornments`, `statuses`, and `presentation` to use in place of
-the installed ones.
+`commands`, `prompt_adornments`, `statuses`, `dictations`, and `presentation` to
+use in place of the installed ones.
 
 - Call `startup` once, before opening a session or asking anything else of the
   host. A second call is refused, whatever became of the first.
@@ -334,10 +497,26 @@ The default `startup` returns `Ready` with `StartupAnswer::proceed()`, which
 changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
-`transcript`, and `submit_while_running`. A frontend asks
+`transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, `notifications`, `thinking`,
+`max_width`, `tips`, `max_completions`, and `rows`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.
+
+`Notifications` is what the person is told while they look elsewhere: `method` (a
+`NotifyMethod`), whether each of `needs_you`, `error`, and `finished` is wanted, and `min_work_s`.
+Its `notice(payload)` returns the `OwnerNotice` that a `session.attention` event is worth to
+them, or `None`. `OwnerNotices` keeps notices five seconds apart, and `OwnerNotice::heading`
+makes a title safe to show. The frontend decides whether the person is away.
+
+`Rows` is the [title line and the status line](/reference/configuration/config-json/#title-line-and-status-line):
+a `Row` for each, which is `Parts` with three lists of entries or one `Script`. An entry is a
+`RowTemplate`, checked when config was read, or a `RowScript`.
+
+`model_names` returns what to call the models and providers of a workspace's config. It reads
+files, so call it beside the loop. `ModelNames::text("anthropic/claude-opus-5-6")` is `Opus 5.6`, or
+`Anthropic / Opus 5.6` when another usable model has that name, and an ID it does not know comes back as
+it is. `OfferedModel::called` and `ProviderOffers::called` do the same for a list of models.
 
 ### Worktrees
 
@@ -363,17 +542,63 @@ open session loaded, for the same switch; `None` leaves the frontend's own.
   with uncommitted changes is refused unless `force` is `true`, which deletes
   them: pass it only after a person has confirmed. The branch it had checked out
   is deleted only when git agrees it is merged.
+- `StorageAdmin::storage` answers a `StorageReport`: the total and the limit, what
+  the total is made of, the largest sessions, and what the next cleanup removes.
+  `trim` takes a `TrimRequest`, whose default is what the host does by itself.
+  With `preview` it removes nothing and answers what would go. Show that to the
+  person and ask before you call it without, because what is removed cannot be
+  brought back. A session that is open or kept is left alone, and refused when it
+  is the one the request names. `keep` protects a session and its agents, or stops,
+  and answers whether that changed anything. `readable_size` spells a size the way
+  Servo does.
+
+### Providers
+
+`ProviderAdmin` lets a surface set up providers. No answer holds a key.
+
+- `providers` lists the configured ones, with where each key comes from in words. It
+  reads no key and asks no provider.
+- `needs_setup` is `true` when no model is configured that a new session would ask.
+- `choices` answers a `ProviderChoices`: the built-in providers first, then those the
+  public catalog knows. `keeps_keys` is `false` where there is no keychain to store a
+  typed key in, so ask for a variable there.
+- `check` takes a `ProviderSetup` and asks that provider for its models, which is also
+  how the key is checked. It is free, and writes nothing.
+- `add` writes the setup to the user config in one step, and a `SetupKey::Given` to
+  the keychain.
+- `remove` takes a provider out, with its stored key. Ask the person before you call it.
+- `test` asks a configured provider for its models, and answers in Markdown.
+- `reviewers` answers a `ReviewerChoices`: the models that could review commands in the
+  permission mode `auto`. `used` names the models that are sent the commands today, as
+  `provider/model`, and `also` one more model to list. The default is an error, for a host
+  that cannot say.
+
+Each `ReviewerChoice` names who `receives` the commands with that model, in the order they
+go through, and which of them are `new_to` them. Say so before you make it the reviewer. One
+with a `setup` needs its provider added first: pass its id to `with_reviewer` on the
+`ProviderSetup`, and `add` writes the provider and the reviewer together. For any other, set
+`model.permissions` through `ConfigAdmin`. `fallback` marks the model that reviews while
+`model.permissions` is unset.
+
+A slash command that wants the guided setup calls `set_up_provider` on its
+`FrontendServices`. It answers what the person set up, or `None` when they left it.
+The default is an error, for a surface with no guided setup.
 
 ### Administration
 
 `PluginAdmin` lists the build's plugins with `plugins` and changes them with
 `set_plugin_enabled`, `set_plugin_enabled_for_session` (which uses the running
 session's active frontend, provider `api`, and executor id for refusal and
-applicability), and `edit_plugin_setting`.
+applicability), and `edit_plugin_setting`. `plugins_for_session` lists them for
+one session: each `PluginListing` then has `needed`, a sentence that says why the
+session can't do without the plugin.
 
 `ConfigAdmin` reads and writes the user config file with `config_list`,
 `config_get`, `config_set`, `config_unset`, and the `_for_session` forms of the
-last two. It extends `ThemeAdmin`: `themes` returns a `ThemeList` whose
+last two. `config_settings` lists every setting the build reads as a
+`ConfigSetting`: its `key`, what it is `about`, the `kind` of value it takes, its
+`default`, what the user config has `set`, what is `overridden` for the session
+and by what, and when a change would `apply`. It extends `ThemeAdmin`: `themes` returns a `ThemeList` whose
 `entries` are the built-in themes in their own order, then the user theme files
 by name.
 
@@ -428,10 +653,12 @@ pub trait SessionRef: Send + Sync {
     fn plugin_dir(&self, plugin: &str) -> Option<PathBuf>;
     fn hooks_active(&self, plugin: &str) -> bool;
     fn sandbox(&self) -> Option<SandboxPosture>;
+    fn read_denied(&self) -> Option<Vec<PathBuf>>;
     fn approval_report(&self) -> Option<ApprovalReport>;
     fn reasoning(&self) -> ReasoningInfo;
     fn title(&self) -> Option<String>;
     fn activity(&self) -> Activity;
+    fn standing(&self) -> Standing;
 }
 
 #[async_trait]
@@ -448,8 +675,10 @@ pub trait SessionOps: SessionRef {
     async fn rename(&self, title: &str) -> Result<()>;
     async fn context(&self) -> Result<ContextInfo>;
     async fn edit_context(&self, edit: ContextEdit) -> Result<()>;
+    async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
+    async fn complete(&self, typed: &str) -> Result<Completions>;
 }
 
 #[async_trait]
@@ -464,6 +693,7 @@ pub trait SessionDriver: SessionOps {
         decision: ApprovalDecision,
     ) -> Result<()>;
     async fn permissions(&self) -> Result<PermissionReport>;
+    async fn check_permissions(&self, line: &str) -> Result<PermissionCheck>;
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()>;
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize>;
     async fn resolve_permission(
@@ -480,11 +710,14 @@ pub trait SessionDriver: SessionOps {
     async fn watch(&self, from: WatchFrom) -> Result<Watched>;
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
     async fn take_queued(&self, id: &QueueId) -> Result<Input>;
+    async fn drop_queued(&self, id: &QueueId) -> Result<()>;
+    async fn send_unsent(&self, id: &QueueId) -> Result<TurnId>;
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
     async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo>;
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+    async fn models(&self, refresh: bool) -> Result<ModelOffers>;
     async fn reload(&self) -> Result<ReloadReport>;
     async fn run_shell(&self, command: &str) -> Result<CallId>;
     async fn system_prompt(&self) -> Result<PromptReport>;
@@ -496,8 +729,50 @@ pub trait SessionHandle: SessionDriver {}
 
 `send` takes an `Input`: the message `text` and any `attachments`. Each
 attachment is a file read with `Attachment::new`; `Input::new(text)` is a
-message with none, and `with_attachments` adds them. The same shape reaches the
-session whether a frontend or a plugin sends it.
+message with none, and `with_attachments` adds them. `with_front(true)` puts a
+message that has to wait ahead of the ones already queued. The same shape reaches
+the session whether a frontend or a plugin sends it.
+
+`with_expand` marks the names a person typed in the text, as byte ranges: `@` and the
+path of a file, or `/` and a skill. The session reads those when the message's turn
+starts and looks for no others, so an `@` in pasted text or in a message a program
+wrote stays the words it is. The model gets the text of each file after the message,
+and what each skill says ahead of it.
+
+```rust
+let input = Input::new("use /review on @src/main.rs").with_expand(vec![4..11, 15..27]);
+```
+
+`send` and `steer` refuse a range that is out of bounds, overlaps another, or holds
+no name, and one that names a skill the session does not have. A file that cannot be
+read does not stop the message: a `session.warning` with the code `mention_unread`
+follows its `user.message`. A skill that fails to load does stop it, with the code
+`skill_not_loaded`.
+
+`with_from` names where the text came from when it is not the sender's own, such as
+`acme/app#482`: at most 40 letters, digits, and `-_./#:`. The model then reads the message
+as an [`outside.message`](/reference/servo-events/#events), which never counts as something
+the owner asked for. Nothing in it is read as a name, so `expand` has to be empty.
+
+`complete(typed)` finishes the name of a file, where `typed` is what follows the `@`.
+It returns `Completions { rows, reading }`: up to 100 `Completion` rows, the closest
+first, each with the path from the session's folder as its `value`, and folders ending
+in `/`. The first call starts reading the folder, and no call waits for that. While
+`reading` is `true`, ask again to get what has been found since. Hidden files, files
+`.gitignore` names, and files the sandbox protects are left out. To finish a slash
+command's arguments, call its `completions`.
+
+`models(refresh)` answers a `ModelOffers`: the model in use, the default one, about how
+many tokens the conversation holds, and one `ProviderOffers` for each configured
+provider. Its `state` says where its models come from, or why it cannot be used now,
+such as `KeyMissing`. Each `OfferedModel` has its price, context window, effort levels,
+and what it reads, where those are known. The answer comes from the kept lists, so it
+only waits for a provider that was never asked. With `refresh` every provider is asked
+again.
+
+To choose a model for something else than the conversation, set `role`, such as
+`Reviewer`, before you pass the offers to `pick_model`. The list then has that title and
+offers no effort and no default.
 
 `dir` is the session's own directory in the store, which holds its log and the
 host's files, and `plugin_dir(plugin)` is `<dir>/plugins/<plugin>`
@@ -518,9 +793,18 @@ reproducing a stored log.
 A plugin uses the service to start, inspect, wait for, kill, and stop a
 session's jobs, and can arm a non-blocking `wake` watch that calls the listener
 installed with `set_wake_listener` when the selected jobs settle; the host turns
-that wake into a developer message the model reads as a developer-role turn. The
+that wake into a developer message, which starts a turn. The
 [jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
 lifecycle.
+
+`standing` says whether the session still has work in hand. It is `finished` when
+no turn runs or is queued, no agent works, no `job wake` is armed, and every
+agent's answer has been read. It is `empty` when, besides, no job and no `!`
+command runs. It is `used` once the session has recorded something the person
+did, such as a message, a `!` command, or an agent they started.
+
+A slash command runs in the frontend, which the session does not see, so `empty`
+does not cover one. A handle that cannot say answers `false` to all three.
 
 `redact_text` removes what the host would scrub from text a plugin read itself,
 such as a job log, before showing it to a person or the model. `sandbox` returns
@@ -542,7 +826,8 @@ handle that cannot say answers `true`, as one with no hooks of its own does.
 returns its `TurnId`. `steer` delivers input to the turn that is running instead
 of queueing it behind that turn, and returns `Delivery::Steered(turn)` when it
 did, or `Delivery::Queued(turn)` when it became a turn of its own because the
-session was idle or the running turn had already decided its last reply.
+session was idle, or the running turn had already decided its last reply or was
+over.
 
 A steered input is committed as a `user.message` with `steered: true` between
 rounds, so the model reads it on its next request without the turn restarting; a
@@ -561,7 +846,9 @@ first. `EventStream` yields `StreamItem::Event { event, queued_at_unix_us }` or
 `StreamItem::Lagged { dropped }`. `queued_at_unix_us` is when the session queued
 the event, in microseconds since the Unix epoch, and `None` for a replayed one;
 read a wait that comes out negative as zero, since the wall clock can step
-backwards. `StreamItem` serializes with a `type` of `event` or `lagged`, and
+backwards. A reader that falls behind loses pieces of replies and of output, which
+`dropped` counts. It is still given every committed event, the last `queue.changed`,
+and the last `session.attention`. `StreamItem` serializes with a `type` of `event` or `lagged`, and
 omits `queued_at_unix_us` when it is `None`. `ask` on a session's own turn
 returns `Error::Reentrant`.
 
@@ -569,8 +856,9 @@ returns `Error::Reentrant`.
 `Watched { moment, events }`. The `Moment` holds a `page` of the newest committed
 events, the reply and command output still arriving (`live`), approvals,
 permission questions, and other questions nobody has answered (`waiting`), messages
-the model has not read (`queue`), and the `position` of the last committed event. `events` continues from
-that moment, with nothing missed and nothing repeated.
+the model has not read (`queue`), messages left from before (`unsent`), and the
+`position` of the last committed event. `events` continues from that moment, with
+nothing missed and nothing repeated.
 
 `page`, `waiting`, and `live` hold ordinary events, so a surface folds them as it
 folds the stream. Apply `page` first, then any `waiting` event the page does not
@@ -587,16 +875,40 @@ longer. After a long absence `WatchFrom::After(seq)` can therefore start later t
 `seq + 1`. Read the events between with `history`.
 
 `take_queued(id)` takes back a message named in `queue`, with its text as it was
-typed and its files. A message the session has started on is no longer in `queue`
-and is refused, so it is either edited or run.
+typed, its files, and its `expand` ranges, and `drop_queued(id)` drops one. A message the session has
+started on is no longer in `queue` and is refused, so it is either edited or run. One sent
+with `with_from` can be dropped and not taken back, because sending it again would make it
+the owner's.
+
+`queue` and `unsent` describe the files of each message in `files`, as `QueuedFile` values with
+a `name`, a `kind` such as `image/png`, its size in `bytes`, and the `sha256` of its bytes.
+When the session runs in another process, a message with files can be taken back only by the
+frontend that sent them.
+
+`read_denied` lists the paths a frontend must not attach a person's file from: the protected
+paths and `sandbox.read_deny`, whatever the executor. `None` means the session cannot say.
+Then attach only files inside its folder.
+
+`unsent` holds the messages that still waited when the session was last open, as
+`UnsentInput` values with an `id`, a `text`, the names of the `attachments`, and the
+`expand` ranges. The
+session never sends one by itself. `send_unsent(id)` sends it, `take_queued(id)` and
+`drop_queued(id)` work on it as well, and its text is the redacted text of the log.
+When a file of one can no longer be read, sending it or taking it back is an error,
+and it stays until it is dropped.
 
 `activity` answers without waiting: `busy` while a turn or a person's command runs,
 a turn is queued, or the session is ending; `ended` once its hooks have run and its
-log is closed; `turn_ms`, how long the current turn has run; and `last`, a shared
+log is closed; `turn_ms`, how long the current turn has run;
+`turn_started_at_ms`, when it started, in milliseconds since the Unix epoch, for a
+reader on another clock; and `last`, a shared
 `Arc<TurnOutcome>` of the turn that ended last. `title` is what a session listing shows.
 
-Test and custom handles inherit defaults: `watch`, `history`, and `take_queued`
-return an `Invalid` error, `activity` is idle, and `title` is `None`.
+`activity().surfaces` counts the frontends that show the session, this one included, and is
+`None` when the session ends with this one's process.
+
+Test and custom handles inherit defaults: `complete`, `watch`, `history`, `take_queued`,
+`drop_queued`, and `send_unsent` return an `Invalid` error, `activity` is idle, and `title` is `None`.
 
 `reload` is the explicit refresh behind `/reload`: it is refused while a turn is
 running, rebuilds config, plugins, prompt, dispatcher, provider, executor,
@@ -607,6 +919,13 @@ hash/blob, enabled plugins, the names of the rebuilt slash commands, and
 the rebuilt slash commands, prompt adornments, and live statuses from
 `SessionSurfaces`. Build one with `ReloadReport::new(sha256, blob)` followed by
 `with_plugins`, `with_slash_commands`, `with_warnings`, and `with_attention`.
+
+`apply_config` applies a config that your surface just changed, also while a turn is running. It
+returns `ConfigApplied::Now` with the `ReloadReport` when the session was idle, and
+`ConfigApplied::AfterTurn` when the reload waits for the turn to end. Several changes during one turn
+are applied together. New permission rules and modes apply from the next command in either case. An
+invalid config returns an error and changes nothing. If the reload fails after the turn, the session
+keeps its settings and logs a `session.warning` with code `config_not_applied`.
 
 Its default implementation returns an unsupported error so test and custom
 handles need not implement it. A failed reload leaves previous state untouched.
@@ -620,7 +939,7 @@ title, choices, multi-select flag, and optional outcome; it never carries the
 answer.
 
 `context` reports what the session's context holds: `entries` (each message an
-edit can name, with its id, `user` or `assistant` role, size in bytes, and
+edit can name, with its id, its role (`user`, `outside`, or `assistant`), size in bytes, and
 whether it was `steered` into a running turn), `last_input_tokens`, the model's
 `limit`, the summarizer model's `summarizer_limit`, and the `edits` so far.
 
@@ -637,6 +956,10 @@ changed.
 `edit_context` commits a `context.edit` built with `ContextEdit::drop_messages`
 , `summarize`, `pin`, or `unpin`; an edit that names no message, a message the
 session does not hold, or a summary with no text is refused and commits nothing.
+
+`log_warning(code, warning)` keeps a warning in the log as a `session.warning`, so
+that a person can look it up later. Use your plugin's id as the `code`. It does not
+answer the person who ran a command: also call `services.warn` for that.
 
 `context_text(ids)` returns the named messages as text a model can read, with
 the calls an assistant message made and their results, each shortened to 4000
@@ -734,7 +1057,33 @@ the log's own line in `json`: an `Option<Arc<str>>` shared by every record read 
 the same line, and `None` for a record the log has no line for). When something is wrong
 with the log on disk, `unread` says what: if it could not be read every `json` is
 `None`, and if only some of its lines are not records the others are still given. It is
-built from the committed events, so it answers while a turn runs. `PromptReport`,
+built from the committed events, so it answers while a turn runs.
+
+An `Inspection` also has the session as steps:
+
+- `steps` is everything the session did, in order, as `InspectedStep` values. Each has a
+  `StepKind`, its `text`, the message it is `under`, and the `events` and `records` it was
+  made from. Every record of the log is on at least one step.
+- A step of kind `Compaction` is one compaction with everything it logged. One of kind
+  `End` is the end of a turn that did not complete, with the tries at the request when
+  a failed one ended it.
+- `replaced_by` is set on a step the model is no longer sent. It is the place of the
+  compaction whose summary the model gets instead, or of the step that dropped it or
+  found that the provider refuses it. `replaced_bytes` of a compaction or a drop is how
+  much it took out.
+- `agents` is the agents the session started, and the ones those started, as
+  `InspectedAgent` values. Each has its `label`, how it ended in `state`, and its own
+  `steps`. A step that started an agent has its place in `agent`.
+- `sent.read(seq)` builds the request at `seq` again as a `SentRequest`: its system prompt,
+  tools, and messages, and `earlier`, how many of the messages the request before it had
+  too, from the first. `again` has the places of the others it had, which follow
+  something that changed. `body` is the exact body when it matches the hash in the log, and `unverified` says
+  why there is none. It reads files, so call it away from the thread that draws.
+- `sent.review(req_id)` reads what a permission review asked as a `SentReview`: its
+  `instructions`, the `state` the reviewer saw, and its `questions`. `kept` is the file as
+  it is stored. It reads a file too.
+
+`PromptReport`,
 `PromptSize`, `Inspection`, `InspectedMessage`, `StoredRecord`, `Page`, `PageContent`, and
 `PageRow` are `#[non_exhaustive]`, and `PageDetail` is built only with its constructors:
 build them so a field added later does not break a frontend or a plugin.
@@ -754,27 +1103,32 @@ cannot approve its own rerun.
 
 #### Permissions
 
-Four `SessionDriver` methods let a frontend show and settle
+Six `SessionDriver` methods let a frontend show and settle
 [command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
-All of them work while a turn runs. The defaults return an error, and the last
-three refuse a caller running inside the session.
+All of them work while a turn runs. The defaults return an error, and all but
+`permissions` and `check_permissions` refuse a caller running inside the session.
 
 | Method | Purpose |
 |---|---|
 | `permissions` | The `PermissionReport`: what decides the session's commands now. |
-| `set_permission_mode` | Choose `PermissionMode::All` or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
+| `check_permissions` | What would happen to a line now, as a `PermissionCheck` with the verdict and cause of each part. Nothing is run and no model is asked. |
+| `set_permission_mode` | Choose `PermissionMode::All`, `Auto`, or `Manual` for the session and the ones it started, from their next command. The choice is recorded, so a resume keeps it. |
 | `forget_permission` | Take back the answers spelled `pattern`, or every answer for `None`. Returns how many there were. |
 | `resolve_permission` | Answer the `permission.requested` event named by `permission_id`. An id that is not pending is refused. |
+| `resolve_permission_always` | Answer it with `Always(patterns)`, and run the `write` you pass to add the entries only once this answer is the one that counts. An id that is not pending is refused, and `write` does not run. |
 
 `PermissionReport` carries:
 
 - `mode` and `mode_source` (`Default`, `Config(file)`, `Session`, or `Parent`);
-- `project_mode`, the mode a project asks for and its file, when the session is
-  in another;
+- `project_mode`, a `ProjectMode` of `mode` and `file`: what a project asks for and
+  where, when the session is in another;
 - `entries`, each a `PermissionEntry` of `pattern`, `verdict`, and `source`;
 - `answers`, the patterns allowed for the session;
 - `read_only_commands`, empty when the list is off;
-- `files_enforced`, whether the sandbox also holds the file entries.
+- `files_enforced`, whether the sandbox also holds the file entries;
+- `reviewer`, a `ReviewerReport` in `Auto`: the model, what chose it, a `problem` that
+  keeps it from working, the context level, the cutoff, the policy, and the last
+  reviews.
 
 `PermissionAnswer` is one of:
 
@@ -783,7 +1137,7 @@ three refuse a caller running inside the session.
 | `Deny { reason }`, built with `PermissionAnswer::deny(reason)` | The line does not run, and the model reads the reason. | Never. |
 | `Once` | The line runs. | Never. |
 | `Session(patterns)` | It runs, and the session remembers each `PermissionPattern`. | The line could not be read, an item has no `suggested` glob, a pattern is invalid, or there is none. |
-| `Always(patterns)` | It runs, and an `allow` entry for each pattern holds from now on. Write the entries to the user config first, through `ConfigAdmin`. | As for `Session`, or when an item is a file or was raised by an `ask` entry. `PermissionItem::can_be_always` says which. |
+| `Always(patterns)` | It runs, and an `allow` entry for each pattern holds from now on. Write the entries to the user config through `ConfigAdmin`, or let `resolve_permission_always` do it at the right moment. | As for `Session`, or when an item is a file or was raised by an `ask` entry. `PermissionItem::can_be_always` says which. |
 
 Show the whole `line` with control characters spelled out, because the person
 answers on what they see. `CommandGlob::covers` and `PathGlob` say whether an
@@ -815,8 +1169,10 @@ question that is interrupted, or left pending by a resume or copied into a fork,
 resolves `cancelled`.
 
 `ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
-request will carry, from the stored override or the model's configured default)
-and `supported: Vec<String>` (the levels the model declares). The default
+request will carry, from the stored override or the model's configured default),
+`supported: Vec<String>` (the levels the model takes), and `source: Option<String>` (who
+lists them, such as `your config`). With no `source`, nothing lists levels for the model and
+any is sent. With one, an empty `supported` means the model has none. The default
 `SessionHandle::reasoning` reports no effort and no supported levels for a stub
 or log-only handle. `set_reasoning(Some(level))` validates the level against the
 model and encoder before committing `reasoning.changed`; a refusal leaves the
@@ -830,7 +1186,7 @@ started it.
 
 A child session uses its own model profile and configured default reasoning
 effort; it never inherits the parent's explicit override. Switching models with
-`set_model` clears a stored override the new model does not declare, and the new
+`set_model` clears a stored override the new model does not support, and the new
 model's configured default applies.
 
 `ChildSpec::new(task)` sets the child's first turn. Set the other fields with
@@ -908,6 +1264,8 @@ pub trait ChildHandle: Send + Sync {
     async fn wait(&self) -> Result<AgentOutcome>;
     async fn events(&self) -> Result<Vec<Event>>;
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    async fn watch(&self, from: WatchFrom) -> Result<Watched>;
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage>;
 }
 ```
 
@@ -918,6 +1276,9 @@ pub trait ChildHandle: Send + Sync {
 - `wait` waits until it ends. The waiting session holds no slot meanwhile.
 - `events` returns what its session has committed. `subscribe` watches them, and
   is refused while it has no open session.
+- `watch` and `history` do for an agent what they do for a session. `watch` is
+  refused while the agent has no open session. `history` also reads one that has
+  ended. Both return an error unless the host implements them.
 - `start_notes` has the host's remarks about the start, only on the handle
   `start_child` returned.
 
@@ -948,6 +1309,7 @@ pub struct SettingEdit {
     pub change: SettingChange,
     pub scope: ConfigScope,
     pub file: Option<PathBuf>,
+    pub keep_trust: bool,
 }
 
 pub enum SettingChange {
@@ -968,6 +1330,7 @@ pub struct SettingEditReport {
 | `change` | `Set(value)` stores the value, replacing whatever is at the path. `Remove` deletes the key, and a key that is not there is not an error. |
 | `scope` | `ConfigScope::User` for the user config, or `ConfigScope::Project` for a project file. |
 | `file` | For `Project`, the project file to edit, which must be one the session's configuration reads. `None` writes the project root's `.servo.json`, creating it when absent. Always `None` for `User`. |
+| `keep_trust` | For `Project`, whether the project stays trusted with this change in it. Set it only for a change the person made and was shown. The edit is refused when the project is not trusted as it is, or when a command the model ran asks for it. |
 
 `SettingEditReport` names the file that was written and whether its content
 changed; writing the value that is already there reports `changed: false`.
@@ -978,10 +1341,15 @@ and for a project that is not trusted, with a hint to run `servo trust grant`. A
 project write takes its lock under `<SERVO_HOME>/locks/`, so no lock file lands
 in the repository.
 
-The change reaches a running session on its next reload. The CLI's manager calls
+The change reaches a running session when it reloads or when you call `SessionHandle::apply_config`. The CLI's manager calls
 `servo_agent_core::edit_plugin_setting`, which `servo mcp` also calls directly.
 [`servo mcp`](/reference/commands/mcp/) and
 [`/mcp`](/reference/slash-commands/mcp/) are the plugin commands built on it.
+
+`PluginAdmin::approve_entry(plugin, name, definition)` lets a trusted project use one
+entry of a plugin's settings, such as an MCP server, while its definition has the
+given SHA-256 digest. Call it only after a person has seen the definition and agreed. It is
+refused for a command the model ran.
 
 ## Related
 

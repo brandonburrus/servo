@@ -497,8 +497,8 @@ fn an_option_wins_over_the_definition_which_wins_over_the_config() {
         ("", json!(["agent", null, 50, 5000])),
         ("--agent careful", json!(["careful", "low", 30, 5000])),
         (
-            "--agent careful --name mine --effort high --max-requests 20 --max-tokens 900",
-            json!(["mine", "high", 20, 900]),
+            "--agent careful --name mine --effort high --max-requests 20 --max-tokens 1200",
+            json!(["mine", "high", 20, 1200]),
         ),
     ];
     let mut commands: Vec<String> = (0..cases.len())

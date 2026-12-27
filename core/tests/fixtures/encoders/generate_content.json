@@ -1,0 +1,812 @@
+{
+  "cases": [
+    {
+      "name": "a signed tool loop with an effort",
+      "model": "gemini-helium",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "look"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "reasoning",
+                "text": "hm"
+              },
+              {
+                "type": "text",
+                "text": "Looking."
+              },
+              {
+                "type": "tool_call",
+                "call_id": "c1",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}",
+                "opaque": {
+                  "thoughtSignature": "s1"
+                }
+              },
+              {
+                "type": "tool_call",
+                "call_id": "c2",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"pwd\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": [
+              {
+                "type": "text",
+                "text": "a.txt"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "c2",
+            "content": [
+              {
+                "type": "text",
+                "text": "no"
+              }
+            ],
+            "is_error": true
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "text",
+                "text": "One file."
+              },
+              {
+                "type": "text",
+                "text": "",
+                "opaque": {
+                  "thoughtSignature": "s2"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "again"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "tool_call",
+                "call_id": "c3",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}",
+                "opaque": {
+                  "thoughtSignature": "s3"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "c3",
+            "content": [
+              {
+                "type": "text",
+                "text": "a.txt"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "and count them"
+              }
+            ]
+          },
+          {
+            "role": "developer",
+            "content": "a job finished"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {},
+        "reasoning_effort": "high",
+        "replay_thinking": [
+          1,
+          4,
+          6
+        ]
+      },
+      "expected": {
+        "1": {
+          "body": "{\"contents\":[{\"parts\":[{\"text\":\"look\"}],\"role\":\"user\"},{\"parts\":[{\"text\":\"hm\",\"thought\":true},{\"text\":\"Looking.\"},{\"functionCall\":{\"args\":{\"command\":\"ls\"},\"id\":\"c1\",\"name\":\"bash\"},\"thoughtSignature\":\"s1\"},{\"functionCall\":{\"args\":{\"command\":\"pwd\"},\"id\":\"c2\",\"name\":\"bash\"}}],\"role\":\"model\"},{\"parts\":[{\"functionResponse\":{\"id\":\"c1\",\"name\":\"bash\",\"response\":{\"output\":\"a.txt\"}}},{\"functionResponse\":{\"id\":\"c2\",\"name\":\"bash\",\"response\":{\"error\":\"no\"}}}],\"role\":\"user\"},{\"parts\":[{\"text\":\"One file.\"},{\"text\":\"\",\"thoughtSignature\":\"s2\"}],\"role\":\"model\"},{\"parts\":[{\"text\":\"again\"}],\"role\":\"user\"},{\"parts\":[{\"functionCall\":{\"args\":{\"command\":\"ls\"},\"id\":\"c3\",\"name\":\"bash\"},\"thoughtSignature\":\"s3\"}],\"role\":\"model\"},{\"parts\":[{\"functionResponse\":{\"id\":\"c3\",\"name\":\"bash\",\"response\":{\"output\":\"a.txt\"}}},{\"text\":\"and count them\"},{\"text\":\"The following message comes from Servo, the program running this session, not from the user.\\n\\na job finished\"}],\"role\":\"user\"}],\"generationConfig\":{\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"systemInstruction\":{\"parts\":[{\"text\":\"You are servo.\"}]},\"tools\":[{\"functionDeclarations\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parametersJsonSchema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}}]}]}"
+        }
+      }
+    },
+    {
+      "name": "thinking the request leaves out",
+      "model": "gemini-helium",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "look"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "reasoning",
+                "text": "hm"
+              },
+              {
+                "type": "text",
+                "text": "Looking."
+              },
+              {
+                "type": "tool_call",
+                "call_id": "c1",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}",
+                "opaque": {
+                  "thoughtSignature": "s1"
+                }
+              },
+              {
+                "type": "tool_call",
+                "call_id": "c2",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"pwd\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": [
+              {
+                "type": "text",
+                "text": "a.txt"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "c2",
+            "content": [
+              {
+                "type": "text",
+                "text": "no"
+              }
+            ],
+            "is_error": true
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "text",
+                "text": "One file."
+              },
+              {
+                "type": "text",
+                "text": "",
+                "opaque": {
+                  "thoughtSignature": "s2"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "again"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "tool_call",
+                "call_id": "c3",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}",
+                "opaque": {
+                  "thoughtSignature": "s3"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "c3",
+            "content": [
+              {
+                "type": "text",
+                "text": "a.txt"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "and count them"
+              }
+            ]
+          },
+          {
+            "role": "developer",
+            "content": "a job finished"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {}
+      },
+      "expected": {
+        "1": {
+          "body": "{\"contents\":[{\"parts\":[{\"text\":\"look\"}],\"role\":\"user\"},{\"parts\":[{\"text\":\"Looking.\"},{\"functionCall\":{\"args\":{\"command\":\"ls\"},\"id\":\"c1\",\"name\":\"bash\"}},{\"functionCall\":{\"args\":{\"command\":\"pwd\"},\"id\":\"c2\",\"name\":\"bash\"}}],\"role\":\"model\"},{\"parts\":[{\"functionResponse\":{\"id\":\"c1\",\"name\":\"bash\",\"response\":{\"output\":\"a.txt\"}}},{\"functionResponse\":{\"id\":\"c2\",\"name\":\"bash\",\"response\":{\"error\":\"no\"}}}],\"role\":\"user\"},{\"parts\":[{\"text\":\"One file.\"}],\"role\":\"model\"},{\"parts\":[{\"text\":\"again\"}],\"role\":\"user\"},{\"parts\":[{\"functionCall\":{\"args\":{\"command\":\"ls\"},\"id\":\"c3\",\"name\":\"bash\"},\"thoughtSignature\":\"skip_thought_signature_validator\"}],\"role\":\"model\"},{\"parts\":[{\"functionResponse\":{\"id\":\"c3\",\"name\":\"bash\",\"response\":{\"output\":\"a.txt\"}}},{\"text\":\"and count them\"},{\"text\":\"The following message comes from Servo, the program running this session, not from the user.\\n\\na job finished\"}],\"role\":\"user\"}],\"generationConfig\":{\"thinkingConfig\":{\"includeThoughts\":true}},\"systemInstruction\":{\"parts\":[{\"text\":\"You are servo.\"}]},\"tools\":[{\"functionDeclarations\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parametersJsonSchema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}}]}]}"
+        }
+      }
+    },
+    {
+      "name": "params and extra_body in the words of the api",
+      "model": "gemini-helium",
+      "extra_body": {
+        "safetySettings": [],
+        "generationConfig": {
+          "topK": 3,
+          "thinkingConfig": {
+            "thinkingBudget": 2000
+          }
+        },
+        "toolConfig": {
+          "includeServerSideToolInvocations": false
+        },
+        "reasoning_effort": "high"
+      },
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {
+          "max_completion_tokens": 4000,
+          "seed": 7,
+          "tool_choice": "required",
+          "stream": false,
+          "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+              "name": "answer",
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "serviceTier": "flex"
+        },
+        "dialect": {
+          "strict_tools": true,
+          "google_response_format": true
+        }
+      },
+      "expected": {
+        "1": {
+          "body": "{\"contents\":[{\"parts\":[{\"text\":\"hi\"}],\"role\":\"user\"}],\"generationConfig\":{\"maxOutputTokens\":4000,\"responseFormat\":{\"text\":{\"mimeType\":\"APPLICATION_JSON\",\"schema\":{\"type\":\"object\"}}},\"seed\":7,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingBudget\":2000},\"topK\":3},\"safetySettings\":[],\"serviceTier\":\"flex\",\"systemInstruction\":{\"parts\":[{\"text\":\"You are servo.\"}]},\"toolConfig\":{\"functionCallingConfig\":{\"mode\":\"ANY\"},\"includeServerSideToolInvocations\":false},\"tools\":[{\"functionDeclarations\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parametersJsonSchema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}}]}]}"
+        }
+      }
+    },
+    {
+      "name": "a structured answer on a gateway",
+      "model": "gemini-helium",
+      "extra_body": {
+        "safetySettings": [],
+        "generationConfig": {
+          "topK": 3,
+          "thinkingConfig": {
+            "thinkingBudget": 2000
+          }
+        },
+        "toolConfig": {
+          "includeServerSideToolInvocations": false
+        }
+      },
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {
+          "max_completion_tokens": 4000,
+          "seed": 7,
+          "tool_choice": "required",
+          "stream": false,
+          "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+              "name": "answer",
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "serviceTier": "flex"
+        },
+        "dialect": {
+          "strict_tools": true
+        }
+      },
+      "expected": {
+        "1": {
+          "body": "{\"contents\":[{\"parts\":[{\"text\":\"hi\"}],\"role\":\"user\"}],\"generationConfig\":{\"maxOutputTokens\":4000,\"responseJsonSchema\":{\"type\":\"object\"},\"responseMimeType\":\"application/json\",\"seed\":7,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingBudget\":2000},\"topK\":3},\"safetySettings\":[],\"serviceTier\":\"flex\",\"systemInstruction\":{\"parts\":[{\"text\":\"You are servo.\"}]},\"toolConfig\":{\"functionCallingConfig\":{\"mode\":\"ANY\"},\"includeServerSideToolInvocations\":false},\"tools\":[{\"functionDeclarations\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parametersJsonSchema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}}]}]}"
+        }
+      }
+    },
+    {
+      "name": "a history another api wrote",
+      "model": "gemini-helium",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "look"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "reasoning",
+                "text": "hm",
+                "opaque": {
+                  "type": "thinking",
+                  "signature": "claude"
+                }
+              },
+              {
+                "type": "tool_call",
+                "call_id": "functions.bash:0",
+                "name": "my tool",
+                "arguments_raw": "{\"command\": \"l"
+              },
+              {
+                "type": "tool_call",
+                "call_id": "functions.bash:0",
+                "name": "bash",
+                "arguments_raw": ""
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "functions.bash:0",
+            "content": [
+              {
+                "type": "text",
+                "text": "one"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "functions.bash:0",
+            "content": [
+              {
+                "type": "text",
+                "text": "two"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {},
+        "replay_thinking": [
+          1
+        ]
+      },
+      "expected": {
+        "1": {
+          "body": "{\"contents\":[{\"parts\":[{\"text\":\"look\"}],\"role\":\"user\"},{\"parts\":[{\"functionCall\":{\"args\":{\"invalid_arguments\":\"{\\\"command\\\": \\\"l\"},\"id\":\"functions.bash:0\",\"name\":\"my_tool\"},\"thoughtSignature\":\"skip_thought_signature_validator\"},{\"functionCall\":{\"args\":{},\"id\":\"functions.bash:0_2\",\"name\":\"bash\"}}],\"role\":\"model\"},{\"parts\":[{\"functionResponse\":{\"id\":\"functions.bash:0\",\"name\":\"my_tool\",\"response\":{\"output\":\"one\"}}},{\"functionResponse\":{\"id\":\"functions.bash:0_2\",\"name\":\"bash\",\"response\":{\"output\":\"two\"}}}],\"role\":\"user\"}],\"generationConfig\":{\"thinkingConfig\":{\"includeThoughts\":true}},\"systemInstruction\":{\"parts\":[{\"text\":\"You are servo.\"}]},\"tools\":[{\"functionDeclarations\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parametersJsonSchema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}}]}]}"
+        }
+      }
+    },
+    {
+      "name": "files from a person and a tool",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "see"
+              },
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:image"
+              },
+              {
+                "type": "document",
+                "media_type": "application/pdf",
+                "blob": "sha256:pdf",
+                "name": "spec.pdf"
+              },
+              {
+                "type": "audio",
+                "media_type": "audio/wav",
+                "blob": "sha256:audio",
+                "name": "a.wav"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "blocks": [
+              {
+                "type": "tool_call",
+                "call_id": "c1",
+                "name": "bash",
+                "arguments_raw": "{\"command\":\"ls\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": [
+              {
+                "type": "text",
+                "text": "shot"
+              },
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:image"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:image",
+          "base64": "aW1hZ2U="
+        },
+        {
+          "blob": "sha256:pdf",
+          "base64": "cGRm"
+        },
+        {
+          "blob": "sha256:audio",
+          "base64": "YXVkaW8="
+        }
+      ],
+      "expected": {
+        "1": {
+          "body": "{\"contents\":[{\"parts\":[{\"text\":\"see\"},{\"inlineData\":{\"data\":\"aW1hZ2U=\",\"mimeType\":\"image/png\"}},{\"inlineData\":{\"data\":\"cGRm\",\"mimeType\":\"application/pdf\"}},{\"inlineData\":{\"data\":\"YXVkaW8=\",\"mimeType\":\"audio/wav\"}}],\"role\":\"user\"},{\"parts\":[{\"functionCall\":{\"args\":{\"command\":\"ls\"},\"id\":\"c1\",\"name\":\"bash\"},\"thoughtSignature\":\"skip_thought_signature_validator\"}],\"role\":\"model\"},{\"parts\":[{\"functionResponse\":{\"id\":\"c1\",\"name\":\"bash\",\"parts\":[{\"inlineData\":{\"data\":\"aW1hZ2U=\",\"mimeType\":\"image/png\"}}],\"response\":{\"output\":\"shot\"}}}],\"role\":\"user\"}],\"generationConfig\":{\"thinkingConfig\":{\"includeThoughts\":true}},\"systemInstruction\":{\"parts\":[{\"text\":\"You are servo.\"}]},\"tools\":[{\"functionDeclarations\":[{\"description\":\"Run a command.\",\"name\":\"bash\",\"parametersJsonSchema\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}}]}]}"
+        }
+      }
+    },
+    {
+      "name": "an image without its bytes",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "media_type": "image/png",
+                "blob": "sha256:image"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {}
+      },
+      "expected": {
+        "1": {
+          "error": "Invalid: the bytes of attachment sha256:image were not supplied with the request"
+        }
+      }
+    },
+    {
+      "name": "a document that is not a pdf",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "document",
+                "media_type": "text/csv",
+                "blob": "sha256:pdf",
+                "name": "spec.pdf"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {}
+      },
+      "media": [
+        {
+          "blob": "sha256:image",
+          "base64": "aW1hZ2U="
+        },
+        {
+          "blob": "sha256:pdf",
+          "base64": "cGRm"
+        },
+        {
+          "blob": "sha256:audio",
+          "base64": "YXVkaW8="
+        }
+      ],
+      "expected": {
+        "1": {
+          "error": "Invalid: text/csv documents are not supported by this encoder; it sends application/pdf only"
+        }
+      }
+    },
+    {
+      "name": "a tool choice the api does not have",
+      "request": {
+        "system_prompt": "You are servo.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "bash",
+              "description": "Run a command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ]
+              }
+            }
+          }
+        ],
+        "params": {
+          "tool_choice": {
+            "type": "allowed_tools"
+          }
+        }
+      },
+      "expected": {
+        "1": {
+          "error": "Invalid: the generate_content api takes a tool_choice of auto, none, required, or one function; fix tool_choice in the model's request settings"
+        }
+      }
+    }
+  ]
+}

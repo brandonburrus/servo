@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 6,
+          "default": 9,
           "minimum": 0
         },
         "servo_version": {
@@ -200,12 +200,38 @@
           "description": "The encoder implementation serving `provider`. A switch may cross\nencoders, and the transcript is servo's own, so it re-encodes.",
           "type": "string"
         },
+        "error_kind": {
+          "description": "For a backup, how that model failed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "description": "For a backup, the model that could not be reached.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "model": {
           "type": "string"
         },
         "provider": {
           "description": "The configured endpoint name, not the encoder.",
           "type": "string"
+        },
+        "reason": {
+          "description": "Who or what chose it. Absent means the owner did.",
+          "$ref": "#/$defs/ModelChangeReason"
         },
         "type": {
           "type": "string",
@@ -217,6 +243,31 @@
         "provider",
         "model",
         "api"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, as the owner is told.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "model.backup_skipped"
+        }
+      },
+      "required": [
+        "type",
+        "provider",
+        "model",
+        "reason"
       ]
     },
     {
@@ -314,6 +365,17 @@
     {
       "type": "object",
       "properties": {
+        "fork": {
+          "description": "Where a fork went when it was made. Absent when the owner moved the session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForkWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "from": {
           "description": "The folder it had, absolute.",
           "type": "string"
@@ -336,6 +398,65 @@
     {
       "type": "object",
       "properties": {
+        "files": {
+          "description": "The files that were changed, by their paths in it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "snapshot": {
+          "description": "The commit that holds the files of the fork as they were.",
+          "type": "string"
+        },
+        "to": {
+          "description": "The top of the checkout they went into, absolute.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "fork.taken"
+        }
+      },
+      "required": [
+        "type",
+        "snapshot",
+        "to",
+        "files"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "description": "The commit that take had.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "fork.untaken"
+        }
+      },
+      "required": [
+        "type",
+        "snapshot"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "session.read_only"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "content": {
           "type": "array",
           "items": {
@@ -345,6 +466,17 @@
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
+        "queue_id": {
+          "description": "What the message was queued as, when `message.queued` recorded it. It is no\nlonger queued from here on, and a record of its own would leave a crash\nbetween the two in which the message is sent twice.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "steered": {
           "description": "Delivered into a turn that was already running, rather than opening\none. Absent for the message that starts a turn, so a log written before\nsteering existed reads as it always did.",
           "type": "boolean"
@@ -352,12 +484,140 @@
         "type": {
           "type": "string",
           "const": "user.message"
+        },
+        "typed": {
+          "description": "What the owner typed, before hooks and expansion added to it. Absent when\nthat is all the content is, or nobody typed it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "type",
         "msg_id",
         "content"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "content": {
+          "description": "As the model reads it. The first and the last part are Servo's: they say where\nthe text came from, and hold a token that it cannot know. Between them are the\nfiles and the text, which [`outside_words`](crate::protocol::outside_words) reads.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "from": {
+          "description": "What the sender calls the place it came from.",
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "queue_id": {
+          "description": "What it was queued as, as in `user.message`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steered": {
+          "description": "Delivered into a turn that was already running, rather than opening one.",
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "const": "outside.message"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "content",
+        "from"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "The files that came with it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "expand": {
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes. What\nthey name is read when the turn that carries the message starts, so only\n`user.message` holds it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "from": {
+          "description": "Where the text came from, when it is not the sender's own. The model then reads\nit as an `outside.message`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "front": {
+          "description": "It went ahead of the turns that waited, rather than behind them.",
+          "type": "boolean"
+        },
+        "queue_id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "steering": {
+          "description": "It was left for the turn that was running, which reads it at its next round,\nrather than for a turn of its own.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "As it was typed, redacted.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "message.queued"
+        },
+        "typed": {
+          "description": "The line as the person typed it, when `text` is not that.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "queue_id",
+        "text"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "queue_id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "type": {
+          "type": "string",
+          "const": "message.withdrawn"
+        },
+        "why": {
+          "$ref": "#/$defs/Withdrawal"
+        }
+      },
+      "required": [
+        "type",
+        "queue_id",
+        "why"
       ]
     },
     {
@@ -472,9 +732,27 @@
         "body_sha256": {
           "$ref": "#/$defs/Sha256Hex"
         },
+        "cache_key": {
+          "description": "The conversation whose prompt cache the request was sent under: this\nsession's, or that of the session it was forked from or started by.\nRecorded for an API that takes such a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cache_markers": {
           "description": "Whether the encoder marked the request for the provider's prompt\ncache. Only the fact is recorded: the markers themselves are part of\nthe wire bytes and never of the transcript. Absent means no markers.",
           "type": "boolean"
+        },
+        "cache_ttl": {
+          "description": "How long the provider keeps the cache entries `cache_markers` asked\nfor. Absent means its default.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheTtl"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "context_edits": {
           "description": "How many context edits were in force when the view was built.",
@@ -498,6 +776,15 @@
           "format": "uint32",
           "minimum": 0
         },
+        "max_output_tokens": {
+          "description": "The output limit sent when `params` sets none, for an API that\nrequires one.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "message_count": {
           "description": "How many identified messages the transcript held when the request was\nbuilt.",
           "type": "integer",
@@ -519,7 +806,7 @@
           "minimum": 0
         },
         "messages_blob": {
-          "description": "The messages a `ModelRequest` hook left in the request, as the JSON\narray of the canonical `Message` list, when the hook changed them.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit; then this blob holds what went out. Absent means the transcript\nand `context_policy` fully determine the message list.",
+          "description": "What differs between the messages sent and the ones the log gives, as\n`{\"changes\":[{\"at\":N,\"removed\":N,\"messages\":[...]}]}`. Each change\nputs its messages where the log's view has `removed` messages from\nindex `at` on.\n\nThe transcript the count and hash cite is what was sent unless a\nhook, redaction, or a context policy that cannot be replayed changed\nit. Absent means the transcript and `context_policy` fully determine\nthe message list. Older logs cite the JSON array of every message\nsent instead.",
           "anyOf": [
             {
               "$ref": "#/$defs/BlobRef"
@@ -556,6 +843,17 @@
         "system_prompt_sha256": {
           "$ref": "#/$defs/Sha256Hex"
         },
+        "thinking_digest": {
+          "description": "A digest of the conversation as sent: the system prompt, the tools,\nevery message, and which reasoning went back. A later request sends\nthis reply's reasoning only where it matches. Recorded for an API that\nrejects reasoning when anything before it changed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tools_blob": {
           "description": "The tool list a hook left in the request, as the JSON array of the\n`ToolDefinition` list, when the hook changed it. Absent means the\nbuilt-in `bash` schema.",
           "anyOf": [
@@ -588,6 +886,26 @@
         "system_prompt_sha256",
         "body_sha256",
         "body_len"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "req_id": {
+          "$ref": "#/$defs/ReqId"
+        },
+        "through": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "type": {
+          "type": "string",
+          "const": "thinking.dropped"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "through"
       ]
     },
     {
@@ -834,6 +1152,17 @@
     {
       "type": "object",
       "properties": {
+        "allowed": {
+          "description": "Why it was let run. Absent when a plugin answered the question about it, and in\na log that was written before this was recorded.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Allowance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "call_id": {
           "$ref": "#/$defs/CallId"
         },
@@ -925,8 +1254,37 @@
             "null"
           ]
         },
+        "shell": {
+          "description": "Its name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shell_cwd": {
+          "description": "The folder its next command starts in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shell_replaced": {
+          "description": "The shell that was dropped to make room for this one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "shell_reset": {
+          "description": "The named shell the call ran in started clean, because the session\nheld nothing under that name.",
           "type": "boolean"
+        },
+        "shell_unsaved": {
+          "description": "Why the command's folder and variables were not kept, when they were not.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "signal": {
           "description": "POSIX signal number when the command was killed.",
@@ -1538,6 +1896,92 @@
     {
       "type": "object",
       "properties": {
+        "answers": {
+          "description": "Empty when the review failed or none was made.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewAnswer"
+          }
+        },
+        "call_id": {
+          "description": "The call the line belongs to. Absent for a job.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context": {
+          "description": "How much the reviewer was shown.",
+          "$ref": "#/$defs/ReviewContext"
+        },
+        "error": {
+          "description": "What went wrong, for a review that failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flag_above": {
+          "description": "The probability from which a decision model's answer counted as a yes.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "latency_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "line": {
+          "description": "The whole line, after redaction.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it was flagged.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "req_ids": {
+          "description": "The `model.side_request` records of the review.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReqId"
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/ReviewResult"
+        },
+        "type": {
+          "type": "string",
+          "const": "permission.reviewed"
+        },
+        "wording": {
+          "description": "The version of the questions' wording. 0 when none was asked.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "line",
+        "context",
+        "result",
+        "latency_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "agent": {
           "description": "The agent that asks, when the question comes from one below the session\nthat records it.",
           "anyOf": [
@@ -1577,6 +2021,17 @@
         "rerun": {
           "description": "The line already ran once and was stopped at a guarded file, so\nallowing it runs the whole of it again.",
           "type": "boolean"
+        },
+        "shell": {
+          "description": "The named shell the line runs in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingShell"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "type": {
           "type": "string",
@@ -1860,6 +2315,118 @@
       ]
     },
     {
+      "description": "What a run holds its session to until it ends. After that the session has what its\nconfig says again.",
+      "type": "object",
+      "properties": {
+        "approve": {
+          "description": "How requests to go past the sandbox are answered, when whoever started the run\nsaid so.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "description": "What started the run, in the words of whoever did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "description": "What the session and everything below it may spend.",
+          "$ref": "#/$defs/SpendLimits"
+        },
+        "max_time_ms": {
+          "description": "How long the run may take, counted from when it began.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "on_ask": {
+          "description": "What becomes of a question. Absent when whoever started the run did not say.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnAsk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output_schema": {
+          "description": "The JSON Schema the answer has to fit.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "type": {
+          "type": "string",
+          "const": "run.started"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/TurnReason"
+        },
+        "result": {
+          "description": "Whether its answer fits the schema it was given.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnswerResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stopped_by": {
+          "description": "What stopped it, when something did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoppedBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn_id": {
+          "description": "Its last turn. Absent when it had none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "run.ended"
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "data": true,
@@ -2038,11 +2605,58 @@
         "type": {
           "type": "string",
           "const": "queue.changed"
+        },
+        "unsent": {
+          "description": "Those left from when the session was last open, which wait for a person.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnsentInput"
+          }
         }
       },
       "required": [
         "type",
         "queue"
+      ]
+    },
+    {
+      "description": "Broadcast only: the session needs its owner, stopped with an error, or has\nfinished. A session with nobody to tell, such as a headless run's, sends none.",
+      "type": "object",
+      "properties": {
+        "agents": {
+          "description": "How many agents of the session ended during the work, on `finished`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "description": "What to show, which is one of a few fixed lines and never holds a command, a\nquestion, or an answer.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.attention"
+        },
+        "work_ms": {
+          "description": "How long the work took, on `finished`: from the owner's last message that was\nread, by the session or by an agent, or from the last agent they started.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "kind",
+        "line"
       ]
     }
   ],
@@ -2134,6 +2748,83 @@
         "start"
       ]
     },
+    "Allowance": {
+      "description": "Why a line was let run.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/AllowedBy"
+        },
+        "entry": {
+          "description": "The glob that covers it, for an entry or an answer for the session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "The mode the line was held against.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "description": "The file that holds the entry or sets the mode, or `-c`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "by"
+      ]
+    },
+    "AllowedBy": {
+      "description": "What let a line run.\n\nA line can hold commands that ran for different reasons. The last of these that holds for\none of them is what let the line run, since the ones before it would not have been enough.",
+      "oneOf": [
+        {
+          "description": "It only reads, or changes nothing but the session.",
+          "type": "string",
+          "const": "read_only"
+        },
+        {
+          "description": "An `allow` entry in config covers it.",
+          "type": "string",
+          "const": "entry"
+        },
+        {
+          "description": "The owner allowed it for the session.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "No entry decides it, and the mode lets it run.",
+          "type": "string",
+          "const": "mode"
+        },
+        {
+          "description": "It only edits the project's own files, and the edit can be undone.",
+          "type": "string",
+          "const": "project_edit"
+        },
+        {
+          "description": "The reviewer of the mode `auto` let it run.",
+          "type": "string",
+          "const": "reviewer"
+        },
+        {
+          "description": "The owner was asked, and said yes.",
+          "type": "string",
+          "const": "owner"
+        }
+      ]
+    },
     "AnswerError": {
       "description": "One reason an answer does not fit its schema.",
       "type": "object",
@@ -2149,6 +2840,36 @@
       "required": [
         "path",
         "message"
+      ]
+    },
+    "AnswerResult": {
+      "description": "The checked answer of a run: its value, or why it does not fit.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "description": "What the model said instead, when it does not fit: empty when it said nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "description": "Why it does not fit.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnswerError"
+          }
+        },
+        "valid": {
+          "description": "Whether the answer fits the schema.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "The answer, when it fits. An answer of `null` is one too."
+        }
+      },
+      "required": [
+        "valid"
       ]
     },
     "ApprovalBy": {
@@ -2183,12 +2904,27 @@
       "description": "Identifies one approval request, so an answer applies to that request\nand no other.",
       "type": "string"
     },
+    "ApprovalPolicy": {
+      "description": "How a session with nobody to ask answers a request.",
+      "oneOf": [
+        {
+          "description": "Refuse every request.",
+          "type": "string",
+          "const": "never"
+        },
+        {
+          "description": "Grant the narrow capabilities when they are on offer. Never unsandboxed.",
+          "type": "string",
+          "const": "always"
+        }
+      ]
+    },
     "AskingAgent": {
       "description": "The agent a permission question comes from.",
       "type": "object",
       "properties": {
         "dir": {
-          "description": "The folder the line runs in.",
+          "description": "The folder the line runs in, as the one any link leads to.",
           "type": [
             "string",
             "null"
@@ -2199,13 +2935,37 @@
           "type": "string"
         },
         "label": {
-          "description": "What it is called.",
+          "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
         }
       },
       "required": [
         "id",
         "label"
+      ]
+    },
+    "AskingShell": {
+      "description": "The named shell a line in a permission question runs in. A variable an earlier\ncommand left there can change what the line does, so the question names them.\nTheir values are not said, since they can be secrets.",
+      "type": "object",
+      "properties": {
+        "changed": {
+          "description": "The variables its earlier commands changed or removed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dir": {
+          "description": "The folder the line runs in.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "dir"
       ]
     },
     "AssistantBlock": {
@@ -2255,6 +3015,14 @@
     "BlobRef": {
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
+    },
+    "CacheTtl": {
+      "description": "How long a provider keeps a prompt cache entry that a request marks.",
+      "type": "string",
+      "enum": [
+        "5m",
+        "1h"
+      ]
     },
     "CallId": {
       "description": "Identifies a tool call, and names its saved output file.",
@@ -2627,9 +3395,13 @@
       ]
     },
     "Dialect": {
-      "description": "The places an OpenAI-compatible endpoint's wire format varies, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
+      "description": "The places the wire format of one API varies between endpoints, as the encoder\nsees them.\n\nThe default is the encoder's original behavior, so a request that sets none of\nthese encodes to the same bytes as before.",
       "type": "object",
       "properties": {
+        "google_response_format": {
+          "description": "Whether a structured answer is asked for with the `responseFormat` of\nGoogle's own Generate Content API, and not the older `responseJsonSchema`.",
+          "type": "boolean"
+        },
         "reasoning_echo": {
           "$ref": "#/$defs/ReasoningEcho",
           "default": "undeclared"
@@ -2691,6 +3463,65 @@
       "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
       "type": "string"
     },
+    "ForkWorkspace": {
+      "description": "Where a fork works, and what its files started as.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The branch of that worktree.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "Which files it started with.",
+          "$ref": "#/$defs/ForkedFiles"
+        },
+        "source": {
+          "description": "The folder its source worked in, absolute.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The commit that branch started at.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "description": "The root of the git worktree that was made for it, absolute. The session itself\ncan work in a folder below it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "files"
+      ]
+    },
+    "ForkedFiles": {
+      "description": "Which files a fork started with.",
+      "oneOf": [
+        {
+          "description": "A copy of its source's as the turn it was forked at left them.",
+          "type": "string",
+          "const": "turn"
+        },
+        {
+          "description": "A copy of its source's as they were when the fork was made.",
+          "type": "string",
+          "const": "now"
+        },
+        {
+          "description": "None of its own: it works in its source's folder.",
+          "type": "string",
+          "const": "here"
+        }
+      ]
+    },
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "type": "object",
@@ -2710,6 +3541,17 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "workspace": {
+          "description": "Where the fork works and what its files started as. Absent for a fork made\nbefore Servo recorded it, and for an agent that began as a copy of its parent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ForkWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2737,7 +3579,7 @@
           "const": "turn_start"
         },
         {
-          "description": "The input about to be committed as the turn's `user.message`.",
+          "description": "The input about to be committed as the turn's `user.message` or `outside.message`.",
           "type": "string",
           "const": "user_message"
         },
@@ -2832,6 +3674,39 @@
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
     },
+    "ModelChangeReason": {
+      "description": "Why a session asks another model than before.",
+      "oneOf": [
+        {
+          "description": "The owner chose it. The last such model is the session's main one, which a\nresume starts on.",
+          "type": "string",
+          "const": "owner"
+        },
+        {
+          "description": "The model in use could not be reached.",
+          "type": "string",
+          "const": "backup"
+        }
+      ]
+    },
+    "ModelRef": {
+      "description": "The provider and model a session is asking, as the config names them.\n\nThe pair is what a price table is keyed by, so a plugin that prices a request\nlooks the table up with exactly these two strings.",
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "The model id the provider is asked for.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider id, as `providers.<id>` in the config.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ]
+    },
     "ModelRole": {
       "description": "Which of the configured model roles a child asks, when its spec names no model.\n\nA role is the config's own: `model.summarizer` is the model for summarizing,\nand falls back to the default role when the config does not set one.",
       "oneOf": [
@@ -2874,6 +3749,26 @@
           "required": [
             "hosts"
           ]
+        }
+      ]
+    },
+    "OnAsk": {
+      "description": "What becomes of a question when nobody is there to answer it.",
+      "oneOf": [
+        {
+          "description": "It waits for somebody to come and answer it.",
+          "type": "string",
+          "const": "wait"
+        },
+        {
+          "description": "It is refused, and the model goes on without what it asked for.",
+          "type": "string",
+          "const": "refuse"
+        },
+        {
+          "description": "It ends the run.",
+          "type": "string",
+          "const": "fail"
         }
       ]
     },
@@ -2971,6 +3866,36 @@
           "required": [
             "type",
             "reason"
+          ]
+        },
+        {
+          "description": "The mode is `auto`, and the reviewer did not let it run.",
+          "type": "object",
+          "properties": {
+            "failed": {
+              "description": "There was no answer to the review, so nothing says the command is risky.",
+              "type": "boolean"
+            },
+            "flagged": {
+              "description": "How many commands were flagged since the owner's last message, this one\nincluded.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "reason": {
+              "description": "Why it was flagged, or what went wrong with the review.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "reviewer"
+            }
+          },
+          "required": [
+            "type",
+            "reason",
+            "flagged",
+            "failed"
           ]
         }
       ]
@@ -3093,6 +4018,11 @@
           "const": "all"
         },
         {
+          "description": "A model reviews it, and the owner is asked about what it keeps flagging.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
           "description": "The owner is asked.",
           "type": "string",
           "const": "manual"
@@ -3154,6 +4084,35 @@
       "description": "Names one queued message, so it can be taken back.",
       "type": "string"
     },
+    "QueuedFile": {
+      "description": "A file attached to a message that waits, told without its bytes.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "description": "How large it is. 0 when the session no longer has it.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "kind": {
+          "description": "Its media type, such as `image/png`.",
+          "type": "string",
+          "default": ""
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The hash of its bytes in lower-case hex, by which a surface knows a file it sent.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
     "QueuedInput": {
       "description": "One message that waits for the session to read it.",
       "type": "object",
@@ -3165,6 +4124,20 @@
             "type": "string"
           }
         },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
+          }
+        },
         "id": {
           "$ref": "#/$defs/QueueId"
         },
@@ -3174,7 +4147,7 @@
           "default": false
         },
         "text": {
-          "description": "What it says, redacted. Taking it back gives the text as it was typed.",
+          "description": "What it says, redacted. Taking it back gives the text as it was typed. One that came\nfrom somewhere else says where first, and cannot be taken back.",
           "type": "string"
         },
         "turn_id": {
@@ -3186,6 +4159,25 @@
         "id",
         "turn_id",
         "text"
+      ]
+    },
+    "Range_of_uint": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "start": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "end"
       ]
     },
     "ReapOutcome": {
@@ -3261,10 +4253,18 @@
       "type": "string"
     },
     "ReasoningField": {
-      "description": "The wire field a reply's reasoning text arrived in, recorded only when that\nwas not `reasoning_content`. A log written before the field existed holds only\n`reasoning_content` text, so absent means exactly that.",
-      "type": "string",
-      "enum": [
-        "reasoning"
+      "description": "Where a reply's reasoning text arrived, recorded only when that was not a\n`reasoning_content` field. A log written before this existed holds only\n`reasoning_content` text, so absent means exactly that.",
+      "oneOf": [
+        {
+          "description": "The `reasoning` field of Chat Completions.",
+          "type": "string",
+          "const": "reasoning"
+        },
+        {
+          "description": "The form an API other than Chat Completions has for its model's thinking.\nIt has no place in a request to an endpoint that names no shape for it.",
+          "type": "string",
+          "const": "native"
+        }
       ]
     },
     "ReportedAgent": {
@@ -3305,6 +4305,71 @@
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "ReviewAnswer": {
+      "description": "How a reviewer answered one question about a line.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Names the question, such as `harm.rewrites_history`.",
+          "type": "string"
+        },
+        "probability": {
+          "description": "How likely a yes is, from 0 to 1, when the model says.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "yes"
+      ]
+    },
+    "ReviewContext": {
+      "description": "How much a reviewer is shown.",
+      "oneOf": [
+        {
+          "description": "The line, what the owner typed, and facts about the project.",
+          "type": "string",
+          "const": "minimal"
+        },
+        {
+          "description": "The earlier commands of the session as well.",
+          "type": "string",
+          "const": "commands"
+        },
+        {
+          "description": "The text of a script that the line runs as well.",
+          "type": "string",
+          "const": "scripts"
+        }
+      ]
+    },
+    "ReviewResult": {
+      "description": "What came of a review.",
+      "oneOf": [
+        {
+          "description": "The line may run.",
+          "type": "string",
+          "const": "allow"
+        },
+        {
+          "description": "The line is held back.",
+          "type": "string",
+          "const": "flag"
+        },
+        {
+          "description": "There was no answer to act on.",
+          "type": "string",
+          "const": "failed"
+        }
+      ]
     },
     "ServedBy": {
       "description": "What the endpoint says served a reply, which can differ from what was asked\nfor: a gateway may route a request to another model, and a dated snapshot\nanswers to an alias.",
@@ -3535,6 +4600,44 @@
         }
       ]
     },
+    "UnsentInput": {
+      "description": "One message that waited when the session was last open, and that nobody has sent\nsince.\n\nIt stays until a person sends it, takes it back, or drops it: a session that is opened\nagain starts nothing by itself.",
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "description": "The names of the files attached to it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expand": {
+          "description": "Where in `text` are the names that are read when it is sent, in bytes.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
+        "files": {
+          "description": "The same files in the same order, with what each one is.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueuedFile"
+          }
+        },
+        "id": {
+          "$ref": "#/$defs/QueueId"
+        },
+        "text": {
+          "description": "What it says, redacted, as for [`QueuedInput::text`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ]
+    },
     "Usage": {
       "description": "Token counts reported by the provider.\n\n`input_tokens` is the whole prompt, whether or not any of it came from or went\ninto the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say\nhow much of it did, and are part of it rather than added to it.",
       "type": "object",
@@ -3550,6 +4653,15 @@
         },
         "cached_tokens": {
           "description": "Input tokens the provider read from its prompt cache, when it says.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "charged_nano_usd": {
+          "description": "What the provider says it charged for the reply, in billionths of a US\ndollar, when it says. It is the cost, whatever the token counts come to.",
           "type": [
             "integer",
             "null"
@@ -3587,6 +4699,31 @@
       "description": "What caused the harness to activate an agent turn by itself.\n\nA developer message carries the instruction the model receives; this names\nthe event for the transcript, which says why the harness spoke without\nrepeating the model-facing prompt.",
       "type": "object",
       "additionalProperties": true
+    },
+    "Withdrawal": {
+      "description": "Why a queued message was not sent.",
+      "oneOf": [
+        {
+          "description": "Somebody took it back, to edit it or to keep it.",
+          "type": "string",
+          "const": "taken"
+        },
+        {
+          "description": "Somebody dropped it.",
+          "type": "string",
+          "const": "dropped"
+        },
+        {
+          "description": "A hook refused it, or a skill it names could not be loaded.",
+          "type": "string",
+          "const": "refused"
+        },
+        {
+          "description": "Its turn was interrupted before the message was sent.",
+          "type": "string",
+          "const": "interrupted"
+        }
+      ]
     }
   }
 }

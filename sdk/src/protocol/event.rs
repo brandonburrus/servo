@@ -1,17 +1,21 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use serde::de::Error as _;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::attention::AttentionKind;
 use crate::protocol::{
-    AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock,
-    ContentPart, Dialect, Escalation, FinishReason, ForkedFrom, HookPoint, OutputAnnotation,
-    PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueuedInput, ReasoningEffort,
-    ReasoningField, ServedBy, ToolCall, Usage, id_type,
+    Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
+    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkWorkspace,
+    ForkedFrom, HookPoint, ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision,
+    PermissionId, PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId,
+    QuestionOutcome, QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer,
+    ReviewContext, ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal,
+    display_safe, id_type,
 };
 
 id_type! {
@@ -230,6 +234,28 @@ impl StoppedBy {
     }
 }
 
+/// Why a session asks another model than before.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ModelChangeReason {
+    /// The owner chose it. The last such model is the session's main one, which a
+    /// resume starts on.
+    #[default]
+    Owner,
+    /// The model in use could not be reached.
+    Backup,
+}
+
+impl ModelChangeReason {
+    /// Whether the owner chose the model.
+    #[must_use]
+    pub fn is_owner(&self) -> bool {
+        matches!(self, Self::Owner)
+    }
+}
+
 /// The class of a model-endpoint failure. The spec does not enumerate these, so
 /// it is an open string: a new class must not break stored logs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +266,7 @@ pub struct ErrorKind(String);
 impl ErrorKind {
     pub const CONNECT: &'static str = "connect";
     pub const TIMEOUT: &'static str = "timeout";
+    /// An error status whose provider did not say what kind of failure it is.
     pub const HTTP_STATUS: &'static str = "http_status";
     /// The endpoint refused the prompt for exceeding the context window.
     pub const CONTEXT_LENGTH: &'static str = "context_length";
@@ -248,6 +275,16 @@ impl ErrorKind {
     /// The account is out of quota or credit. Permanent: a retry spends the
     /// attempts and only delays the message that says what to do.
     pub const QUOTA: &'static str = "quota";
+    /// The endpoint is limiting how fast this account may ask. Waiting ends it.
+    pub const RATE_LIMIT: &'static str = "rate_limit";
+    /// The endpoint has no room for the request at the moment, for any account.
+    pub const OVERLOADED: &'static str = "overloaded";
+    /// The endpoint failed on its own side.
+    pub const SERVER: &'static str = "server";
+    /// The endpoint did not accept the API key.
+    pub const INVALID_KEY: &'static str = "invalid_key";
+    /// The endpoint refused the request for a reason no other kind names.
+    pub const INVALID_REQUEST: &'static str = "invalid_request";
     /// A failure the provider could not classify. Never retried.
     pub const OTHER: &'static str = "other";
 
@@ -259,6 +296,20 @@ impl ErrorKind {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// What is wrong with the provider that failed this way, to follow its name.
+    #[must_use]
+    pub fn outage(&self) -> &'static str {
+        match self.as_str() {
+            Self::RATE_LIMIT => "is limiting how fast it can be asked",
+            Self::OVERLOADED => "is overloaded",
+            Self::SERVER => "has a server error",
+            Self::CONNECT => "cannot be reached",
+            Self::TIMEOUT => "did not answer in time",
+            Self::STREAM => "broke off its answer",
+            _ => "failed",
+        }
     }
 }
 
@@ -728,7 +779,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 6;
+pub const EVENT_SCHEMA_VERSION: u32 = 9;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -968,6 +1019,43 @@ macro_rules! event_payload {
         }
 
         impl EventPayload {
+    /// The line that tells a person about a backup model: that the session goes on with
+    /// one, or that one was passed over. `None` for every other event.
+    ///
+    /// `main` is the session's main model as `provider/model`, when the reader knows it:
+    /// going back to it is not told as going on with a backup. A model reads as `names`
+    /// calls it, or as its ID.
+    #[must_use]
+    pub fn backup_note(&self, main: Option<&str>, names: &crate::ModelNames) -> Option<String> {
+        match self {
+            Self::ModelChanged {
+                provider,
+                model,
+                reason: ModelChangeReason::Backup,
+                from: Some(from),
+                ..
+            } => {
+                let left = names.text(&format!("{}/{}", from.provider, from.model));
+                let now = format!("{provider}/{model}");
+                let named = names.text(&now);
+                Some(if main == Some(now.as_str()) {
+                    format!("{left} is not answering, back on {named}")
+                } else {
+                    format!("{left} is not answering, using {named} as your backup for now")
+                })
+            }
+            Self::ModelBackupSkipped {
+                provider,
+                model,
+                reason,
+            } => {
+                let skipped = names.text(&format!("{provider}/{model}"));
+                Some(format!("Skipped {skipped}: {reason}"))
+            }
+            _ => None,
+        }
+    }
+
             /// The event type tag as it is written to the log.
             #[must_use]
             pub fn event_type(&self) -> &str {
@@ -1065,7 +1153,28 @@ pub enum TransientPayload {
     /// Broadcast only: the messages that wait to be read, whole, each time the list
     /// changes.
     #[serde(rename = "queue.changed")]
-    QueueChanged { queue: Vec<QueuedInput> },
+    QueueChanged {
+        queue: Vec<QueuedInput>,
+        /// Those left from when the session was last open, which wait for a person.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unsent: Vec<UnsentInput>,
+    },
+    /// Broadcast only: the session needs its owner, stopped with an error, or has
+    /// finished. A session with nobody to tell, such as a headless run's, sends none.
+    #[serde(rename = "session.attention")]
+    Attention {
+        kind: AttentionKind,
+        /// What to show, which is one of a few fixed lines and never holds a command, a
+        /// question, or an answer.
+        line: String,
+        /// How long the work took, on `finished`: from the owner's last message that was
+        /// read, by the session or by an agent, or from the last agent they started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work_ms: Option<u64>,
+        /// How many agents of the session ended during the work, on `finished`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agents: Option<usize>,
+    },
 }
 
 impl TransientPayload {
@@ -1079,6 +1188,7 @@ impl TransientPayload {
             Self::ShellOutput { .. } => "shell.output",
             Self::Progress { .. } => "session.progress",
             Self::QueueChanged { .. } => "queue.changed",
+            Self::Attention { .. } => "session.attention",
         }
     }
 }
@@ -1090,6 +1200,7 @@ const TRANSIENT_EVENT_TYPES: &[&str] = &[
     "shell.output",
     "session.progress",
     "queue.changed",
+    "session.attention",
 ];
 
 event_payload! {
@@ -1163,6 +1274,23 @@ event_payload! {
         /// The encoder implementation serving `provider`. A switch may cross
         /// encoders, and the transcript is servo's own, so it re-encodes.
         api: String,
+        /// Who or what chose it. Absent means the owner did.
+        @serde(default, skip_serializing_if = "ModelChangeReason::is_owner")
+        reason: ModelChangeReason,
+        /// For a backup, the model that could not be reached.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        from: Option<ModelRef>,
+        /// For a backup, how that model failed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        error_kind: Option<ErrorKind>,
+    },
+    /// A backup model was passed over, because the session could not have gone on
+    /// with it.
+    ModelBackupSkipped("model.backup_skipped") {
+        provider: String,
+        model: String,
+        /// Why, as the owner is told.
+        reason: String,
     },
     /// An explicit reload rebuilt the session's prompt and contributions.
     SessionReloaded("session.reloaded") {
@@ -1220,19 +1348,108 @@ event_payload! {
         from: String,
         /// The folder it has now, absolute.
         to: String,
+        /// Where a fork went when it was made. Absent when the owner moved the session.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        fork: Option<ForkWorkspace>,
     },
+    /// What was new in the worktree of this fork went into the files of the checkout it was
+    /// forked from, uncommitted. What is new after it is what `snapshot` does not have.
+    ForkTaken("fork.taken") {
+        /// The commit that holds the files of the fork as they were.
+        snapshot: String,
+        /// The top of the checkout they went into, absolute.
+        to: String,
+        /// The files that were changed, by their paths in it.
+        files: Vec<String>,
+    },
+    /// The last take that still stood was reversed, so its changes can be taken again.
+    ForkUntaken("fork.untaken") {
+        /// The commit that take had.
+        snapshot: String,
+    },
+    /// The session was started, or resumed, as one that may not write to its project, and a
+    /// resume keeps it to that. The sandbox enforces it where it can. One a fork copied from
+    /// its source says nothing of the fork.
+    SessionReadOnly("session.read_only") {},
     UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,
+        /// What the owner typed, before hooks and expansion added to it. Absent when
+        /// that is all the content is, or nobody typed it.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        typed: Option<String>,
         /// Delivered into a turn that was already running, rather than opening
         /// one. Absent for the message that starts a turn, so a log written before
         /// steering existed reads as it always did.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         steered: bool,
+        /// What the message was queued as, when `message.queued` recorded it. It is no
+        /// longer queued from here on, and a record of its own would leave a crash
+        /// between the two in which the message is sent twice.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        queue_id: Option<QueueId>,
     },
-    /// A steered input was refused by a `user_message` hook before it was
-    /// committed. The surface drops that input from its steering dock; what was
-    /// queued behind it remains for the task that drives the session to queue.
+    /// Text that somebody handed to the session and said is not their own, such as an
+    /// issue or an email. It is not the owner speaking: it names no session title, and
+    /// nothing takes it for something they asked for.
+    OutsideMessage("outside.message") {
+        msg_id: MsgId,
+        /// As the model reads it. The first and the last part are Servo's: they say where
+        /// the text came from, and hold a token that it cannot know. Between them are the
+        /// files and the text, which [`outside_words`](crate::protocol::outside_words) reads.
+        content: Vec<ContentPart>,
+        /// What the sender calls the place it came from.
+        from: String,
+        /// Delivered into a turn that was already running, rather than opening one.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steered: bool,
+        /// What it was queued as, as in `user.message`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        queue_id: Option<QueueId>,
+    },
+    /// A person's message that the model has not read. It is written before its sender
+    /// is told that the session has it, so it outlives the process.
+    ///
+    /// The message waits until a `user.message` or an `outside.message` names its
+    /// `queue_id` or a `message.withdrawn` does. When the log ends before that, it was never sent, and
+    /// opening the session again does not send it. Sending it then, while a turn runs,
+    /// queues it again under the same id, which moves it to where it waits from now on.
+    MessageQueued("message.queued") {
+        queue_id: QueueId,
+        /// As it was typed, redacted.
+        text: String,
+        /// The files that came with it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        attachments: Vec<ContentPart>,
+        /// Where in `text` the person typed the name of a file or a skill, in bytes. What
+        /// they name is read when the turn that carries the message starts, so only
+        /// `user.message` holds it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        expand: Vec<Range<usize>>,
+        /// It was left for the turn that was running, which reads it at its next round,
+        /// rather than for a turn of its own.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        steering: bool,
+        /// It went ahead of the turns that waited, rather than behind them.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        front: bool,
+        /// The line as the person typed it, when `text` is not that.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        typed: Option<String>,
+        /// Where the text came from, when it is not the sender's own. The model then reads
+        /// it as an `outside.message`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        from: Option<String>,
+    },
+    /// A queued message left the queue without being sent.
+    MessageWithdrawn("message.withdrawn") {
+        queue_id: QueueId,
+        why: Withdrawal,
+    },
+    /// A steered input was refused by a `user_message` hook, or for a skill it names that
+    /// could not be loaded, before it was committed. The surface drops that input from its
+    /// steering dock; what was queued behind it remains for the task that drives the
+    /// session to queue.
     SteerRefused("steer.refused") {
         turn_id: TurnId,
     },
@@ -1285,6 +1502,25 @@ event_payload! {
         /// Absent means the default, which is how every earlier log reads.
         @serde(default, skip_serializing_if = "Dialect::is_default")
         dialect: Dialect,
+        /// The output limit sent when `params` sets none, for an API that
+        /// requires one.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        max_output_tokens: Option<u64>,
+        /// How long the provider keeps the cache entries `cache_markers` asked
+        /// for. Absent means its default.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_ttl: Option<CacheTtl>,
+        /// The conversation whose prompt cache the request was sent under: this
+        /// session's, or that of the session it was forked from or started by.
+        /// Recorded for an API that takes such a key.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_key: Option<String>,
+        /// A digest of the conversation as sent: the system prompt, the tools,
+        /// every message, and which reasoning went back. A later request sends
+        /// this reply's reasoning only where it matches. Recorded for an API that
+        /// rejects reasoning when anything before it changed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        thinking_digest: Option<Sha256Hex>,
         /// The transcript message ids this request cites, as schema v1-v3
         /// recorded them. Schema v4 records [`message_count`] and
         /// [`message_ids_hash`] instead; old logs remain readable.
@@ -1303,13 +1539,16 @@ event_payload! {
         /// How many context edits were in force when the view was built.
         @serde(default, skip_serializing_if = "is_zero_u64")
         context_edits: u64,
-        /// The messages a `ModelRequest` hook left in the request, as the JSON
-        /// array of the canonical `Message` list, when the hook changed them.
+        /// What differs between the messages sent and the ones the log gives, as
+        /// `{"changes":[{"at":N,"removed":N,"messages":[...]}]}`. Each change
+        /// puts its messages where the log's view has `removed` messages from
+        /// index `at` on.
         ///
         /// The transcript the count and hash cite is what was sent unless a
         /// hook, redaction, or a context policy that cannot be replayed changed
-        /// it; then this blob holds what went out. Absent means the transcript
-        /// and `context_policy` fully determine the message list.
+        /// it. Absent means the transcript and `context_policy` fully determine
+        /// the message list. Older logs cite the JSON array of every message
+        /// sent instead.
         @serde(default, skip_serializing_if = "Option::is_none")
         messages_blob: Option<BlobRef>,
         /// The tool list a hook left in the request, as the JSON array of the
@@ -1321,6 +1560,13 @@ event_payload! {
         system_prompt_sha256: Sha256Hex,
         body_sha256: Sha256Hex,
         body_len: u64,
+    },
+    /// The provider rejected reasoning that was sent back, so none recorded up to
+    /// and including the reply `through` is sent again. `req_id` is the rejected
+    /// request.
+    ThinkingDropped("thinking.dropped") {
+        req_id: ReqId,
+        through: MsgId,
     },
     ModelRetry("model.retry") {
         req_id: ReqId,
@@ -1414,14 +1660,22 @@ event_payload! {
         timeout_s: u64,
         @serde(default, skip_serializing_if = "Option::is_none")
         shell: Option<String>,
+        /// Why it was let run. Absent when a plugin answered the question about it, and in
+        /// a log that was written before this was recorded.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        allowed: Option<Allowance>,
     },
     ToolFinished("tool.finished") {
         call_id: CallId,
         @serde(flatten)
         outcome: ExecOutcome,
+        /// The named shell the call ran in started clean, because the session
+        /// held nothing under that name.
         shell_reset: bool,
         @serde(default, skip_serializing_if = "Option::is_none")
         cwd: Option<String>,
+        @serde(flatten)
+        shell: ShellRecord,
         /// What hooks recorded about the result, after redaction.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         annotations: Vec<OutputAnnotation>,
@@ -1594,6 +1848,37 @@ event_payload! {
         decision: ApprovalDecision,
         by: ApprovalBy,
     },
+    /// A model reviewed a line in the permission mode `auto`, or the line was flagged
+    /// unreviewed because nobody could read it.
+    PermissionReviewed("permission.reviewed") {
+        /// The call the line belongs to. Absent for a job.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        call_id: Option<CallId>,
+        /// The whole line, after redaction.
+        line: String,
+        /// How much the reviewer was shown.
+        context: ReviewContext,
+        /// Empty when the review failed or none was made.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        answers: Vec<ReviewAnswer>,
+        /// The probability from which a decision model's answer counted as a yes.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        flag_above: Option<f64>,
+        result: ReviewResult,
+        /// Why it was flagged.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reason: Option<String>,
+        /// The version of the questions' wording. 0 when none was asked.
+        @serde(default)
+        wording: u32,
+        latency_ms: u64,
+        /// The `model.side_request` records of the review.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        req_ids: Vec<ReqId>,
+        /// What went wrong, for a review that failed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        error: Option<String>,
+    },
     /// A line needs permission before it runs. Nothing of it has started, unless
     /// `rerun` says otherwise.
     PermissionRequested("permission.requested") {
@@ -1620,6 +1905,9 @@ event_payload! {
         /// that records it.
         @serde(default, skip_serializing_if = "Option::is_none")
         agent: Option<AskingAgent>,
+        /// The named shell the line runs in.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        shell: Option<AskingShell>,
     },
     /// The answer to one permission question.
     PermissionResolved("permission.resolved") {
@@ -1692,6 +1980,26 @@ event_payload! {
         @serde(flatten)
         result: AnswerResult,
     },
+    /// A run began that goes on whether or not anybody watches it. The session is held
+    /// to its terms until the `run.ended` that follows, also when it is opened again
+    /// after its process died.
+    RunStarted("run.started") {
+        @serde(flatten)
+        terms: RunTerms,
+    },
+    /// That run is over, which can be before its session is.
+    RunEnded("run.ended") {
+        /// Its last turn. Absent when it had none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        turn_id: Option<TurnId>,
+        reason: TurnReason,
+        /// What stopped it, when something did.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        stopped_by: Option<StoppedBy>,
+        /// Whether its answer fits the schema it was given.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        result: Option<AnswerResult>,
+    },
     /// A plugin-authored record, namespaced by the plugin that wrote it. The
     /// data is opaque to the core and must carry metadata only.
     PluginEvent("plugin.event") {
@@ -1699,6 +2007,78 @@ event_payload! {
         kind: String,
         data: Value,
     },
+}
+
+/// The named shell a `bash` call ran in, and what became of its state. Empty for
+/// a call that named none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ShellRecord {
+    /// Its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    /// The folder its next command starts in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_cwd: Option<String>,
+    /// Why the command's folder and variables were not kept, when they were not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_unsaved: Option<String>,
+    /// The shell that was dropped to make room for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_replaced: Option<String>,
+}
+
+impl ShellRecord {
+    #[must_use]
+    pub fn new(shell: impl Into<String>, cwd: impl Into<String>) -> Self {
+        Self {
+            shell: Some(shell.into()),
+            shell_cwd: Some(cwd.into()),
+            shell_unsaved: None,
+            shell_replaced: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_unsaved(mut self, why: Option<String>) -> Self {
+        self.shell_unsaved = why;
+        self
+    }
+
+    #[must_use]
+    pub fn with_replaced(mut self, name: Option<String>) -> Self {
+        self.shell_replaced = name;
+        self
+    }
+
+    /// What a result's first line says about the shell, or `None` for a call that
+    /// named none. `new` is [`EventPayload::ToolFinished`]'s `shell_reset`.
+    #[must_use]
+    pub fn header(&self, new: bool) -> Option<String> {
+        let mut said = format!("shell={}", self.shell.as_deref()?);
+        let notes: Vec<String> = [
+            new.then(|| "new".to_owned()),
+            self.shell_replaced
+                .as_ref()
+                .map(|name| format!("replaced {name}")),
+            self.shell_unsaved
+                .as_ref()
+                .map(|why| format!("state not saved: {why}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !notes.is_empty() {
+            said.push_str(&format!(" ({})", notes.join("; ")));
+        }
+        if let Some(cwd) = &self.shell_cwd {
+            // The header is one line, whatever a folder is called.
+            let cwd = display_safe(cwd).replace(char::is_control, "?");
+            said.push_str(&format!(" cwd={cwd}"));
+        }
+        Some(said)
+    }
 }
 
 /// How a command ended, shared by `tool.finished` and `shell.finished`.

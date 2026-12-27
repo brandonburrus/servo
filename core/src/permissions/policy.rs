@@ -1,8 +1,9 @@
 //! What a line is held against: entries, a mode, and the owner's answers.
 
 use servo_agent_sdk::{
-    CommandGlob, FileRule, PathGlob, PermissionAccess, PermissionEntry, PermissionKind,
-    PermissionMode, PermissionModeSource, PermissionPattern, PermissionVerdict, Result,
+    Allowance, AllowedBy, CommandGlob, FileRule, PathGlob, PermissionAccess, PermissionEntry,
+    PermissionKind, PermissionMode, PermissionModeSource, PermissionPattern, PermissionVerdict,
+    Result,
 };
 
 use super::inherit::Inherited;
@@ -150,6 +151,23 @@ impl Policy {
             .map(|file| file.rule.clone())
             .filter(|rule| rule.verdict != PermissionVerdict::Allow)
             .collect()
+    }
+
+    /// The file that sets the mode, when one does.
+    pub(crate) fn mode_file(&self) -> Option<String> {
+        match &self.mode_source {
+            PermissionModeSource::Config(file) => Some(file.clone()),
+            _ => None,
+        }
+    }
+
+    /// `by` as what let a line run while this is the policy.
+    pub(crate) fn allowance(&self, by: AllowedBy) -> Allowance {
+        let allowance = Allowance::new(by, self.mode);
+        match by {
+            AllowedBy::Mode => allowance.with_source(self.mode_file()),
+            _ => allowance,
+        }
     }
 
     /// Whether anything could be refused or asked about. Until something can, a

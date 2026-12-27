@@ -4,7 +4,8 @@
 Coverage is measured by ``task coverage`` (``cargo-llvm-cov`` over the unit and
 integration suite; ``servo-agent-e2e`` is excluded) and this script turns the lcov it
 writes into a gate: every measured crate must reach its floor, and the table it
-prints is what the CI job appends to the run summary.
+prints is what the CI job appends to the run summary. CI runs the suite in parts, each
+with a report of its own, and a line is covered when any of them ran it.
 
 The floors are a ratchet, not an aspiration. A crate sits at its floor from the
 day the gate lands, and the way to raise one is to write the tests and raise the
@@ -96,29 +97,33 @@ def manifests(root: Path) -> dict[Path, str]:
     return found
 
 
-def read_lcov(path: Path, owners: dict[Path, str]) -> dict[str, Crate]:
-    crates: dict[str, Crate] = {}
+def read_lcov(paths: list[Path], owners: dict[Path, str]) -> dict[str, Crate]:
+    """The executable lines of every crate, over the reports of all parts of a run."""
     # Deepest first: a file belongs to the nearest manifest above it, and a nested
     # crate must not be claimed by the workspace member that contains it.
     by_depth = sorted(owners.items(), key=lambda item: -len(item[0].parts))
-    owner: str | None = None
-    for line in path.read_text().splitlines():
-        if line.startswith("SF:"):
-            # Resolved once per file: doing it per line cost most of a minute.
-            source = Path(line[3:]).resolve()
-            # None outside the workspace: an instrumented dependency, not ours.
-            owner = next(
-                (crate for directory, crate in by_depth if source.is_relative_to(directory)),
-                None,
-            )
-        elif line.startswith("DA:") and owner is not None:
-            _, count = line[3:].split(",", 1)
+    lines: dict[Path, dict[str, bool]] = {}
+    for path in paths:
+        covered: dict[str, bool] = {}
+        for line in path.read_text().splitlines():
+            if line.startswith("SF:"):
+                # Resolved once per file: doing it per line cost most of a minute.
+                covered = lines.setdefault(Path(line[3:]).resolve(), {})
+            elif line.startswith("DA:"):
+                number, count = line[3:].split(",", 1)
+                covered[number] = covered.get(number, False) or int(count) > 0
+
+    crates: dict[str, Crate] = {}
+    for source, covered in lines.items():
+        # None outside the workspace: an instrumented dependency, not ours.
+        owner = next(
+            (crate for directory, crate in by_depth if source.is_relative_to(directory)),
+            None,
+        )
+        if owner is not None and covered:
             crate = crates.setdefault(owner, Crate(owner))
-            crate.total += 1
-            if int(count) > 0:
-                crate.covered += 1
-        elif line == "end_of_record":
-            owner = None
+            crate.total += len(covered)
+            crate.covered += sum(covered.values())
     return crates
 
 
@@ -135,7 +140,12 @@ def table(crates: list[Crate]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("lcov", type=Path, help="the lcov file cargo-llvm-cov wrote")
+    parser.add_argument(
+        "lcov",
+        type=Path,
+        nargs="+",
+        help="the lcov files cargo-llvm-cov wrote, one for each part of the run",
+    )
     parser.add_argument(
         "--summary",
         type=Path,
@@ -143,12 +153,13 @@ def main() -> int:
     )
     artifacts = parser.parse_args()
 
-    if not artifacts.lcov.is_file():
-        print(
-            f"check-coverage: {artifacts.lcov} does not exist; run `task coverage`",
-            file=sys.stderr,
-        )
-        return 1
+    for lcov in artifacts.lcov:
+        if not lcov.is_file():
+            print(
+                f"check-coverage: {lcov} does not exist; run `task coverage`",
+                file=sys.stderr,
+            )
+            return 1
 
     root = workspace_root(Path(__file__).resolve().parent)
     crates = read_lcov(artifacts.lcov, manifests(root))

@@ -21,11 +21,11 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, HostContext,
-    Manifest, Message, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
-    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
-    RegisteredProvider, Registry, Result, SecretStore, SettingsLayer, StreamRedaction, ToolCall,
-    Warning,
+    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
+    HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
+    PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
+    RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
+    StreamRedaction, ToolCall, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -106,6 +106,7 @@ impl std::error::Error for PluginError {}
 /// then shared behind an `Arc`, so it is immutable by construction.
 #[derive(Debug)]
 pub struct PluginSet {
+    linked: Vec<Arc<dyn Plugin>>,
     installed: Vec<Installed>,
     contributions: Contributions,
     warnings: Vec<Warning>,
@@ -264,7 +265,9 @@ impl PluginSet {
         check_slash_commands(&contributions)?;
         check_secret_stores(&contributions)?;
         check_redactors(&contributions)?;
+        check_dictations(&contributions)?;
         check_providers(&contributions)?;
+        check_reviewers(&contributions)?;
         check_context_policies(&contributions)?;
         check_statuses(&contributions)?;
         check_external_commands(&contributions, program, runnable)?;
@@ -287,11 +290,21 @@ impl PluginSet {
         warnings.extend(yielded);
 
         Ok(Self {
+            linked: plugins.to_vec(),
             installed,
             dormant_frontends,
             contributions,
             warnings,
         })
+    }
+
+    /// The plugins themselves, in load order, enabled or not.
+    ///
+    /// A session's reload registers these again, so that one can hand what it holds, such
+    /// as its running servers, to what it registers next.
+    #[must_use]
+    pub fn linked(&self) -> &[Arc<dyn Plugin>] {
+        &self.linked
     }
 
     /// Every plugin the build links, in load order, enabled or not.
@@ -364,6 +377,18 @@ impl PluginSet {
             hooks.extend_from_slice(self.contributions.child_hooks());
         }
         hooks
+    }
+
+    /// The sources of what changed in the files, in registration order.
+    #[must_use]
+    pub fn change_sources(&self) -> &[servo_agent_sdk::RegisteredChangeSource] {
+        self.contributions.change_sources()
+    }
+
+    /// The sources of what was spent, in registration order.
+    #[must_use]
+    pub fn spending_sources(&self) -> &[servo_agent_sdk::RegisteredSpendingSource] {
+        self.contributions.spending_sources()
     }
 
     /// The spend limits the config sets, and `None` when no enabled plugin keeps a
@@ -449,12 +474,9 @@ impl PluginSet {
         executor: &str,
     ) -> std::result::Result<(), PluginError> {
         for (name, api) in providers {
-            if self.provider(api).is_none() {
-                let known: Vec<&str> = self
-                    .contributions
-                    .providers()
-                    .iter()
-                    .map(|registered| registered.item().api())
+            if !provider_apis(&self.contributions).any(|(known, _)| known == api) {
+                let known: Vec<&str> = provider_apis(&self.contributions)
+                    .map(|(api, _)| api)
                     .collect();
                 let hint = if known.is_empty() {
                     "no provider plugins are enabled".to_owned()
@@ -623,27 +645,51 @@ fn check_executors(contributions: &Contributions) -> std::result::Result<(), Plu
     Ok(())
 }
 
+/// Every provider api the plugins serve and the plugin that does, those for models
+/// that only answer questions included.
+fn provider_apis(contributions: &Contributions) -> impl Iterator<Item = (&str, &str)> {
+    let ordinary = contributions
+        .providers()
+        .iter()
+        .map(|registered| (registered.item().api(), registered.plugin()));
+    let deciding = contributions
+        .decision_providers()
+        .iter()
+        .map(|registered| (registered.item().api(), registered.plugin()));
+    ordinary.chain(deciding)
+}
+
+/// Commands are reviewed once, so two reviewers would leave open which one it is.
+fn check_reviewers(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let [first, second, ..] = contributions.reviewers() else {
+        return Ok(());
+    };
+    Err(PluginError::new(
+        format!(
+            "the {} and {} plugins both register a reviewer",
+            first.plugin(),
+            second.plugin()
+        ),
+        "only one plugin can review commands; disable the other",
+    ))
+}
+
 fn check_providers(contributions: &Contributions) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
-    for registered in contributions.providers() {
-        let api = registered.item().api();
+    for (api, plugin) in provider_apis(contributions) {
         if api.is_empty() {
             return Err(PluginError::new(
-                format!(
-                    "the {} plugin registered a provider with an empty api",
-                    registered.plugin()
-                ),
+                format!("the {plugin} plugin registered a provider with an empty api"),
                 "an api id must be a non-empty string",
             ));
         }
         if let Some((_, first)) = seen.iter().find(|(id, _)| *id == api) {
-            let (first, second) = (*first, registered.plugin());
             return Err(PluginError::new(
-                format!("the {first} and {second} plugins both register provider api {api}"),
+                format!("the {first} and {plugin} plugins both register provider api {api}"),
                 "only one provider factory can serve an api id; rename or disable one",
             ));
         }
-        seen.push((api, registered.plugin()));
+        seen.push((api, plugin));
     }
     Ok(())
 }
@@ -1409,6 +1455,9 @@ impl RedactionBoundary {
                     api_error.kind = api_error.kind.map(&redact);
                     api_error.code = api_error.code.map(&redact);
                     api_error.param = api_error.param.map(&redact);
+                    api_error.error_kind = api_error
+                        .error_kind
+                        .map(|kind| ErrorKind::new(redact(kind.as_str().to_owned())));
                     api_error
                 }),
             },
@@ -1545,7 +1594,7 @@ impl RedactionFamily {
 /// out, which counts per string and so differs between a block and a run of
 /// blocks. Another redactor's notice stays, which only makes two results look
 /// different, and different results are treated as the unsafe case.
-fn without_notices(text: &str) -> String {
+pub(crate) fn without_notices(text: &str) -> String {
     let mut parts = text.split("\n[redacted ");
     let mut kept = parts.next().unwrap_or_default().to_owned();
     for part in parts {
@@ -1791,6 +1840,15 @@ impl RedactionPass {
         (copied > 0).then(|| redacted + &text[copied..])
     }
 
+    /// Redact a name in place. It stays one line, so nothing says how much was taken out.
+    pub(crate) fn name(&self, name: &mut String) -> bool {
+        let changed = self.text(name);
+        if changed {
+            *name = without_notices(name);
+        }
+        changed
+    }
+
     /// Redact an optional string in place.
     pub(crate) fn optional(&self, text: &mut Option<String>) -> bool {
         text.as_mut().is_some_and(|text| self.text(text))
@@ -1853,6 +1911,23 @@ impl RedactionPass {
         }
     }
 
+    /// Drop the provider data on a streamed piece when a secret is in it. It cannot
+    /// be redacted in place, because an endpoint takes back only what it wrote.
+    pub(crate) fn provider_data(&self, delta: &mut ModelDelta) {
+        let opaque = match delta {
+            ModelDelta::Reasoning(thought) => &mut thought.opaque,
+            ModelDelta::Text(text) => &mut text.opaque,
+            ModelDelta::ToolCall { opaque, .. } => opaque,
+            _ => return,
+        };
+        if opaque
+            .as_ref()
+            .is_some_and(|data| self.json_strings(&mut data.value().clone()))
+        {
+            *opaque = None;
+        }
+    }
+
     /// Redact a tool call's name and JSON arguments in place.
     pub(crate) fn tool_call(&self, call: &mut ToolCall) -> bool {
         let name = self.text(&mut call.name);
@@ -1865,6 +1940,15 @@ impl RedactionPass {
         match message {
             Message::User { content, name } => {
                 let mut changed = self.optional(name);
+                for part in content {
+                    if let ContentPart::Text { text } = part {
+                        changed |= self.text(text);
+                    }
+                }
+                changed
+            }
+            Message::Outside { content, from } => {
+                let mut changed = self.name(from);
                 for part in content {
                     if let ContentPart::Text { text } = part {
                         changed |= self.text(text);
@@ -1985,6 +2069,21 @@ fn check_redactors(contributions: &Contributions) -> std::result::Result<(), Plu
             ));
         }
         seen = Some(registered.plugin());
+    }
+    Ok(())
+}
+
+/// Two plugins cannot both write what they hear into one prompt field.
+fn check_dictations(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    if let [first, second, ..] = contributions.dictations() {
+        return Err(PluginError::new(
+            format!(
+                "the {} and {} plugins both install a source of spoken text",
+                first.plugin(),
+                second.plugin()
+            ),
+            "a prompt field listens to one source; remove one of the plugins",
+        ));
     }
     Ok(())
 }
@@ -2503,13 +2602,14 @@ fn is_enabled(
     Ok(false)
 }
 
-/// What `servo-agent-core` contributes: the loop, the built-in provider and executor,
+/// What `servo-agent-core` contributes: the loop, the built-in providers and executor,
 /// the system prompt.
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
 /// session without the loop is not a session. It registers the built-in
-/// `chat_completions` provider factory, `none` executor, and identity context
-/// policy through the same [`Registry`] path plugins use.
+/// `chat_completions`, `messages`, `responses`, `generate_content`, and
+/// `interactions` provider factories, `none` executor, and identity context policy through the same
+/// [`Registry`] path plugins use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CorePlugin;
 
@@ -2519,7 +2619,7 @@ impl Plugin for CorePlugin {
         Manifest::new(
             "core",
             env!("CARGO_PKG_VERSION"),
-            "The agent loop, the built-in provider and executor, and the system prompt",
+            "Runs the agent loop and reaches the built-in model providers.",
         )
     }
 
@@ -2530,6 +2630,11 @@ impl Plugin for CorePlugin {
         config.expect_no_settings()?;
         registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
         registry.provider(std::sync::Arc::new(crate::provider::ChatCompletionsFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::MessagesFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::ResponsesFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::GenerateContentFactory));
+        registry.provider(std::sync::Arc::new(crate::provider::InteractionsFactory));
+        registry.decision_provider(std::sync::Arc::new(crate::provider::SystemOneFactory));
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
@@ -2732,7 +2837,9 @@ pub async fn diagnose_plugins(
     if let Err(error) = check_redactors(&contributions) {
         diagnosis.errors.push(error);
     }
-    if let Err(error) = check_providers(&contributions) {
+    if let Err(error) =
+        check_providers(&contributions).and_then(|()| check_reviewers(&contributions))
+    {
         diagnosis.errors.push(error);
     }
     if let Err(error) = check_context_policies(&contributions) {

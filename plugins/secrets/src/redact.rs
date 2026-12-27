@@ -112,6 +112,18 @@ impl ModelRequestHook for RedactionHook {
                         }
                     }
                 }
+                Message::Outside { content, from } => {
+                    let texts = content.iter_mut().filter_map(|part| match part {
+                        ContentPart::Text { text } => Some(text),
+                        _ => None,
+                    });
+                    for text in texts.chain([from]) {
+                        let redaction = redactor.redact(text, &known);
+                        if redaction.count > 0 {
+                            *text = redaction.text;
+                        }
+                    }
+                }
                 Message::Developer { content } | Message::Report { content } => {
                     let redaction = redactor.redact(content, &known);
                     if redaction.count > 0 {

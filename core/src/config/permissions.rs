@@ -11,12 +11,15 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
     CommandGlob, ConfigScope, Error, FileRule, PathGlob, PermissionAccess, PermissionMode,
-    PermissionModeSource, PermissionVerdict,
+    PermissionModeSource, PermissionVerdict, ReviewContext,
 };
 
 use super::extract::{bool_field, located};
 use super::files::{self, KeyPath, LayerSource, Origins};
-use super::{CommandRule, ConfigError, GuardedFile, PermissionsConfig, from_override, keys};
+use super::{
+    AutoConfig, CommandRule, ConfigError, GuardedFile, PermissionsConfig, ReviewPolicy,
+    from_override, keys,
+};
 
 /// Read `permissions` from `layers`, except for its `approval` block.
 pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, ConfigError> {
@@ -33,6 +36,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
         commands: rules(owner.commands()?),
         files: rules(owner.files()?),
         read_only_commands: owner.read_only_commands()?.unwrap_or(true),
+        auto: owner.auto(false)?,
         ..PermissionsConfig::default()
     };
     // `-c` is the owner's last word, over a project's as well.
@@ -41,6 +45,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
         let project = Block::of(&layer.value, &layer.path);
         config.commands.extend(rules(project.commands()?));
         config.files.extend(rules(project.files()?));
+        config.auto.flag.extend(project.auto(true)?.flag);
         if let Some(mode) = project.mode()?
             && config
                 .project_mode
@@ -104,7 +109,7 @@ impl Block {
                 &self.origins,
                 &key(&["mode"]),
                 format!("permissions.mode is {value}, which is not a permission mode"),
-                "use all or manual",
+                "use all, auto, or manual",
             )),
         }
     }
@@ -115,6 +120,75 @@ impl Block {
         };
         let name = "read_only_commands";
         bool_field(permissions, name, &self.origins, &key(&[name]))
+    }
+
+    /// What `permissions.auto` says.
+    pub(super) fn auto(&self, from_project: bool) -> Result<AutoConfig, ConfigError> {
+        let context = match self.value.pointer("/permissions/auto/context") {
+            None => ReviewContext::default(),
+            Some(value) => value
+                .as_str()
+                .and_then(ReviewContext::parse)
+                .ok_or_else(|| {
+                    located(
+                        &self.origins,
+                        &key(&["auto", "context"]),
+                        format!("permissions.auto.context is {value}, which is not a level"),
+                        "use minimal, commands, or scripts",
+                    )
+                })?,
+        };
+        Ok(AutoConfig {
+            context,
+            allow: self.policy("allow", from_project)?,
+            flag: self.policy("flag", from_project)?,
+        })
+    }
+
+    fn policy(&self, name: &str, from_project: bool) -> Result<Vec<ReviewPolicy>, ConfigError> {
+        const MOST_ENTRIES: usize = 50;
+        const MOST_CHARACTERS: usize = 500;
+        let path = key(&["auto", name]);
+        let shown = keys::display(&path);
+        let Some(value) = self
+            .value
+            .get("permissions")
+            .and_then(|permissions| permissions.get("auto")?.get(name))
+        else {
+            return Ok(Vec::new());
+        };
+        let refuse = |problem: String| {
+            located(
+                &self.origins,
+                &path,
+                problem,
+                format!(
+                    "write {shown} as a list of at most {MOST_ENTRIES} sentences, each at most \
+                     {MOST_CHARACTERS} characters"
+                ),
+            )
+        };
+        let entries = value.as_array().map(Vec::as_slice).unwrap_or_default();
+        if entries.len() > MOST_ENTRIES {
+            return Err(refuse(format!("{shown} has {} entries", entries.len())));
+        }
+        entries
+            .iter()
+            .map(|entry| {
+                let text = entry.as_str().unwrap_or_default().trim();
+                if text.is_empty() {
+                    return Err(refuse(format!("{shown} has an entry that says nothing")));
+                }
+                if text.chars().count() > MOST_CHARACTERS {
+                    return Err(refuse(format!("{shown} has an entry that is too long")));
+                }
+                Ok(ReviewPolicy {
+                    text: text.to_owned(),
+                    source: self.source(&path),
+                    from_project,
+                })
+            })
+            .collect()
     }
 
     /// The command entries, each with the key it is written at.

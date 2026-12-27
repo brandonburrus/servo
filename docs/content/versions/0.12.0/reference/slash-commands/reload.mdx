@@ -1,0 +1,48 @@
+---
+title: /reload
+description: "Reload config, plugin registrations, the system prompt, and session wiring for later turns."
+order: 54
+---
+
+`/reload` rebuilds the session from the current configuration without starting a
+new session. It re-reads user and trusted project config (any `-c` overrides
+Servo was started with still apply), reloads the plugin set and re-renders the
+system prompt, then swaps in rebuilt hook chains, commands, provider, executor,
+context policy, slash commands, prompt, and redaction.
+
+Subsequent turns use the new wiring; the transcript and session ID stay the
+same. A reload never takes redaction away: if the reloaded plugin set has no
+redactor, as after disabling `secrets`, the session and the children it spawns
+afterwards keep the one it had until the session ends. The level set with
+[`/effort`](/reference/slash-commands/effort/) stays in force while the reloaded
+model still declares it.
+
+A level it no longer declares is cleared, so the model's configured default
+applies, and a reload whose provider cannot carry the resulting level is
+refused. Logging and telemetry settings are not re-applied: changes to them take
+effect at the next session start or resume.
+
+It takes no arguments and is idle-only. While a turn, a hosted plugin command,
+or a command you ran with `!` is running, `/reload` refuses rather than
+interrupting it. If any step fails, the session keeps its previous prompt,
+plugins, hooks, commands, provider, executor, and policy.
+
+On success `/reload` answers with one line. It also warns, without stopping the
+reload, when:
+
+- the sandbox executor or network policy differs from what the session was
+  running, with the old and new values;
+- a setting is ignored, as `extra_body.reasoning_effort` is;
+- the reasoning effort you chose with `/effort` was cleared.
+
+A reload that changes the system prompt starts a new cached prefix on the next
+request. To read the prompt, use
+[`/system-prompt`](/reference/slash-commands/system-prompt/). A plugin that owns
+a frontend takes effect only in the next session; use `/plugin` to change
+enablement and see when each change applies.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [servo plugin](/reference/commands/plugin/)
+- [Servo Events](/reference/servo-events/)

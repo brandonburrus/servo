@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Command, PathPlaces, PermissionAccess, PermissionCause, PermissionMode, PermissionModeSource,
-    PermissionVerdict,
+    Command, PathPlaces, PermissionAccess, PermissionCause, PermissionCheck, PermissionCheckPart,
+    PermissionMode, PermissionModeSource, PermissionVerdict,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::links::{Links, plain};
 use super::reader::read_line;
-use super::{Policy, Surroundings, examine};
+use super::{Allowed, Policy, Surroundings, examine};
 use crate::config::PermissionsConfig;
 use crate::session::{checkout_of, settle_hosted, spelled};
 
@@ -55,6 +55,11 @@ pub struct Explanation {
     /// Why the line could not be read, when it would be asked about for that.
     pub unreadable: Option<String>,
     pub mode: PermissionMode,
+    /// The mode is `auto` and no entry decides the line, so the reviewer would.
+    pub reviewed: bool,
+    /// All it does is edit the project's own files, which needs no review where a
+    /// checkpoint can take it back.
+    pub plain_edit: bool,
     pub parts: Vec<ExplainedPart>,
 }
 
@@ -99,8 +104,29 @@ pub async fn explain_permissions(
         path: place.path,
         confined: place.confined,
         hosted: Arc::new(place.hosted),
+        shell: None,
     };
-    let mut examined = examine(line, &policy, &around);
+    explain(line, &policy, &around).await
+}
+
+/// Say what `policy` makes of `line` in a session, for whoever asks before it runs.
+pub(crate) async fn check_permissions(
+    line: &str,
+    policy: Arc<Policy>,
+    around: Surroundings,
+) -> PermissionCheck {
+    let found = explain(line, &policy, &around).await;
+    let parts = found.parts.into_iter().map(|part| {
+        let text = part.command.or(part.path).unwrap_or_default();
+        PermissionCheckPart::new(text, part.access, part.verdict, part.cause)
+    });
+    PermissionCheck::new(found.verdict, parts.collect())
+        .with_reviewed(found.reviewed)
+        .with_unreadable(found.unreadable)
+}
+
+async fn explain(line: &str, policy: &Policy, around: &Surroundings) -> Explanation {
+    let mut examined = examine(line, policy, around);
     settle_hosted(
         &mut examined,
         &around.hosted,
@@ -116,7 +142,7 @@ pub async fn explain_permissions(
         };
         (policy.mode == PermissionMode::All).then(|| PermissionCause::mode(policy.mode, source))
     };
-    let reading = read_line(line, &around);
+    let reading = read_line(line, around);
     let mut parts: Vec<ExplainedPart> = Vec::new();
     for command in &reading.commands {
         let words = command.argv();
@@ -144,6 +170,15 @@ pub async fn explain_permissions(
                         rule.verdict == PermissionVerdict::Allow && rule.glob.covers(&words)
                     })
                     .map(|rule| PermissionCause::entry(rule.glob.as_str(), rule.source.clone()))
+                    .or_else(|| {
+                        let answers = policy.answers.iter();
+                        let mut globs = answers.filter_map(|answer| match answer {
+                            Allowed::Command(glob) => Some(glob),
+                            _ => None,
+                        });
+                        let glob = globs.find(|glob| glob.covers(&words))?;
+                        Some(PermissionCause::entry(glob.as_str(), None))
+                    })
                     .or_else(by_mode),
             },
         };
@@ -205,6 +240,11 @@ pub async fn explain_permissions(
     }
     Explanation {
         verdict: examined.verdict(),
+        reviewed: examined.needs_review(),
+        plain_edit: examined
+            .review
+            .as_ref()
+            .is_some_and(|review| review.edits.is_some()),
         unreadable: examined.unreadable,
         mode: policy.mode,
         parts,

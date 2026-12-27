@@ -34,6 +34,7 @@ fn a_question_records_the_line_and_what_raised_it() {
             unreadable: None,
             rerun: false,
             agent: None,
+            shell: None,
         },
         serde_json::json!({
             "type": "permission.requested",
@@ -77,6 +78,7 @@ fn an_unreadable_line_and_a_second_run_say_so() {
             unreadable: Some("the command's name is not known".to_owned()),
             rerun: true,
             agent: None,
+            shell: None,
         },
         serde_json::json!({
             "type": "permission.requested",
@@ -139,10 +141,12 @@ fn spellings_parse_back_and_the_stricter_one_is_greater() {
     for mode in PermissionMode::MODES {
         assert_eq!(PermissionMode::parse(mode.as_str()), Some(mode));
     }
-    assert_eq!(PermissionMode::parse("auto"), None);
-    assert_eq!(PermissionMode::All.next(), PermissionMode::Manual);
+    assert_eq!(PermissionMode::parse("sometimes"), None);
+    assert_eq!(PermissionMode::All.next(), PermissionMode::Auto);
+    assert_eq!(PermissionMode::Auto.next(), PermissionMode::Manual);
     assert_eq!(PermissionMode::Manual.next(), PermissionMode::All);
-    assert!(PermissionMode::Manual > PermissionMode::All);
+    assert!(PermissionMode::Manual > PermissionMode::Auto);
+    assert!(PermissionMode::Auto > PermissionMode::All);
 
     for verdict in [
         PermissionVerdict::Allow,

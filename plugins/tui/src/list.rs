@@ -14,6 +14,7 @@ use unicode_width::UnicodeWidthChar;
 
 use servo_agent_sdk::palette::{Palette, Role};
 
+use crate::keymap::Scroll;
 use crate::palette_style::PaletteStyle;
 
 /// The columns between what a row says and what it holds against the right edge,
@@ -111,7 +112,7 @@ pub(crate) fn row(
 /// edge because nothing but this function decides where the edge ends. `ahead` sits
 /// against the left corner, `behind` against the right one, and the rule fills
 /// between them.
-fn seam(
+pub(crate) fn seam(
     corner: char,
     close: char,
     ahead: Vec<Span<'static>>,
@@ -142,7 +143,7 @@ fn seam(
 /// gives way first, then the keys, and the title is what stays.
 pub(crate) fn top(width: usize, title: &str, keys: &str, palette: &Palette) -> Line<'static> {
     let dim = palette.style(Role::Dim);
-    let with_keys = width > 8 + cells(title) + cells(keys);
+    let with_keys = !keys.is_empty() && width > 8 + cells(title) + cells(keys);
     let question = match with_keys {
         true => title.to_owned(),
         false => fit(title, width.saturating_sub(5)),
@@ -308,6 +309,17 @@ impl Window {
         } else if self.picked >= self.first + height {
             self.first = self.picked + 1 - height;
         }
+    }
+
+    /// Move the cursor as far as `scroll` says in a box of `height` rows, stopping at the
+    /// ends. The box is brought to it by [`Window::follow`].
+    pub(crate) fn scroll(&mut self, len: usize, height: usize, scroll: Scroll) {
+        let rows = scroll.rows(height);
+        self.picked = match scroll.up {
+            true => self.picked.saturating_sub(rows),
+            false => self.picked.saturating_add(rows),
+        }
+        .min(len.saturating_sub(1));
     }
 
     /// Scroll up until everything from the first row to the cursor fits.

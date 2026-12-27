@@ -7,7 +7,7 @@ use servo_agent_sdk::{
     ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, EventStream, HookOutcome,
     HookPayload, HookPoint, ModelInfo, MsgId, ReplyEnd, Result, SessionDriver, SessionId,
     SessionOps, SessionRef, SessionSnapshot, Spawned, SummarizerReply, SummarizerRequest, TurnId,
-    TurnOutcome, Usage,
+    TurnOutcome, Usage, Warning,
 };
 
 /// What the summarizer does when it is asked.
@@ -39,6 +39,8 @@ pub(crate) struct Fake {
     /// How many requests are out now, and the most that ever were.
     pub out: Mutex<(usize, usize)>,
     pub edits: Mutex<Vec<ContextEdit>>,
+    /// What was logged, by its code and its message.
+    pub logged: Mutex<Vec<(String, String)>>,
     pub hooks: Mutex<Vec<HookPayload>>,
     /// How many committed edits were present when `post_compaction` fired.
     pub post_edit_counts: Mutex<Vec<usize>>,
@@ -55,6 +57,7 @@ impl Fake {
             asked: Mutex::new(Vec::new()),
             out: Mutex::new((0, 0)),
             edits: Mutex::new(Vec::new()),
+            logged: Mutex::new(Vec::new()),
             hooks: Mutex::new(Vec::new()),
             post_edit_counts: Mutex::new(Vec::new()),
         })
@@ -181,6 +184,12 @@ impl SessionOps for Fake {
             return Err(Error::Invalid(message.clone()));
         }
         self.edits.lock().unwrap().push(edit);
+        Ok(())
+    }
+
+    async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
+        let logged = (code.to_owned(), warning.message.clone());
+        self.logged.lock().unwrap().push(logged);
         Ok(())
     }
 

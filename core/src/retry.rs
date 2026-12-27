@@ -54,6 +54,14 @@ impl RetryPolicy {
         }
     }
 
+    /// The same for a backup model, which is tried twice before the next one is.
+    pub(crate) fn of_backup(self) -> Self {
+        Self {
+            max_attempts: self.max_attempts.min(2),
+            ..self
+        }
+    }
+
     /// The wait after attempt number `attempt` (1-based) failed.
     ///
     /// Full jitter, so concurrent sessions do not retry in lockstep. An endpoint
@@ -109,6 +117,9 @@ pub struct RetryNotice {
 /// describe the same failure differently.
 #[must_use]
 pub fn error_kind(error: &Error) -> ErrorKind {
+    if let Some(stated) = error.error_kind() {
+        return stated.clone();
+    }
     ErrorKind::new(match error {
         Error::Connect(_) => ErrorKind::CONNECT,
         Error::Timeout(_) => ErrorKind::TIMEOUT,

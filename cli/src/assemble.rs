@@ -14,34 +14,41 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use servo_agent_core::storage::Room;
 use servo_agent_core::{
-    ChildHost, Children, Config, ConfigOverride, CurrentSession, Descendant, DiscardEvents,
-    Emitter, Endpoint, FANOUT_CAPACITY, Fanout, Hosting, Inherited, KeySource, LockedDir,
+    ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
+    Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, ResponseFormat, ResumeFindings, Session, SessionRefresh,
-    SessionRefresher, SessionSettings, SessionStore, StoreError, StoredKey, StoredLog, TuiConfig,
-    turn_left_open,
+    REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
+    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError,
+    StoredKey, StoredLog, TuiConfig, recorded_read_only, turn_left_open,
 };
-use servo_agent_core::{EventSink, ProjectConfigPolicy};
+use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, PermissionMode, ReasoningEffort, SessionId,
-    SpendLimits, Warning,
+    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, OpenOptions, PermissionMode,
+    ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    PromptAdornment, Reaped, Result as PluginResult, SessionOps, SlashCommandEntry,
-    StatusContribution,
+    CommandSpec, Plugin, PromptAdornment, Provider, Reaped, ReferenceSource,
+    Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
-use crate::agent::{RunAs, RunSandbox};
-use crate::app;
+use crate::agent::{RunAs, RunSandbox, read_only_note};
+use crate::app::{self, Given};
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
 use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::plan::SharedPermissions;
+use crate::plan::{Handlers, RunHooks};
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
+use crate::verbs::Load;
+use crate::waits::Waits;
+use held::{RunApproval, Said};
+
+pub(crate) mod held;
 
 /// The store, and the session's lock with every command a killed servo left
 /// running already settled.
@@ -457,21 +464,31 @@ fn lock(
     here: &str,
     skipped: &mut Vec<Warning>,
 ) -> Result<LockedDir, OpenError> {
-    let id = match request {
-        // A prefix is resolved to the one id it names before anything is locked,
-        // so the lock and the reconciliation after it are the resume's own and
-        // not a directory joined onto the store root.
-        Resume::Id(id) => store.resolve(id).map_err(missing)?,
-        Resume::Latest => {
-            let (id, bypassed) = store.latest_in(here).map_err(missing)?;
-            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
-            id
-        }
-    };
+    // A prefix is resolved to the one id it names before anything is locked,
+    // so the lock and the reconciliation after it are the resume's own and
+    // not a directory joined onto the store root.
+    let id = resolve(store, request, here, skipped)?;
     store.lock_only(&id).map_err(|error| match error {
         StoreError::SessionLocked { .. } => OpenError::Locked(sessions::fail(error)),
         _ => OpenError::Other(sessions::fail(error)),
     })
+}
+
+/// The one session `request` names, and in `skipped` what was passed over to find it.
+pub(crate) fn resolve(
+    store: &SessionStore,
+    request: &Resume,
+    here: &str,
+    skipped: &mut Vec<Warning>,
+) -> Result<SessionId, OpenError> {
+    match request {
+        Resume::Id(id) => store.resolve(id).map_err(missing),
+        Resume::Latest => {
+            let (id, bypassed) = store.latest_in(here).map_err(missing)?;
+            skipped.extend(bypassed.iter().map(sessions::skipped_warning));
+            Ok(id)
+        }
+    }
 }
 
 /// The store's refusal, keeping an absent session apart from a failed open.
@@ -558,23 +575,24 @@ pub(crate) fn spec(model: Option<&str>, stored: Option<&OpenSession>) -> Option<
 /// is the session's workspace, so the project layers are the session's and not
 /// wherever the command was typed.
 /// [`prepare_with_policy`] for a session being opened, which may be the one
-/// startup already loaded for.
+/// startup already loaded for, or, in another process, only walked the project for.
 pub(crate) fn prepare_opening(
     startup: Option<app::Startup>,
+    walk: ProjectWalk,
     spec: Option<&str>,
     cwd: Option<&str>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<app::Prepared, Fail> {
-    let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?;
-    app::prepare_opening(startup, spec, &wanted)
+    let wanted = app::sources_at(cwd.map(Path::new), policy, overrides)?.with_walk(walk);
+    app::prepare_opening(startup, spec, &wanted, overrides)
 }
 
 pub(crate) fn prepare_with_policy(
     spec: Option<&str>,
     cwd: Option<&str>,
     policy: ProjectConfigPolicy,
-    overrides: &[ConfigOverride],
+    overrides: &Given,
 ) -> Result<app::Prepared, Fail> {
     app::prepare_with_policy(spec, None, cwd.map(Path::new), policy, overrides)
 }
@@ -635,11 +653,91 @@ pub(crate) struct Request {
     pub(crate) logging: LoggingCell,
     /// How this session's project config was gated at startup.
     pub(crate) policy: ProjectConfigPolicy,
-    /// The definition a whole run follows.
-    pub(crate) run_as: Option<Arc<ChildSpec>>,
-    /// What the command line, and the session that started this process, say about
-    /// permission.
+    /// What the command line asked of this session.
+    pub(crate) first: First,
+}
+
+/// What the command line asks of the first session it opens, over what every frontend
+/// can ask for.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct First {
+    /// What it, and the session that started this process, say about permission.
     pub(crate) permissions: StartPermissions,
+    /// `--read-only`.
+    pub(crate) read_only: bool,
+    /// `--name`.
+    pub(crate) name: Option<String>,
+    /// The run that begins with this session and that it is held to, whose terms are among
+    /// what is asked for with it as well.
+    pub(crate) run: Option<RunTerms>,
+    /// `--base`: where the branch of the worktree asked for starts.
+    pub(crate) base: Option<String>,
+    /// `--agent`, until [`define`](Self::define) has read the definition.
+    pub(crate) agent: Option<String>,
+    /// The definition the session follows.
+    pub(crate) run_as: Option<Arc<ChildSpec>>,
+}
+
+impl First {
+    /// Whether this alone keeps the session from writing to its project.
+    pub(crate) fn read_only(&self) -> bool {
+        self.read_only
+            || self
+                .permissions
+                .parent
+                .as_ref()
+                .is_some_and(Inherited::read_only)
+            || self.run_as.as_ref().is_some_and(|spec| spec.read_only)
+    }
+
+    /// Read the definition [`agent`](Self::agent) names, as `dir` has it, with the model
+    /// and effort it sets where the command line set none.
+    pub(crate) fn define(
+        &mut self,
+        dir: Option<&Path>,
+        model: &mut Option<String>,
+        open: &mut OpenOptions,
+        policy: ProjectConfigPolicy,
+        overrides: &Given,
+    ) -> Result<(), Fail> {
+        let Some(name) = self.agent.take() else {
+            return Ok(());
+        };
+        let mut spec = crate::run::definition(&name, model.take(), dir, policy, overrides)?;
+        *model = spec.model.take();
+        open.effort = open.effort.take().or(spec.effort.take());
+        // The person asked for it, and is warned where nothing holds the session to it.
+        spec.allow_unenforced_read_only |= self.read_only;
+        self.run_as = Some(Arc::new(spec));
+        Ok(())
+    }
+}
+
+/// The warning of a read-only session that nothing keeps from writing to its project.
+fn unenforced_read_only(prepared: &app::Prepared) -> Warning {
+    Warning::new(
+        format!(
+            "writes to the project are not blocked: sandbox.mode is {}, which cannot enforce \
+             read-only, so the model is only told not to write",
+            prepared.config.sandbox.mode
+        ),
+        "to have them blocked, run it on macOS with sandbox.mode set to macos",
+    )
+}
+
+/// Refuse a reload that would leave a session able to write to a project it was kept
+/// from.
+fn still_holds_read_only(prepared: &app::Prepared) -> Result<(), Fail> {
+    if prepared.enforces_read_only() {
+        return Ok(());
+    }
+    Err(Fail::new(
+        format!(
+            "sandbox.mode is {}, which cannot keep a read-only session from writing to the project",
+            prepared.config.sandbox.mode
+        ),
+        "set sandbox.mode to one that can, such as the default",
+    ))
 }
 
 /// What was said about permission before a session was opened, over its config.
@@ -647,8 +745,8 @@ pub(crate) struct Request {
 pub(crate) struct StartPermissions {
     /// `--permissions`.
     pub(crate) mode: Option<PermissionMode>,
-    /// `--on-ask fail`.
-    pub(crate) end_on_ask: bool,
+    /// `--on-ask`.
+    pub(crate) on_ask: Option<OnAsk>,
     /// Whether a command of another session started this run, which may then
     /// loosen nothing, whether or not that session has permissions to hand on.
     pub(crate) nested: bool,
@@ -672,7 +770,7 @@ impl StartPermissions {
             }
             None => Permissions::new(config),
         };
-        if self.end_on_ask {
+        if self.on_ask == Some(OnAsk::Fail) {
             permissions.end_run_on_ask();
         }
         Ok(Arc::new(permissions))
@@ -689,9 +787,14 @@ pub(crate) struct Installed {
     pub(crate) hint: hint::Context,
     env: BTreeMap<String, String>,
     pub(crate) context_policy: String,
-    pub(crate) slash_commands: Vec<Arc<SlashCommandEntry>>,
+    /// What a reload registers again.
+    linked: Vec<Arc<dyn Plugin>>,
+    slash_commands: Vec<Arc<SlashCommandEntry>>,
+    slash_sources: Vec<Arc<dyn SlashCommandSource>>,
+    pub(crate) reference_sources: Vec<Arc<dyn ReferenceSource>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
+    pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
 }
 
 impl Installed {
@@ -701,10 +804,28 @@ impl Installed {
             hint: prepared.hint_context(),
             env: prepared.env.clone(),
             context_policy: prepared.plugins.context_policy().id().to_owned(),
+            linked: prepared.plugins.linked().to_vec(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            slash_sources: crate::plugins::command_sources(&prepared.plugins),
+            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
+            dictations: crate::plugins::dictations(&prepared.plugins),
         }
+    }
+
+    /// The slash commands the session has now: those its plugins registered, then those
+    /// that come and go.
+    pub(crate) fn slash_commands(&self) -> Vec<Arc<SlashCommandEntry>> {
+        let mut commands = self.slash_commands.clone();
+        let mut named = BTreeSet::new();
+        for source in &self.slash_sources {
+            commands.extend(source.commands().into_iter().filter(|command| {
+                CommandSpec::is_valid_sourced_spelling(command.name())
+                    && named.insert(command.name().to_owned())
+            }));
+        }
+        commands
     }
 
     /// The terminal settings the session was built with.
@@ -741,7 +862,7 @@ impl Installed {
             .chain(roles)
             .find_map(|(provider, endpoint)| match endpoint.key {
                 KeySource::Secret(secret) => Some(StoredKey { provider, secret }),
-                KeySource::Env(_) => None,
+                KeySource::Env(_) | KeySource::Unneeded => None,
             })
     }
 
@@ -800,6 +921,26 @@ async fn settle_refresh_within(refresh: Option<tokio::task::JoinHandle<()>>, gra
     }
 }
 
+/// Get the reviewer of the mode `auto` ready when the session is in it, so that a key
+/// that is missing is found now and not at the first command.
+async fn ready_to_review(permissions: &Arc<Permissions>) -> Result<(), Fail> {
+    let permissions = Arc::clone(permissions);
+    // It can wait for the keychain.
+    tokio::task::spawn_blocking(move || permissions.ready())
+        .await
+        .map_err(|error| Error::Other(error.to_string()))
+        .flatten()
+        .map_err(|error| {
+            Fail::new(
+                match error {
+                    Error::Invalid(problem) => problem,
+                    other => other.to_string(),
+                },
+                "fix it, or start with --permissions manual or --permissions all",
+            )
+        })
+}
+
 /// Build the session the request describes.
 ///
 /// Every warning is returned rather than printed: the frontend that asked owns
@@ -827,13 +968,45 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         owner_questions,
         approve,
         policy,
-        run_as,
-        permissions: start,
+        first,
     } = request;
+    let First {
+        permissions: start,
+        read_only: asked_read_only,
+        name,
+        run_as,
+        run,
+        ..
+    } = first;
+    let recorded_read_only = recorded_read_only(&log.events);
+    let begins = run.is_some();
+    let mut said = Said {
+        limits,
+        output_schema,
+        approve,
+        on_ask: start.on_ask,
+    };
+    let run = match run {
+        // What else narrows what it may do is not in the log, so neither is that nobody
+        // is asked.
+        Some(terms) if run_as.is_some() || !prepared.overrides.entries.now().is_empty() => {
+            Some(HeldRun::new(terms).approving_while_open())
+        }
+        Some(terms) => Some(HeldRun::new(terms)),
+        None if resuming => said.over(&log.events, start.nested),
+        None => None,
+    };
+    let Said {
+        limits,
+        output_schema,
+        approve,
+        ..
+    } = said;
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
     let sandbox: RunSandbox = Arc::new(Mutex::new(prepared.config.sandbox.clone()));
+    let run_hooks = RunHooks::default();
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) = telemetry_cell.resolve_with_boundary(
@@ -876,6 +1049,17 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             "fix the skills in the agent definition, or add the skill",
         ));
     }
+    // What a command of a read-only session starts has no write access either.
+    let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
+        || run_as.as_ref().is_some_and(|spec| spec.read_only)
+        || asked_read_only
+        || recorded_read_only
+        || start.parent.as_ref().is_some_and(Inherited::read_only);
+    let enforced = read_only && prepared.enforces_read_only();
+    // A session another one started is told of where that one is.
+    if read_only && !enforced && resumed.is_none() {
+        warnings.push(unenforced_read_only(&prepared));
+    }
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
@@ -887,21 +1071,39 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             owner: owner_questions,
             run_as: run_as_role,
             limited: !limits.is_empty(),
+            read_only: read_only.then(|| read_only_note(!enforced)),
         },
     };
 
-    let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
-        || run_as.as_ref().is_some_and(|spec| spec.read_only);
     let place = Place {
         read_only,
         ..Place::default()
     };
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
-    if let Some(given) = given.or(run_as.map(|spec| spec.limits)) {
+    if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
         place.tree.join(&open.meta().id, None, given.into());
     }
-    place.tree.limit_run(&open.meta().id, limits.into());
+    match &run {
+        Some(run) if !run.terms().limits.is_empty() => {
+            if prepared.plugins.spend_cap().is_none() {
+                warnings.push(Warning::new(
+                    "the budgeting plugin is disabled, so the limits of the run in this session \
+                     do not hold",
+                    "servo plugin enable budgeting turns it on for the next start",
+                ));
+            }
+            run.limit(&place.tree, &open.meta().id);
+        }
+        _ => place.tree.limit_run(&open.meta().id, limits.into()),
+    }
+    place.tree.set_room(Room::new(
+        store.clone(),
+        crate::storage::kinds()?,
+        prepared.config.session.storage.clone(),
+        open.meta().id.clone(),
+    ));
+    let approve: RunApproval = Arc::new(Mutex::new(approve));
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -934,6 +1136,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Arc::clone(&headless),
         Arc::clone(&permissions),
         Arc::clone(&sandbox),
+        run_hooks.clone(),
     );
     // After the children have theirs: only this session answers in the schema.
     if let Some(schema) = output_schema {
@@ -956,7 +1159,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approval: Some(approval),
         parent_redaction: None,
         asks,
-        approve,
+        approve: approve.clone(),
         socket: crate::plan::Socket::Start,
         emitter: emitter.clone(),
         host: Arc::clone(&host),
@@ -966,12 +1169,14 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         permissions: SharedPermissions {
             held: Arc::clone(&permissions),
             own: true,
+            hooks: run_hooks,
         },
         sandbox,
         place,
     })?;
     warnings.extend(plan.warnings.iter().cloned());
     let hosting = plan.hosting.clone();
+    permissions.review_with(prepared.review_source(&hosting.place().tree.limits(hosting.id())));
     // What a frontend does with it, it does for the owner.
     let hosted_handle = CurrentSession::surface(
         hosting.clone(),
@@ -981,7 +1186,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     );
     let installed = Arc::clone(&plan.installed);
     let shadowed = plan.shadowed.clone();
-    let session = if resuming {
+    if begins {
+        ready(&*plan.provider, &installed).await?;
+    }
+    let mut session = if resuming {
         plan.resume(
             &log,
             ResumeFindings {
@@ -1007,7 +1215,32 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             )
         })?;
     }
+    ready_to_review(&permissions).await?;
     fanout.restore_history(log.events);
+    // What the session was started with says it of an agent.
+    if read_only && resumed.is_none() && !recorded_read_only {
+        session.record_read_only();
+    }
+    if let Some(name) = &name {
+        session
+            .name(name)
+            .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
+    }
+    if let Some(run) = run {
+        let entries = held::Entries {
+            given: prepared.overrides.clone(),
+            policy,
+            workspace: PathBuf::from(&workspace),
+            permissions: Arc::clone(&permissions),
+        };
+        let run = held::wired(run, asks, &approve, entries, &installed, &headless);
+        session.hold_to(run).map_err(|error| {
+            Fail::new(
+                error.to_string(),
+                "check that the session directory is writable and has free space",
+            )
+        })?;
+    }
     // A failure leaves the cache as it was, and what it lacks unknown. The turn never
     // waits for it; a run that ends first does (see `settle_refresh`).
     let refresh = models_dev_refresh(&prepared, std::time::SystemTime::now()).map(|(url, path)| {
@@ -1056,12 +1289,28 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     })
 }
 
+/// Have the provider ready before anything is recorded of a run that nobody will see fail:
+/// its key can be missing, or behind a keychain that its owner has to unlock.
+async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<(), Fail> {
+    let statuses = installed
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .statuses
+        .clone();
+    let _waits = Waits::say(statuses);
+    let prepared = provider.prepare().await;
+    // As a run whose first turn fails by it exits.
+    prepared.map_err(|error| Fail::read(error.message(), "servo doctor checks the key").exiting(1))
+}
+
 /// Re-reads config and plugin registrations for one live session.
 pub(crate) struct CliRefresher {
     pub(crate) installed: Arc<Mutex<Installed>>,
+    pub(crate) changes: ChangeSources,
+    pub(crate) accounts: SpendingSources,
     pub(crate) policy: ProjectConfigPolicy,
     /// The command line's `-c` overrides, which a reload reads config under too.
-    pub(crate) overrides: Vec<ConfigOverride>,
+    pub(crate) overrides: Given,
     pub(crate) open: Arc<OpenSession>,
     pub(crate) workspace: String,
     pub(crate) host: Arc<dyn ChildHost>,
@@ -1072,13 +1321,76 @@ pub(crate) struct CliRefresher {
     /// What the run was started with, which a reload keeps: whether a person is
     /// asked, and the flag that outranks the config.
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     /// Read by the children this run starts.
     pub(crate) headless: HeadlessPolicy,
     pub(crate) permissions: SharedPermissions,
     /// Read by the agents this run starts.
     pub(crate) sandbox: RunSandbox,
     pub(crate) read_only: bool,
+    /// Whether the sandbox is what keeps it from writing, which a reload may not end.
+    pub(crate) enforced: bool,
+}
+
+impl CliRefresher {
+    /// Read config again for a session that asks `model`, and load the plugins it names.
+    fn prepare(&self, model: &str) -> PluginResult<app::Prepared> {
+        app::prepare_with_policy(
+            Some(model),
+            None,
+            Some(Path::new(&self.workspace)),
+            self.policy,
+            &self.overrides,
+        )
+        .map_err(|fail| Error::Other(fail.message()))
+        .map(|mut prepared| {
+            // A session another one started stays in the run's sandbox.
+            if !self.permissions.own {
+                prepared.config.sandbox = self
+                    .sandbox
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+            }
+            prepared
+        })
+    }
+
+    /// [`prepare`](Self::prepare) with the plugins the session has, registered again. What
+    /// they hold for the session, such as running servers, is theirs to carry over.
+    fn prepare_again(&self, model: &str) -> PluginResult<app::Prepared> {
+        let linked = self
+            .installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .linked
+            .clone();
+        let prepare = || {
+            let workspace = Some(Path::new(&self.workspace));
+            let loaded = app::read_at(workspace, self.policy, &self.overrides)?;
+            let config = loaded
+                .config(Some((model, "--model")))
+                .map_err(app::fail_from)?;
+            let plugins = crate::plugins::register_from(
+                &linked,
+                &config.plugins,
+                &config.price_table(),
+                loaded.sources(),
+                Load::Full,
+            )
+            .map_err(app::fail_plugin)?;
+            app::prepare_from(&loaded, &self.overrides, Some(model), None, Some(plugins))
+        };
+        prepare().map_err(|fail: Fail| Error::Other(fail.message()))
+    }
+
+    /// Every limit on the session once its own configured one is `cap`.
+    fn limits(&self, cap: SpendCap) -> Vec<SpendLimit> {
+        let own = self.hosting.id();
+        let mut limits = self.hosting.place().tree.limits(own);
+        limits.push(SpendLimit::new(None, false, cap));
+        limits
+    }
 }
 
 /// Who answers an approval request: the person when there is one, otherwise the
@@ -1095,16 +1407,23 @@ pub(crate) fn effective_approval(
 }
 
 impl SessionRefresher for CliRefresher {
+    fn permissions(&self, model: &str) -> PluginResult<Option<RefreshedPermissions>> {
+        if !self.permissions.own {
+            return Ok(None);
+        }
+        let prepared = self.prepare(model)?;
+        let cap = prepared.plugins.spend_cap().unwrap_or_default();
+        Ok(Some(RefreshedPermissions {
+            review: prepared.review_source(&self.limits(cap)),
+            rules: prepared.config.permissions,
+        }))
+    }
+
     fn refresh(&self, settings: &SessionSettings) -> PluginResult<SessionRefresh> {
-        let spec = format!("{}/{}", settings.provider, settings.model);
-        let prepared = app::prepare_with_policy(
-            Some(&spec),
-            None,
-            Some(Path::new(&self.workspace)),
-            self.policy,
-            &self.overrides,
-        )
-        .map_err(|fail| Error::Other(fail.message()))?;
+        let prepared = self.prepare_again(&format!("{}/{}", settings.provider, settings.model))?;
+        if self.enforced {
+            still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
+        }
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             self.hosting.clone(),
             Arc::clone(&self.host),
@@ -1120,7 +1439,10 @@ impl SessionRefresher for CliRefresher {
             handle,
             existing: settings.dispatcher.clone(),
             asks: self.asks,
-            approve: self.approve,
+            approve: *self
+                .approve
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
             headless: &self.headless,
             permissions: &self.permissions,
             read_only: self.read_only,
@@ -1131,24 +1453,52 @@ impl SessionRefresher for CliRefresher {
         let headless = Arc::clone(&self.headless);
         let sandbox = Arc::clone(&self.sandbox);
         let refreshed_sandbox = prepared.config.sandbox.clone();
-        let update_headless = self.role.is_top();
+        let own = self.permissions.own;
         let refresh_redaction = wired.redaction.clone();
         let refreshed_posture = wired.shell.posture();
+        let read_denied = prepared.attachment_read_denied();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
         let prices = prepared.config.price_table();
+        let mut hooks = prepared.plugins.session_hooks(self.role.held());
+        let mut hook_timeouts =
+            effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
+        let run_hooks = self.permissions.hooks.clone();
+        if !own {
+            run_hooks.hold(&mut hooks, &mut hook_timeouts);
+        }
+        let handlers = Handlers::of(&hooks, &hook_timeouts);
+        let review = self
+            .permissions
+            .own
+            .then(|| prepared.review_source(&self.limits(spend_cap)));
+        if let Some(review) = &review {
+            self.permissions
+                .held
+                .check_review(&prepared.config.permissions, review)?;
+        }
+        let statuses = refreshed.statuses.clone();
+        let changes = self.changes.clone();
+        let change_sources = prepared.plugins.change_sources().to_vec();
+        let accounts = self.accounts.clone();
+        let spending_sources = prepared.plugins.spending_sources().to_vec();
         let on_commit = Box::new(move || {
+            changes.set(&change_sources);
+            accounts.set(&spending_sources);
             *installed
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = refreshed;
             hosting.set_commands(hosted_names);
             hosting.set_redaction(refresh_redaction);
             hosting.set_posture(refreshed_posture);
+            hosting.set_read_denied(read_denied);
             // An agent is judged by this from its next request on.
             let tree = &hosting.place().tree;
             tree.configure(hosting.id(), spend_cap, prices);
-            if update_headless {
+            if own {
+                run_hooks.set(handlers);
+                tree.watch_statuses(statuses);
                 *headless
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = shared_approval;
@@ -1162,8 +1512,8 @@ impl SessionRefresher for CliRefresher {
             provider: wired.provider,
             reasoning: wired.reasoning,
             shell: wired.shell,
-            hooks: prepared.plugins.session_hooks(self.role.held()),
-            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+            hooks,
+            hook_timeouts,
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
             providers: Some(Arc::new(wired.providers)),
@@ -1173,40 +1523,98 @@ impl SessionRefresher for CliRefresher {
             commands: wired.commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
             approval: Some(wired.approval),
             permissions: self
                 .permissions
                 .own
                 .then(|| prepared.config.permissions.clone()),
+            review,
             warnings: wired.warnings,
-            ignored: ignored_effort_warnings(&prepared.config.providers),
+            ignored: config_warnings(&prepared.config),
             on_commit: Some(on_commit),
         })
     }
 }
 
-/// The encoder sends `reasoning_effort` only from the session's level, so one a
-/// config still sets in `extra_body` is named rather than silently dropped.
-pub(crate) fn ignored_effort_warnings(
-    providers: &BTreeMap<String, ProviderConfig>,
-) -> Vec<Warning> {
+/// The setting of its own that a built-in API takes an effort in.
+fn effort_setting(api: &str) -> Option<&'static str> {
+    Some(match api {
+        "messages" => "output_config.effort",
+        "responses" => "reasoning.effort",
+        "generate_content" => "generationConfig.thinkingConfig.thinkingLevel",
+        "interactions" => "generation_config.thinking_level",
+        _ => return None,
+    })
+}
+
+/// What in a config that loads is not going to do what it says.
+pub(crate) fn config_warnings(config: &Config) -> Vec<Warning> {
+    let mut warnings = ignored_effort_warnings(&config.providers);
+    warnings.extend(unpinned_reviewer_warning(config));
+    warnings
+}
+
+/// An encoder sends an effort only from the session's level, so one a config
+/// still sets in `extra_body` is named rather than silently dropped.
+fn ignored_effort_warnings(providers: &BTreeMap<String, ProviderConfig>) -> Vec<Warning> {
     providers
         .iter()
-        .filter(|(_, provider)| provider.extra_body.contains_key("reasoning_effort"))
-        .map(|(name, _)| {
+        .flat_map(|(name, provider)| {
+            let extra = &provider.extra_body;
+            let everywhere = extra
+                .contains_key("reasoning_effort")
+                .then_some("reasoning_effort");
+            let set = |setting: &&str| {
+                let mut keys = setting.split('.');
+                let outer = keys.next().and_then(|key| extra.get(key));
+                keys.fold(outer, |value, key| value?.get(key))
+                    .is_some_and(|effort| !effort.is_null())
+            };
+            let nested = provider
+                .possible_apis()
+                .into_iter()
+                .filter_map(effort_setting)
+                .filter(set);
+            everywhere
+                .into_iter()
+                .chain(nested)
+                .map(move |key| (name, key))
+        })
+        .map(|(name, key)| {
             Warning::new(
                 format!(
-                    "providers.{name}.extra_body.reasoning_effort is ignored: declare the levels \
+                    "providers.{name}.extra_body.{key} is ignored: declare the levels \
                      in providers.{name}.capabilities.reasoning.efforts and the default in \
                      providers.{name}.models.<id>.default_reasoning_effort"
                 ),
                 format!(
-                    "remove providers.{name}.extra_body.reasoning_effort and set session \
+                    "remove providers.{name}.extra_body.{key} and set session \
                      reasoning effort or declare it in the provider's capabilities"
                 ),
             )
         })
         .collect()
+}
+
+/// A decision model is judged by a cutoff that fits one version of it, and an alias
+/// can move to another without notice.
+fn unpinned_reviewer_warning(config: &Config) -> Option<Warning> {
+    let reviewer = &config.reviewer.as_ref()?.model;
+    let provider = config.providers.get(&reviewer.provider)?;
+    if provider.api_for(&reviewer.id) != servo_agent_core::SYSTEMONE_API
+        || !reviewer.id.ends_with("latest")
+    {
+        return None;
+    }
+    let model = format!("{}/{}", reviewer.provider, reviewer.id);
+    Some(Warning::new(
+        format!(
+            "commands are reviewed by {model}, an alias that can move to a version its \
+             cutoff does not fit"
+        ),
+        "name a version of the model in model.permissions, such as jev-1.16.0",
+    ))
 }
 
 /// Refuse an explicit effort the prepared model does not declare.
@@ -1218,29 +1626,18 @@ pub(crate) fn validate_reasoning(
     if reasoning.supports(effort) {
         return Ok(());
     }
-    let provider = &prepared.config.model.provider;
-    let model = &prepared.config.model.id;
-    if reasoning.supported.is_empty() {
-        return Err(Fail::new(
-            format!(
-                "provider {provider} model {model} declares no reasoning levels, so \
-                 {effort} cannot be selected"
-            ),
-            REASONING_CAPABILITIES_HINT,
-        ));
-    }
-    let supported: Vec<&str> = reasoning
-        .supported
-        .iter()
-        .map(ReasoningEffort::as_str)
-        .collect();
-    Err(Fail::new(
+    let model = &prepared.config.model;
+    let hint = if reasoning.supported.is_empty() {
+        REASONING_CAPABILITIES_HINT.to_owned()
+    } else {
         format!(
-            "provider {provider} model {model} does not support reasoning effort \
-             {effort}; supported: {}",
-            supported.join(", ")
-        ),
-        "pass a supported level with --effort, or clear the override",
+            "pass a supported level with --effort, or clear the override; to allow another, \
+             {REASONING_CAPABILITIES_HINT}"
+        )
+    };
+    Err(Fail::new(
+        reasoning.refusal_problem(&model.provider, &model.id, effort),
+        hint,
     ))
 }
 
@@ -1315,17 +1712,30 @@ pub(crate) fn due_catalog(
     prepared: &app::Prepared,
     now: std::time::SystemTime,
 ) -> Option<(String, PathBuf)> {
-    let url = match prepared.env.get(servo_agent_core::MODELS_DEV_URL_VARIABLE) {
+    due(
+        &prepared.env,
+        prepared.home.as_deref(),
+        &prepared.config.catalog,
+        now,
+    )
+}
+
+/// [`due_catalog`] for what is known before a session is prepared: `catalog` is what
+/// `home` holds.
+pub(crate) fn due(
+    env: &BTreeMap<String, String>,
+    home: Option<&Path>,
+    catalog: &servo_agent_core::ModelCatalog,
+    now: std::time::SystemTime,
+) -> Option<(String, PathBuf)> {
+    let url = match env.get(servo_agent_core::MODELS_DEV_URL_VARIABLE) {
         Some(url) if url.is_empty() => return None,
         Some(url) => url.clone(),
         None if cfg!(test) => return None,
         None => servo_agent_core::MODELS_DEV_URL.to_owned(),
     };
-    let path = servo_agent_core::ModelCatalog::cache_path(prepared.home.as_deref()?);
-    let due = prepared
-        .config
-        .catalog
-        .refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
+    let path = servo_agent_core::ModelCatalog::cache_path(home?);
+    let due = catalog.refresh_due(now, servo_agent_core::MODELS_DEV_MAX_AGE);
     due.then_some((url, path))
 }
 

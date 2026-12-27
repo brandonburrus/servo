@@ -15,7 +15,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 A session can start other sessions to work for it. Each one, an **agent**, has its own
 conversation, its own log, and one task. The model starts agents with the `agent` command,
 the owner with `/agents`, and a script runs one with `servo run --agent`. This is the base
-the workflow feature (`F58`) builds on.
+planned [workflows](workflows.md) (`F58`) build on.
 
 The owner approved the commands, flags, config keys, file fields, and SDK names below. A
 change to one goes back to the owner before it is built.
@@ -124,7 +124,8 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
   started it. Nothing arms it but a call: without one, each answer starts a turn.
 - **The command's summary and help say what agents do and never when to use one.** How to wait
   for one is the exception: both prefer `agent wake` over `sleep`, as `job` does, because a
-  session that sleeps holds its turn open for nothing.
+  session that sleeps holds its turn open for nothing. Both also prefer `start` over `run` for
+  most uses, and keep `run` for piping the answer into another command.
 - **An ID reaches only the caller's own agents** and those below them. Any other ID is
   unknown.
 - **In the permission mode `manual`**, `list`, `transcript`, `wake`, and `stop` only touch the
@@ -220,7 +221,8 @@ When an agent leaves `running` for any other state, its parent is told, once per
 - A stop the parent asked for is not reported back to it. An agent that had finished before the
   stop reached it still delivers its answer.
 - **No words a model chose are in the developer message.** The label is cut to a name of at most 40
-  letters, digits, dots, and underscores with dashes between them, and a message a session further
+  letters, digits, dots, and underscores with dashes between them, as it is in a
+  [permission question](permissions.md#questions-from-agents), and a message a session further
   up sent to the agent is mentioned and not quoted.
 
 **A headless run waits.** `servo run` follows the rule for `finished`: after a turn that
@@ -300,6 +302,13 @@ worktree that was trusted by itself passes on a copy of that grant, and only whe
 files that trust covers. A file that trust covers and git ignores is not in the copy, so the agent runs
 without it, and `agent start` names it.
 
+**It works where its parent does.** The agent opens in the folder of its worktree that matches the
+folder its parent works in, so its sandbox covers no more of the worktree than the parent's covers of
+the checkout. A link on the way to that folder is refused.
+
+**Servo goes through no link to make or open it** that is below `worktree.root` or inside the
+checkout. `worktree.root` is [user-only](plugin-system.md).
+
 **No repository hook runs.** The model can now cause host-side git commands, and a hook
 folder inside the project, such as `.husky`, is something it can write. Every git command
 Servo runs for an agent turns hooks, the file-system monitor, and commit signing off.
@@ -324,7 +333,7 @@ nothing uncommitted, the agent starts at `HEAD`.
 
 **When the agent ends,** in any state, `interrupted` included:
 
-- Uncommitted work is committed on its branch.
+- Uncommitted work is committed on its branch. Each git command of that commit has 120 seconds.
 - The result names the branch, the commits, and the changed files, and the command that
   takes only the agent's work. It depends on where the agent started and what it committed:
 
@@ -383,7 +392,7 @@ the project. Its private temporary directory stays writable.
   writable paths, and with it the repository history that a linked worktree can otherwise
   write: objects, refs, and logs. The `macos` executor supports this.
 - **An executor that cannot enforce it refuses the start**, unless the user sets
-  `allow_unenforced_read_only`. The agent is then only told not to write, and every listing
+  `allow_unenforced_read_only` or the session that starts it is [read-only itself](starting-sessions.md#--read-only). The agent is then only told not to write, and every listing
   marks it `read-only (not enforced)`.
 - **No grant can undo it.** The headless policy never allows a write to the project for a
   read-only agent, whatever `permissions.approval.roots` says.
@@ -486,10 +495,16 @@ name, model, description, and commands of each definition. The model is the one 
 started with, or `inherit`, and the description is cut to its first sentence and 120 characters.
 
 
-- It lists every agent in the tree with its state, label, requests, cost, elapsed time, and
-  what it is doing now.
-- Enter opens one agent's live transcript. From there the owner can type a message to it.
-- `x` stops the selected agent after a confirmation.
+- It is a [page to look through](../DESIGN.md#a-page-to-look-through): the agents at work, then the ones that
+  ended, the newest first in each, with an agent under the one that started it. A diamond in the mention
+  purple marks one at work. The definitions come last, under `You can start`.
+- Beside the list are the agent's task, what it is doing now, its state, model, cost, requests, branch, and
+  number, and its answer once it has ended. The answer is read from its log for the row the cursor is on.
+- Enter opens one agent's live transcript. From there the owner can type a message to it. On a definition it
+  asks for a task and runs `/agents start --agent <name>` with it.
+- `x` stops the selected agent and those it started, after a question that starts on keeping it.
+- The terminal reads the definitions from the `help_section` of the `agents` command
+  ([plugin system](plugin-system.md)), so it knows nothing of definition files. With the plugin off there are none.
 - `/agents start [options] <task>` starts one without the model, with the options of
   `agent start`. Its answer arrives in the conversation like any other.
 
@@ -498,13 +513,14 @@ visual system for a future surface that draws agent or subagent messages inline;
 nothing emits it today and no log or protocol value carries it yet.
 
 **The parent is told when the owner steps in.** A message to an agent, a stop, or a start is
-noted at the parent's next request. The note does not start a turn, except for a stop when the
+noted at the parent's next request. ([Agent mentions](agent-mentions.md#contracts), `F178`, move the owner's words out of that
+note and into a `user` message.) The note does not start a turn, except for a stop when the
 parent is an agent itself, which may be waiting for the one that was stopped.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
 background agents alone. **Quitting** with agents or jobs still going
-asks first, naming how many of each, and offers to stop them or to stay. Leaving them running
-comes with [detached sessions](detached-sessions.md#quit).
+asks first, naming how many of each, and offers to [leave them running](detached-sessions.md#quit), to
+stop them, or to stay.
 
 **`servo run --agent <name>`** runs a whole headless session as a definition: its
 instructions, model, effort, commands, limits, and `read_only` or `worktree`. Flags on the
@@ -561,8 +577,9 @@ Each is additive. A plugin built against today's contract still compiles.
 ## Security
 
 - **An agent never has more access than its parent**: commands, directory trust, sandbox,
-  redaction, read-only, depth, and command permissions all come from the parent and can only get
-  narrower.
+  redaction, read-only, depth, command permissions, and `hooks.handlers` all come from the parent.
+  The handlers are those of the run's own session; what the agent's folder configures does not
+  replace or add to them. Everything else can only get narrower.
 - **Agent output is untrusted** (see [Results](#results)). The residual risk is a parent
   model that follows a report anyway; its own sandbox still applies.
 - **Definitions are instructions.** A project's are read only when it is trusted, and trust
@@ -642,5 +659,5 @@ new crate stay above their coverage floors.
 - **Agents that outlive Servo.** There is no background service.
 - **TOML definitions**, which Codex uses.
 
-Notifications come with `F154`, and `/cost` and
-`/diff` with `F125`.
+[`/cost`](visibility.md#cost) shows what each agent spent, and [`/diff`](visibility.md#diff) what one
+changed in its own worktree.

@@ -40,6 +40,7 @@ fn underlined(app: &App) -> String {
 fn boxed(screen: &str) -> String {
     screen
         .lines()
+        .filter_map(|row| row.strip_prefix(' '))
         .filter(|row| row.starts_with(['╭', '│', '╰']))
         .collect::<Vec<_>>()
         .join("\n")
@@ -228,7 +229,7 @@ fn a_position_outside_the_line_is_harmless() {
 /// at all an answer that runs the line can still be reached.
 #[test]
 fn the_box_holds_its_frame_and_its_answers_on_narrow_and_short_terminals() {
-    for width in [12u16, 20, 40, 60] {
+    for width in [14u16, 20, 40, 60] {
         for height in [9u16, 10, 12, 16, 24] {
             let mut app = app();
             app.apply(three_parts().event());
@@ -237,7 +238,7 @@ fn the_box_holds_its_frame_and_its_answers_on_narrow_and_short_terminals() {
                 for row in boxed(&screen).lines() {
                     assert_eq!(
                         crate::list::cells(row),
-                        width as usize,
+                        width as usize - 2,
                         "{width}x{height}: {row:?}\n{screen}"
                     );
                 }
@@ -429,4 +430,24 @@ fn standing_agent(asking: Asking) -> crate::app::App {
     drawn(&mut app, 80, 24);
     settle(&mut app);
     app
+}
+
+/// An earlier command there can have changed what this one does, so the box says
+/// where it runs and names what they changed.
+#[test]
+fn a_question_about_a_named_shell_says_what_its_commands_changed() {
+    let asking = |changed: &[&str]| Asking {
+        shell: Some(servo_agent_sdk::AskingShell::new(
+            "py",
+            "/work/api",
+            changed.iter().map(|name| (*name).to_owned()).collect(),
+        )),
+        ..Asking::push()
+    };
+    let mut app = standing(asking(&["GIT_EXTERNAL_DIFF", "PATH"]));
+    insta::assert_snapshot!(boxed(&drawn(&mut app, 80, 24)));
+
+    let screen = drawn(&mut standing(asking(&[])), 80, 24);
+    assert!(screen.contains("Shell:   py"), "{screen}");
+    assert!(!screen.contains("Earlier commands"), "{screen}");
 }
