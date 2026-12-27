@@ -7,11 +7,10 @@ order: 41
 `servo trust` manages the user trust decision for the current project. A trust
 identity is the canonical local project root (symlinks resolved, nearest
 ancestor with `.git`, or the canonical working directory outside a repository)
-plus a SHA-256 digest of the `.servo.json`, `SKILL.md`, and
-[agent definition](/reference/built-in-plugins/agents/#definition-files) files
-below it, excluding `.git`, so editing the project's config, skills, or agent
-definitions requires a new grant. It is stored outside config in `$SERVO_HOME/trust.json`
-(`~/.servo/trust.json` when `SERVO_HOME` is unset).
+plus a SHA-256 digest of the [files that trust covers](#what-trust-covers), so
+editing the project's config, skills, or agent definitions requires a new grant.
+It is stored outside config in `$SERVO_HOME/trust.json` (`~/.servo/trust.json`
+when `SERVO_HOME` is unset).
 
 ## Synopsis
 
@@ -20,6 +19,24 @@ servo trust [status [--json] | grant | revoke [<path>] | ls [--json]]
 ```
 
 Without a subcommand it prints status, the same as `servo trust status`.
+
+## What trust covers
+
+Below the project root, outside `.git`:
+
+| Files | Which |
+|---|---|
+| Config | Every `.servo.json` |
+| [Agent definitions](/reference/built-in-plugins/agents/#definition-files) | Every one |
+| A skill in a folder named `skills`, such as `.agents/skills/review/` | Every file in it, at any depth, hidden ones too |
+| Any other folder with a `SKILL.md` | The `SKILL.md`, and every file in `scripts/`, `references/`, and `assets/` beside it |
+
+Adding, changing, renaming, or removing one of these ends the grant. In a skill,
+`.DS_Store` files and folders named `__pycache__` or `node_modules` do not count,
+because running a script can change them. A skill inside such a folder still counts.
+
+Links are followed, except one that leads back to a folder that holds it. A file
+that cannot be read leaves the project untrusted.
 
 ## `servo trust status [--json]`
 
@@ -105,7 +122,7 @@ A worktree that inherits trust has no row. With nothing trusted it prints
 A linked worktree with no grant of its own is trusted when:
 
 - its repository's main checkout is trusted for its current files;
-- every `.servo.json`, `SKILL.md`, and agent definition in the worktree is at the
+- every [file that trust covers](#what-trust-covers) in the worktree is at the
   same path in that checkout, with the same contents.
 
 Files only the main checkout has, such as a skill inside an ignored dependency,

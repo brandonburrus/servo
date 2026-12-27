@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- [Trust covers whole skills](tech/config.md) (`F177`, [ADR-0105](adr/0105-trust-covers-whole-skills.md)): changing a script or a
+  reference of a project's skill asks for trust again, as changing its `SKILL.md` did.
 - The [browser canvas](tech/browser.md) is a part of the Mac app only, by owner decision
   ([ADR-0112](adr/0112-the-browser-is-a-part-of-the-mac-app.md)): no plugin or crate, nothing in the terminal, and no Linux
   version (`F167` and `S756` are dropped). Only sessions that were started or resumed in the app have the `browser` command.

@@ -171,7 +171,7 @@ fn changing_project_config_or_a_skill_invalidates_trust() {
     assert!(!store.status(&with_skill).expect("skill status"));
 }
 
-/// Write `text` as the agent definition at `at` in `project`.
+/// Write `text` as the file at `at` in `project`.
 fn define(project: &std::path::Path, at: &str, text: &str) {
     let path = project.join(at);
     fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
@@ -1783,12 +1783,39 @@ fn collect_recursively(
                 files,
             )?;
             ancestors.remove(&canonical);
+        } else if metadata.is_file()
+            && name != ".DS_Store"
+            && !is_skill_file_respelled(&directory, &name)
+            && is_of_a_skill(root, &child_relative)
+        {
+            files.push(child_relative.to_str().expect("utf8").to_owned());
         }
     }
     if hidden {
         add_agent_files(root, relative, files)?;
     }
     Ok(())
+}
+
+/// Whether the file at `relative` belongs to a skill, asked of every folder above it.
+fn is_of_a_skill(root: &Path, relative: &Path) -> bool {
+    let lower = |name: &std::ffi::OsStr| name.to_str().expect("utf8").to_ascii_lowercase();
+    relative.ancestors().skip(1).any(|skill| {
+        let below = relative.strip_prefix(skill).expect("an ancestor");
+        let folders: Vec<_> = below.parent().expect("a file").iter().collect();
+        let in_skills = skill
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| lower(name) == "skills");
+        let in_named = folders
+            .first()
+            .is_some_and(|name| ["scripts", "references", "assets"].contains(&&*lower(name)));
+        root.join(skill).join("SKILL.md").is_file()
+            && (in_skills || in_named)
+            && !folders
+                .iter()
+                .any(|name| *name == "__pycache__" || *name == "node_modules")
+    })
 }
 
 /// Several threads from the first directory on, however small the project.
@@ -2058,8 +2085,20 @@ fn random_project(parent: &Path, seed: u64) -> PathBuf {
     fs::create_dir_all(project.join(".git")).expect("git dir");
     let mut random = Seeded(seed);
     let mut directories = vec![parent.to_path_buf(), project.clone()];
-    for _ in 0..12 {
-        let name = random.pick(&["a", "b", "B", ".claude", ".github", "agents", "worktrees"]);
+    for _ in 0..16 {
+        let name = random.pick(&[
+            "a",
+            "b",
+            "B",
+            ".claude",
+            ".github",
+            "agents",
+            "worktrees",
+            "skills",
+            "Skills",
+            "scripts",
+            "node_modules",
+        ]);
         let at = random.pick(&directories).join(name);
         fs::create_dir_all(&at).expect("mkdir");
         directories.push(at);
@@ -2067,8 +2106,15 @@ fn random_project(parent: &Path, seed: u64) -> PathBuf {
     let worktree = random.pick(&directories).join("wt");
     linked_worktree(&project.join(".git"), &worktree, "wt");
     directories.push(worktree);
-    for _ in 0..12 {
-        let name = random.pick(&[".servo.json", "SKILL.md", "skill.md", "reviewer.md"]);
+    for _ in 0..20 {
+        let name = random.pick(&[
+            ".servo.json",
+            "SKILL.md",
+            "skill.md",
+            "reviewer.md",
+            "run.sh",
+            ".DS_Store",
+        ]);
         fs::write(random.pick(&directories).join(name), name).expect("file");
     }
     for _ in 0..6 {
@@ -2380,6 +2426,7 @@ fn imagined(parent: &Arc<Directory>, name: impl ToString) -> Arc<Directory> {
     Arc::new(Directory {
         canonical: relative.clone(),
         relative,
+        cover: Cover::Named,
         parent: Some(Arc::clone(parent)),
     })
 }
@@ -2593,4 +2640,247 @@ fn a_change_is_the_only_one_when_every_other_file_is_as_it_was() {
     std::fs::write(&skill, "new").expect("written");
     assert!(!before.changed_only(&content(), &file, Some("one"), "two"));
     assert!(after.changed_only(&content(), &skill, None, "new"));
+}
+
+/// The files trust covers in a project that has exactly `files`.
+fn covered(files: &[&str]) -> Vec<String> {
+    let project = repo();
+    for at in files {
+        define(project.path(), at, at);
+    }
+    walked_as_before(project.path())
+}
+
+#[test]
+fn every_file_of_a_skill_in_a_skills_folder_is_covered() {
+    let skill = [
+        ".agents/skills/review/.env",
+        ".agents/skills/review/.hidden/deep/er/notes",
+        ".agents/skills/review/SKILL.md",
+        ".agents/skills/review/checklist.md",
+        ".agents/skills/review/scripts/check.py",
+    ];
+    let others = [
+        ".agents/skills/README.md",
+        ".agents/skills/no-skill/notes.md",
+        ".agents/notes.md",
+        "src/main.rs",
+    ];
+    assert_eq!(covered(&[&skill[..], &others[..]].concat()), skill);
+    assert_eq!(
+        covered(&["packages/api/Skills/x/SKILL.md", "packages/api/Skills/x/y"]),
+        ["packages/api/Skills/x/SKILL.md", "packages/api/Skills/x/y"],
+        "in any case, and anywhere"
+    );
+}
+
+/// Such a folder may be a whole package, whose build must not end the project's trust.
+#[test]
+fn a_skill_anywhere_else_is_covered_only_in_its_named_folders() {
+    assert_eq!(
+        covered(&[
+            "SKILL.md",
+            "assets/logo.svg",
+            "docs/guide.md",
+            "src/scripts/main.rs",
+            "target/debug/app",
+            "tools/review/SKILL.md",
+            "tools/review/References/deep/api.md",
+            "tools/review/main.rs",
+            "tools/review/scripts/check.py",
+            "tools/scripts/other.py",
+        ]),
+        [
+            "SKILL.md",
+            "assets/logo.svg",
+            "tools/review/References/deep/api.md",
+            "tools/review/SKILL.md",
+            "tools/review/scripts/check.py",
+        ]
+    );
+}
+
+#[test]
+fn what_running_a_skill_writes_is_left_out() {
+    assert_eq!(
+        covered(&[
+            "skills/x/.DS_Store",
+            "skills/x/.git/config",
+            "skills/x/SKILL.md",
+            "skills/x/node_modules/left/index.js",
+            "skills/x/node_modules/left/skills/inner/SKILL.md",
+            "skills/x/node_modules/left/skills/inner/run.sh",
+            "skills/x/scripts/.DS_Store",
+            "skills/x/scripts/__pycache__/check.pyc",
+            "skills/x/scripts/check.py",
+        ]),
+        [
+            "skills/x/SKILL.md",
+            // A skill of its own, which loads as any other does.
+            "skills/x/node_modules/left/skills/inner/SKILL.md",
+            "skills/x/node_modules/left/skills/inner/run.sh",
+            "skills/x/scripts/check.py",
+        ]
+    );
+}
+
+#[test]
+fn links_in_a_skill_are_followed() {
+    let outside = tempfile::tempdir().expect("temp dir");
+    define(outside.path(), "lib/deep/tool.py", "tool");
+    define(outside.path(), "one.py", "one");
+    let project = repo();
+    define(project.path(), "shared/x/SKILL.md", "skill");
+    define(project.path(), "shared/x/run.sh", "run");
+    fs::create_dir(project.path().join("skills")).expect("mkdir");
+    let link = |target: &Path, at| symlink(target, project.path().join(at)).expect("link");
+    link(Path::new("../shared/x"), "skills/x");
+    link(&outside.path().join("lib"), "shared/x/lib");
+    link(&outside.path().join("one.py"), "shared/x/one.py");
+    link(Path::new("nowhere"), "shared/x/dangling");
+    link(Path::new(".."), "shared/x/up");
+
+    assert_eq!(
+        walked_as_before(project.path()),
+        [
+            "shared/x/SKILL.md",
+            "skills/x/SKILL.md",
+            "skills/x/lib/deep/tool.py",
+            "skills/x/one.py",
+            "skills/x/run.sh",
+        ]
+    );
+    let before = content(project.path());
+    fs::write(outside.path().join("lib/deep/tool.py"), "changed").expect("write");
+    assert_ne!(content(project.path()).digest(), before.digest());
+}
+
+/// A spelling that only a file system which ignores case takes for `SKILL.md` is recorded
+/// once, by the name the loader opens, and one that is a file of its own by its own.
+#[test]
+fn another_spelling_of_the_skill_file_is_recorded_once() {
+    let project = repo();
+    define(project.path(), "skills/x/skill.md", "skill");
+    define(project.path(), "skills/x/run.sh", "run");
+    let ignores_case = project.path().join("skills/x/SKILL.md").exists();
+    let expected: &[&str] = if ignores_case {
+        &["skills/x/SKILL.md", "skills/x/run.sh"]
+    } else {
+        &[]
+    };
+    assert_eq!(walked_as_before(project.path()), expected);
+    if !ignores_case {
+        define(project.path(), "skills/x/SKILL.md", "the skill");
+        assert_eq!(
+            walked_as_before(project.path()),
+            ["skills/x/SKILL.md", "skills/x/run.sh", "skills/x/skill.md"]
+        );
+    }
+}
+
+#[test]
+fn any_change_in_a_skill_ends_trust() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    define(project.path(), "skills/x/SKILL.md", "skill");
+    define(project.path(), "skills/x/scripts/check.py", "check");
+    let is_trusted = || store.status(&content(project.path())).expect("status");
+    let grant = || store.grant(&content(project.path())).expect("grant");
+    let at = |path: &str| project.path().join(path);
+
+    grant();
+    define(project.path(), "skills/x/scripts/__pycache__/check.pyc", "");
+    define(project.path(), "src/main.rs", "");
+    assert!(is_trusted());
+    define(project.path(), "skills/x/scripts/check.py", "changed");
+    assert!(!is_trusted(), "changed");
+    grant();
+    define(project.path(), "skills/x/new/file", "new");
+    assert!(!is_trusted(), "added");
+    grant();
+    fs::rename(at("skills/x/new/file"), at("skills/x/new/other")).expect("rename");
+    assert!(!is_trusted(), "renamed");
+    grant();
+    fs::remove_file(at("skills/x/new/other")).expect("remove");
+    assert!(!is_trusted(), "removed");
+}
+
+/// The digest of a project whose skills are only their `SKILL.md`, which trust granted
+/// before it covered whole skills must go on matching.
+#[test]
+fn a_project_whose_skills_are_one_file_keeps_its_grant() {
+    let project = repo();
+    define(project.path(), ".servo.json", "{}");
+    define(project.path(), "skills/x/SKILL.md", "skill");
+    let mut before = Sha256::new();
+    before.update(b"servo-project-content-v1\0");
+    for (path, bytes) in [(".servo.json", "{}"), ("skills/x/SKILL.md", "skill")] {
+        for part in [path, bytes] {
+            before.update((part.len() as u64).to_be_bytes());
+            before.update(part);
+        }
+    }
+    assert_eq!(
+        content(project.path()).digest().as_str(),
+        hex(&before.finalize())
+    );
+}
+
+#[test]
+fn a_worktree_with_another_file_in_a_skill_does_not_inherit() {
+    let checkouts = Checkouts::new();
+    for root in [checkouts.main.path().to_path_buf(), checkouts.worktree()] {
+        define(&root, "skills/x/SKILL.md", "skill");
+        define(&root, "skills/x/run.sh", "run");
+    }
+    checkouts.grant(checkouts.main.path());
+    let standing = || {
+        let content = content(&checkouts.worktree());
+        checkouts
+            .store
+            .review(content)
+            .expect("a review")
+            .standing()
+            .clone()
+    };
+    assert!(standing().is_trusted());
+    define(&checkouts.worktree(), "skills/x/run.sh", "changed");
+    let Standing::Untrusted(Some(why)) = standing() else {
+        panic!("the script differs");
+    };
+    assert!(why.contains("skills/x/run.sh differs there"), "{why}");
+}
+
+#[test]
+fn a_file_is_hashed_by_its_length_and_bytes_whatever_its_size() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("file");
+    for size in [0, 1, 8191, 8192, 300_000] {
+        let bytes = vec![7; size];
+        fs::write(&path, &bytes).expect("file");
+        let mut project = Sha256::new();
+        let own = hash_file(&path, &mut project).expect("a hash");
+        let mut whole = Sha256::new();
+        whole.update((size as u64).to_be_bytes());
+        whole.update(&bytes);
+        assert_eq!(own, <[u8; 32]>::from(Sha256::digest(&bytes)), "{size}");
+        assert_eq!(project.finalize(), whole.finalize(), "{size}");
+    }
+}
+
+/// A file in `/proc` says that it is empty and is not.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_misstates_its_length_is_hashed_whole() {
+    let path = Path::new("/proc/version");
+    let bytes = fs::read(path).expect("a kernel");
+    assert_eq!(fs::metadata(path).expect("metadata").len(), 0);
+    let mut project = Sha256::new();
+    let own = hash_file(path, &mut project).expect("a hash");
+    let mut whole = Sha256::new();
+    whole.update((bytes.len() as u64).to_be_bytes());
+    whole.update(&bytes);
+    assert_eq!(own, <[u8; 32]>::from(Sha256::digest(&bytes)));
+    assert_eq!(project.finalize(), whole.finalize());
 }

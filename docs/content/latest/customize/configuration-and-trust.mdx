@@ -123,11 +123,15 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ## Trust a project
 
 A `.servo.json` that sets plugin or built-in entries needs your trust first.
-Trust covers one project root together with the contents of its `.servo.json`,
-`SKILL.md`, and [agent definition](/docs/customize/agents/) files.
-Editing, checking out, or pulling a change to any of them
-ends the grant, and Servo asks again. That includes a change Servo writes for
-you into the project's config.
+Trust covers one project root together with the contents of its `.servo.json`
+files, its [skills](/docs/customize/skills/), and its
+[agent definitions](/docs/customize/agents/). A skill counts with its scripts and
+other files. [What trust covers](/reference/commands/trust/#what-trust-covers)
+lists them all.
+
+Editing, checking out, or pulling a change to any of them ends the grant, and
+Servo asks again. That includes a change Servo writes for you into the project's
+config, and one the model makes to a skill.
 
 The decision is stored outside the repository, in Servo's home directory. A
 missing trust store trusts nothing, and a store written by an earlier Servo
@@ -164,7 +168,7 @@ them the same way. A child session inherits its parent's choice. Trusting a
 project never unlocks the user-only keys above.
 
 A git worktree of a trusted project is trusted too, without a second question,
-while each of its `.servo.json`, `SKILL.md`, and agent definition files matches the
+while each of its `.servo.json`, skill, and agent definition files matches the
 main checkout's. When one does not, Servo names it. See
 [`servo trust`](/reference/commands/trust/#worktrees).
 

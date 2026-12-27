@@ -1,8 +1,8 @@
 //! Project trust decisions, stored outside config in a versioned user file.
 //!
 //! A project's identity is its canonical local root plus the content of the
-//! project-owned files that can change host behavior (`.servo.json`, project
-//! `SKILL.md` files, and agent definitions). Changing any of them invalidates trust
+//! project-owned files that can change host behavior (`.servo.json`, the files of the
+//! project's skills, and agent definitions). Changing any of them invalidates trust
 //! and asks again. The only trust state is `$SERVO_HOME/trust.json`; config can
 //! never grant trust. A linked worktree also takes its main checkout's grant while
 //! every such file it has is that checkout's ([ADR-0072]).
@@ -13,6 +13,7 @@ use crate::config::path_name;
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -22,12 +23,12 @@ use std::thread;
 use std::time::Duration;
 
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 
 use nix::fcntl::Flock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{PROJECT_FILE, Sha256Hex, lock_beside};
+use servo_agent_sdk::{PROJECT_FILE, Sha256Hex, folded_name, lock_beside};
 use sha2::{Digest as _, Sha256};
 
 #[cfg(any(test, feature = "testing"))]
@@ -42,6 +43,9 @@ pub use servo_agent_sdk::TRUST_FILE;
 /// The trust store format this build writes.
 pub const TRUST_VERSION: u64 = 2;
 
+/// The file that makes a directory a skill.
+const SKILL_FILE: &str = "SKILL.md";
+
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
 
@@ -52,6 +56,9 @@ const MAX_WALK_THREADS: usize = 4;
 /// How many directories have to wait before a walk gets more threads. Most projects never
 /// have this many waiting, and so never pay for a thread.
 const HELPED_FROM: usize = 64;
+
+/// How often a file is read whose length is not what it was a moment before.
+const READS_OF_A_CHANGING_FILE: usize = 4;
 
 /// `.git`, `commondir`, and `gitdir` each hold one path.
 const MAX_GIT_POINTER_BYTES: u64 = 4096;
@@ -218,7 +225,7 @@ pub struct ProjectContent {
 
 impl ProjectContent {
     /// Resolve the project root containing `cwd` and fingerprint every
-    /// `.servo.json`, `SKILL.md`, and agent definition in that project.
+    /// `.servo.json`, skill file, and agent definition in that project.
     pub fn resolve(cwd: &Path) -> Result<Self, TrustError> {
         Self::of(ProjectRoot::resolve(cwd)?)
     }
@@ -337,9 +344,9 @@ impl From<&TrustReview> for ProjectWalk {
 
 /// The project files whose content can affect host behavior, sorted.
 ///
-/// Every `.servo.json`, `SKILL.md`, and agent definition below the root (see
-/// [`add_trust_files`] and [`add_agent_files`]), skipping `.git` and the repository's
-/// own linked worktrees nested below the root (see [`is_skipped_worktree`]).
+/// Every `.servo.json`, `SKILL.md`, file of a skill, and agent definition below the root
+/// (see [`add_trust_files`], [`Cover`], and [`add_agent_files`]), skipping `.git` and the
+/// repository's own linked worktrees nested below the root (see [`is_skipped_worktree`]).
 /// Symlinked files and directories are followed with cycle detection so an
 /// out-of-tree target cannot change under a trusted path unnoticed.
 fn project_files(root: &Path) -> Result<Vec<String>, TrustError> {
@@ -369,7 +376,9 @@ fn opened_files(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
         Threads::available(),
         &|directory, files| {
             let mut below = read_directory(root, directory, &worktrees, files)?;
-            below.retain(|directory| is_opened(&directory.relative, cwd));
+            below.retain(|directory| {
+                directory.cover == Cover::Skill || is_opened(&directory.relative, cwd)
+            });
             Ok(below)
         },
     )
@@ -378,7 +387,8 @@ fn opened_files(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
 /// Whether a start in `cwd` may open files in the directory at `relative`, or below it.
 ///
 /// It opens config down to `cwd`, and skills and agents below a dot name of the root, the
-/// deepest being `.agents/skills/<name>`.
+/// deepest being `.agents/skills/<name>`. What such a skill keeps deeper is told by its
+/// [`Cover`].
 fn is_opened(relative: &Path, cwd: &Path) -> bool {
     let is_hidden = relative.as_os_str().as_encoded_bytes().starts_with(b".");
     cwd.starts_with(relative) || (is_hidden && relative.components().count() <= 3)
@@ -576,16 +586,55 @@ fn project_digest(
     let mut fingerprinted = Vec::with_capacity(files.len());
     for relative in files {
         let path = root.join(&relative);
-        let bytes = fs::read(&path).map_err(|error| content_error(&path, error))?;
         let length = u64::try_from(relative.len()).unwrap_or(u64::MAX);
         hasher.update(length.to_be_bytes());
         hasher.update(relative.as_bytes());
-        let content_length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        hasher.update(content_length.to_be_bytes());
-        hasher.update(&bytes);
-        fingerprinted.push((relative, Sha256::digest(&bytes).into()));
+        let fingerprint =
+            hash_file(&path, &mut hasher).map_err(|error| content_error(&path, error))?;
+        fingerprinted.push((relative, fingerprint));
     }
     Ok((Sha256Hex::new(hex(&hasher.finalize())), fingerprinted))
+}
+
+/// Add the length and the bytes of the file at `path` to `project`, and return the hash of
+/// its bytes alone. It is never held in memory, because a skill may keep a large one.
+///
+/// The length goes first, so it has to be known before the bytes are read. A file that
+/// turns out to have another one is read again with that, as one in `/proc` always is.
+fn hash_file(path: &Path, project: &mut Sha256) -> std::io::Result<[u8; 32]> {
+    let mut length = fs::metadata(path)?.len();
+    for _ in 0..READS_OF_A_CHANGING_FILE {
+        let mut both = Both {
+            project: project.clone(),
+            own: Sha256::new(),
+        };
+        both.project.update(length.to_be_bytes());
+        let read = std::io::copy(&mut fs::File::open(path)?, &mut both)?;
+        if read == length {
+            *project = both.project;
+            return Ok(both.own.finalize().into());
+        }
+        length = read;
+    }
+    Err(std::io::Error::other("it kept changing while it was read"))
+}
+
+/// Hashes what is written to it for the project and for the file alone.
+struct Both {
+    project: Sha256,
+    own: Sha256,
+}
+
+impl std::io::Write for Both {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.project.update(bytes);
+        self.own.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -602,7 +651,7 @@ fn content_error(path: &Path, error: std::io::Error) -> TrustError {
             "could not read the project content at {}: {error}",
             path.display()
         ),
-        "check that the project's .servo.json, SKILL.md, and agent definition files and its \
+        "check that the project's .servo.json, skill, and agent definition files and its \
          directories are readable",
     )
 }
@@ -802,11 +851,70 @@ fn is_skipped_worktree(
         && !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink())
 }
 
+/// What of a directory trust covers besides the files that count wherever they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cover {
+    /// Nothing else, unless the directory turns out to be a skill.
+    Named,
+    /// Every file, because it belongs to a skill.
+    Skill,
+}
+
+impl Cover {
+    /// What is covered of the directory at `relative`, itself covered as `self`, once it is
+    /// known whether it holds a `SKILL.md`.
+    ///
+    /// Only a skill directly in a `skills` folder is covered whole. Anywhere else the
+    /// folder may be a package with its source and build output, and each build would end
+    /// the project's trust.
+    fn of(self, relative: &Path, is_skill: bool) -> Self {
+        let in_skills = || {
+            relative
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| is_named(name, "skills"))
+        };
+        if is_skill && in_skills() {
+            Self::Skill
+        } else {
+            self
+        }
+    }
+
+    /// What is covered of the directory called `name` in one that is covered as `self`.
+    fn below(self, name: &OsStr, is_skill: bool) -> Self {
+        // Running a skill's script writes to these, which must not end the trust it runs
+        // under. By their exact names, so that no other spelling is left out.
+        if name == "__pycache__" || name == "node_modules" {
+            return Self::Named;
+        }
+        let holds_skill_files = || {
+            ["scripts", "references", "assets"]
+                .iter()
+                .any(|folder| is_named(name, folder))
+        };
+        if is_skill && holds_skill_files() {
+            Self::Skill
+        } else {
+            self
+        }
+    }
+}
+
+/// Whether `name` is `lower` in any case, wherever this runs: a file system may ignore
+/// case, and taking another spelling for the same name only covers more.
+fn is_named(name: &OsStr, lower: &str) -> bool {
+    name.to_str()
+        .is_some_and(|name| folded_name(&name.to_ascii_lowercase()) == lower)
+}
+
 /// A directory the walk has found.
 struct Directory {
     /// Its path below the root.
     relative: PathBuf,
     canonical: PathBuf,
+    /// What the directory that lists it says of it.
+    cover: Cover,
     /// The directory that lists it, or `None` for the root.
     parent: Option<Arc<Directory>>,
 }
@@ -817,6 +925,7 @@ impl Directory {
             relative: PathBuf::new(),
             // A root that cannot be resolved fails when it is read, which says why.
             canonical: fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+            cover: Cover::Named,
             parent: None,
         })
     }
@@ -853,7 +962,8 @@ fn read_directory(
         }
         Err(error) => return Err(content_error(&path, error)),
     };
-    add_trust_files(root, &directory.relative, files)?;
+    let is_skill = add_trust_files(root, &directory.relative, files)?;
+    let cover = directory.cover.of(&directory.relative, is_skill);
     let mut found = Vec::new();
     let mut hidden = false;
     for entry in entries {
@@ -873,7 +983,12 @@ fn read_directory(
         };
         match kind {
             Ok(kind) if kind.is_dir() => {}
-            Ok(_) => continue,
+            Ok(_) => {
+                if cover == Cover::Skill {
+                    add_skill_file(root, &directory.relative, &name, files)?;
+                }
+                continue;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(content_error(&path, error)),
         }
@@ -891,6 +1006,7 @@ fn read_directory(
         found.push(Arc::new(Directory {
             relative,
             canonical,
+            cover: cover.below(&name, is_skill),
             parent: Some(Arc::clone(directory)),
         }));
     }
@@ -904,16 +1020,45 @@ fn read_directory(
 
 /// Record the trust files in one directory, asking for each by the name its
 /// loader opens. Comparing listed names instead would miss `.SERVO.json` or
-/// `skill.md` on a filesystem that ignores case, where the loader reads them.
+/// `skill.md` on a filesystem that ignores case, where the loader reads them. Says
+/// whether the directory is a skill's.
 fn add_trust_files(
     root: &Path,
     relative: &Path,
     files: &mut Vec<String>,
+) -> Result<bool, TrustError> {
+    add_file(root, &relative.join(PROJECT_FILE), files)?;
+    add_file(root, &relative.join(SKILL_FILE), files)
+}
+
+/// Record the file listed as `name` in a directory of a skill at `relative`.
+fn add_skill_file(
+    root: &Path,
+    relative: &Path,
+    name: &OsStr,
+    files: &mut Vec<String>,
 ) -> Result<(), TrustError> {
-    for name in [PROJECT_FILE, "SKILL.md"] {
-        add_file(root, &relative.join(name), files)?;
+    if name == ".DS_Store" || is_skill_file_respelled(&root.join(relative), name) {
+        return Ok(());
     }
+    add_file(root, &relative.join(name), files)?;
     Ok(())
+}
+
+/// Whether `name` is another spelling of the `SKILL.md` in `directory`, which is recorded
+/// by the name its loader opens. Recording both would end the trust of a project whose
+/// skill has nothing but that file.
+///
+/// Being the same file is what decides, so where case counts a `skill.md` of its own is
+/// one more file.
+fn is_skill_file_respelled(directory: &Path, name: &OsStr) -> bool {
+    let identity = |name: &OsStr| {
+        let metadata = fs::metadata(directory.join(name)).ok()?;
+        Some((metadata.dev(), metadata.ino()))
+    };
+    name != SKILL_FILE
+        && is_named(name, "skill.md")
+        && identity(name).is_some_and(|file| identity(OsStr::new(SKILL_FILE)) == Some(file))
 }
 
 /// Record the agent definitions in the folders directly below one directory. The
@@ -954,13 +1099,13 @@ fn add_agent_files(
     Ok(())
 }
 
-/// Record the file at `relative`, unless there is none.
-fn add_file(root: &Path, relative: &Path, files: &mut Vec<String>) -> Result<(), TrustError> {
+/// Record the file at `relative`, unless there is none, and say whether there is one.
+fn add_file(root: &Path, relative: &Path, files: &mut Vec<String>) -> Result<bool, TrustError> {
     let path = root.join(relative);
     match fs::metadata(&path) {
         Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(content_error(&path, error)),
     }
     let text = relative.to_str().ok_or_else(|| {
@@ -973,7 +1118,7 @@ fn add_file(root: &Path, relative: &Path, files: &mut Vec<String>) -> Result<(),
         )
     })?;
     files.push(text.to_owned());
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Clone, Debug, Default)]
