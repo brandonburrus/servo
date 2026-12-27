@@ -414,6 +414,12 @@ async fn render_prompt_from(
     Ok(Rendered { prompt, plugins })
 }
 
+/// The sources of this process, with this build's plugins to say what they take of
+/// `experimental`. Whatever reads the config starts from these.
+pub(crate) fn process_sources() -> Result<Sources, ConfigError> {
+    Ok(Sources::from_process()?.with_plugins_check(plugins::takes))
+}
+
 /// Where a config read for `cwd` comes from: this process, under the command
 /// line's `-c` overrides and a trust policy.
 pub(crate) fn sources_at(
@@ -421,7 +427,7 @@ pub(crate) fn sources_at(
     policy: ProjectConfigPolicy,
     overrides: &Given,
 ) -> Result<Sources, Fail> {
-    Ok(with_cwd(Sources::from_process().map_err(fail_from)?, cwd)
+    Ok(with_cwd(process_sources().map_err(fail_from)?, cwd)
         .with_project_config(policy)
         .with_overrides(&overrides.overrides)
         .with_overrides(&overrides.entries.now())

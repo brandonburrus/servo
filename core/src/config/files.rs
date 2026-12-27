@@ -230,6 +230,7 @@ pub(super) fn read_layer(
     let Some(value) = parse_file(path)? else {
         return Ok(None);
     };
+    super::experimental::refuse_unreleased(&value, path)?;
     schema::check_layer(&value, path, is_project)?;
     let mut origins = Origins::new();
     collect_origins(&value, &mut Vec::new(), path, &mut origins);
@@ -243,6 +244,8 @@ pub(super) struct LayerSource {
     pub(super) scope: servo_agent_sdk::ConfigScope,
     pub(super) path: PathBuf,
     pub(super) value: Value,
+    /// What set each key, which tells one under `experimental` from one at the root.
+    pub(super) origins: Origins,
 }
 
 /// A parsed project layer whose trust-gated keys have not been accepted yet.
@@ -259,6 +262,7 @@ pub(super) fn read_project_layer(path: &Path) -> Result<Option<ProjectLayer>, Co
     let Some(value) = parse_file(path)? else {
         return Ok(None);
     };
+    super::experimental::refuse_unreleased(&value, path)?;
     let gated = schema::scan_project(&value, path)?;
     let mut origins = Origins::new();
     collect_origins(&value, &mut Vec::new(), path, &mut origins);
@@ -607,6 +611,11 @@ fn edit_plugin_disabled(text: &str, id: &str, disabled: bool) -> Result<String, 
     let keys = [id.to_owned(), "disabled".to_owned()];
     let change = if disabled {
         Change::Set(Value::Bool(true))
+    } else if settings.is_some_and(|settings| {
+        settings[super::experimental::ROOT][id]["disabled"] == Value::Bool(true)
+    }) {
+        // Removing the key would leave the one under `experimental` in force.
+        Change::Set(Value::Bool(false))
     } else {
         Change::Remove
     };
@@ -910,7 +919,6 @@ fn merge_at(
 ///
 /// Replacing rather than appending is what makes a nearer file able to shrink an
 /// array such as `bash.env_strip` instead of only extending it.
-#[cfg(test)]
 pub(super) fn merge(base: &mut Value, layer: Value) {
     match (base, layer) {
         (Value::Object(base), Value::Object(layer)) => {
