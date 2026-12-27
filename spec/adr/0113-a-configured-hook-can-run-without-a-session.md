@@ -31,6 +31,8 @@ A configured handler uses three things of its context: the session's ID, the fol
 4. **Only configured handlers run.** A plugin's own hooks are about turns and the state of a session.
 5. **A removal that a hook blocks is settled.** Deleting a session is not undone or tried again for it: the worktree stays, and is named with the
    reason.
+6. **Deleting for [space](../tech/storage.md) asks no hook.** It is a bounded pass that often runs with nobody there. A worktree stays while a
+   `worktree_remove` hook is configured, as it did.
 
 ## Alternatives Considered
 

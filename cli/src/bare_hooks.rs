@@ -51,12 +51,17 @@ impl BareHooks {
         }
     }
 
+    /// Whether anything is configured for `point`.
+    pub(crate) fn has(&self, point: HookPoint) -> bool {
+        self.hooks.iter().any(|hook| hook.point() == point)
+    }
+
     /// Ask whether `removal` may go on. What failed is added to `faults`, a line each: a
     /// hook that fails blocks nothing.
     pub(crate) fn may_remove(&self, removal: Removal<'_>, faults: &mut Vec<String>) -> Said {
         let point = HookPoint::WorktreeRemove;
         // Without a hook, nothing here should touch how the process takes a signal.
-        if !self.hooks.iter().any(|hook| hook.point() == point) {
+        if !self.has(point) {
             return Said::Go;
         }
         let mut payload = HookPayload::new(point);

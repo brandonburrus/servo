@@ -8,21 +8,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
+use futures::stream::BoxStream;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{SessionStore, StoreError, rfc3339_millis, storage};
 use servo_agent_sdk::{
     AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, HistoryPage, Input, ListFilter,
     Preview, Result, RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId,
     SessionLibrary, SessionOps as _, SessionQuery, SessionRef as _, Sessions as _, StoredList,
-    WorktreeChoice,
+    UsageQuery, UsageStream, WorktreeChoice,
 };
 
 use super::hosted::Hosted;
 use super::run::Run;
 use super::start::{Asked, Start};
+use crate::app;
 use crate::deleting;
 use crate::manager::failed;
 use crate::sessions::{self, exporting, running, searching, stopping};
+use crate::usage;
+use crate::verbs::{self, Load};
 
 /// What a session came to whose process was killed while it was at work.
 const CRASHED: &str = "Its process ended before the work was done";
@@ -153,17 +157,31 @@ impl SessionLibrary for Hosted {
 
     async fn search(&self, query: SessionQuery) -> Result<SearchStream> {
         let store = SessionStore::new(self.hosts.home());
-        let (tell, told) = tokio::sync::mpsc::unbounded_channel();
-        let ends = Ends::default();
-        let stop = Arc::clone(&ends.0);
-        tokio::task::spawn_blocking(move || {
-            searching::stream(&store, &query, &stop, |item| tell.send(item).is_ok());
-        });
-        let items = futures::stream::unfold((told, ends), |(mut told, ends)| async move {
-            let item = told.recv().await?;
-            Some((item, (told, ends)))
-        });
-        Ok(Box::pin(items))
+        Ok(streamed(move |stop, tell| {
+            searching::stream(&store, &query, stop, tell);
+        }))
+    }
+
+    async fn usage(&self, query: UsageQuery) -> Result<UsageStream> {
+        let store = SessionStore::new(self.hosts.home());
+        let (given, policy) = (self.manager.given().clone(), self.manager.policy());
+        Ok(streamed(move |stop, tell| {
+            let dir = query.project.as_deref();
+            // The prices are those of the project, and else of the folder that the terminal
+            // is in.
+            let loaded = app::load_at(dir, policy, Load::Listing, &given)
+                .and_then(|(_, setup, set)| {
+                    app::require_plugin(&set, verbs::BUDGETING)?;
+                    Ok(setup)
+                })
+                .map_err(failed);
+            match loaded {
+                Ok(setup) => usage::stream(&store, &setup.pricing, dir, stop, tell),
+                Err(error) => {
+                    tell(Err(error));
+                }
+            }
+        }))
     }
 
     async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage> {
@@ -230,7 +248,23 @@ impl Hosted {
     }
 }
 
-/// Ends the search that it belongs to once nobody waits for what that finds.
+/// What `work` tells of, away from the thread that drives the surface. It is asked to stop
+/// once nobody waits for more.
+fn streamed<T: Send + 'static>(
+    work: impl FnOnce(&AtomicBool, &dyn Fn(Result<T>) -> bool) + Send + 'static,
+) -> BoxStream<'static, Result<T>> {
+    let (tell, told) = tokio::sync::mpsc::unbounded_channel();
+    let ends = Ends::default();
+    let stop = Arc::clone(&ends.0);
+    tokio::task::spawn_blocking(move || work(&stop, &|item| tell.send(item).is_ok()));
+    let items = futures::stream::unfold((told, ends), |(mut told, ends)| async move {
+        let item = told.recv().await?;
+        Some((item, (told, ends)))
+    });
+    Box::pin(items)
+}
+
+/// Ends the work that it belongs to once nobody waits for what that finds.
 #[derive(Default)]
 struct Ends(Arc<AtomicBool>);
 

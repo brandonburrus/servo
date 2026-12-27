@@ -173,9 +173,10 @@ pub use attention::{
 };
 #[cfg(feature = "plugin")]
 pub use background::{
-    BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
-    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
-    BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
+    BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,
+    BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP, WakeReason,
+    WakeRequest,
 };
 #[cfg(feature = "plugin")]
 pub use browser::{
@@ -241,7 +242,8 @@ pub use inspection::{
 pub use library::{
     Deleted, Deletion, Ended, ExportFormat, ExportRequest, FoundKind, FoundLine, FoundSession,
     Kept, Preview, RunningSession, RunningState, SearchItem, SearchStream, SessionLibrary,
-    SessionQuery, Skipped, Stays, StoredList,
+    SessionQuery, Skipped, Stays, StoredList, UsageNews, UsageQuery, UsageReport, UsageRow,
+    UsageStream,
 };
 #[cfg(feature = "plugin")]
 pub use manager::{

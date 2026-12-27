@@ -6,11 +6,11 @@
 
 use std::path::Path;
 
-use servo_agent_core::storage::{self, Contents, Deleting, Going, TrimRefusal};
+use servo_agent_core::storage::{self, Contents, Deletes, Deleting, Going, Plan, TrimRefusal};
 use servo_agent_core::{LockedDir, SessionStore, StoreError};
 use servo_agent_sdk::{Deletion, Kept, SessionId};
 
-use crate::agent::deleting as outside;
+use crate::agent::deleting::{self as outside, Hooks};
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::sessions::{self, archiving};
@@ -78,8 +78,45 @@ pub(crate) fn delete(
     deleting.write_down(&going).map_err(sessions::fail)?;
     // Nothing opens it any more, and each folder is locked again as it goes.
     drop(held);
-    let gone = carry_out(store, &deleting, going, overrides, gone);
+    let gone = carry_out(store, &deleting, going, overrides, Hooks::Ask, gone);
     Ok(gone)
+}
+
+/// Deletes sessions to free disk space, when the person has set that. One whose work would
+/// go with it, or be forgotten, stays.
+pub(crate) struct ForSpace<'a> {
+    pub(crate) store: &'a SessionStore,
+    pub(crate) overrides: &'a Given,
+}
+
+impl Deletes for ForSpace<'_> {
+    fn plan(&self, contents: Contents) -> Plan {
+        let (deletion, going, work) =
+            match found(self.store, contents, self.overrides, Hooks::Leave) {
+                Ok(found) => found,
+                Err(fail) => return Plan::Holds(fail.message()),
+            };
+        if deletion.only_copy {
+            return Plan::Holds("the only copy of uncommitted work, or maybe".to_owned());
+        }
+        match work {
+            Some(work) => Plan::Holds(work),
+            None => Plan::Goes(going),
+        }
+    }
+
+    fn carry_out(&self, deleting: &Deleting<'_>, going: Going) -> Vec<String> {
+        let hooks = Hooks::Leave;
+        carry_out(
+            self.store,
+            deleting,
+            going,
+            self.overrides,
+            hooks,
+            Gone::default(),
+        )
+        .left
+    }
 }
 
 /// Finish the deletions that a crash or an error cut short, and say what still is not.
@@ -98,7 +135,7 @@ pub(crate) fn finish(store: &SessionStore) -> Vec<String> {
         .into_iter()
         .flat_map(|going| {
             let given = Given::default();
-            let gone = carry_out(store, &deleting, going, &given, Gone::default());
+            let gone = carry_out(store, &deleting, going, &given, Hooks::Ask, Gone::default());
             let left = gone.left.into_iter().map(|why| {
                 format!(
                     "something of a deleted session is still there: {why}; the next servo tries again"
@@ -121,6 +158,7 @@ fn carry_out(
     deleting: &Deleting<'_>,
     mut going: Going,
     overrides: &Given,
+    hooks: Hooks,
     mut gone: Gone,
 ) -> Gone {
     for id in &going.sessions {
@@ -128,7 +166,7 @@ fn carry_out(
             gone.left.push(format!("session {id}: {error}"));
         }
     }
-    outside::remove(store, &mut going, overrides, &mut gone);
+    outside::remove(store, &mut going, overrides, hooks, &mut gone);
     match forget(store, &going.prompts) {
         Ok(()) => going.prompts.clear(),
         Err(error) => gone
@@ -168,6 +206,16 @@ fn planned(
     contents: Contents,
     overrides: &Given,
 ) -> Result<(Deletion, Going), Fail> {
+    found(store, contents, overrides, Hooks::Ask).map(|(deletion, going, _)| (deletion, going))
+}
+
+/// [`planned`], and what of the session's work is in what stays.
+fn found(
+    store: &SessionStore,
+    contents: Contents,
+    overrides: &Given,
+    hooks: Hooks,
+) -> Result<(Deletion, Going, Option<String>), Fail> {
     let id = contents.sessions[0].clone();
     let others = outside::folders(store, &contents.sessions).map_err(|why| {
         Fail::new(
@@ -176,7 +224,7 @@ fn planned(
         )
     })?;
     let home = app::user_home(&std::env::vars().collect());
-    let found = outside::look(&contents, &others, home.as_deref(), overrides);
+    let found = outside::look(&contents, &others, home.as_deref(), overrides, hooks);
     let deletion = Deletion::new(id, contents.last_used)
         .with_title(contents.title)
         .with_messages(contents.messages)
@@ -192,7 +240,7 @@ fn planned(
         branches: found.branches,
         prompts: contents.prompts,
     };
-    Ok((deletion, going))
+    Ok((deletion, going, found.work))
 }
 
 #[cfg(test)]

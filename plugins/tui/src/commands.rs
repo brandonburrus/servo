@@ -46,6 +46,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
         own(HelpTopic::Setup, Themes),
         own(HelpTopic::Files, Diff),
         own(HelpTopic::Conversation, Cost),
+        own(HelpTopic::Conversation, Used),
         own(HelpTopic::Setup, Keybinds),
         own(HelpTopic::Setup, Changelog::new(build_info)),
         own(HelpTopic::Setup, Help),
@@ -110,7 +111,7 @@ impl SlashCommand for Help {
 /// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 32] = [
+const LISTED: [&str; 33] = [
     "new",
     "sessions",
     "fork",
@@ -125,6 +126,7 @@ const LISTED: [&str; 32] = [
     "undo",
     "diff",
     "cost",
+    "usage",
     "agents",
     "jobs",
     "btw",
@@ -347,7 +349,7 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 22] = [
+const OFFERED: [&str; 23] = [
     "new",
     "sessions",
     "fork",
@@ -355,6 +357,7 @@ const OFFERED: [&str; 22] = [
     "copy",
     "diff",
     "cost",
+    "usage",
     "model",
     "inspect",
     "effort",
@@ -1227,6 +1230,45 @@ impl SlashCommand for Cost {
         Err(Error::Invalid(match args.trim() {
             "" => "/cost opens the terminal surface's cost screen".to_owned(),
             _ => "/cost takes no arguments".to_owned(),
+        }))
+    }
+}
+
+/// The name `/usage` is routed by: the surface opens its own screen for it.
+pub(crate) const USAGE: &str = "usage";
+
+/// `/usage`: what was used over time.
+struct Used;
+
+#[async_trait]
+impl SlashCommand for Used {
+    fn name(&self) -> &str {
+        USAGE
+    }
+
+    fn summary(&self) -> &str {
+        "Show what you have used, in this session, this project, or all sessions"
+    }
+
+    fn details(&self) -> &str {
+        "Opens the requests, tokens, and cost of each model, and of each day.\n\n\
+         - `Tab` goes between this session, this project, and all sessions, agents included\n\
+         - `Left` and `Right` choose the last 7 days, the last 30 days, or all time\n\
+         - `Enter` shows the days of a model or the models of a day, and on this session `/cost`\n\
+         - `/usage --since <YYYY-MM-DD>` opens on all sessions from that day of UTC on\n\
+         - The figures come from the `budgeting` plugin, at the prices in force now"
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        // The terminal opens its screen itself. Another surface has no such screen.
+        Err(Error::Invalid(match args.trim() {
+            "" => "/usage opens the terminal surface's usage screen".to_owned(),
+            _ => "/usage takes only --since and a day, such as --since 2026-12-01".to_owned(),
         }))
     }
 }

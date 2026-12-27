@@ -10136,7 +10136,7 @@
         },
         "finished": {
           "default": false,
-          "description": "No turn runs, no message is queued, no agent works, no `job wake` is armed, and\nevery agent's result has been read. A question that waits belongs to a turn or an\nagent, so a session with one is not finished. A job on its own does not count.",
+          "description": "No turn runs, no message is queued, no agent works, no wake is armed, and\nevery agent's result has been read. A question that waits belongs to a turn or an\nagent, so a session with one is not finished. A job on its own does not count.",
           "type": "boolean"
         },
         "used": {

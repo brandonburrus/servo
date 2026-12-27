@@ -68,6 +68,42 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
     Ok(config)
 }
 
+impl PermissionsConfig {
+    /// Add what `other` asks about or refuses, as a project's own file would. Nothing it
+    /// allows is taken.
+    pub fn narrow(&mut self, other: Self) {
+        let refuses = |verdict| verdict != PermissionVerdict::Allow;
+        for rule in other.commands {
+            if refuses(rule.verdict) && !self.commands.contains(&rule) {
+                self.commands.push(rule);
+            }
+        }
+        for file in other.files {
+            if refuses(file.rule.verdict) && !self.files.contains(&file) {
+                self.files.push(file);
+            }
+        }
+        for policy in other.auto.flag {
+            if !self.auto.flag.contains(&policy) {
+                self.auto.flag.push(policy);
+            }
+        }
+        self.read_only_commands &= other.read_only_commands;
+        if other.mode > self.mode {
+            self.mode = other.mode;
+            self.mode_source = other.mode_source;
+        }
+        if let Some((mode, file)) = other.project_mode
+            && self
+                .project_mode
+                .as_ref()
+                .is_none_or(|(own, _)| mode > *own)
+        {
+            self.project_mode = Some((mode, file));
+        }
+    }
+}
+
 /// The `permissions` block of one layer, or of several merged, with the layer
 /// each key came from.
 pub(super) struct Block {

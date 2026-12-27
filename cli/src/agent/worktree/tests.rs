@@ -982,3 +982,23 @@ fn committing_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take
         },
     );
 }
+
+/// A command can put a link where git keeps something, and what is allowed there must
+/// not be allowed wherever that leads.
+#[test]
+fn a_link_among_the_git_files_lifts_no_entry() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let repo = temp.path().canonicalize().expect("canonical");
+    git_in(&repo, &["init", "--quiet"]);
+    let git = repo.join(".git");
+    let lifted = |path: &Path| super::git_files(&repo, "agents/parser").contains(&path.into());
+    let (objects, branch) = (git.join("objects"), git.join("refs/heads/agents/parser"));
+    assert!(lifted(&objects) && lifted(&branch) && lifted(&git));
+
+    for (name, to) in [("objects", ".."), ("refs", "../moved-refs")] {
+        std::fs::rename(git.join(name), repo.join(format!("moved-{name}"))).expect("moved");
+        std::os::unix::fs::symlink(to, git.join(name)).expect("a link");
+    }
+    assert!(!lifted(&objects), "it leads to the whole checkout");
+    assert!(!lifted(&branch), "it leads out of the git folder");
+}

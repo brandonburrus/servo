@@ -4,7 +4,7 @@
 //! the state of its log when they were taken. The file is a cache: without it, every
 //! session is measured again and a pass is due.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use servo_agent_sdk::{BLOBS_DIR, CACHE_DIR, EVENTS_FILE, META_FILE, SessionId};
 
 use super::Survey;
 use super::kinds::{Kinds, space, temporary};
+use super::over::Gone;
 use crate::clock::{millis_of, rfc3339_millis};
 use crate::durable;
 use crate::store::{SessionStore, StoreError, create_dir_private};
@@ -98,6 +99,13 @@ pub(super) struct Index {
     /// Whether that one ran out of time.
     #[serde(default)]
     unfinished: bool,
+    /// The sessions that a pass which ran out of time has found cannot be deleted. The
+    /// next one goes on after them, and one that is through looks at all again.
+    #[serde(default)]
+    passed_over: BTreeSet<SessionId>,
+    /// The sessions that a pass has deleted and nobody was told of.
+    #[serde(default)]
+    deleted: Vec<Gone>,
     #[serde(default)]
     sessions: BTreeMap<SessionId, Measured>,
 }
@@ -135,6 +143,30 @@ impl Index {
     pub(super) fn passed(&mut self, now: SystemTime, unfinished: bool) {
         self.passed = Some(rfc3339_millis(now));
         self.unfinished = unfinished;
+        if !unfinished {
+            self.passed_over.clear();
+        }
+    }
+
+    pub(super) fn is_passed_over(&self, id: &SessionId) -> bool {
+        self.passed_over.contains(id)
+    }
+
+    /// Do not look at the session `id` again until a pass is through.
+    pub(super) fn pass_over(&mut self, id: &SessionId) {
+        self.passed_over.insert(id.clone());
+    }
+
+    /// Remember on disk that `gone` is being deleted, since this process can end before
+    /// it says so.
+    pub(super) fn delete(&mut self, gone: Gone) {
+        self.deleted.push(gone);
+        self.save();
+    }
+
+    /// Every session that was deleted and that nobody was told of, which is now.
+    pub(super) fn tell(&mut self) -> Vec<Gone> {
+        std::mem::take(&mut self.deleted)
     }
 
     /// What the session `id` in `dir` takes, measured when its log has changed.

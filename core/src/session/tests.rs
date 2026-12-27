@@ -9829,9 +9829,8 @@ async fn a_resumed_session_reads_an_attachment_back_from_the_store() {
             .media
             .lock()
             .expect("no test poisons the lock")
-            .get(&blob_of(PNG))
-            .is_some(),
-        "kept, so the next round does not read it again"
+            .is_empty(),
+        "let go of with the turn"
     );
 }
 

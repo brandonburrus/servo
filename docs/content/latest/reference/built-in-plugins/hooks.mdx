@@ -100,7 +100,8 @@ observation-only event ignores a handler's decision.
 `worktree_remove` also runs where no session is open: for
 [`servo worktree rm`](/reference/commands/worktree/), and when you delete a session whose worktree
 would go with it. The payload has no `session_id` there. `cwd` is the folder you ran the command in, or
-the repository's main checkout when a session is deleted.
+the repository's main checkout when a session is deleted. Deleting old sessions to free space does
+not run it: a worktree stays while such a hook is configured.
 
 There is no session to record `hook.completed` in. When a handler fails, the command prints a warning
 that names it, and the removal goes on.
