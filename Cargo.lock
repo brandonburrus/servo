@@ -4062,6 +4062,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-canvas"
+version = "0.18.1"
+
+[[package]]
 name = "servo-agent-plugin-checkpoints"
 version = "0.18.1"
 dependencies = [
@@ -4144,6 +4148,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-github"
+version = "0.18.1"
+
+[[package]]
 name = "servo-agent-plugin-hooks"
 version = "0.18.1"
 dependencies = [
@@ -4200,6 +4208,14 @@ dependencies = [
  "tracing",
  "url",
 ]
+
+[[package]]
+name = "servo-agent-plugin-memory"
+version = "0.18.1"
+
+[[package]]
+name = "servo-agent-plugin-reflection"
+version = "0.18.1"
 
 [[package]]
 name = "servo-agent-plugin-reviewer"
@@ -4282,6 +4298,10 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
 ]
+
+[[package]]
+name = "servo-agent-plugin-web"
+version = "0.18.1"
 
 [[package]]
 name = "servo-agent-plugin-workflows"

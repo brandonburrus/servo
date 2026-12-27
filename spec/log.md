@@ -4,6 +4,8 @@
 
 - An agent's session that somebody opens directly is held to the permissions above it, and a running agent's sandbox follows a
   changed file entry from its next command, as the owner asked ([permissions](tech/permissions.md#questions-from-agents)).
+- Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
+  and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
   `task spec:lint` fails when one has none (`F61`). Seven behaviors had no test and got one. The `#` references wait for `F95`.
 - A command that is stopped takes what it started with it. Its background programs ignored the interrupt and kept running when
