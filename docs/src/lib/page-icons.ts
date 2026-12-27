@@ -26,7 +26,7 @@ export const pageIcons: Record<string, IconName> = {
   'customize/agents': 'bot-plus',
   'customize/mcp': 'brand-mcp',
   'customize/hooks': 'square-arrow-right-exit',
-  'customize/plugins': 'toy-brick',
+  'customize/plugins': 'cpu',
   'customize/secrets': 'key-round',
   'customize/themes': 'palette',
   'customize/keybinds': 'command',
