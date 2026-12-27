@@ -73,10 +73,10 @@ const currentReleaseLabel = releases.find(({ latest }) => latest)?.label ?? `v${
         </summary>
         <div class="version-menu changelog-picker-menu" id="changelog-release-menu">
           <ul class="version-options">
-            {releases.map(({ anchor, latest, label }) => (
+            {releases.map(({ entry, anchor, latest, label }, index) => (
               <li>
                 <a
-                  href={`#${anchor}`}
+                  href={index < RECENT ? `#${anchor}` : releaseNotesHref(entry.data.version)}
                   data-release={anchor}
                   data-release-label={label}
                   aria-current={latest ? 'true' : undefined}
