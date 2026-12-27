@@ -1436,7 +1436,7 @@ and never quotes the conversation:
 | `Stopped: error` | `error` | A turn failed, or a limit or a failed hook stopped it. |
 | `Finished in 4m 12s` | `finished` | The work is done, when it took at least `min_work_s` seconds or an agent worked. |
 
-A session is finished once no turn, agent, or `job wake` is left, so agents that work side by
+A session is finished once no turn, agent, or `wake` is left, so agents that work side by
 side give one notification at the end. An empty `on` turns every notification off, including the
 lines about other sessions.
 
