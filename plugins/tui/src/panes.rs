@@ -8,6 +8,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 pub(crate) use crate::changed::draw::{Drawn, Spans, bold, wrapped};
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
+use crate::picker;
 
 /// The narrowest and shortest the screen is drawn.
 pub(crate) const MIN_WIDTH: u16 = 24;
@@ -120,4 +121,27 @@ pub(crate) fn asked(asks: &str, room: usize, palette: &Palette) -> Drawn {
         room,
         palette,
     )
+}
+
+/// `said` over as many rows as it takes.
+pub(crate) fn text(said: &str, role: Role, width: usize, palette: &Palette) -> Vec<Drawn> {
+    wrapped(said, width)
+        .into_iter()
+        .map(|row| Drawn::plain(vec![Span::styled(row, palette.style(role))]))
+        .collect()
+}
+
+/// `rows` from about `first` on, `room` of them, where that begins, and which those are
+/// when they are not all.
+pub(crate) fn window(
+    rows: Vec<Drawn>,
+    first: usize,
+    room: usize,
+) -> (Vec<Drawn>, usize, Option<String>) {
+    let total = rows.len();
+    let first = first.min(total.saturating_sub(room));
+    let mut shown: Vec<Drawn> = rows.into_iter().skip(first).take(room).collect();
+    let range = picker::range(first, first + shown.len().max(1) - 1, total);
+    shown.resize_with(room, Drawn::blank);
+    (shown, first, range)
 }

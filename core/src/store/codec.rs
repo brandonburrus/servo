@@ -36,7 +36,7 @@ pub(super) fn read_log_for_fork(dir: &Path) -> Result<Read, StoreError> {
 
 pub(super) fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
     let path = dir.join(EVENTS_FILE);
-    let log = match open_bounded(&path) {
+    let log = match open_log(&path) {
         Ok(log) => log,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Read {
@@ -51,25 +51,34 @@ pub(super) fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, Store
     parse_log(&path, BufReader::new(log), keep_lines)
 }
 
+/// The event a line of a log holds, without its newline, when it holds one.
+pub(crate) fn parse_event(line: &[u8]) -> Option<Event> {
+    Logged::parse_line(line).ok().map(Logged::into_event)
+}
+
 /// Hand each line of `log` to `line_of` with its number, counted from 1, and its
-/// newline where it has one, through one buffer: a long log is never held whole.
+/// newline where it has one, through one buffer: a long log is never held whole, and a
+/// line longer than any file of a session may be is refused.
 pub(super) fn each_line(
     path: &Path,
     mut log: impl BufRead,
     mut line_of: impl FnMut(usize, &[u8]) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     let mut line = Vec::new();
-    let mut read = 0;
     for number in 1.. {
         line.clear();
         let taken = log
+            .by_ref()
+            .take(MAX_PRIVATE_FILE_BYTES + 1)
             .read_until(b'\n', &mut line)
             .map_err(|error| StoreError::io(path, error))?;
         if taken == 0 {
             break;
         }
-        read += taken as u64;
-        within_limit(read).map_err(|error| StoreError::io(path, error))?;
+        if taken as u64 > MAX_PRIVATE_FILE_BYTES {
+            let error = io::Error::new(io::ErrorKind::InvalidData, "a line is too long to read");
+            return Err(StoreError::io(path, error));
+        }
         line_of(number, &line)?;
     }
     Ok(())
@@ -87,6 +96,27 @@ pub(super) fn parse_log(
 ) -> Result<Read, StoreError> {
     let mut events = Vec::new();
     let mut lines = Vec::new();
+    let (good, dropped) = each_event(path, log, |event, line| {
+        events.push(event);
+        if keep_lines {
+            lines.push(line.to_vec());
+        }
+    })?;
+    Ok(Read {
+        events,
+        dropped,
+        good,
+        lines,
+    })
+}
+
+/// Hand each event of `log` to `take` with its line, under the same rules, and say how
+/// many bytes held them and how many at the end were not a complete event.
+pub(super) fn each_event(
+    path: &Path,
+    log: impl BufRead,
+    mut take: impl FnMut(Event, &[u8]),
+) -> Result<(u64, u64), StoreError> {
     let mut good = 0;
     let mut dropped = 0;
     each_line(path, log, |number, line| {
@@ -101,7 +131,7 @@ pub(super) fn parse_log(
             reason: format!("line {number}: {reason}"),
         };
         let record = Logged::parse_line(text).map_err(|error| corrupt(error.to_string()))?;
-        let expected = events.len() as u64 + 1;
+        let expected = number as u64;
         match record.seq() {
             Some(seq) if seq == expected => {}
             Some(seq) => {
@@ -112,20 +142,11 @@ pub(super) fn parse_log(
             }
             None => return Err(corrupt("committed record has no seq".to_owned())),
         }
-        events.push(record.into_event());
-        if keep_lines {
-            lines.push(text.to_vec());
-        }
+        take(record.into_event(), text);
         good += line.len() as u64;
         Ok(())
     })?;
-
-    Ok(Read {
-        events,
-        dropped,
-        good,
-        lines,
-    })
+    Ok((good, dropped))
 }
 
 #[cfg(feature = "fuzz")]
@@ -226,12 +247,12 @@ pub(crate) fn raw_records(
     struct Numbered {
         seq: Option<u64>,
     }
-    let bytes = read_private(path).map_err(|error| StoreError::io(path, error))?;
+    let log = open_log(path).map_err(|error| StoreError::io(path, error))?;
     let mut raw = RawRecords::default();
     let mut seen = std::collections::BTreeSet::new();
-    for (index, line) in bytes.split_inclusive(|byte| *byte == b'\n').enumerate() {
+    each_line(path, BufReader::new(log), |number, line| {
         let Some(text) = line.strip_suffix(b"\n") else {
-            break;
+            return Ok(());
         };
         // An object, by its first byte: a derived struct also reads from a JSON array,
         // which would attribute `[7]` to seq 7, and the store's own reader refuses it.
@@ -249,9 +270,10 @@ pub(crate) fn raw_records(
                     );
                 }
             }
-            _ => raw.damaged.push(index + 1),
+            _ => raw.damaged.push(number),
         }
-    }
+        Ok(())
+    })?;
     Ok(raw)
 }
 

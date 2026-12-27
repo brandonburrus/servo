@@ -6,7 +6,9 @@
 //! out as it arrives. Reading the syntax of its code is what costs most, so a
 //! unit is coloured only when a window shows it.
 //!
-//! A unit's rows are kept until its blocks change, or something it reads does.
+//! A unit's rows are kept until its blocks change, or something it reads does. In a long
+//! transcript they are also let go of once the view that follows the newest row is far
+//! below them: rows take many times the memory of the words in them.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -28,6 +30,9 @@ impl Default for Whole {
         Self(128)
     }
 }
+
+/// How many rows above the first one shown are kept, for a reader who scrolls up a little.
+const KEPT_ABOVE: usize = 2_000;
 
 /// Where the count of arrived rows starts, high enough that taking units away
 /// never reaches zero. Only differences in it are read.
@@ -757,6 +762,36 @@ impl Rendered {
             self.place(blocks, index, coloured, Changed::NOTHING);
         }
         self.blocks[index].len()
+    }
+
+    /// Let go of the rows far above the unit at `top`, where the view starts, which follows
+    /// the newest row. They are laid out again when a reader comes there.
+    ///
+    /// That numbers the rows under them differently.
+    pub(super) fn let_go(&mut self, blocks: BlocksRef<'_>, top: usize) {
+        self.thawed.clear();
+        if self.keys.len() <= self.whole.0 {
+            return;
+        }
+        let newest_reply = blocks.rposition(|block| matches!(block, Block::Reply { .. }));
+        let mut above = 0;
+        for index in (0..top.min(self.keys.len())).rev() {
+            if !self.laid[index] {
+                continue;
+            }
+            above += self.blocks[index].len();
+            let unit = self.keys[index].unit;
+            // One that is arriving is laid out by every draw.
+            if above <= KEPT_ABOVE || arriving(blocks, unit, newest_reply) {
+                continue;
+            }
+            self.blocks[index] = Arc::default();
+            self.laid[index] = false;
+            self.coloured[index] = false;
+            let of = unit.start() - self.start..unit.end() - self.start;
+            self.streams[of.clone()].fill_with(ThoughtStream::default);
+            self.caches[of].fill_with(MarkdownCache::default);
+        }
     }
 
     /// Put the time on every streaming thought's heading.

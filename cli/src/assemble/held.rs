@@ -66,6 +66,8 @@ pub(super) struct Entries {
     pub(super) given: Given,
     pub(super) policy: ProjectConfigPolicy,
     pub(super) workspace: PathBuf,
+    /// [`SharedPermissions::above`](crate::plan::SharedPermissions::above).
+    pub(super) above: Option<PathBuf>,
     /// Those of its session.
     pub(super) permissions: Arc<Permissions>,
 }
@@ -79,7 +81,11 @@ impl Entries {
             return;
         }
         let read = app::sources_at(Some(&self.workspace), self.policy, &self.given)
-            .and_then(|sources| load_permissions_config(&sources).map_err(app::fail_from));
+            .and_then(|sources| load_permissions_config(&sources).map_err(app::fail_from))
+            .and_then(|mut read| {
+                app::narrow_from(self.above.as_deref(), &self.given, &mut read)?;
+                Ok(read)
+            });
         let mut installed = installed.lock().unwrap_or_else(PoisonError::into_inner);
         let config = &mut installed.config.permissions;
         match read {

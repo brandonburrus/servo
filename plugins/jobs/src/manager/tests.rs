@@ -1,6 +1,7 @@
 use super::*;
 use servo_agent_sdk::{
-    BackgroundEntry, BackgroundStart, BackgroundWakeEvent, BackgroundWakeListener,
+    AgentState, BackgroundEntry, BackgroundKill, BackgroundStart, BackgroundWake,
+    BackgroundWakeListener, CallId,
 };
 use std::time::Duration;
 
@@ -268,19 +269,20 @@ pub(crate) struct FakeBackground {
     pub(crate) agents: std::sync::Mutex<std::collections::BTreeMap<String, (String, AgentState)>>,
     highest_id: std::sync::atomic::AtomicU64,
     pub(crate) killed: std::sync::Mutex<Vec<String>>,
+    /// The ids a wake covers.
+    pub(crate) armed: std::sync::Mutex<Vec<String>>,
+    /// The call each stop was asked for by.
+    killed_for: std::sync::Mutex<Vec<(String, Option<CallId>)>>,
     pub(crate) started_for: std::sync::Mutex<Vec<BackgroundStart>>,
     start_failure: std::sync::Mutex<Option<(bool, bool)>>,
     kill_fails: std::sync::atomic::AtomicBool,
     pub(crate) guard_dir: PathBuf,
     log_dir: PathBuf,
     wait_outcome: std::sync::Mutex<Option<BackgroundState>>,
-    pub(crate) wake_calls: std::sync::Mutex<Vec<BackgroundWake>>,
     listener: std::sync::Mutex<Option<BackgroundWakeListener>>,
     pub(crate) stopped: std::sync::atomic::AtomicU64,
     pub(crate) stop_all_fails: std::sync::atomic::AtomicBool,
     pub(crate) log_cap: std::sync::atomic::AtomicU64,
-    pub(crate) settle_on_wake: std::sync::Mutex<Vec<String>>,
-    pub(crate) omit_wake_report: std::sync::atomic::AtomicBool,
     no_ids: std::sync::atomic::AtomicBool,
 }
 
@@ -291,19 +293,18 @@ impl FakeBackground {
             agents: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             highest_id: std::sync::atomic::AtomicU64::new(0),
             killed: std::sync::Mutex::new(Vec::new()),
+            armed: std::sync::Mutex::new(Vec::new()),
+            killed_for: std::sync::Mutex::new(Vec::new()),
             started_for: std::sync::Mutex::new(Vec::new()),
             start_failure: std::sync::Mutex::new(None),
             kill_fails: std::sync::atomic::AtomicBool::new(false),
             guard_dir: session.join("jobs").join("run"),
             log_dir: session.join("jobs"),
             wait_outcome: std::sync::Mutex::new(None),
-            wake_calls: std::sync::Mutex::new(Vec::new()),
             listener: std::sync::Mutex::new(None),
             stopped: std::sync::atomic::AtomicU64::new(0),
             stop_all_fails: std::sync::atomic::AtomicBool::new(false),
             log_cap: std::sync::atomic::AtomicU64::new(0),
-            settle_on_wake: std::sync::Mutex::new(Vec::new()),
-            omit_wake_report: std::sync::atomic::AtomicBool::new(false),
             no_ids: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -393,73 +394,8 @@ impl BackgroundProcesses for FakeBackground {
         Ok(done)
     }
 
-    async fn wake(&self, selector: BackgroundWake) -> Result<()> {
-        self.wake_calls.lock().unwrap().push(selector.clone());
-        if let BackgroundWake::Job(id) = selector {
-            let status = self
-                .jobs
-                .lock()
-                .unwrap()
-                .get(&id)
-                .cloned()
-                .ok_or_else(|| Error::Invalid(format!("unknown background job `{id}`")))?;
-            if let Some(reason) = &status.unverified {
-                return Err(Error::Process(format!(
-                    "background job `{id}` is unverified and cannot be woken on: {reason}"
-                )));
-            }
-            if !status.state.is_running() {
-                let listener = self.listener.lock().unwrap().clone();
-                if let Some(listener) = listener {
-                    listener(BackgroundWakeEvent::new(vec![(id, status)]));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    async fn wake_entries(&self, selector: BackgroundWake) -> Result<Vec<BackgroundEntry>> {
-        self.wake_calls.lock().unwrap().push(selector.clone());
-        let settle = std::mem::take(&mut *self.settle_on_wake.lock().unwrap());
-        if self
-            .omit_wake_report
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return Ok(Vec::new());
-        }
-        let selected: Vec<BackgroundEntry> = self
-            .entries()
-            .into_iter()
-            .filter(|entry| match &selector {
-                BackgroundWake::Job(id) => entry.id == *id,
-                BackgroundWake::AllOf(kind) | BackgroundWake::AnyOf(kind)
-                    if *kind != entry.kind =>
-                {
-                    false
-                }
-                _ => match &entry.state {
-                    BackgroundEntryState::Command(status) => {
-                        status.is_running() || status.unverified.is_some()
-                    }
-                    _ => entry.is_running(),
-                },
-            })
-            .collect();
-        for id in settle {
-            if let Some(status) = self.jobs.lock().unwrap().get_mut(&id) {
-                status.state =
-                    BackgroundState::Exited(servo_agent_sdk::ExitStatus::new(Some(0), None));
-                status.ended_at_ms = Some(200);
-            }
-            if let Some((_, state)) = self.agents.lock().unwrap().get_mut(&id) {
-                *state = AgentState::Finished;
-            }
-        }
-        let now = self.entries();
-        Ok(selected
-            .into_iter()
-            .filter_map(|entry| now.iter().find(|held| held.id == entry.id).cloned())
-            .collect())
+    async fn wake(&self, _selector: BackgroundWake) -> Result<()> {
+        unreachable!("the plugin arms no wake")
     }
 
     fn entries(&self) -> Vec<BackgroundEntry> {
@@ -473,6 +409,10 @@ impl BackgroundProcesses for FakeBackground {
             }))
             .collect();
         entries.sort_by(|left, right| natural_cmp(&left.id, &right.id));
+        let armed = self.armed.lock().unwrap();
+        for entry in &mut entries {
+            entry.wake_armed = armed.contains(&entry.id);
+        }
         entries
     }
 
@@ -508,6 +448,14 @@ impl BackgroundProcesses for FakeBackground {
             .insert(id.to_owned(), done.clone());
         let _ = fs::remove_file(self.guard_dir.join(format!("{id}.guard")));
         Ok(done)
+    }
+
+    async fn kill_for(&self, kill: &BackgroundKill) -> Result<BackgroundStatus> {
+        self.killed_for
+            .lock()
+            .unwrap()
+            .push((kill.id.clone(), kill.origin.clone()));
+        self.kill(&kill.id).await
     }
 
     async fn retry_reap(&self, id: &str) -> Result<BackgroundStatus> {
@@ -582,7 +530,7 @@ fn words(values: &[&str]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn start_list_logs_wake_and_kill_reconcile_through_the_host() {
+async fn start_list_logs_and_kill_reconcile_through_the_host() {
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
@@ -592,16 +540,23 @@ async fn start_list_logs_wake_and_kill_reconcile_through_the_host() {
         &words(&["echo", "hi"]),
         Some("build"),
         &work,
-        None,
+        Asked::default(),
         1 << 20,
     )
     .await
     .unwrap();
     assert_eq!(first.id, "1");
     assert_eq!(first.status, JobStatus::Running);
-    let second = start(&host, &words(&["sleep", "1"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    let second = start(
+        &host,
+        &words(&["sleep", "1"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(second.id, "2");
     assert!(host.metadata_dir().unwrap().join("1.json").exists());
 
@@ -630,62 +585,14 @@ async fn start_list_logs_wake_and_kill_reconcile_through_the_host() {
             .is_err()
     );
 
-    let armed = wake(&host, BackgroundWake::Job("1".to_owned()))
-        .await
-        .unwrap();
-    assert_eq!(
-        armed,
-        WakeOutcome::Armed {
-            jobs: vec!["1".to_owned()],
-            agents: Vec::new(),
-            settled: Vec::new(),
-            unverified: Vec::new(),
-        }
-    );
-    assert_eq!(
-        fake.wake_calls.lock().unwrap().as_slice(),
-        &[BackgroundWake::Job("1".to_owned())]
-    );
-
-    let armed = wake(&host, BackgroundWake::All).await.unwrap();
-    assert_eq!(
-        armed,
-        WakeOutcome::Armed {
-            jobs: vec!["1".to_owned(), "2".to_owned()],
-            agents: Vec::new(),
-            settled: Vec::new(),
-            unverified: Vec::new(),
-        }
-    );
-
     fake.wait("1", None).await.unwrap();
-    let settled = wake(&host, BackgroundWake::Job("1".to_owned()))
-        .await
-        .unwrap();
-    match settled {
-        WakeOutcome::Settled { jobs, unverified } => {
-            assert!(unverified.is_empty());
-            assert_eq!(jobs.len(), 1);
-            assert_eq!(jobs[0].status, JobStatus::Exited);
-            assert_eq!(jobs[0].exit_code, Some(0));
-        }
-        other => panic!("expected settled record, got {other:?}"),
-    }
-    assert_eq!(
-        fake.wake_calls.lock().unwrap().as_slice(),
-        &[BackgroundWake::Job("1".to_owned()), BackgroundWake::All]
-    );
 
-    let killed = kill(&host, "2").await.unwrap();
+    let killed = kill(&host, "2", None).await.unwrap();
     assert_eq!(killed.status, JobStatus::Killed);
     assert_eq!(killed.signal, Some(15));
     assert!(fake.killed.lock().unwrap().contains(&"2".to_owned()));
-    let terminal = kill(&host, "2").await.unwrap();
+    let terminal = kill(&host, "2", None).await.unwrap();
     assert_eq!(terminal, killed);
-    assert_eq!(
-        wake(&host, BackgroundWake::Any).await.unwrap(),
-        WakeOutcome::NothingRunning(None)
-    );
 }
 
 #[tokio::test]
@@ -699,13 +606,27 @@ async fn ids_continue_after_the_highest_existing_number() {
     record.id = "7".to_owned();
     write_record_atomic(dir, &record).unwrap();
 
-    let next = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    let next = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(next.id, "8");
-    let after = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    let after = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(after.id, "9");
 }
 
@@ -718,9 +639,16 @@ async fn an_unreadable_record_keeps_its_number() {
     fs::write(dir.join("notes.json"), b"{}").unwrap();
     fs::write(dir.join(".9.1.0.tmp"), b"{}").unwrap();
 
-    let next = start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap();
+    let next = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        temp.path(),
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(next.id, "5");
     assert_eq!(fs::read(dir.join("4.json")).unwrap(), b"not json");
 }
@@ -729,9 +657,16 @@ async fn an_unreadable_record_keeps_its_number() {
 async fn jobs_and_agents_draw_from_one_set_of_ids() {
     let (temp, host, fake) = test_host();
     assert_eq!(fake.put_agent("parser", AgentState::Running), "1");
-    let job = start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap();
+    let job = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        temp.path(),
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     assert_eq!(job.id, "2");
     assert_eq!(fake.put_agent("docs", AgentState::Queued), "3");
 }
@@ -741,8 +676,8 @@ async fn two_starts_at_once_get_two_ids() {
     let (temp, host, _) = test_host();
     let argv = words(&["echo"]);
     let (left, right) = tokio::join!(
-        start(&host, &argv, None, temp.path(), None, 1 << 20),
-        start(&host, &argv, None, temp.path(), None, 1 << 20),
+        start(&host, &argv, None, temp.path(), Asked::default(), 1 << 20),
+        start(&host, &argv, None, temp.path(), Asked::default(), 1 << 20),
     );
     let mut ids = [left.unwrap().id, right.unwrap().id];
     ids.sort();
@@ -755,143 +690,19 @@ async fn a_job_the_service_has_no_id_for_is_not_started() {
     let (temp, host, fake) = test_host();
     fake.no_ids
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    let error = start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("no ids"), "{error}");
-    assert!(fake.jobs.lock().unwrap().is_empty());
-    assert!(list(&host).await.unwrap().is_empty());
-}
-
-fn armed(jobs: &[&str], agents: &[&str]) -> WakeOutcome {
-    WakeOutcome::Armed {
-        jobs: words(jobs),
-        agents: words(agents),
-        settled: Vec::new(),
-        unverified: Vec::new(),
-    }
-}
-
-#[tokio::test]
-async fn a_wake_reaches_agents_and_one_kind_leaves_the_other_out() {
-    let (temp, host, fake) = test_host();
-    start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap();
-    fake.put_agent("parser", AgentState::Running);
-    fake.put_agent("docs", AgentState::Queued);
-    fake.put_agent("done", AgentState::Finished);
-
-    for (selector, expected) in [
-        (BackgroundWake::All, armed(&["1"], &["2", "3"])),
-        (BackgroundWake::Any, armed(&["1"], &["2", "3"])),
-        (
-            BackgroundWake::AllOf(BackgroundKind::Agent),
-            armed(&[], &["2", "3"]),
-        ),
-        (
-            BackgroundWake::AnyOf(BackgroundKind::Agent),
-            armed(&[], &["2", "3"]),
-        ),
-        (
-            BackgroundWake::AllOf(BackgroundKind::Command),
-            armed(&["1"], &[]),
-        ),
-        (BackgroundWake::Job("3".to_owned()), armed(&[], &["3"])),
-    ] {
-        assert_eq!(
-            wake(&host, selector.clone()).await.unwrap(),
-            expected,
-            "{selector:?}"
-        );
-        assert_eq!(fake.wake_calls.lock().unwrap().last(), Some(&selector));
-    }
-}
-
-#[tokio::test]
-async fn a_wake_for_a_kind_with_nothing_running_says_which_kind() {
-    let (temp, host, fake) = test_host();
-    start(&host, &words(&["echo"]), None, temp.path(), None, 1 << 20)
-        .await
-        .unwrap();
-    assert_eq!(
-        wake(&host, BackgroundWake::AllOf(BackgroundKind::Agent))
-            .await
-            .unwrap(),
-        WakeOutcome::NothingRunning(Some(BackgroundKind::Agent))
-    );
-    fake.wait("1", None).await.unwrap();
-    fake.put_agent("parser", AgentState::Running);
-    assert_eq!(
-        wake(&host, BackgroundWake::AnyOf(BackgroundKind::Command))
-            .await
-            .unwrap(),
-        WakeOutcome::NothingRunning(Some(BackgroundKind::Command))
-    );
-    assert!(fake.wake_calls.lock().unwrap().is_empty());
-
-    // It ends between the listing and the host's selection.
-    fake.settle_on_wake.lock().unwrap().push("2".to_owned());
-    assert_eq!(
-        wake(&host, BackgroundWake::All).await.unwrap(),
-        WakeOutcome::NothingRunning(None)
-    );
-}
-
-#[tokio::test]
-async fn an_agent_that_has_ended_answers_with_its_state_and_arms_nothing() {
-    let (_temp, host, fake) = test_host();
-    let failed = fake.put_agent("parser", AgentState::Failed);
-    assert_eq!(
-        wake(&host, BackgroundWake::Job(failed)).await.unwrap(),
-        WakeOutcome::AgentEnded(AgentState::Failed)
-    );
-    assert!(fake.wake_calls.lock().unwrap().is_empty());
-
-    let ending = fake.put_agent("docs", AgentState::Running);
-    fake.settle_on_wake.lock().unwrap().push(ending.clone());
-    assert_eq!(
-        wake(&host, BackgroundWake::Job(ending)).await.unwrap(),
-        WakeOutcome::AgentEnded(AgentState::Finished)
-    );
-}
-
-#[tokio::test]
-async fn a_wake_the_host_did_not_arm_for_an_agent_is_an_error() {
-    let (_temp, host, fake) = test_host();
-    let id = fake.put_agent("parser", AgentState::Running);
-    fake.omit_wake_report
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    let error = wake(&host, BackgroundWake::Job(id)).await.unwrap_err();
-    assert!(error.to_string().contains("did not arm a wake"), "{error}");
-}
-
-#[tokio::test]
-async fn a_live_agent_is_armed_beside_a_job_that_cannot_be_checked() {
-    let (_temp, host, fake) = test_host();
-    start(
+    let error = start(
         &host,
         &words(&["echo"]),
         None,
-        Path::new("/"),
-        None,
+        temp.path(),
+        Asked::default(),
         1 << 20,
     )
     .await
-    .unwrap();
-    let mut unverified = fake.status("1").await.unwrap();
-    unverified.unverified = Some("guard cannot be checked".to_owned());
-    fake.put(unverified);
-    fake.put_agent("parser", AgentState::Running);
-    assert_eq!(
-        wake(&host, BackgroundWake::All).await.unwrap(),
-        WakeOutcome::Armed {
-            jobs: Vec::new(),
-            agents: words(&["2"]),
-            settled: Vec::new(),
-            unverified: vec![BackgroundUnverified::new("1", "guard cannot be checked")],
-        }
-    );
+    .unwrap_err();
+    assert!(error.to_string().contains("no ids"), "{error}");
+    assert!(fake.jobs.lock().unwrap().is_empty());
+    assert!(list(&host).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -900,9 +711,16 @@ async fn a_failed_start_leaves_an_unsettled_guard_and_reports_cleanup() {
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
     *fake.start_failure.lock().unwrap() = Some((true, true));
-    let error = start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap_err();
+    let error = start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap_err();
     let message = error.to_string();
     assert!(message.contains("spawn failed"), "{message}");
     assert!(message.contains("left in place"), "{message}");
@@ -911,160 +729,27 @@ async fn a_failed_start_leaves_an_unsettled_guard_and_reports_cleanup() {
 }
 
 #[tokio::test]
-async fn wake_and_kill_refuse_unverified_jobs_without_claiming_they_stopped() {
+async fn killing_an_unverified_job_does_not_claim_it_stopped() {
     let (temp, host, fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     let mut unverified = fake.status("1").await.unwrap();
     unverified.unverified = Some("guard cannot be checked".to_owned());
     fake.put(unverified);
     let listed = list(&host).await.unwrap();
     assert_eq!(listed[0].record.status, JobStatus::Running);
     assert!(listed[0].record.unverified.is_some());
-    let error = wake(&host, BackgroundWake::Job("1".to_owned()))
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("unverified"), "{error}");
-    let error = wake(&host, BackgroundWake::All).await.unwrap_err();
-    assert!(error.to_string().contains("unverified"), "{error}");
-    assert!(error.to_string().contains("cannot be woken on"), "{error}");
-    assert!(fake.wake_calls.lock().unwrap().is_empty());
     assert_eq!(fake.killed.lock().unwrap().len(), 0);
-}
-
-#[tokio::test]
-async fn wake_reports_unverified_jobs_alongside_armed_ones() {
-    let (temp, host, fake) = test_host();
-    let work = temp.path().join("work");
-    fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
-    let mut second = fake.status("2").await.unwrap();
-    second.unverified = Some("guard cannot be checked".to_owned());
-    fake.jobs.lock().unwrap().insert("2".to_owned(), second);
-
-    let outcome = wake(&host, BackgroundWake::All).await.unwrap();
-    assert_eq!(
-        outcome,
-        WakeOutcome::Armed {
-            jobs: vec!["1".to_owned()],
-            agents: Vec::new(),
-            settled: Vec::new(),
-            unverified: vec![servo_agent_sdk::BackgroundUnverified::new(
-                "2",
-                "guard cannot be checked"
-            )],
-        }
-    );
-    assert_eq!(
-        fake.wake_calls.lock().unwrap().as_slice(),
-        &[BackgroundWake::All]
-    );
-
-    let error = wake(&host, BackgroundWake::Job("2".to_owned()))
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("unverified"), "{error}");
-    assert_eq!(fake.wake_calls.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn wake_reports_jobs_that_settle_while_the_host_selects_instead_of_arming() {
-    let (temp, host, fake) = test_host();
-    let work = temp.path().join("work");
-    fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
-    fake.settle_on_wake.lock().unwrap().push("1".to_owned());
-    let outcome = wake(&host, BackgroundWake::All).await.unwrap();
-    match outcome {
-        WakeOutcome::Armed {
-            jobs,
-            agents,
-            settled,
-            unverified,
-        } => {
-            assert_eq!(jobs, ["2"]);
-            assert!(agents.is_empty());
-            assert_eq!(settled.len(), 1);
-            assert_eq!(settled[0].id, "1");
-            assert_eq!(settled[0].status, JobStatus::Exited);
-            assert!(unverified.is_empty());
-        }
-        other => panic!("expected mixed armed and settled, got {other:?}"),
-    }
-    let listed = list(&host).await.unwrap();
-    assert!(
-        listed
-            .iter()
-            .any(|item| item.record.id == "1" && item.record.status == JobStatus::Exited)
-    );
-
-    let (temp, host, fake) = test_host();
-    let work = temp.path().join("work");
-    fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
-    fake.settle_on_wake.lock().unwrap().push("1".to_owned());
-    let outcome = wake(&host, BackgroundWake::Any).await.unwrap();
-    match outcome {
-        WakeOutcome::Settled { jobs, unverified } => {
-            assert!(unverified.is_empty());
-            assert_eq!(jobs.len(), 1);
-            assert_eq!(jobs[0].id, "1");
-            assert_eq!(jobs[0].status, JobStatus::Exited);
-        }
-        other => panic!("expected settled instead of armed, got {other:?}"),
-    }
-
-    let (temp, host, fake) = test_host();
-    let work = temp.path().join("work");
-    fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
-    fake.settle_on_wake.lock().unwrap().push("1".to_owned());
-    let outcome = wake(&host, BackgroundWake::Job("1".to_owned()))
-        .await
-        .unwrap();
-    match outcome {
-        WakeOutcome::Settled { jobs, unverified } => {
-            assert!(unverified.is_empty());
-            assert_eq!(jobs.len(), 1);
-            assert_eq!(jobs[0].id, "1");
-        }
-        other => panic!("expected settled job, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn wake_refuses_when_a_running_job_was_not_reported_as_armed() {
-    let (temp, host, fake) = test_host();
-    let work = temp.path().join("work");
-    fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
-    fake.omit_wake_report
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    let error = wake(&host, BackgroundWake::Job("1".to_owned()))
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("did not arm a wake"), "{error}");
-    let error = wake(&host, BackgroundWake::All).await.unwrap_err();
-    assert!(error.to_string().contains("did not arm a wake"), "{error}");
 }
 
 #[tokio::test]
@@ -1072,9 +757,16 @@ async fn logs_read_only_the_selected_tail_and_redact_across_the_selection_bounda
     let (temp, host, _fake) = test_host();
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
-    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
-        .await
-        .unwrap();
+    start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     let (_record, log) = {
         let _guard = store_lock().lock().await;
         get_locked(&host, "1").await.unwrap()
@@ -1127,7 +819,7 @@ async fn unavailable_host_and_unknown_ids_are_reported() {
     let work = temp.path().join("work");
     fs::create_dir_all(&work).unwrap();
     assert!(
-        start(&host, &words(&["echo"]), None, &work, None, 10)
+        start(&host, &words(&["echo"]), None, &work, Asked::default(), 10)
             .await
             .is_err()
     );
@@ -1136,14 +828,96 @@ async fn unavailable_host_and_unknown_ids_are_reported() {
             .await
             .is_err()
     );
-    assert_eq!(
-        wake(&host, BackgroundWake::All).await.unwrap(),
-        WakeOutcome::NothingRunning(None)
-    );
-    assert!(
-        wake(&host, BackgroundWake::Job("1".to_owned()))
-            .await
-            .is_err()
-    );
-    assert!(kill(&host, "1").await.is_err());
+    assert!(kill(&host, "1", None).await.is_err());
+}
+
+#[tokio::test]
+async fn stopping_a_job_tells_the_host_which_call_asked() {
+    let (temp, host, fake) = test_host();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    start(
+        &host,
+        &words(&["echo"]),
+        None,
+        &work,
+        Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
+    let call = CallId::new("call-1");
+
+    kill(&host, "1", Some(&call)).await.unwrap();
+    // One that has ended is still reported, because its end is then printed.
+    kill(&host, "1", Some(&call)).await.unwrap();
+
+    let asked = ("1".to_owned(), Some(call));
+    assert_eq!(*fake.killed_for.lock().unwrap(), [asked.clone(), asked]);
+}
+
+#[tokio::test]
+async fn a_job_is_started_under_the_name_it_was_given() {
+    let (temp, host, fake) = test_host();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    for name in [Some("build"), None] {
+        start(
+            &host,
+            &words(&["echo"]),
+            name,
+            &work,
+            Asked::default(),
+            1 << 20,
+        )
+        .await
+        .unwrap();
+    }
+    let labels: Vec<Option<String>> = fake
+        .started_for
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|job| job.label.clone())
+        .collect();
+    assert_eq!(labels, [Some("build".to_owned()), None]);
+}
+
+#[tokio::test]
+async fn a_start_carries_how_waiting_treats_the_job() {
+    let (temp, host, fake) = test_host();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    for waits in [
+        Waits {
+            wake: true,
+            exclude: false,
+        },
+        Waits {
+            wake: false,
+            exclude: true,
+        },
+    ] {
+        start(
+            &host,
+            &words(&["echo"]),
+            None,
+            &work,
+            Asked {
+                origin: None,
+                waits,
+            },
+            1 << 20,
+        )
+        .await
+        .unwrap();
+    }
+    let carried: Vec<(bool, bool)> = fake
+        .started_for
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|job| (job.wake, job.excluded))
+        .collect();
+    assert_eq!(carried, [(true, false), (false, true)]);
 }

@@ -208,6 +208,20 @@ impl Attended<'_> {
             app.ended(Work::Command, Ending::Done);
             return;
         }
+        if name == commands::USAGE
+            && let Some(since) = crate::usage::since_named(args)
+        {
+            let session = &self.session;
+            let project = session.cwd().or_else(|| super::here().ok());
+            let app = &mut *self.shared.app();
+            let screen = crate::usage::Screen::new(app.names.clone(), session.title(), project);
+            app.used = Some(match since {
+                Some(day) => screen.since(day),
+                None => screen,
+            });
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
         let searched = match args.trim().split_once(char::is_whitespace) {
             Some(("search", text)) => Some(text.trim()),
             None if args.trim() == "search" => Some(""),

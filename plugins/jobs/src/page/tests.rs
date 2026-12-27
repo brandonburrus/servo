@@ -270,9 +270,16 @@ async fn desk(answer: Option<PageAnswer>) -> Desk {
     let (session, fake) = StubSession::new(temp.path());
     let host = Host::for_session(&*session as &dyn SessionOps);
     let argv = ["serve".to_owned()];
-    manager::start(&host, &argv, Some("web"), temp.path(), None, 1 << 20)
-        .await
-        .unwrap();
+    manager::start(
+        &host,
+        &argv,
+        Some("web"),
+        temp.path(),
+        crate::manager::Asked::default(),
+        1 << 20,
+    )
+    .await
+    .unwrap();
     let jobs = Jobs::read(&host, Arc::new(redact)).await.unwrap();
     let (acts, taken) = mpsc::unbounded_channel();
     let (shows, shown) = watch::channel(rows(&jobs.page()));

@@ -161,24 +161,31 @@ pub(super) fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result
     options.open(path)
 }
 
-/// Open a session-owned file to read, without following a symlink planted in its
-/// place.
+/// Open a session's log to read, without following a symlink planted in its place, and
+/// only if it is a regular file.
 ///
-/// Only a regular file no larger than [`MAX_PRIVATE_FILE_BYTES`] is opened, and
-/// the reader stops one byte past that even if the file grows after its size is
-/// checked, which a caller refuses with [`within_limit`].
-pub(super) fn open_bounded(path: &Path) -> io::Result<io::Take<File>> {
+/// A log can be of any length, so whoever reads it does so [line by line](each_line).
+pub(super) fn open_log(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     let file = open_private(path, &mut options)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
+    if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a regular file",
         ));
     }
-    if meta.len() > MAX_PRIVATE_FILE_BYTES {
+    Ok(file)
+}
+
+/// Open any other session-owned file to read, as [`open_log`] does.
+///
+/// Only a file no larger than [`MAX_PRIVATE_FILE_BYTES`] is opened, and
+/// the reader stops one byte past that even if the file grows after its size is
+/// checked, which a caller refuses with [`within_limit`].
+fn open_bounded(path: &Path) -> io::Result<io::Take<File>> {
+    let file = open_log(path)?;
+    if file.metadata()?.len() > MAX_PRIVATE_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "file is too large to read",
@@ -188,7 +195,7 @@ pub(super) fn open_bounded(path: &Path) -> io::Result<io::Take<File>> {
 }
 
 /// Refuse a file that grew past the read limit while `read` bytes came from it.
-pub(super) fn within_limit(read: u64) -> io::Result<()> {
+fn within_limit(read: u64) -> io::Result<()> {
     if read > MAX_PRIVATE_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
