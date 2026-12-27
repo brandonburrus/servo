@@ -93,13 +93,13 @@ async-trait = "0.1"
 copilot-sdk = { version = "=2.0.17-preview.12", default-features = false }
 # Keychain storage for the secrets plugin. `keyring-core` is the trait layer;
 # each platform links only its native store, and Linux uses the pure-Rust
-# Secret Service client so the binary needs no libdbus. The async-io runtime
-# keeps zbus's blocking API out of Tokio's runtime context, where its nested
-# runtime would panic.
+# Secret Service client so the binary needs no libdbus. zbus's own runtime
+# (`rt-default`) keeps its blocking API out of Tokio's runtime context, where a
+# nested Tokio runtime would panic.
 keyring-core = "1"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 windows-native-keyring-store = "1"
-zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2", default-features = false, features = ["crypto-rust", "rt-default"] }
 axum = "0.8"
 # Reads a `bash` line into a syntax tree for the permission check, which decides
 # every command in it before any of it runs. Only read with: the line itself is
