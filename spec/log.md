@@ -11,6 +11,8 @@
 - The last performance targets are measured, which completes `F64`: a bash call, a hosted command, and a streamed reply are
   [inside them](tech/quality.md#commands-and-streamed-replies) on macOS. The base prompt is held to its budget for the published binary, and
   counts from four tokenizers show that the estimate needs no correction for it. An idle terminal with its session is 1MB over its target.
+- Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
+  and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
   `task spec:lint` fails when one has none (`F61`). Seven behaviors had no test and got one. The `#` references wait for `F95`.
 - A command that is stopped takes what it started with it. Its background programs ignored the interrupt and kept running when
