@@ -17,8 +17,8 @@ use crate::session::SessionOps;
 ///
 /// The summary is the index line, so it is the one field with a size rule: the
 /// index is a prompt contribution, and a command whose summary is a paragraph
-/// spends the session's budget on itself. `help` is printed for `--help` and is
-/// never in the prompt.
+/// spends the session's budget on itself. `help` is printed for `--help`, and a
+/// subcommand's for `<subcommand> --help`; neither is ever in the prompt.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct CommandSpec {
@@ -31,6 +31,19 @@ pub struct CommandSpec {
     /// Extra caller environment variables this command may see, beyond the
     /// always-present `SERVO_*` set. Empty by default.
     pub env_allowlist: Vec<String>,
+    /// The subcommands that have a help text of their own. Empty by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subcommands: Vec<SubcommandSpec>,
+}
+
+/// One subcommand of a [`CommandSpec`], and what its `--help` prints.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct SubcommandSpec {
+    /// The word after the command's name, such as `start`.
+    pub name: String,
+    /// The full text of `<command> <name> --help`.
+    pub help: String,
 }
 
 impl CommandSpec {
@@ -45,7 +58,38 @@ impl CommandSpec {
             summary: summary.into(),
             help: help.into(),
             env_allowlist: Vec::new(),
+            subcommands: Vec::new(),
         }
+    }
+
+    /// Have the host answer `<command> <name> --help` and `<command> <name> -h`
+    /// with `help`.
+    #[must_use]
+    pub fn with_subcommand(mut self, name: impl Into<String>, help: impl Into<String>) -> Self {
+        self.subcommands.push(SubcommandSpec {
+            name: name.into(),
+            help: help.into(),
+        });
+        self
+    }
+
+    /// The help of the subcommand that `argv` asks about: a subcommand of this spec
+    /// with `--help` or `-h` right after it and nothing else.
+    ///
+    /// A flag anywhere later is the subcommand's own argument, as in
+    /// `job start -- npm --help`.
+    #[must_use]
+    pub fn subcommand_help(&self, argv: &[String]) -> Option<&str> {
+        let [name, flag] = argv else {
+            return None;
+        };
+        if flag != "--help" && flag != "-h" {
+            return None;
+        }
+        self.subcommands
+            .iter()
+            .find(|subcommand| subcommand.name == *name)
+            .map(|subcommand| subcommand.help.as_str())
     }
 
     /// Allow the named caller environment variables through to this command.
@@ -160,7 +204,8 @@ pub enum CommandEffect {
 /// `--help` and `-h` as the only argument never reach [`invoke`](Command::invoke):
 /// the host answers them from [`CommandSpec::help`], so the help text and the help
 /// output cannot drift apart, unless the command overrides [`help`](Command::help)
-/// because its help is only known at run time.
+/// because its help is only known at run time. The same flags right after a
+/// subcommand that the spec has are answered from that subcommand's help.
 #[async_trait]
 pub trait Command: Send + Sync {
     /// The name, summary, and help text. Called once, when the command registers;

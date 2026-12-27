@@ -20,6 +20,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F43 — Progressive command disclosure** (M1) ([prompt builder](../../../core/src/prompt.rs), [fixture](../../../testing/fixture-plugin))
   - [x] **S118** — Build a short base prompt and one summary line per hosted command, with no tool help embedded in the prompt.
   - [x] **S119** — Answer `<command> --help` and `<command> -h` on demand without invoking the command handler; tag, order, and size prompt contributions.
+  - [x] **S891** — Answer `<command> <subcommand> --help` and `-h` from the spec too, with a page for every subcommand of `agent`, `job`, and `context`. ([dispatcher](../../../core/src/dispatch.rs), [plugin system](../../tech/plugin-system.md))
   - [x] **S120** — Warn on oversized summaries or the prompt warn limit without blocking the session.
 - [x] **F44 — Hosted command dispatcher** (M1) ([dispatcher](../../../core/src/dispatch.rs), [shim](../../../cli/src/shim.rs))
   - [x] **S121** — A PATH shim calls `command.invoke` on the Unix socket with the session token, command name, arguments, cwd, and allowed environment.
