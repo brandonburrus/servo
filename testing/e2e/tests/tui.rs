@@ -4176,7 +4176,9 @@ fn changelog_has_every_release_and_finds_a_change_in_any() {
     surface.type_at("\u{1b}[H");
     surface.wait_for(&format!("Changelog › {}", env!("CARGO_PKG_VERSION")));
     surface.type_at("\r");
-    surface.wait_for("Added");
+    // Which sections the newest release has depends on the release, so look for its first
+    // change in the trail rather than for a section by name.
+    surface.wait_for(&format!("Changelog › {} › ", env!("CARGO_PKG_VERSION")));
     surface.wait_for("Esc Back");
     surface.type_at("\u{1b}");
     surface.wait_for("Esc Close");
