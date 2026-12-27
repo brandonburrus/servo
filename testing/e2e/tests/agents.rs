@@ -847,6 +847,25 @@ fn a_server_stays_out_of_the_wait_for_the_rest_and_nothing_is_told_twice() {
 }
 
 #[test]
+fn stopping_an_agent_leaves_a_wake_for_the_first_to_end_waiting_on_the_rest() {
+    let mock = Mock::start(vec![
+        runs(
+            "job start -- sleep 1\n\
+             agent start --name slow 'stay busy'\n\
+             wake any\n\
+             agent stop 2",
+        ),
+        says("waiting"),
+        says("woken"),
+        to("stay busy", never()),
+    ]);
+    servo(&mock, &["run", "greet me", "--max-time", "30s"]);
+
+    let said = told(&last_of_the_parent(&mock), "developer").join("\n");
+    assert!(said.contains("\n- 1: exited 0"), "{said}");
+}
+
+#[test]
 fn agents_work_with_the_jobs_plugin_disabled() {
     let mock = Mock::start(vec![
         runs("agent start --name one 'say hi'\nagent start --name two 'stay busy'\nagent stop 2"),

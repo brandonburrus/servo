@@ -2,6 +2,8 @@
 //! agents end.
 
 use std::io::BufRead as _;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -104,7 +106,7 @@ impl Command for Wake {
             say(io.stderr(), &format!("wake: {}\n{USAGE}", redact(&problem))).await;
             return Ok(2);
         }
-        if let Some(line) = already_printed(session.as_ref(), &request) {
+        if let Some(line) = already_printed(&session, &request).await {
             say(io.stdout(), &line).await;
             return Ok(0);
         }
@@ -159,12 +161,28 @@ fn not_a_command(session: &dyn SessionOps, request: &WakeRequest) -> Option<Stri
 }
 
 /// The first line of the log that has the text, redacted and cut, when one does.
-fn already_printed(session: &dyn SessionOps, request: &WakeRequest) -> Option<String> {
-    let text = request.output.as_deref()?;
-    let BackgroundEntryState::Command(status) = watched(session, request)?.state else {
+async fn already_printed(session: &Arc<dyn SessionOps>, request: &WakeRequest) -> Option<String> {
+    let text = request.output.clone()?;
+    let BackgroundEntryState::Command(status) = watched(session.as_ref(), request)?.state else {
         return None;
     };
-    let mut log = std::io::BufReader::new(std::fs::File::open(status.log).ok()?);
+    let session = Arc::clone(session);
+    // A log runs to the size of its cap, which is too much to read on the runtime.
+    tokio::task::spawn_blocking(move || {
+        let redact = |line: &str| session.redact_text(line);
+        first_line_with(&status.log, &text, status.state.is_running(), redact)
+    })
+    .await
+    .ok()?
+}
+
+fn first_line_with(
+    log: &Path,
+    text: &str,
+    running: bool,
+    redact: impl Fn(&str) -> String,
+) -> Option<String> {
+    let mut log = std::io::BufReader::new(std::fs::File::open(log).ok()?);
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -173,11 +191,10 @@ fn already_printed(session: &dyn SessionOps, request: &WakeRequest) -> Option<St
         }
         let read = String::from_utf8_lossy(&line);
         // A line that is still being written is the watcher's to see.
-        if !read.ends_with('\n') && status.state.is_running() {
+        if !read.ends_with('\n') && running {
             return None;
         }
-        let redact = |line: &str| session.redact_text(line);
-        if line_has(&read, text, redact) {
+        if line_has(&read, text, &redact) {
             let shown = redact(&without_escapes(&read));
             return Some(shown.trim_end().chars().take(LONGEST_LINE).collect());
         }

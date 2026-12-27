@@ -140,6 +140,8 @@ struct Cell {
     opened: bool,
     /// The caller that started it takes the answer.
     awaited: bool,
+    /// Its last ending sent no answer that starts a turn.
+    silent: bool,
     stop: CancellationToken,
     stopped: Option<Stop>,
     answer: Option<String>,
@@ -292,15 +294,25 @@ impl AgentTable {
     }
 
     /// Have the answers of this session's agents start no turn before the agents `ids`
-    /// have ended. With none, each answer starts its own again.
-    pub(crate) fn wake_on(&self, ids: &[String]) {
-        self.mail().wait_for(ids.iter().cloned());
+    /// have ended. With none, each answer starts its own again. Returns the hold, to
+    /// [let go](Mail::let_go) of it.
+    pub(crate) fn wake_on(&self, ids: &[String]) -> u64 {
+        let hold = self.mail().wait_for(ids.iter().cloned());
         // One that ended just before this was written down is not waited for.
         for id in ids {
             if self.watch(id).is_none_or(|state| !state.borrow().is_live()) {
                 drop(self.mail().over(id));
             }
         }
+        hold
+    }
+
+    /// Whether agent `id` ended without an answer that starts a turn.
+    pub(crate) fn ended_silently(&self, id: &str) -> bool {
+        id.parse()
+            .ok()
+            .and_then(|number| self.get(number))
+            .is_some_and(|agent| agent.cell().silent)
     }
 
     /// The state of agent `id`, to wait on.
@@ -398,6 +410,7 @@ impl Agent {
                 below: None,
                 opened: false,
                 awaited,
+                silent: false,
                 stop: CancellationToken::new(),
                 stopped: None,
                 answer: None,
@@ -432,6 +445,7 @@ impl Agent {
                 below: None,
                 opened: false,
                 awaited: false,
+                silent: false,
                 stop: CancellationToken::new(),
                 stopped: None,
                 answer: None,
@@ -1131,6 +1145,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
             },
         }
     });
+    let silent = report.as_ref().is_none_or(|report| !report.wakes);
     // Counted before the agent stops being live, so the session never looks as if
     // it had neither an agent to wait for nor an answer to read.
     let posted = match report {
@@ -1147,6 +1162,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         cell.notes = work.facts;
         cell.files = work.files;
         cell.awaited = false;
+        cell.silent = silent;
     }
     agent.seat.stands(ending.state);
     agent.changed.send_replace(ending.state);

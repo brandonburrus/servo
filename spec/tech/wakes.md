@@ -122,7 +122,8 @@ What it prints:
 **Agents** are different, because [their answers](subagents.md#results) start turns by themselves. A wake on agents alone sends no
 message of its own, except when `--within` is up. It holds their answers back until the last of its agents has ended. On agents and
 commands together it is the same: the answers wait for the last *agent* and never for a command, which may not end, and the
-commands are told when the whole wake fires. The last call that names agents decides which are held, and `any` holds none. An agent that the
+commands are told when the whole wake fires. The last call that names agents decides which are held, and `any` holds none. An `any` wake passes over
+an agent that ends without an answer to deliver, and goes on waiting for the rest. An agent that the
 owner stops starts no turn, because the owner is at the session, unless an answer of another one was waiting for it.
 
 ### What ends a wake early

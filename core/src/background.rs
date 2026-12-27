@@ -235,7 +235,9 @@ impl WakeState {
             .filter(|entry| entry.kind == BackgroundKind::Agent)
             .map(|entry| entry.id.clone())
             .collect();
-        deadline.agents.mail().let_go(&agents);
+        if let Some(hold) = deadline.hold {
+            deadline.agents.mail().let_go(hold, &agents);
+        }
         let mut event = wake_event(news);
         event.names.extend(names);
         self.send(
@@ -1088,19 +1090,21 @@ impl Background {
 /// One thing a wake waits for.
 enum Target {
     Command(String, Option<String>, watch::Receiver<BackgroundStatus>),
-    Agent(String, watch::Receiver<AgentState>),
+    Agent(String, watch::Receiver<AgentState>, AgentTable),
 }
 
 /// How a target settled.
 enum SettledTarget {
     Command(String, Option<String>, BackgroundStatus),
-    Agent(String, AgentState),
+    /// And whether no answer of it starts a turn: the session stopped it, the owner
+    /// did, or the call that ran it took the answer.
+    Agent(String, AgentState, bool),
 }
 
 impl SettledTarget {
     fn id(&self) -> &str {
         match self {
-            Self::Command(id, ..) | Self::Agent(id, _) => id,
+            Self::Command(id, ..) | Self::Agent(id, ..) => id,
         }
     }
 }
@@ -1192,13 +1196,15 @@ struct Deadline {
     within: Duration,
     /// What the wake waits for, as it stood when it was armed.
     waits_for: Vec<BackgroundEntry>,
+    /// The hold the wake put on the agents' answers, when it waits for any.
+    hold: Option<u64>,
     agents: AgentTable,
 }
 
 impl Target {
     fn id(&self) -> String {
         match self {
-            Self::Command(id, ..) | Self::Agent(id, _) => id.clone(),
+            Self::Command(id, ..) | Self::Agent(id, ..) => id.clone(),
         }
     }
 
@@ -1207,12 +1213,13 @@ impl Target {
             Self::Command(id, label, rx) => {
                 SettledTarget::Command(id, label, wait_settled(rx).await)
             }
-            Self::Agent(id, mut rx) => {
+            Self::Agent(id, mut rx, agents) => {
                 let state = rx
                     .wait_for(|state| !state.is_live())
                     .await
                     .map_or(AgentState::Interrupted, |state| *state);
-                SettledTarget::Agent(id, state)
+                let silent = agents.ended_silently(&id);
+                SettledTarget::Agent(id, state, silent)
             }
         }
     }
@@ -1224,7 +1231,7 @@ fn part(targets: &[Target]) -> (Vec<String>, Vec<String>) {
     let mut commands = Vec::new();
     for target in targets {
         match target {
-            Target::Agent(id, _) => agents.push(id.clone()),
+            Target::Agent(id, ..) => agents.push(id.clone()),
             Target::Command(id, ..) => commands.push(id.clone()),
         }
     }
@@ -1241,7 +1248,7 @@ fn wake_event(settled: Vec<SettledTarget>) -> BackgroundWakeEvent {
                 names.extend(label.map(|label| (id.clone(), label)));
                 jobs.push((id, status));
             }
-            SettledTarget::Agent(id, state) => agents.push((id, state)),
+            SettledTarget::Agent(id, state, _) => agents.push((id, state)),
         }
     }
     BackgroundWakeEvent::new(jobs)
@@ -1431,7 +1438,7 @@ impl Background {
             BackgroundKind::Agent => self
                 .agents()
                 .watch(&id)
-                .map(|state| Target::Agent(id, state)),
+                .map(|state| Target::Agent(id, state, self.agents())),
             _ => self
                 .jobs
                 .lock()
@@ -1478,10 +1485,10 @@ impl Background {
                 let (agents, _) = part(&targets);
                 // The answers wait for the last agent and never for a command, which may
                 // not end. A wake for the first of them holds none.
-                if !agents.is_empty() {
+                let hold = (!agents.is_empty()).then(|| {
                     let held = if wait_all { agents } else { Vec::new() };
-                    self.agents().wake_on(&held);
-                }
+                    self.agents().wake_on(&held)
+                });
                 let output = text.and_then(|text| self.output(text, &report));
                 let deadline = within.map(|within| Deadline {
                     within,
@@ -1491,6 +1498,7 @@ impl Background {
                         .cloned()
                         .collect(),
                     agents: self.agents(),
+                    hold,
                 });
                 let covered: Vec<String> = targets.iter().map(Target::id).collect();
                 state.tasks.retain(|(_, task)| !task.is_finished());
@@ -1609,7 +1617,11 @@ async fn dispatch_wake(
                 Some(target) if wait_all => settled.push(target),
                 Some(target) => {
                     let mut state = wake.lock().unwrap_or_else(|e| e.into_inner());
-                    if !state.stopped(&target) {
+                    // The first to end is one the session still has to hear of. What
+                    // it stopped, and an agent that sends no answer, is passed over.
+                    if state.stopped(&target) || matches!(target, SettledTarget::Agent(.., true)) {
+                        settled.push(target);
+                    } else {
                         state.deliver(vec![target]);
                         return;
                     }
