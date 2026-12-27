@@ -43,7 +43,9 @@ class SelectTest(unittest.TestCase):
         )
 
     def plan(self, *paths: str) -> dict[str, object]:
-        planned = affected.outputs(affected.select(self.root, list(paths), self.crates))
+        planned = affected.outputs(
+            affected.select(self.root, list(paths), self.crates), self.crates
+        )
         return {
             "unit": [group["name"] for group in json.loads(planned["unit"])],
             "e2e": json.loads(planned["e2e"]),
@@ -56,7 +58,7 @@ class SelectTest(unittest.TestCase):
         planned = affected.select(self.root, ["plugins/mcp/src/lib.rs"], self.crates)
         self.assertEqual(planned.tested, {MCP, CLI, E2E})
         self.assertEqual(
-            json.loads(affected.outputs(planned)["unit"]),
+            json.loads(affected.outputs(planned, self.crates)["unit"]),
             [
                 {"name": "cli", "packages": f"-p {CLI}"},
                 {"name": affected.OTHERS, "packages": f"-p {MCP}"},
@@ -110,8 +112,13 @@ class SelectTest(unittest.TestCase):
                 self.assertIn(path, planned.everything)
                 self.assertEqual(planned.tested, set(self.crates.dirs))
 
+    def test_a_job_turns_on_the_features_of_its_crates_but_fuzz(self) -> None:
+        crates = affected.Workspace({}, {}, {MCP: {"default", "fuzz", "schema"}, TUI: {"extra"}})
+        self.assertEqual(affected.flags({MCP}, crates), f"-p {MCP} --features {MCP}/schema")
+        self.assertEqual(affected.flags({SDK}, crates), f"-p {SDK}")
+
     def test_every_crate_is_in_a_group(self) -> None:
-        planned = affected.outputs(affected.full(self.crates, "a test"))
+        planned = affected.outputs(affected.full(self.crates, "a test"), self.crates)
         listed = " ".join(group["packages"] for group in json.loads(planned["unit"]))
         self.assertEqual(
             sorted(listed.replace("-p ", "").split()), sorted(set(self.crates.dirs) - {E2E})

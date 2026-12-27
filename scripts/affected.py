@@ -19,7 +19,7 @@ import argparse
 import json
 import os
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # The jobs that the unit tests are split into, by the time they take. A crate that is
@@ -72,10 +72,11 @@ PROSE_PATHS = ("docs/", "spec/")
 
 @dataclass(frozen=True)
 class Workspace:
-    """The crates, where they are, and which others depend on each."""
+    """The crates, where they are, which others depend on each, and their features."""
 
     dirs: dict[str, Path]
     dependents: dict[str, set[str]]
+    features: dict[str, set[str]] = field(default_factory=dict)
 
     @property
     def manifests(self) -> set[Path]:
@@ -109,7 +110,8 @@ def workspace(root: Path) -> Workspace:
             depended_on = by_dir.get(Path(path).resolve())
             if depended_on is not None and depended_on != package["name"]:
                 dependents[depended_on].add(package["name"])
-    return Workspace(dirs, dependents)
+    features = {package["name"]: set(package["features"]) for package in packages}
+    return Workspace(dirs, dependents, features)
 
 
 def with_dependents(selected: set[str], dependents: dict[str, set[str]]) -> set[str]:
@@ -170,13 +172,29 @@ def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
     return Selection(None, changed, affected, affected | read, lint)
 
 
-def outputs(selection: Selection) -> dict[str, str]:
+def flags(chosen: set[str], crates: Workspace) -> str:
+    """The flags with which Cargo builds the crates of one job.
+
+    A build of the whole workspace turns on every feature that any crate asks another
+    for, and some tests exist only with one. A job builds a few crates, so it names their
+    features itself. `fuzz` stays off: it adds entry points that no test here calls.
+    """
+    features = sorted(
+        f"{crate}/{feature}"
+        for crate in chosen
+        for feature in crates.features.get(crate, set()) - {"default", "fuzz"}
+    )
+    packages = " ".join(f"-p {crate}" for crate in sorted(chosen))
+    return packages + (f" --features {','.join(features)}" if features else "")
+
+
+def outputs(selection: Selection, crates: Workspace) -> dict[str, str]:
     """The outputs of the ``Plan`` job, which the other jobs read."""
     named = {crate for group in GROUPS.values() for crate in group}
     groups = {name: set(group) for name, group in GROUPS.items()}
     groups[OTHERS] = selection.tested - named - {E2E_CRATE}
     unit = [
-        {"name": name, "packages": " ".join(f"-p {crate}" for crate in sorted(chosen))}
+        {"name": name, "packages": flags(chosen, crates)}
         for name, group in groups.items()
         if (chosen := group & selection.tested)
     ]
@@ -241,7 +259,7 @@ def main() -> int:
     else:
         selection = full(crates, "this run is not for a pull request, or it is for a release")
 
-    planned = outputs(selection)
+    planned = outputs(selection, crates)
     report = summary(selection, planned)
     print(report)
     for name, value in planned.items():
