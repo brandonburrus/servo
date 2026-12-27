@@ -7,6 +7,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-27
+
+### Added
+
+- **See what your models cost with /usage.** `/usage` opens a screen with the
+  requests, tokens, share from cache, and cost of each model. `Tab` moves
+  between this session with its agents, this project, and all your sessions.
+  The last two also list each day, `Enter` shows the days of a model or the
+  models of a day, and `Left` and `Right` choose 7 days, 30 days, or all time.
+  `/usage --since 2026-12-01` opens on all sessions from that day on.
+- **Wait for output or for a time.** The model can go on as soon as a
+  background job prints a given text, such as a server that says it is ready,
+  and can ask to be woken after a set time to report on what still runs. A job
+  such as a development server can be left out of a wait for all jobs.
+- **Let Servo delete the oldest sessions.** Set `session.storage.over_limit` to
+  `"delete"` and Servo deletes whole sessions, the least recently used first,
+  when removing other files does not bring storage under its limit. Sessions
+  that you keep, that are open, or that hold uncommitted or unmerged work stay,
+  and Servo names what it deleted. The default still never deletes a session.
+- **See which models Copilot Fusion used.** As a turn starts, two lines say how
+  Fusion goes about your request and which models it picked, and the row that
+  closes the turn names the ones it used, such as
+  `Fusion used Opus 5.6 and GPT-5.5`. On `copilot/auto` the row says
+  `Auto used` and the model.
+- **See how much memory sessions use.** `/storage` and `servo doctor` show the
+  memory that running sessions take.
+
+### Changed
+
+- **Breaking: one `wake` waits for jobs and agents.** `wake` replaces `job wake`
+  and `agent wake`, which are now refused with the line to run instead. Change
+  any instructions, skills, or agent definitions of yours that name them.
+- **Breaking: plugins must be rebuilt for 0.19.** Plugins and applications
+  built against `servo-agent-sdk` 0.18 need to depend on 0.19 and be rebuilt to
+  work with this release. Those that read the transcript or provide the session
+  library may need a change first.
+- **Long sessions take much less memory.** A session keeps the newest part of
+  its log in memory and reads older parts from the disk when you scroll to
+  them.
+- **Forks and takes are faster on macOS.** In a large repository, forking a
+  session into its own worktree and taking its changes back need about half the
+  time they did.
+- **Copilot goes by its names.** The provider is shown as `Copilot`, its
+  `fusion` and `auto` models as `Fusion` and `Auto`, and its other models by
+  their names instead of their IDs. A `display_name` in your config still wins.
+
+### Fixed
+
+- **A finished job starts one turn, not several.** The end of a background job
+  is told once however many waits cover it, and a job that the model stops
+  itself no longer wakes it.
+- **Web addresses in replies are clickable.** An `http` or `https` address
+  written out in a reply is a link, as a Markdown link already was, in
+  terminals that support links.
+- **A stopped command stops what it started.** When a command times out or is
+  interrupted, the programs it had put in the background end with it instead
+  of running on.
+- **A dropped connection is retried.** A connection to the provider that breaks
+  before the reply begins is retried and can move on to a backup model, instead
+  of ending the turn.
+- **Sessions with very large logs open.** A session whose log is over 256 MiB
+  can be opened again.
+
+### Security
+
+- **An opened agent session keeps its limits.** An agent's session that you open
+  yourself, such as with `servo session resume`, keeps the strictest permission
+  mode chosen in a session above it, that project's rules, and your file
+  entries for its checkout, and refuses a looser mode.
+- **Changed file rules reach running agents.** A change to `permissions.files`
+  applies to the sandbox of a running agent from its next command.
+- **The Linux keychain connection is harder to cut.** The library that Servo uses
+  to reach the keychain on Linux is updated, so another program can no longer
+  cut Servo off from it with a malformed message (RUSTSEC-2026-0724).
+- **A job started with `!` can't name a secret.** Only the `!` line itself can.
+  What a job it starts asks of Servo counts as asked by the model.
+
 ## [0.18.1] - 2026-12-27
 
 ### Changed
@@ -1934,7 +2011,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/brandonburrus/servo/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/brandonburrus/servo/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/brandonburrus/servo/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/brandonburrus/servo/compare/v0.16.0...v0.17.0
