@@ -109,6 +109,11 @@ impl Running {
         (code, text(&out), text(&err))
     }
 
+    /// Let the held job `id` end.
+    fn end(&self, id: &str) {
+        std::fs::write(self.root.path().join(format!("end-{id}")), "").unwrap();
+    }
+
     async fn ended(&self, id: &str) {
         self.background
             .wait(id, Some(Duration::from_secs(5)))
@@ -136,20 +141,22 @@ impl Running {
 }
 
 const RUNS_ON: (Option<&str>, &str) = (None, "exec sleep 30");
-const ENDS_SOON: (Option<&str>, &str) = (None, "sleep 0.3");
+/// Jobs that run until the test ends them with [`Running::end`], so that a slow machine
+/// cannot let one end before the wake is armed.
+const HELD_1: (Option<&str>, &str) = (None, "until [ -e end-1 ]; do sleep 0.02; done");
+const HELD_2: (Option<&str>, &str) = (None, "until [ -e end-2 ]; do sleep 0.02; done; exit 3");
 
 #[tokio::test]
 async fn several_ids_are_waited_for_together_and_told_in_one_message() {
-    let mut running = Running::start(&[
-        (Some("build the docs!"), "sleep 0.2"),
-        (None, "sleep 0.4; exit 3"),
-    ])
-    .await;
+    let mut running = Running::start(&[(Some("build the docs!"), HELD_1.1), HELD_2]).await;
 
     let (code, out, _) = running.wake("1 2 1").await;
 
     assert_eq!((code, out.as_str()), (0, "wake armed for 1, 2\n"));
     assert_eq!(running.armed(), ["1", "2"]);
+    running.end("1");
+    running.ended("1").await;
+    running.end("2");
     assert_eq!(
         running.message().await,
         "Background jobs you asked to wake on ended:\n\
@@ -162,7 +169,7 @@ async fn several_ids_are_waited_for_together_and_told_in_one_message() {
 
 #[tokio::test]
 async fn a_job_that_has_ended_is_printed_and_the_others_are_armed() {
-    let mut running = Running::start(&[(None, "exit 0"), ENDS_SOON]).await;
+    let mut running = Running::start(&[(None, "exit 0"), HELD_2]).await;
     running.ended("1").await;
 
     let (code, out, _) = running.wake("1 2").await;
@@ -172,6 +179,7 @@ async fn a_job_that_has_ended_is_printed_and_the_others_are_armed() {
         out,
         "wake armed for 2\n1 already ended (exited 0); no wake armed\n"
     );
+    running.end("2");
     let message = running.message().await;
     assert!(!message.contains("- 1"), "{message}");
 }
@@ -325,7 +333,7 @@ impl Running {
 
 #[tokio::test]
 async fn all_and_any_leave_an_excluded_job_out_and_its_id_does_not() {
-    let mut running = Running::start(&[ENDS_SOON]).await;
+    let mut running = Running::start(&[HELD_1]).await;
     running
         .add("2", "exec sleep 30", |job| job.with_excluded(true))
         .await;
@@ -334,6 +342,7 @@ async fn all_and_any_leave_an_excluded_job_out_and_its_id_does_not() {
         assert_eq!(running.wake(line).await.1, "wake armed for 1\n", "{line}");
     }
     assert_eq!(running.armed(), ["1"]);
+    running.end("1");
     running.message().await;
     assert_eq!(running.wake("2").await.1, "wake armed for 2\n");
     running.background.stop_all().await.unwrap();
@@ -369,7 +378,7 @@ async fn only_excluded_jobs_running_is_said_and_arms_nothing() {
 
 #[tokio::test]
 async fn an_excluded_job_that_ended_by_itself_is_told_once_with_the_next_wake() {
-    let mut running = Running::start(&[ENDS_SOON, (None, "sleep 1")]).await;
+    let mut running = Running::start(&[HELD_1, HELD_2]).await;
     running
         .add("3", "exit 1", |job| {
             job.with_excluded(true).with_label(Some("dev".to_owned()))
@@ -381,12 +390,14 @@ async fn an_excluded_job_that_ended_by_itself_is_told_once_with_the_next_wake() 
     assert!(running.events.try_recv().is_err());
 
     running.wake("1").await;
+    running.end("1");
     let first = running.message().await;
     assert!(
         first.contains("Excluded jobs that ended too:\n- 3 (dev): exited 1 after 0s\n"),
         "{first}"
     );
     running.wake("2").await;
+    running.end("2");
     let second = running.message().await;
     assert!(!second.contains("Excluded"), "{second}");
 }
@@ -413,9 +424,10 @@ async fn a_start_that_cannot_arm_its_wake_starts_nothing() {
 
 #[tokio::test]
 async fn a_wake_whose_time_is_up_names_what_ended_and_what_still_runs() {
-    let mut running = Running::start(&[ENDS_SOON, (Some("wait pr"), "exec sleep 30")]).await;
+    let mut running = Running::start(&[HELD_1, (Some("wait pr"), "exec sleep 30")]).await;
 
     let (_, out, _) = running.wake("1 2 --within 1s").await;
+    running.end("1");
 
     assert_eq!(out, "wake armed for 1, 2\n");
     assert_eq!(
@@ -437,8 +449,9 @@ async fn a_wake_whose_time_is_up_names_what_ended_and_what_still_runs() {
 
 #[tokio::test]
 async fn a_wake_that_fires_first_forgets_its_time() {
-    let mut running = Running::start(&[ENDS_SOON]).await;
+    let mut running = Running::start(&[HELD_1]).await;
     running.wake("--within=1s").await;
+    running.end("1");
     assert!(running.message().await.contains("ended:\n- 1: exited 0"));
     tokio::time::sleep(Duration::from_millis(1100)).await;
     assert!(running.events.try_recv().is_err());
@@ -553,8 +566,9 @@ async fn a_long_line_is_cut() {
 
 #[tokio::test]
 async fn a_job_that_ends_without_the_text_wakes_as_an_ended_one() {
-    let mut running = Running::start(&[ENDS_SOON]).await;
+    let mut running = Running::start(&[HELD_1]).await;
     running.wake("1 --on-output ready").await;
+    running.end("1");
     assert!(running.message().await.contains("ended:\n- 1: exited 0"));
 }
 

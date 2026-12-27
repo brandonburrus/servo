@@ -39,6 +39,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo session resume [id]` | Join the given session when it is running, and open it when it is saved. Without an ID, the one that runs in this checkout, or the latest one a person started there ([detached sessions](detached-sessions.md#leaving-and-coming-back)) |
 | `servo session ls --running` | Only the sessions that run, from every folder ([detached sessions](detached-sessions.md#leaving-and-coming-back)) |
 | `servo session ls --archived` | Only the archived sessions ([session library](session-library.md#archiving)) |
+| `servo session ls --unreadable` | Only the sessions that cannot be read, from every folder, each with the reason ([sessions](sessions.md)). `--json` gives `id` and `reason`. Not with `--running` or `--archived` |
 | `servo session stop <id>...\|--all` | Interrupt a session's work and end its host ([detached sessions](detached-sessions.md#leaving-and-coming-back)). Refused under `SERVO_BASH` |
 | `servo session wait <id> [--timeout SECONDS] [--progress] [--json]` | Block until a session is finished, print its last answer, and exit as `servo run` would have ([detached sessions](detached-sessions.md#waiting-from-a-script)). Refused under `SERVO_BASH` |
 | `servo session send <id> "message" [--steer] [--attach FILE] [--from NAME] [--wait]` | Send a message to a running or saved session ([detached sessions](detached-sessions.md#sending-from-a-script)). Refused under `SERVO_BASH` |
