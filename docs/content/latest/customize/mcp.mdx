@@ -61,7 +61,7 @@ full list of boundaries.
 ## Ask before a tool runs
 
 Trusting a server lets its tools run. To be asked about some of them, add
-[permission entries](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+[permission entries](/docs/use/permissions/#ask-before-a-command-runs)
 for the server's command, or for one tool:
 
 ```jsonc title="~/.servo/config.json"
@@ -80,7 +80,7 @@ allows, with one exception. A tool that its server tags as read-only, and not as
 destructive, runs without a question, and so does listing tools or reading their
 help. The tag is the server's word, so add an `ask` entry for a tool you want to
 see each time. In `auto`, a model
-[reviews](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) the calls that
+[reviews](/docs/use/auto-review/) the calls that
 `manual` would ask about.
 
 ## Add a stdio server

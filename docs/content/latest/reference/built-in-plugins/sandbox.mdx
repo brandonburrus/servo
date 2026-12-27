@@ -156,7 +156,7 @@ Before a `bash` command starts, Servo passes only inherited environment variable
 `sandbox.env_allow`; provider credentials named by `api_key_env` and
 `bash.env_strip` names are removed after the filter. Servo then sets its own
 variables, including the session-private `TMPDIR`. This filter applies in every sandbox
-mode. See [configuration](/reference/configuration/config-json/#sandbox) for the default
+mode. See [configuration](/reference/configuration/sandbox-and-permissions/#sandbox) for the default
 list and project narrowing.
 
 ### Sockets
@@ -177,7 +177,7 @@ so commands can resolve host names.
 ### File entries
 
 The profile also denies the files named by the `ask` and `deny` entries of
-[`permissions.files`](/reference/configuration/config-json/#command-and-file-globs),
+[`permissions.files`](/reference/configuration/sandbox-and-permissions/#command-and-file-globs),
 so a script that no entry sees cannot reach them either:
 
 - The denies are patterns, so a file made later is covered, and they come after
@@ -330,7 +330,7 @@ not asked about either. `permissions.approval.headless` decides:
 - A project file cannot set the policy or the lists.
 - An agent follows the policy and lists of the session that started it.
 
-[Headless reruns](/reference/configuration/config-json/#headless-reruns) shows the
+[Headless reruns](/reference/configuration/sandbox-and-permissions/#headless-reruns) shows the
 settings, and [`/sandbox`](/reference/slash-commands/sandbox/) shows the policy, the
 lists, and every rerun the session was allowed.
 
@@ -448,10 +448,10 @@ session was granted. File entries do not hold for hosted commands.
 
 `sandbox` is a shared block between the host and the plugin. The host owns
 `mode`, `network`, `read_deny`, and `env_allow` (user-level, with the
-project-narrowing rules in [config.json](/reference/configuration/config-json/#sandbox)),
+project-narrowing rules in [config.json](/reference/configuration/sandbox-and-permissions/#sandbox)),
 and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys.
 The plugin declares no settings of its own, and unknown keys are rejected. See
-[config.json](/reference/configuration/config-json/#sandbox).
+[config.json](/reference/configuration/sandbox-and-permissions/#sandbox).
 
 ## Related
 
@@ -460,5 +460,5 @@ The plugin declares no settings of its own, and unknown keys are rejected. See
 - [Harness Built-ins](/reference/built-in-plugins/)
 - [servo sandbox](/reference/commands/sandbox/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
-- [Configuration](/reference/configuration/config-json/#sandbox)
+- [Configuration](/reference/configuration/sandbox-and-permissions/#sandbox)
 - [Plugin SDK: providers and executors](/reference/plugin-sdk/providers/)

@@ -31,14 +31,14 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Home` / `Ctrl+A` | Move to the start of the current line. |
 | `End` | Move to the end of the current line. |
 | `Ctrl+E` | Write the prompt in your editor (`$VISUAL`, else `$EDITOR`) and take what you save back into the prompt. Works between turns; while a turn runs it says so and does nothing. A failing editor leaves the prompt as it was. |
-| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), `all`, `auto`, or `manual`. `auto` is skipped, with the reason, when its reviewer could not work. Works while a turn runs and applies from its next command. A note in the conversation names the new mode. |
+| `Ctrl+P` | Move this session to the next [permission mode](/docs/use/permissions/#choose-what-happens-to-everything-else), `all`, `auto`, or `manual`. `auto` is skipped, with the reason, when its reviewer could not work. Works while a turn runs and applies from its next command. A note in the conversation names the new mode. |
 | `Alt+Up` | Open the next message to be sent [in the prompt](/reference/built-in-plugins/tui/#messages-that-wait), to change or drop it. On macOS, `Option+Up`. Your draft returns when you are done. Does nothing when no message waits. |
 | `Alt+Down` | Open the newest waiting message the same way. On macOS, `Option+Down`. |
 | `Ctrl+X` | Drop every message that is queued or not sent, except the one that is open. Their text goes to the input history. |
 | `Ctrl+G` | Open the [list of sessions](#sessions). The draft stays. |
 | `Ctrl+T` | Start or stop [dictation](/reference/plugin-sdk/dictation/#in-the-terminal) when a plugin provides it. Does nothing otherwise. |
 | `Ctrl+V` | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
-| `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
+| `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
 | Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one pale purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. A paste that is only the full paths of images, PDFs, or recordings [attaches them](/reference/built-in-plugins/tui/#attached-files). Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
@@ -319,7 +319,7 @@ up.
 ## Permission question
 
 When a command needs your permission, the
-[question](/docs/use/sandbox-and-permissions/#answer-a-permission-question) takes
+[question](/docs/use/permissions/#answer-a-permission-question) takes
 the prompt's place. It uses the `approval` keys, and adds fields to type in.
 
 | Key | Action |

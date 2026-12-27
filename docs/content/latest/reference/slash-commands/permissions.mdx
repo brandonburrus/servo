@@ -124,7 +124,7 @@ agent's reruns are in the agent's own log and are not listed here.
 ## How rules match a command
 
 A rule for a command is a key of
-[`permissions.commands`](/reference/configuration/config-json/#command-and-file-globs).
+[`permissions.commands`](/reference/configuration/sandbox-and-permissions/#command-and-file-globs).
 
 | A line has | How rules apply |
 |---|---|
@@ -151,7 +151,7 @@ plainly.
 In `manual` and `auto`, a built-in list of commands that only read runs without a
 question or a review. The Rules part of the page has the whole list. An `ask` or
 `deny` rule still applies to a listed command, and
-[`permissions.read_only_commands`](/reference/configuration/config-json/#permissions)
+[`permissions.read_only_commands`](/reference/configuration/sandbox-and-permissions/#permissions)
 turns the list off.
 
 The list accepts known options only, so `sort` runs and `sort -o out.txt` does not.
@@ -235,7 +235,7 @@ such as `servo config unset 'permissions.commands."git push"'`.
 
 - [Permissions](/docs/use/permissions/)
 - [Auto Review](/docs/use/auto-review/)
-- [config.json](/reference/configuration/config-json/#permissions)
+- [config.json](/reference/configuration/sandbox-and-permissions/#permissions)
 - [`servo permissions check`](/reference/commands/permissions/)
 - [`servo run`](/reference/commands/run/#commands-that-need-permission)
 - [`/sandbox`](/reference/slash-commands/sandbox/)

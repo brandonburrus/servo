@@ -30,7 +30,7 @@ blocks; they do not replace it or run a loop of their own.
    `reply_sha256`, a hash of it.
 4. **Tool calls run.** Each `bash` call is checked by `ToolBefore` hooks, then
    held against the owner's
-   [permission entries and mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs),
+   [permission entries and mode](/docs/use/permissions/#ask-before-a-command-runs),
    then run by the executor. A line that needs an answer waits here, before
    anything on it starts.
 
@@ -153,8 +153,8 @@ Sandboxing is the executor's job, so a different sandbox is a different
 defaults to `macos`, which runs commands under `sandbox-exec` with credential
 paths protected; on other platforms the default is `none`. `sandbox.network`
 controls outbound access. A refused command can be
-[rerun once on approval](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
-. See [Configuration](/reference/configuration/config-json/#sandbox) and
+[rerun once on approval](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command)
+. See [Configuration](/reference/configuration/sandbox-and-permissions/#sandbox) and
 [Plugin Architecture](/reference/architecture/plugin-architecture/) for that
 seam.
 </Callout>

@@ -50,7 +50,7 @@ can be turned off with `tui.disabled`.
   `/sessions` (also `/resume`), `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
   that act on the session, such as `/model`, come from the
   [commands plugin](/reference/built-in-plugins/commands/).
-- The [permission question](/docs/use/sandbox-and-permissions/#answer-a-permission-question)
+- The [permission question](/docs/use/permissions/#answer-a-permission-question)
   for a command that an entry, the `manual` mode, or the reviewer of the `auto` mode
   raises. It shows the whole line
   with control characters spelled out and marks the part that raised it. While it
@@ -62,7 +62,7 @@ can be turned off with `tui.disabled`.
 - `Ctrl+P` moves the session to its next permission mode, and a note in the
   conversation says which. Pressed while Servo opens another session, it sets that
   session's mode too. With `{permission_mode}` on
-  [one of the two lines](/reference/configuration/config-json/#title-line-and-status-line),
+  [one of the two lines](/reference/configuration/terminal/#title-line-and-status-line),
   the mode is always in view and there is no note.
 - One line above the status line for what needs you: agents and sessions that wait for
   an answer, a permission reviewer that has failed three times in a row, and notices
@@ -96,7 +96,7 @@ can be turned off with `tui.disabled`.
   operation waits for the OS keychain to be unlocked or approved.
 
 - A title line and a status line that
-  [you arrange](/reference/configuration/config-json/#title-line-and-status-line).
+  [you arrange](/reference/configuration/terminal/#title-line-and-status-line).
 - A closing row for each turn: `✓ Completed in 2m 14s`, `■ Stopped after 21s`, or
   `✗ Failed after 8s`, then what the turn cost and the lines it changed, such as
   `$0.42 +18 −4`. The cost keeps growing while an agent works for that turn. A cost or a
@@ -239,7 +239,7 @@ file can be at most 32 MiB, and the files of one message at most 128 MiB togethe
 file twice in a message is sent once.
 
 A pasted path and an `@path` never attach a file from a protected path, such as `~/.ssh`, or
-from one in [`sandbox.read_deny`](/reference/configuration/config-json/), whether or not the
+from one in [`sandbox.read_deny`](/reference/configuration/sandbox-and-permissions/#sandbox), whether or not the
 sandbox is on.
 
 - The cursor crosses a placeholder as one character, and `Backspace` or `Delete` removes it
@@ -293,7 +293,7 @@ quit they are dropped.
 ## Settings
 
 The `tui` config block is shared with the `servo run` stream. See
-[config.json](/reference/configuration/config-json/#tui) for full types and
+[config.json](/reference/configuration/terminal/#tui) for full types and
 validation rules.
 
 | Key | Default | Behavior |
@@ -304,12 +304,12 @@ validation rules.
 | `max_width` | `120` | The most columns of the conversation, 60 or more, or `"full"`. In a wider terminal it is in the middle. Pages and other full screens use the whole terminal. User-only. |
 | `max_completions` | `8` | The most rows of the completion list, 1 to 32. `0` turns the list off. User-only. |
 | `tips` | `true` | Whether an empty conversation shows a tip. User-only. |
-| `components` | | What the [title line and the status line](/reference/configuration/config-json/#title-line-and-status-line) show. |
+| `components` | | What the [title line and the status line](/reference/configuration/terminal/#title-line-and-status-line) show. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
 | `diff_tint` | `true` | Whether [`/diff`](/reference/slash-commands/diff/) fills added lines with green and removed lines with red. It does only where the terminal has full color. User-only. |
 | `start` | `"new"` | What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the [list of sessions](/reference/slash-commands/sessions/). With an option such as `-m` or `-p`, Servo still starts a session. User-only. |
-| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/config-json/#notifications). User-only. |
+| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/terminal/#notifications). User-only. |
 | `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
 | `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |
 | `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |

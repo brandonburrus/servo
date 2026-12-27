@@ -35,7 +35,7 @@ The first row is the total. The models follow, the most expensive first.
 
 | Column | What it shows |
 |---|---|
-| Requests | Requests sent. [Permission reviews](/docs/use/sandbox-and-permissions/) are not counted here, but their tokens and cost are. |
+| Requests | Requests sent. [Permission reviews](/docs/use/auto-review/) are not counted here, but their tokens and cost are. |
 | Input, Output | Tokens in and out. A narrow terminal leaves these out. |
 | From cache | The share of the input that came from the provider's cache, rounded down. It is `Cached` in a narrower terminal, and `-` when there was none. |
 | Cost | The cost at the prices in force now. |
@@ -70,7 +70,7 @@ A model with no known price has the cost `Unknown`. For this session that makes 
 `Unknown` too, as in `/cost`. The other scopes show what is known, such as
 `At least $70.56` at the top and `$70.56+` in a row. The screen names the model. Set its
 price in your config, as described under
-[pricing](/reference/configuration/config-json/#pricing).
+[pricing](/reference/configuration/models/#pricing).
 
 Below the table, the screen also says what it left out:
 

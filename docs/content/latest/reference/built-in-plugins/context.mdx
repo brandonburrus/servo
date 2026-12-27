@@ -122,7 +122,7 @@ Each prints what it did, for example
 
 A `drop` or a `summarize` also says that the provider's prompt cache is invalidated from
 the earliest message it names, unless the model's
-[`caching.mode`](/reference/configuration/config-json/#prompt-caching) is `none` :
+[`caching.mode`](/reference/configuration/models/#prompt-caching) is `none` :
 messages after that point are sent at full price again, so an edit near the end costs
 less than one near the start.
 
@@ -185,7 +185,7 @@ The line is part of the result the model reads and the log records.
 The window comes from `providers.<name>.models.<id>.context_window`. When that is unset, it
 is the smaller of what the provider's saved model list and the cached models.dev catalog
 state. See
-[Configuration](/reference/configuration/config-json/#context-window). When
+[Configuration](/reference/configuration/models/#context-window). When
 none has a value, the window is unknown and Servo says so rather than
 guessing.
 

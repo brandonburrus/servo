@@ -61,7 +61,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--read-only` | Let no command write to the project. See [Keep a run from writing](#keep-a-run-from-writing). |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
-| `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
+| `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/auto-review/), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
 | `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`. A detached run has [another default](#questions-in-a-detached-run), and the flag then covers every kind of question. |
 | `--allow <command>`, `--deny <command>` | Add one `permissions.commands` entry for this run. Repeatable. See [Allow or deny a command for one run](#allow-or-deny-a-command-for-one-run). |
 | `--trust` | Trust this project for this run and save nothing. See [Trust a project for one run](#trust-a-project-for-one-run). |
@@ -245,7 +245,7 @@ A file is checked before the run starts. A path that is missing, is not a regula
 file, cannot be read, is empty, is too large, or is not one of the seven kinds ends
 the run with exit code `2`, a line saying why, and no session. So does a kind that
 your config declares the model does not take; see
-[`capabilities.parts`](/reference/configuration/config-json/#attachments).
+[`capabilities.parts`](/reference/configuration/models/#attachments).
 
 The session keeps a copy of each file, so `--resume` sends it again with every
 later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
@@ -254,7 +254,7 @@ screenshot, written in a PDF, or said in a recording is sent as it is.
 
 ## Commands that need permission
 
-[Permission entries and the mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+[Permission entries and the mode](/docs/use/permissions/#ask-before-a-command-runs)
 apply to a headless run, which has nobody to ask unless it is
 [detached](#questions-in-a-detached-run). A command that needs an answer
 is refused before it starts, and so is every other command on its line. The
@@ -293,7 +293,7 @@ servo run --permissions manual --allow "cargo test" --deny "git push" "fix the f
 ```
 
 Each flag adds one entry to `permissions.commands` for this run, with the
-[same patterns](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
+[same patterns](/docs/use/permissions/#ask-before-a-command-runs).
 Nothing is saved, so a resume does not have them. With `--detach` they end when the
 [run ends](#when-a-detached-run-ends), and your own entries hold again.
 
@@ -342,7 +342,7 @@ never opens the network or runs unsandboxed. `--approve always` uses those
 configured bounds too. The log records `approval.requested` and
 `approval.resolved` either way. `--approve always` is refused inside a `bash`
 tool call. See
-[Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command).
+[Approve a rerun of a refused command](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command).
 
 A headless run that is not detached has no owner, so it never asks a model question: the core
 `ask-user` command and any command requiring an owner are absent from its
@@ -487,7 +487,7 @@ The run exits `2` before anything is sent when:
 
 - the `budgeting` plugin is disabled;
 - `--max-cost` is given and the model has no
-  [known price](/reference/configuration/config-json/#pricing). An agent that uses such a
+  [known price](/reference/configuration/models/#pricing). An agent that uses such a
   model is stopped before its first request;
 - a flag is given twice.
 
@@ -561,7 +561,7 @@ whole, in `model.response`, and leaves out the `model.delta` events with its tex
 
 The model must be known to support structured output. Servo looks for
 `response_format` in
-[`capabilities.request_params`](/reference/configuration/config-json/#dialect-and-request-knobs),
+[`capabilities.request_params`](/reference/configuration/provider-apis/#dialect-and-request-knobs),
 and, when that key is not set, in the provider's saved model list and the models.dev catalog. Otherwise the run exits `2`
 before anything is sent.
 
@@ -722,7 +722,8 @@ means nobody could be asked:
 
 - [Scripted Runs](/docs/use/scripting/)
 - [servo command](/reference/commands/)
-- [Sandboxing](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [servo session](/reference/commands/session/)
 - [servo usage](/reference/commands/usage/)
 - [Worktree plugin](/reference/built-in-plugins/worktree/)

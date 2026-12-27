@@ -385,7 +385,7 @@ While such a message waits, it can be dropped but not taken back to be changed, 
 would be sent again as yours.
 
 This makes it less likely that the model follows a stranger's instructions. What stops a
-command is still the [permission](/docs/use/sandbox-and-permissions/) that applies to it.
+command is still the [permission](/docs/use/permissions/) that applies to it.
 
 ## `servo session wait <id>`
 
@@ -585,7 +585,7 @@ Took 2 files from agents/brave-otter-7d2 into /home/ada/shop, uncommitted.
 - Submodules and `.servo.json` files are not taken. They are named, so you can change them yourself.
 
 Git applies the changes in the sandbox of the original's folder, and under its
-[`permissions.files`](/reference/configuration/config-json/#command-and-file-globs) entries.
+[`permissions.files`](/reference/configuration/sandbox-and-permissions/#command-and-file-globs) entries.
 
 ### When a take is refused
 

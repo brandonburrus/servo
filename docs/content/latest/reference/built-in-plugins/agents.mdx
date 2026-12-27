@@ -121,7 +121,7 @@ and the same system prompt instead, so a provider's prompt cache can apply.
 Its commands are those of the session that started it, less what the definition's
 `commands` leaves out. It never gains one. It has no `ask-user`, and a sandbox
 refusal is answered by
-[`permissions.approval.headless`](/reference/configuration/config-json/#permissions).
+[`permissions.approval.headless`](/reference/configuration/sandbox-and-permissions/#permissions).
 Its sandbox settings, trust policy, redaction, [permissions](#permission), and
 [hooks](/reference/built-in-plugins/hooks/) come from the session that started it,
 also when it works in a worktree of its own.
@@ -171,7 +171,7 @@ how many untracked files were copied. They are in a commit on the agent's branch
 pushing that branch pushes them.
 
 With the macOS sandbox, a start is refused when a
-[`permissions.files`](/docs/use/sandbox-and-permissions/) entry keeps the model from
+[`permissions.files`](/docs/use/permissions/#protect-files) entry keeps the model from
 reading one of those files, because the commit would show it.
 
 The worktree is [trusted](/reference/commands/trust/#worktrees) as any other is. An
@@ -251,7 +251,7 @@ A refused call exits `2` and names the tag, or the entry that would open the too
 ## Permission
 
 An agent follows the
-[permission mode, entries, and session answers](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+[permission mode, entries, and session answers](/docs/use/permissions/#ask-before-a-command-runs)
 of the session that started it, and so does every agent below it.
 
 - They are read live. A change holds from the agent's next command, and for an
@@ -262,7 +262,7 @@ of the session that started it, and so does every agent below it.
   session above it, the rules of the project that session works in, and the file
   entries in its checkout. The answers you gave there do not apply.
 - A command that would ask is put to you in the
-  [terminal](/docs/use/sandbox-and-permissions/#when-an-agent-asks), under the
+  [terminal](/docs/use/permissions/#when-an-agent-asks), under the
   agent's number and name. The agent waits, and gives up its place among the
   `agents.max_running` that work at once until you answer.
 - Stopping an agent withdraws its question. Under `servo run` without
@@ -414,4 +414,4 @@ session does not have its agents.
 - [Jobs plugin](/reference/built-in-plugins/jobs/)
 - [Worktree plugin](/reference/built-in-plugins/worktree/)
 - [Budgeting plugin](/reference/built-in-plugins/budgeting/)
-- [Configuration](/reference/configuration/config-json/#agents)
+- [Configuration](/reference/configuration/plugin-settings/#agents)

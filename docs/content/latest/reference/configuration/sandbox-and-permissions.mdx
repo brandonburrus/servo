@@ -5,8 +5,8 @@ order: 16
 ---
 
 These keys of [config.json](/reference/configuration/config-json/) decide what a command can
-reach, whether it may run, and how long it and its output may get. The guide to
-[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) shows how to use them.
+reach, whether it may run, and how long it and its output may get. The
+[Permissions](/docs/use/permissions/) and [Sandbox](/docs/use/sandbox/) guides show how to use them.
 
 Where a table has an **Applies** column, it says when a change reaches a running
 `servo`: after `/reload`, in the next session, or after a restart.
@@ -143,7 +143,8 @@ with the workspace and no hosted boundary outside containment.
 `mode`, `commands`, `files`, and `read_only_commands` decide whether a command may
 run at all. `approval` decides whether a command the sandbox refused is rerun
 when there is nobody to ask. See
-[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) for both.
+[Permissions](/docs/use/permissions/) and
+[Approve a rerun of a refused command](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command).
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -174,7 +175,7 @@ when there is nobody to ask. See
 | `auto.context` | Yes | `minimal` \| `commands` \| `scripts` | `"commands"` | What the reviewing model sees. `minimal` is the command, what you typed, and facts about the project. `commands` adds the earlier commands of the session, and `scripts` adds the text of a script the command runs. | after `/reload` |
 | `auto.allow` | Yes | array of strings | `[]` | What is fine, in plain words, such as `Pushing to feature branches`. It is advice the reviewer interprets. At most 50 entries of 500 characters. | after `/reload` |
 | `auto.flag` | No | array of strings | `[]` | What to be careful about, in plain words. It wins over `allow`. A project can add entries. To stop a command whatever the reviewer says, use `deny` in `permissions.commands`. At most 50 entries of 500 characters. | after `/reload` |
-| `approval.headless` | Yes | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. | after `/reload` |
+| `approval.headless` | Yes | `never` \| `always` | `"never"` | How a request to [rerun a command the sandbox refused](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command) is answered when there is nobody to ask: `servo run` and child sessions. `always` reruns once with a narrow grant only when it lies within `approval.roots` and `approval.hosts`; it never opens the network or runs unsandboxed. `servo run --approve` overrides the policy for one run and still uses these bounds. | after `/reload` |
 | `approval.roots` | Yes | array of strings | `[]` | Folders a headless `always` narrow write grant must stay within. Empty covers nothing. Each entry is absolute and contains no `..`. | after `/reload` |
 | `approval.hosts` | Yes | array of strings | `[]` | Destinations a headless `always` narrow network grant must be covered by. Empty covers nothing. Rules take the same `host`, `host:port`, and `[ipv6]:port` form as `sandbox.network`; `*.` patterns are not offered host grants. An open network is never granted. | after `/reload` |
 

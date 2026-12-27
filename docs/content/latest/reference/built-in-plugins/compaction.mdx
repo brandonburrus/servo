@@ -112,7 +112,7 @@ configured strategy is used. `/compact messages` never gives way.
 ## The summarizer
 
 Summaries come from the
-[`summarizer` model role](/reference/configuration/config-json/#model), or the
+[`summarizer` model role](/reference/configuration/models/#model), or the
 default model when that role is not set. Servo sends each request directly. No
 child session is started, and no tool is offered, so a command that appears in
 the conversation text cannot be run through it.
@@ -167,7 +167,7 @@ It needs both numbers:
   context, so it waits for the next reply.
 - With an unknown window, it warns once that it cannot tell when to compact and
   skips. Set `providers.<name>.models.<id>.context_window`, or use a model the
-  [models.dev catalog](/reference/configuration/config-json/#context-window)
+  [models.dev catalog](/reference/configuration/models/#context-window)
   lists.
 
 A successful automatic compaction is recorded as a `session.notice`. Summaries
@@ -185,4 +185,4 @@ or context edits change. It does not run inside a child session.
 - [`/compact`](/reference/slash-commands/compact/)
 - [Context plugin](/reference/built-in-plugins/context/)
 - [Harness Built-ins](/reference/built-in-plugins/)
-- [Configuration](/reference/configuration/config-json/)
+- [`compaction` settings](/reference/configuration/plugin-settings/#compaction)

@@ -569,7 +569,7 @@ Its `notice(payload)` returns the `OwnerNotice` that a `session.attention` event
 them, or `None`. `OwnerNotices` keeps notices five seconds apart, and `OwnerNotice::heading`
 makes a title safe to show. The frontend decides whether the person is away.
 
-`Rows` is the [title line and the status line](/reference/configuration/config-json/#title-line-and-status-line):
+`Rows` is the [title line and the status line](/reference/configuration/terminal/#title-line-and-status-line):
 a `Row` for each, which is `Parts` with three lists of entries or one `Script`. An entry is a
 `RowTemplate`, checked when config was read, or a `RowScript`.
 
@@ -1189,7 +1189,7 @@ cannot approve its own rerun.
 #### Permissions
 
 Six `SessionDriver` methods let a frontend show and settle
-[command permissions](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
+[command permissions](/docs/use/permissions/#ask-before-a-command-runs).
 All of them work while a turn runs. The defaults return an error, and all but
 `permissions` and `check_permissions` refuse a caller running inside the session.
 

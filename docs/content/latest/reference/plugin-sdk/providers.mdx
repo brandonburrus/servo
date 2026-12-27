@@ -275,7 +275,7 @@ Configured `sandbox.mode` is validated against enabled factories after load. On
 refreshed config and plugins; failure leaves the previous wiring in place.
 
 Three members support
-[rerun approvals](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command)
+[rerun approvals](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command)
 , and an executor that denies nothing can leave the defaults:
 
 - `ExecChild::denials` reports what the sandbox refused a child, as
@@ -295,7 +295,7 @@ The executor only detects and enforces. The core tool path asks and reruns.
 must still refuse the same things.
 
 An executor can also hold the owner's
-[file entries](/docs/use/sandbox-and-permissions/#protect-files) while a command
+[file entries](/docs/use/permissions/#protect-files) while a command
 runs:
 
 - `ExecutorContext::file_rules` lists the `ask` and `deny` entries of

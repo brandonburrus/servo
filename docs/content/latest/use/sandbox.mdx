@@ -34,7 +34,7 @@ outside the sandbox.
 `~/.ssh`, `~/.gnupg`, your keychains, and your Servo config are always protected.
 Credential files such as `~/.aws` and `~/.netrc` cannot be read either. To cover more
 files, list them in `sandbox.read_deny`. Your list replaces the default one, so copy
-[the defaults](/reference/configuration/config-json/#sandbox) you want to keep.
+[the defaults](/reference/configuration/sandbox-and-permissions/#sandbox) you want to keep.
 
 The sandbox does not hide everything private: a command can still read an ordinary
 file in your home folder. The
@@ -202,7 +202,7 @@ sandbox on where you turned it off, lower the network mode, and add `network.den
 `read_deny` entries. It can also keep only some of the hosts and variables you allow.
 
 Anything that would weaken your limits stops Servo at startup with an error naming the
-file and key. [Project narrowing](/reference/configuration/config-json/#project-narrowing)
+file and key. [Project narrowing](/reference/configuration/sandbox-and-permissions/#project-narrowing)
 has the rules for each setting.
 
 ## Turn it off
