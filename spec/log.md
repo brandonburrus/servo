@@ -22,6 +22,9 @@
   repository and the branch to a row, a session's ID can be copied, back and forward go through what the window showed, there is no sidebar before the first
   session, and a project's agents, skills, and MCP servers are on its workspace's page only. Proposed for it: `scope` in
   [`agents.write`](tech/rpc.md#about-agents), so that this page can also write the project's agents.
+- The owner asked for [a card about a session](tech/mac-app.md#a-card-about-a-session) under the pointer in the Mac app, with what it does, its
+  branch, pull request, changes, cost, and context. Sessions can also be sorted by the state of their pull request, a message shows its images
+  above its text, and the panel's tabs have icons. Proposed for the card: [`sessions.card`](tech/rpc.md#about-sessions).
 - Proposed for the [Mac app](tech/mac-app.md#forks), with the canvas: dialogs for forking with a choice of files and bringing a
   fork's changes over, for exporting and deleting a session, archiving with an undo, a [storage](tech/mac-app.md#storage) page, and a
   window for [what is new](tech/mac-app.md#what-is-new). They need `sessions.fork`, `sessions.take`, `sessions.export`, and `changelog` in

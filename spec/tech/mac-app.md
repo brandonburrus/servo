@@ -49,8 +49,8 @@ still under review, and this spec says what it does.
 - **`Cmd+N` starts a session**, in the workspace of the one in view. So does the button over the
   sidebar. [A new session](#a-new-session) says what it shows.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
-- **The panel** on the right shows `Changes`, `Files`, and `Agents`, and can be closed and made
-  wider. [Canvases](canvases.md) join it later.
+- **The panel** on the right shows `Changes`, `Files`, and `Agents`, each with an icon, and can be closed and made
+  wider. While it is narrow only the chosen one keeps its name. [Canvases](canvases.md) join it later.
 - **The toolbar** has the way to what is in view, the branch, a button for background jobs with how
   many run, and the panel's button. The way starts with the workspace, then the session, then each
   agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
@@ -88,14 +88,14 @@ still under review, and this spec says what it does.
 - **A row is a title with a mark on each side.** The one at the right edge says whether the session needs
   the owner, works, is finished, or has failed, and is not there when it has nothing to do. The one at the
   left is the [pull request](#pull-requests) of its branch. One that needs the owner also has the line of the
-  [sessions screen](sessions-screen.md). The time shows under the pointer.
+  [sessions screen](sessions-screen.md). Under the pointer the time shows, and then [a card](#a-card-about-a-session).
 - **A closed group with a session that needs the owner** has its mark on the group.
 - **A workspace shows its 10 latest sessions**, with one that needs the owner or works always among
   them, and the rest on a click. One without a session says so.
 - **Under the pointer a workspace has three buttons**: [its settings](#settings), `Create from…`,
   and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
 - **One menu groups, sorts, and filters.** Groups are by workspace, by status, or none. The order is
-  by last activity, name, or status. The filters are status, branch, the state of its pull request (draft, open,
+  by last activity, name, status, or the state of the pull request: open, draft, merged, closed, and then none. The filters are status, branch, the state of its pull request (draft, open,
   merged, closed, or none), and where a session was started: the app, a terminal, or an automation. Each filter takes several
   choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
   belong to the app, not to Servo.
@@ -116,11 +116,27 @@ still under review, and this spec says what it does.
   totals, and the branch or worktree that is kept. `Cancel` has the keyboard. When it would lose [the only copy of some
   work](session-library.md#deleting), the dialog says that first.
 
+### A card about a session
+
+A card beside a row says what the session is about without opening it. It has at most three parts:
+
+1. The title, when it was last active, and what it does now: the question it asks with its command, the step that runs, how long
+   the last turn took, or why it failed. Under that are the first three lines of its last answer, or of the owner's message while it works.
+2. A line for each of these that it has: the workspace, the branch and whether it is a worktree, the pull request and its state, the
+   files with the lines added and removed, the agents and jobs that run, and where it was started when that was not the app.
+3. The model, the effort, what it cost, and how full the context is.
+
+- **It comes after half a second**, and at once on the next row while one is open. It goes when the pointer leaves the row and the card, and
+  on a click, a scroll, `Esc`, or an open menu. The keyboard on a row shows it too.
+- **It only informs.** It takes no focus and has no buttons, so nothing is approved from it by accident.
+- **Looking changes nothing.** The card is read from [the row and the stored log](rpc.md#about-sessions). It starts no host and does not mark
+  the session as seen.
+
 ### Pull requests
 
 A session whose branch has a pull request on GitHub shows that at the left of its row, with an icon for each
-state: draft, open, merged, and closed. The newest one counts when a branch has several. The number and title show under
-the pointer. *Proposed*: [Servo looks them up](rpc.md#about-workspaces) with the owner's `gh`, for trusted
+state: draft, open, merged, and closed. The newest one counts when a branch has several. The number and state are on
+[the session's card](#a-card-about-a-session). *Proposed*: [Servo looks them up](rpc.md#about-workspaces) with the owner's `gh`, for trusted
 projects only, and a failed lookup shows nothing.
 
 ### Workspaces
@@ -223,6 +239,7 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 - **The question stays in view.** While an answer is longer than the window, the message it answers is pinned at the top,
   and a click goes back to it.
 - **A message has buttons under the pointer**: undo from here, fork from here, and copy.
+- **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the
   first message or command.
 - **Text can be selected across blocks and copied** as Markdown or plain. Code has a copy button and
@@ -626,7 +643,7 @@ meet the scrolling target before the rest is built on it.
 
 | Area | Cases |
 |---|---|
-| Sidebar | Each grouping, order, and filter; two choices in one filter; each part of `Show`; no session, then the first one; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
+| Sidebar | Each grouping, order, and filter; the card for a session in each state, with the keyboard, over a menu, and for one that is deleted while it shows; two choices in one filter; each part of `Show`; no session, then the first one; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
 | New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |

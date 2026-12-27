@@ -147,6 +147,9 @@ with the reply in `answers`:
   size. It writes what `servo session export` does.
 - **A row has `root`**, by which surfaces group: the main checkout of its repository, as in the
   [sessions screen](sessions-screen.md), or its folder.
+- **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text`, the start
+  of the last answer or message with `from` (`user` or `assistant`), `model`, `effort`, `context` as a percentage, `cost`, `changes` {`files`,
+  `added`, `removed`}, and `jobs`, how many run. What is not known is left out. It reads the log, starts no host, and does not mark the session as seen.
 - **A row has `source`**: `app`, `terminal`, `run`, or `automation`, which `session.created` gains too. It
   is left out for a session that was made before.
 
