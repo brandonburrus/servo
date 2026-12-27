@@ -479,3 +479,22 @@ async fn what_is_counted_over_the_log_does_not_depend_on_how_much_is_loaded() {
         assert_eq!(everything(&mut app), everything(&mut whole), "seed {seed}");
     }
 }
+
+/// The agents at work are known by what they were started from, as the session says and not
+/// as its log does: that of a fork starts with the agents of another session.
+#[tokio::test]
+async fn the_agents_at_work_are_those_the_session_has() {
+    let of = |id, state| agent(id, "a label", state).with_definition(Some("reviewer".to_owned()));
+    let session = FakeTree::of([
+        of("2", servo_agent_sdk::AgentState::Running),
+        of("2.1", servo_agent_sdk::AgentState::Running),
+        of("3", servo_agent_sdk::AgentState::Finished),
+        agent("4", "no definition", servo_agent_sdk::AgentState::Running),
+    ]);
+    let (app, _) = join(&*session, None, &[]).await.expect("joined");
+    let working = app.working.iter();
+    let working: Vec<_> = working
+        .map(|(id, name)| (id.as_str(), name.as_str()))
+        .collect();
+    assert_eq!(working, [("2", "reviewer")]);
+}

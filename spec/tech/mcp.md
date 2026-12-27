@@ -601,7 +601,7 @@ the [plugin system](plugin-system.md):
 - `PluginAdmin::edit_plugin_setting` (with `SettingEdit`), so `/mcp add` and
   `/mcp rm` write config through the host's JSONC writer, which core also exposes as
   `servo_agent_core::edit_plugin_setting` for the CLI.
-- `Registry::slash_command_source` for the prompts and `Registry::reference_source` for the resources.
+- `Registry::slash_command_source` for the prompts and `Registry::name_source` for the resources.
 - `FrontendServices::open_page`, `fill_prompt`, and `PluginAdmin::approve_entry`, for the page.
 
 ## Testing

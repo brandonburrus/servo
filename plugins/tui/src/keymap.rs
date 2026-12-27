@@ -233,9 +233,9 @@ actions! {
     PageDown, Transcript, "page_down", "Page down", ["pagedown", "ctrl+f"], false;
     Top, Transcript, "top", "Jump to top", ["ctrl+home"], false;
     Follow, Transcript, "follow", "Follow newest", ["ctrl+end"], false;
-    CompletionPrevious, Completion, "previous", "Previous command", ["up"], false;
-    CompletionNext, Completion, "next", "Next command", ["down"], false;
-    Complete, Completion, "complete", "Complete command", ["tab", "enter"], false;
+    CompletionPrevious, Completion, "previous", "Previous row", ["up", "shift+tab"], false;
+    CompletionNext, Completion, "next", "Next row", ["down", "tab"], false;
+    Complete, Completion, "complete", "Select row", ["enter"], false;
     CompletionClose, Completion, "close", "Close list", ["esc"], true;
     PickerPrevious, Picker, "previous", "Previous row", ["up", "k"], false;
     PickerNext, Picker, "next", "Next row", ["down", "j"], false;
@@ -789,7 +789,7 @@ impl Keymap {
 
     /// What a key does to the list of commands: exactly the key, because a list
     /// that took `Shift+Up` would take it from the transcript. `Esc` closes it and
-    /// `Tab` takes a row however they are held.
+    /// `Tab` moves through it however they are held.
     pub(crate) fn completion(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.exact_or_bare(Context::Completion, event, &[KeyCode::Esc, KeyCode::Tab])
     }

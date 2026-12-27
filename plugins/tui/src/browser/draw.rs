@@ -752,5 +752,5 @@ fn called(row: &BrowserRow) -> &str {
 
 /// The colour of what belongs to another level. No other words on a page have it.
 fn whose_tone() -> Role {
-    Role::Paste
+    Role::Agent
 }

@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+- `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
+  ([agent mentions](tech/agent-mentions.md), `F178`). Two mentions of one agent ask for two. The owner dropped the line that went straight
+  to an agent after trying it, because the name alone, or a task that needs the conversation, is as common. `NameSource` takes
+  the place of `ReferenceSource`, and the event log is version 10. Agents have a color role of their own, and pasted text is a gray lavender.
+- In the [completion list](DESIGN.md#completion-list), `Tab` moves, `Enter` takes a name or runs a command, and a whole name that starts a longer one
+  keeps the list open, by owner decision.
 - The release workflow publishes the crates, through trusted publishing, which the owner set up on crates.io in place of publishing from their machine
   (`S890`, [ADR-0114](adr/0114-crates-are-published-by-the-release-workflow.md)). A new crate needs the owner's approval from now on, by owner decision.
 - Every subcommand of `agent`, `job`, and `context` answers `--help` and `-h` with a page of its own (`S891`), as the owner asked after a

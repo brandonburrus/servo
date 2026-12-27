@@ -1878,6 +1878,17 @@
           "description": "What the row says about it.",
           "type": "string"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompletionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is, when it is not what the list is of."
+        },
         "label": {
           "description": "What the row shows, when the value is not what a person reads.",
           "type": [
@@ -1894,6 +1905,16 @@
         "value"
       ],
       "type": "object"
+    },
+    "CompletionKind": {
+      "description": "What a [`Completion`] names among the files.",
+      "oneOf": [
+        {
+          "const": "agent",
+          "description": "An agent the session can start, by the name of its definition.",
+          "type": "string"
+        }
+      ]
     },
     "Completions": {
       "description": "The ways to finish what a person types, best first.",
@@ -2416,7 +2437,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 9,
+              "default": 10,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -2897,6 +2918,10 @@
             "msg_id": {
               "$ref": "#/$defs/MsgId"
             },
+            "quiet": {
+              "description": "Whether only the model needs it, because the owner sees what it says in another\nway. A surface shows no line for it.",
+              "type": "boolean"
+            },
             "steered": {
               "description": "Whether it reached a turn that was already running, rather than\nopening one.",
               "type": "boolean"
@@ -2947,6 +2972,70 @@
             "msg_id",
             "content",
             "agents"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "started": {
+              "description": "Whether it was started, rather than told something.",
+              "type": "boolean"
+            },
+            "text": {
+              "description": "What the agent was told, redacted.",
+              "type": "string"
+            },
+            "type": {
+              "const": "agent.directed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "label",
+            "started",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "content": {
+              "description": "One part for each record in `directed`, in that order.",
+              "items": {
+                "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "directed": {
+              "description": "The `seq` of each `agent.directed` it tells of.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "msg_id": {
+              "$ref": "#/$defs/MsgId"
+            },
+            "type": {
+              "const": "agent.directions",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "msg_id",
+            "content",
+            "directed"
           ],
           "type": "object"
         },
@@ -8991,6 +9080,11 @@
         {
           "const": "paste",
           "description": "Text held as a paste rather than typed in.",
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
           "type": "string"
         },
         {

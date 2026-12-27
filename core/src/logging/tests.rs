@@ -658,6 +658,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         content: "private wake".to_owned(),
         trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
         steered: false,
+        quiet: false,
     };
     handle.observe(&session(), &response);
     handle.observe(&session(), &user);
@@ -683,6 +684,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         content: "private wake".to_owned(),
         trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
         steered: false,
+        quiet: false,
     };
     handle.observe(&session(), &response);
     handle.observe(&session(), &user);

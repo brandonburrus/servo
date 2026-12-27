@@ -1,12 +1,13 @@
 //! What a session's log says about the agents it started.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use servo_agent_sdk::{
     AgentState, ChildSpawnSpec, Event, EventPayload, Message, SessionId, TurnId,
 };
 
+use super::mail::Directed;
 use crate::clock::millis_of;
 
 /// One agent as the log leaves it.
@@ -171,6 +172,38 @@ fn own(events: &[Event]) -> &[Event] {
         .iter()
         .position(|event| event.seq().is_none_or(|seq| seq > copied_through));
     &events[first.unwrap_or(events.len())..]
+}
+
+/// What the owner told agents that no message has told the model of `events` yet.
+pub(crate) fn undelivered(events: &[Event]) -> Vec<Directed> {
+    let events = own(events);
+    let told: BTreeSet<u64> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::AgentDirections { directed, .. } => Some(directed),
+            _ => None,
+        })
+        .flatten()
+        .copied()
+        .collect();
+    events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::AgentDirected {
+                id,
+                label,
+                started,
+                text,
+            } => Some(Directed {
+                seq: event.seq().filter(|seq| !told.contains(seq))?,
+                id: id.clone(),
+                label: label.clone(),
+                started: *started,
+                words: text.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The turn a session was in last, unless that is `ended`, whose ending is written down.

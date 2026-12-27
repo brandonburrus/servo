@@ -20,7 +20,7 @@ fn listed(files: &Files, typed: &str) -> Vec<String> {
 #[test]
 fn the_rows_are_narrowed_by_what_was_typed_since() {
     let mut files = Files::default();
-    assert!(files.offer(offered(&["src/", "src/Main.rs", "docs/src.md"])));
+    assert!(files.offer("", offered(&["src/", "src/Main.rs", "docs/src.md"])));
     assert_eq!(listed(&files, "sr"), ["src/", "src/Main.rs", "docs/src.md"]);
     assert_eq!(listed(&files, "src/ma"), ["src/Main.rs"], "in any case");
     assert_eq!(
@@ -41,11 +41,11 @@ fn nothing_found_is_said_to_be_nothing_once_the_workspace_was_read() {
     assert!(files.asked(), "which is drawn");
     assert!(files.reading());
     assert!(!files.asked(), "once");
-    assert!(!files.offer(offered(&[]).with_reading(true)));
+    assert!(!files.offer("", offered(&[]).with_reading(true)));
     assert!(files.reading());
-    assert!(files.offer(offered(&[])));
+    assert!(files.offer("", offered(&[])));
     assert!(!files.reading(), "it was read and has nothing");
-    assert!(!files.offer(offered(&[]).with_reading(true)));
+    assert!(!files.offer("", offered(&[]).with_reading(true)));
     assert!(!files.reading(), "it is only read again");
 }
 
@@ -132,10 +132,13 @@ async fn a_question_about_nothing_is_dropped() {
 #[test]
 fn a_resource_is_found_by_its_title_and_an_open_address_is_gone_on_with() {
     let mut files = Files::default();
-    files.offer(Completions::new(vec![
-        servo_agent_sdk::Completion::new("docs:guide://money", "Money and rounding"),
-        servo_agent_sdk::Completion::new("docs:api://", "A page of the API"),
-    ]));
+    files.offer(
+        "",
+        Completions::new(vec![
+            servo_agent_sdk::Completion::new("docs:guide://money", "Money and rounding"),
+            servo_agent_sdk::Completion::new("docs:api://", "A page of the API"),
+        ]),
+    );
     let found = files.matching("round");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "docs:guide://money");

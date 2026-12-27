@@ -1,4 +1,4 @@
-//! The names a person types in a line: files with `@`, and skills with a `/` after its
+//! The names a person types in a line: agents and files with `@`, and skills with a `/` after its
 //! first word.
 //!
 //! The session reads them, wherever it runs, and is told where they are: only here is it
@@ -68,6 +68,35 @@ pub(crate) fn names(draft: &Draft, candidates: &[Candidate]) -> Vec<Range<usize>
     let sent = names.iter().map(|name| draft.in_words(name));
     // An `@` right before the label of a file has no name left.
     sent.filter(|name| name.len() > 1).collect()
+}
+
+/// Where the agents that `draft` names are in its text, and what they are called, of those in
+/// `agents`.
+pub(crate) fn agents<'a>(draft: &Draft, agents: &'a [String]) -> Vec<(Range<usize>, &'a str)> {
+    let named = ranges(draft).into_iter().filter_map(|range| {
+        // The quotes of a path are no part of any agent's name, so one in them is not found.
+        let word = draft.text.get(range.start + 1..range.end)?;
+        let bare = word.trim_end_matches(TRAILING);
+        let found = [word, bare]
+            .into_iter()
+            .find_map(|word| agents.iter().find(|name| *name == word))?;
+        Some((range, found.as_str()))
+    });
+    match draft.text.starts_with(['/', '!']) {
+        true => Vec::new(),
+        false => named.collect(),
+    }
+}
+
+/// The words of `text`, a message that was sent, that name one of `agents`.
+pub(crate) fn words_that_name(text: &str, agents: &[&str]) -> Vec<Range<usize>> {
+    let sent = Draft {
+        text: text.to_owned(),
+        ..Draft::default()
+    };
+    let names: Vec<String> = agents.iter().map(|name| (*name).to_owned()).collect();
+    let found = self::agents(&sent, &names).into_iter();
+    found.map(|(range, _)| range).collect()
 }
 
 /// A file that a line names, to be read before the line is sent.

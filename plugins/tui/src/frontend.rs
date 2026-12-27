@@ -523,7 +523,7 @@ impl Attended<'_> {
                     }
                 }
                 offered = self.files.landed(), if self.files.is_waiting() => {
-                    self.dirty |= self.shared.app().files.offer(offered);
+                    self.dirty |= self.shared.app().files.offer(self.files.typed(), offered);
                 }
                 told = self.elsewhere.landed(), if self.elsewhere.is_waiting() => {
                     let mut app = self.shared.app();
@@ -697,7 +697,7 @@ impl Attended<'_> {
     /// Ask the session what finishes the name of the file that is being typed. Before a
     /// frame, so that a session which answers at once is drawn with its answer.
     fn follow_files(&mut self) {
-        let typed = self.shared.app().naming();
+        let typed = self.shared.app().wants_names();
         let session = &*self.session;
         let offered = self.files.follow(typed.as_deref(), |typed| {
             let session = Arc::clone(session);
@@ -706,7 +706,7 @@ impl Attended<'_> {
         });
         let files = &mut self.shared.app().files;
         self.dirty |= match offered {
-            Some(offered) => files.offer(offered),
+            Some(offered) => files.offer(self.files.typed(), offered),
             None => self.files.is_waiting() && files.asked(),
         };
     }
@@ -823,10 +823,15 @@ impl Attended<'_> {
 
     /// Put up what the session's plugins contribute, where it changed. Says whether it did.
     fn refresh_contributed(&mut self) -> bool {
-        self.caps.surfaces.as_deref().is_some_and(|surfaces| {
+        let changed = self.caps.surfaces.as_deref().is_some_and(|surfaces| {
             self.contributed
                 .put_up(&*self.shared, surfaces, self.session)
-        })
+        });
+        // What brings other commands, such as a reload, may bring other agents.
+        if changed {
+            self.shared.app().files.forget_agents();
+        }
+        changed
     }
 
     /// Watch the running turn, and take in how it ended once it has settled.

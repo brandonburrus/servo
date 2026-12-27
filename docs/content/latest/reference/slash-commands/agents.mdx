@@ -50,7 +50,8 @@ the task, with no quotes needed:
 
 The options are those of
 [`agent start`](/reference/built-in-plugins/agents/#the-agent-command). The answer
-arrives in your conversation when the agent ends.
+arrives in your conversation when the agent ends. To have your session write the task, name
+the agent in a message with [`@<name>`](/reference/built-in-plugins/agents/#mentions).
 
 ## Messages and stopping
 
@@ -61,7 +62,8 @@ another agent that has ended is refused, so continue that one first.
 `/agents stop <id>` takes several IDs, and stops each agent with everything it
 started.
 
-The model is told at its next request what you started, sent, or stopped. Telling
+The model is told at its next request what you started, sent, or stopped. Your words to
+an agent reach it as a message of yours, after Servo's note of which agent they were for. Telling
 your session does not start a turn. An agent whose own agent you stop is told at
 once, because it may be waiting for that one.
 

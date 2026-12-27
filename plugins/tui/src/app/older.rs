@@ -6,6 +6,8 @@
 //! begin anywhere, so an event that goes on with something not loaded is not guessed at. It
 //! waits for the page that has the start.
 
+use std::collections::BTreeMap;
+
 use servo_agent_sdk::{AgentInfo, HistoryPage, Message, Moment};
 
 use super::agent_steps::{Heading, SeenAgent, Step};
@@ -25,7 +27,8 @@ impl Conversation {
     /// Take from the session what its agents are called, for those whose start is in an
     /// older page.
     fn knows(&mut self, agents: Vec<AgentInfo>) {
-        for AgentInfo { id, label, .. } in agents {
+        for agent in &agents {
+            let (id, label) = (agent.id.clone(), agent.label.clone());
             self.agent(id, Step::Known { label });
         }
     }
@@ -244,6 +247,15 @@ fn first(page: &HistoryPage) -> Option<u64> {
     event.stamp.as_ref().map(|stamp| stamp.seq)
 }
 
+/// Those of `agents` that the session itself started from a definition and are at work.
+fn at_work(agents: &[AgentInfo]) -> BTreeMap<String, String> {
+    let own = agents
+        .iter()
+        .filter(|agent| agent.state.is_live() && !agent.id.contains('.'));
+    own.filter_map(|agent| Some((agent.id.clone(), agent.definition.clone()?)))
+        .collect()
+}
+
 impl App {
     /// Show the session as it was at `moment`, with what it opened with below it. `agents`
     /// are those the session has.
@@ -257,6 +269,7 @@ impl App {
             ..
         } = moment;
         self.begin(&page);
+        let working = at_work(&agents);
         self.knows(agents);
         // Asked as it is asked now, and not as something the log says was.
         page.events
@@ -270,6 +283,8 @@ impl App {
         for event in waiting.into_iter().chain(live) {
             self.apply(streamed(event));
         }
+        // Last, because the log of a fork has the agents of the session it is a copy of.
+        self.working = working;
         self.queue_changed(queue, unsent);
         // The first word of a thought is in no log, and the request for it is close.
         if self.thinking.is_some() {

@@ -1,5 +1,5 @@
-//! The files, and the resources of servers, that an `@` on the line can name, as the
-//! session offers them.
+//! The agents, the files, and the resources of servers that an `@` on the line can name, as
+//! the session offers them.
 //!
 //! The loop asks while the person types and waits for no answer. A session in this
 //! process has one at once, and the list is drawn with it. Any other says it later, and
@@ -7,7 +7,7 @@
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use servo_agent_sdk::Completions;
+use servo_agent_sdk::{CompletionKind, Completions};
 
 use crate::menu::{Candidate, Kind};
 
@@ -16,6 +16,11 @@ use crate::menu::{Candidate, Kind};
 pub(crate) struct Files {
     rows: Vec<Candidate>,
     known: Known,
+    /// Every agent that was offered, whatever was typed then: a name on the line stays one
+    /// when the cursor leaves it.
+    agents: Vec<String>,
+    /// Whether those are all there are.
+    has_every_agent: bool,
 }
 
 /// How far the workspace was read.
@@ -40,28 +45,48 @@ impl Files {
         first
     }
 
-    /// Take in an answer. Says whether it changes what the list shows.
-    pub(crate) fn offer(&mut self, offered: Completions) -> bool {
+    /// Take in the answer to what finishes `typed`. Says whether it changes what is shown.
+    pub(crate) fn offer(&mut self, typed: &str, offered: Completions) -> bool {
         let known = match offered.reading {
             true if self.known != Known::Read => Known::Reading,
             _ => Known::Read,
         };
         let rows = offered.rows.into_iter().map(|row| Candidate {
-            kind: match goes_on(&row.value) {
-                true => Kind::Dir,
-                false => Kind::File,
+            kind: match row.kind {
+                Some(CompletionKind::Agent) => Kind::Agent,
+                _ if goes_on(&row.value) => Kind::Dir,
+                _ => Kind::File,
             },
             name: row.value,
             summary: row.detail,
             ..Candidate::default()
         });
-        let offered = Self {
-            rows: rows.collect(),
-            known,
-        };
-        let changed = self.known != offered.known || self.rows != offered.rows;
-        *self = offered;
+        let rows: Vec<Candidate> = rows.collect();
+        let offered = rows.iter().filter(|row| row.kind == Kind::Agent);
+        let mut agents: Vec<String> = offered.map(|row| row.name.clone()).collect();
+        // The answer has each one whose name starts like that, so any other is gone.
+        let others = self.agents.iter().filter(|name| !name.starts_with(typed));
+        agents.extend(others.cloned());
+        agents.sort_unstable();
+        self.has_every_agent |= typed.is_empty();
+        let changed = self.known != known || self.rows != rows || self.agents != agents;
+        (self.known, self.rows, self.agents) = (known, rows, agents);
         changed
+    }
+
+    /// The names of the agents that are known.
+    pub(crate) fn agents(&self) -> &[String] {
+        &self.agents
+    }
+
+    /// Whether a name that is not one of [`agents`](Self::agents) is no agent's.
+    pub(crate) fn has_every_agent(&self) -> bool {
+        self.has_every_agent
+    }
+
+    /// Have the agents asked for again, which may be others now.
+    pub(crate) fn forget_agents(&mut self) {
+        self.has_every_agent = false;
     }
 
     /// Whether there may be files that nobody can offer yet, so that an empty list says it
@@ -74,6 +99,9 @@ impl Files {
     pub(crate) fn matching(&self, typed: &str) -> Vec<Candidate> {
         let query = typed.to_ascii_lowercase();
         let rows = self.rows.iter().filter(|row| {
+            if row.kind == Kind::Agent {
+                return row.name.starts_with(typed);
+            }
             let whole = row.kind == Kind::Dir && row.name == typed;
             let said = [&row.name, &row.summary];
             !whole
@@ -127,6 +155,11 @@ impl Asking {
         if std::mem::take(&mut self.more) {
             self.asked = None;
         }
+    }
+
+    /// What was asked about last, which is what the next answer is for.
+    pub(crate) fn typed(&self) -> &str {
+        self.asked.as_deref().unwrap_or_default()
     }
 
     /// Whether an answer is on its way.

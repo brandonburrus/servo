@@ -163,7 +163,7 @@ into, fenced code blocks and tables share one rounded grammar; the field is the
 brightest of the three because it is the one thing you look at while you wait,
 and a reply's frames sit a step quieter.
 
-Colour is spent on jobs, not on decoration: sixteen roles, each named for the
+Colour is spent on jobs, not on decoration: seventeen roles, each named for the
 thing it says. The page is the theme's: a theme that paints one draws on it, and a
 theme that does not (or a terminal that cannot take it) leaves the terminal's own
 background showing. Over the page the surface spends two fills, the turn band and
@@ -180,7 +180,7 @@ the row under the completion cursor.
 
 ## Colors
 
-Sixteen roles, each resolved once per process by `Palette::for_terminal` from
+Seventeen roles, each resolved once per process by `Palette::for_terminal` from
 the active theme, `COLORTERM` (`truecolor`/`24bit`) and a non-empty
 `NO_COLOR`. The palette reads no theme name: the theme is the user-only top-level
 `theme` key, and `SERVO_THEME` is only that key's environment layer, read by core
@@ -198,12 +198,13 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it, and the field's border while a queued message is open in it |
-| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention in the prompt, a file `@path` on a completion row and an `@` in inline code |
+| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention of a file in the prompt, a file `@path` on a completion row and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `▲` and `Error:` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past, the `◆` and `Not sent` of a message nobody has sent, and the field's border while one is open in it |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
-| `Paste` | `#b58bff` | `#7d3fb5` | text held as a paste in the prompt, and the name of an agent on the help screen |
+| `Agent` | `#b58bff` | `#7d3fb5` | the name of an agent: a mention in the prompt and in the turn it became, its completion row, the note that says who got a line, the send arrow of a line for an agent, and its name on a page |
+| `Paste` | `#c3b8dc` | `#6d6287` | text held as a paste in the prompt |
 | `Shell` | `#ff9d2e` | `#9e4700` | the typed leading `!` of a shell line, its border and send control, and a `!` in inline code |
 | `Band` | `#231f29` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#2f293a` | `#efe5cd` | the fill under the completion cursor |
@@ -212,7 +213,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#17151c`) / `light` (`#fdf6e3`): prose
 14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
 5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
-heading 7.54 / 5.71, key 10.30 / 5.60, paste 6.98 / 5.99,
+heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, paste 9.66 / 5.20,
 shell 8.72 / 5.80. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
 selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
@@ -223,7 +224,7 @@ second surface competing with the words on it.
 
 ### Themes
 
-A theme is a complete table: fifteen role tones, fourteen code-group tones (see
+A theme is a complete table: sixteen role tones, fourteen code-group tones (see
 [Markdown](#markdown)), and a page that may be absent. Five are built in, and their
 names are reserved.
 
@@ -273,7 +274,8 @@ Green is your turn (the `$` of a `!` command among them), even headings, key cap
 and the `✓` of a command that exited 0. Blue is the send
 control, odd headings and mentions. Cyan is the model's `$`, the spinner, inline code, a typed
 slash command and the `/` shortcut, never a command's outcome. Orange is a queued
-send and shell mode. Purple is a held paste.
+send and shell mode. Purple is an agent, and a gray
+lavender a held paste.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
 selected completion row. Only `/diff` has another, the tint of a changed line, which
@@ -291,7 +293,7 @@ no page painted, both are the terminal's.
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
 for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
 `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
-`Key` → `LightGreen`, `Paste` → `Magenta`, `Shell` →
+`Key` → `LightGreen`, `Agent` → `Magenta`, `Paste` → `LightMagenta`, `Shell` →
 `Yellow`, `Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
 background, and only the ink flips. Where a slot cannot carry the job at all, a band
 and a selected row become an attribute instead of a different hue, and the page
@@ -592,7 +594,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   typed leading `/` command is `ACCENT` through its name, a typed mid-prompt `/`
   word that names a skill, exact or by alias, is `ACCENT` through the name, a
   typed leading `!` is `SHELL` orange, a typed `@` mention is `STEER` blue
-  through the path, and a paste is `PASTE` purple as shown or held. A pasted
+  through the path, or `AGENT` purple when it is the whole name of an agent, and a paste is `PASTE` lavender as shown or held. A pasted
   slash, `!` or `@` is plain `PROSE`, and a mid-prompt path or unfinished slash
   word is plain `PROSE`.
 - **The `→` reports what Enter will do**: `DIM` on a field with neither text nor
@@ -612,7 +614,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and it stays in the field while a turn runs. Its shape is the terminal's own. With
   [vim editing](tech/vim-editing.md#showing-the-mode) on it is a steady block in NORMAL
   and a steady bar in INSERT, and the status line starts with `NORMAL` in `ACCENT` or `INSERT` in `USER`.
-- **A paste too large to read in the field is one purple word.** It stands as
+- **A paste too large to read in the field is one lavender word.** It stands as
   `[Pasted 42 lines]` (`[Pasted 1001 characters]` when its lines are short) in
   `PASTE`, so it reads as a stand-in rather than as typed text. The caret crosses it
   and a delete removes it as one character, and the words it stands for go to the
@@ -654,7 +656,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   (`├───┤`), so the list reads as the field opening upward.
 - **The name carries the tone**: top and bottom edges and both side bars are
   the field's border tone, the whole `/name` of a command or skill row is
-  `ACCENT`, and the whole `@path` of a file row is `STEER`. The typed part of a
+  `ACCENT`, the whole `@path` of a file row is `STEER`, and the `@name` of an agent row is `AGENT`. The typed part of a
   name is `BOLD` in that role, and a summary is `DIM`.
 - **The selection is asymmetric on purpose**: the picked row takes the selected
   fill and a bright left edge, and its right edge stays plain like every other
@@ -672,7 +674,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   runs) with `enter sends it as text` against the right edge.
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
   over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
-  after a later `/` that begins a word, and `╭─ Files ─╮` over paths after a typed
+  after a later `/` that begins a word, and `╭─ Files ─╮` or `╭─ Agents and files ─╮` over names after a typed
   `@`, in `DIM`; the seam below carries no name. A box too narrow for its name
   draws the plain edge, because a name that does not fit is worth less than an
   edge that is the box's own width.
@@ -685,14 +687,23 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   with `/<name>` and a space when one does not follow, and a typed mid-prompt
   `/name` that matches a skill, exact or by alias, is drawn `ACCENT` in the
   field.
+- **An agent row is `@name`.** Agents stand above the files. At the right is the description, or `running · agent 3` while one of that name
+  works.
 - **An argument row is what the command offers.** From the space after a
   command's name, the list is headed `╭─ Arguments ─╮` and each row shows the
   command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
-  and its detail at the right. A label takes up to two thirds of the row. `Tab`
-  takes a row. `Enter` runs the line as typed until a row has been moved to,
+  and its detail at the right. A label takes up to two thirds of the row.
+  `Enter` runs the line as typed until a row has been moved to,
   because what was typed may be what was meant, so no row is drawn as selected
-  before that and the first `Down` selects the first one. The list is gone when the command
-  offers nothing and when the line already holds a row whole.
+  before that and the first `Down` or `Tab` selects the first one. The list is gone when the command
+  offers nothing.
+- **It stays while a longer name starts with what is typed.** `@echo` keeps the list when there is an `echo2`, with
+  `echo` first and picked, because the name that is whole may not be the one meant. With nothing longer it closes.
+- **`Tab` moves and `Enter` takes**, as in an editor, by owner decision. `Tab` and `Shift+Tab` go round as `Down` and `Up` do. With
+  one row there is nowhere to go, so `Tab` puts it in the line.
+- **What `Enter` does depends on what comes next.** An agent, a skill, and a file are words of a message that goes on: the name
+  goes into the line with a space, the list closes, and the next `Enter` sends. A command runs, also with an argument that was picked. One
+  that needs an argument (its usage starts with `<`, as `/rename <name>`) goes into the line with a space instead.
 
 ### The reply's state mark and its thought
 
@@ -780,7 +791,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **An empty conversation has one tip**, on the row where the first reply will start: `⟡ Tip:` in `DIM` and the tip in `DIM`,
   with what a person can type in its own tone, as it is drawn elsewhere: a key in `PROSE`, a slash command or a shell command
-  in `ACCENT`, `@` in `STEER`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
+  in `ACCENT`, `@` in `STEER`, the `@name` of an agent in `AGENT`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
   first message takes it away.
 - **They go from first steps to advanced ones**, `/help` first, and after the last to any of them. Each is shown once. One about something
   that the person has used, or that this Servo does not have, is passed over.
@@ -847,8 +858,13 @@ inferred from the words, and the kinds never trade places.
   warning. An automatic compaction's outcome is logged and replayable; the running
   line never is. Neither is sent to the model.
 - **`🝔` is reserved for agent/subagent messages.** The purple mark is recorded for
-  that future surface and emitted by nothing today; a planned [agent mention](tech/agent-mentions.md#in-the-prompt-field) takes the same purple; no note kind or protocol value
+  that future surface and emitted by nothing today; an [agent mention](tech/agent-mentions.md#in-the-prompt-field) takes the same purple; no note kind or protocol value
   carries it yet.
+
+### What an agent was told
+
+A line that went to an agent is your turn as any other, with the mention in `AGENT`. The note under it, in `DIM`, says who has it, with the
+agent's label in `AGENT`: `✦ Started agent 3 (reviewer)` or `✦ Told agent 3 (reviewer)`.
 
 ### What an agent answered
 
@@ -867,8 +883,7 @@ inferred from the words, and the kinds never trade places.
   thought is. In condensed mode a completed one also folds into the
   [Transcript Rollup](#transcript-verbosity), and any other stays.
 - **One block for each agent**, in the order the message names them.
-- **`🝔` stays unused here.** Its purple would be a second job for `PASTE` or a new role
-  in every theme, and that is a decision of its own.
+- **`🝔` stays unused here.** A block needs no second mark.
 
 ### The line that names what to type
 
@@ -1425,7 +1440,7 @@ page's box and its rules hold here, with these of its own:
   headings, and ` │ ` stands between them. A narrower page has the list alone, and `Enter`
   puts what is behind the row in its place, as it does on a wide page.
 - **A message is bold with a blank row before it**, and its steps are two cells in. An
-  agent's name is in the paste tone, which no other words on the page have.
+  agent's name is in `AGENT`, which no other words on the page have.
 - **Rows that stand in groups have a heading each**, in `DIM`, which the cursor passes over. In
   `/agents` and `/jobs` those are `Running`, `Ended` and, for agents, `You can start`. An agent at work is a
   `◆` in the paste tone (`◇` while it waits), and a command at work a green `●`, so the two never read alike.
@@ -1800,7 +1815,7 @@ What the person has to act on comes first. It stands under a screen too, without
 - **The keys on the status line are chosen by focus.** Up to four
   key-and-verb pairs, each a bright key cap and a dim verb. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
-  (`↑/↓ Move`, `Tab Complete`, `Esc Close`); a bare field teaches the ones that
+  (`↑/↓ Move`, `Enter Run` or `Enter Select`, `Esc Close`); a bare field teaches the ones that
   are not obvious (`Shift+Enter Newline`, and `Ctrl+O Expand` while something can be opened) and adds `Ctrl+Enter`
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not

@@ -19,10 +19,10 @@ use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
-    ModelReply, ModelRequest, MsgId, OutputAnnotation, PERMISSIONS_ID, PluginRef, PromptReport,
-    PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort, ReasoningField,
-    ReasoningInfo, ReferenceSource, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord,
-    StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
+    ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID, PluginRef,
+    PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
+    ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind,
+    StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
@@ -72,7 +72,7 @@ use turn_state::TurnState;
 
 use crate::Attachment;
 use crate::accounts::SpendingSources;
-use crate::agents::{AgentTable, Stop as StopAgents};
+use crate::agents::{AgentTable, Directed, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
@@ -417,7 +417,7 @@ pub struct SessionRefresh {
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<SlashCommandEntry>>,
     /// What a message can name after an `@` besides files.
-    pub reference_sources: Vec<Arc<dyn ReferenceSource>>,
+    pub name_sources: Vec<Arc<dyn NameSource>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -2635,8 +2635,8 @@ impl Session {
     }
 
     /// Install what a message can name after an `@` besides files.
-    pub fn set_reference_sources(&mut self, sources: Vec<Arc<dyn ReferenceSource>>) {
-        self.names.references.replace(sources);
+    pub fn set_name_sources(&mut self, sources: Vec<Arc<dyn NameSource>>) {
+        self.names.sources.replace(sources);
     }
 
     /// Read the names in the first message this session is sent as `first` says, for a
@@ -2853,7 +2853,7 @@ impl Session {
         self.settings.reasoning = refresh.reasoning;
         self.settings.reasoning_effort = retained;
         self.names.skills.replace(refresh.slash_commands);
-        self.names.references.replace(refresh.reference_sources);
+        self.names.sources.replace(refresh.name_sources);
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
@@ -3442,13 +3442,27 @@ impl Session {
             Err(unsent) => return Some(Err(unsent)),
         };
         let read = async {
-            let referred = self.names.references.read(&text, &expand).await;
-            blocking(move || Ok(names::read(text, &loaded, &expand, referred, &folder))).await
+            let (referred, notes) = tokio::join!(
+                self.names.sources.read(&text, &expand),
+                self.names
+                    .sources
+                    .notes(&text, &expand, self.hooks.session_handle())
+            );
+            let read = blocking(move || Ok(names::read(text, &loaded, &expand, referred, &folder)));
+            read.await.map(|read| read.with_notes(notes))
         };
         tokio::select! {
             biased;
             () = cancel.cancelled() => None,
             read = read => read.ok().map(Ok),
+        }
+    }
+
+    /// Tell the model what there is to know about the names in the message that was just
+    /// recorded.
+    fn note_names(&mut self, notes: Vec<String>, steered: bool) {
+        for note in notes {
+            self.record_quietly(note, steered);
         }
     }
 
@@ -3920,9 +3934,24 @@ impl Session {
     /// `steered` says it reached a turn that was already running.
     fn record_developer_message(
         &mut self,
+        text: String,
+        trigger: Option<WakeTrigger>,
+        steered: bool,
+    ) -> String {
+        self.record_developer(text, trigger, steered, false)
+    }
+
+    /// Record what only the model needs to be told.
+    fn record_quietly(&mut self, text: String, steered: bool) {
+        self.record_developer(text, None, steered, true);
+    }
+
+    fn record_developer(
+        &mut self,
         mut text: String,
         trigger: Option<WakeTrigger>,
         steered: bool,
+        quiet: bool,
     ) -> String {
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
@@ -3933,6 +3962,7 @@ impl Session {
             content: text.clone(),
             trigger,
             steered,
+            quiet,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
@@ -4073,7 +4103,11 @@ impl Session {
             let Some(read) = self.read_names(text, names, cancel).await else {
                 break;
             };
-            let names::Read { mut text, warning } = match read {
+            let names::Read {
+                mut text,
+                warning,
+                notes,
+            } = match read {
                 Ok(read) => read,
                 Err(unsent) => {
                     if let Some(message) = self.turn.steering.read(queue_id.as_ref()) {
@@ -4131,6 +4165,7 @@ impl Session {
                 queue_id,
                 input.from,
             );
+            self.note_names(notes, true);
             self.warn_unread(warning);
             delivered = true;
         }
@@ -4148,6 +4183,10 @@ impl Session {
         let Some(mut delivery) = self.agents().mail().take() else {
             return;
         };
+        self.deliver_directions(std::mem::take(&mut delivery.directed), steered);
+        if delivery.notes.is_empty() && delivery.reports.is_empty() {
+            return;
+        }
         for report in &mut delivery.reports {
             if let Some(pass) = self.redaction.pass() {
                 pass.text(&mut report.words);
@@ -4173,6 +4212,31 @@ impl Session {
                 .into_iter()
                 .map(|report| report.agent)
                 .collect(),
+        };
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&EventPayload::from(payload));
+    }
+
+    /// Commit a notice of what the owner told agents, and their words after it.
+    ///
+    /// The notice first, so words that are the owner's are always announced as not meant
+    /// for this session.
+    fn deliver_directions(&mut self, directed: Vec<Directed>, steered: bool) {
+        let Some(notice) = crate::agents::directions(&directed) else {
+            return;
+        };
+        self.record_quietly(notice, steered);
+        let (directed, content) = directed
+            .into_iter()
+            .map(|directed| {
+                let text = self.redaction.redact_text(&directed.words);
+                (directed.seq, ContentPart::Text { text })
+            })
+            .unzip();
+        let payload = CommittedPayload::AgentDirections {
+            msg_id: MsgId::from(self.mint("msg")),
+            content,
+            directed,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
@@ -4210,6 +4274,7 @@ impl Session {
 
         let mut text = input.to_owned();
         let mut unread = None;
+        let mut notes = Vec::new();
         // Not for a turn that was cancelled before it started: nobody waits for it, so
         // its message is recorded as it was typed.
         if preparation.is_some()
@@ -4232,7 +4297,7 @@ impl Session {
                     });
                 }
             };
-            (text, unread) = (read.text, read.warning);
+            (text, unread, notes) = (read.text, read.warning, read.notes);
         }
         if let Some(turn) = self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
             return Ok(turn);
@@ -4240,8 +4305,12 @@ impl Session {
         if matches!(origin, TurnOrigin::Mail) {
             self.deliver_mail(false).await;
         } else {
+            // Before the message, so the last words the model reads are the ones for it.
+            let directed = self.agents().mail().take_directed();
+            self.deliver_directions(directed, false);
             self.record_input(text, input, attachments, origin);
         }
+        self.note_names(notes, false);
         self.warn_unread(unread);
 
         self.turn_started(&turn_id);
@@ -4404,7 +4473,14 @@ impl Session {
                     matches!(message, Message::User { .. } | Message::Outside { .. })
                 };
                 let entries = self.transcript.entries();
-                let first = from.is_none() && !entries.iter().any(|entry| written(&entry.message));
+                let for_agents = |entry: &TranscriptEntry| {
+                    let id = entry.id.as_ref();
+                    id.is_some_and(|id| self.transcript.is_directions(id))
+                };
+                let first = from.is_none()
+                    && !entries
+                        .iter()
+                        .any(|entry| written(&entry.message) && !for_agents(entry));
                 let text = self.record_user_message(
                     text,
                     attachments,

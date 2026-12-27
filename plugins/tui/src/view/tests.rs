@@ -32,6 +32,7 @@ fn turn(text: &str) -> Block {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     }
 }
 
@@ -1517,7 +1518,7 @@ fn a_mention_lists_the_files_under_its_own_name() {
     let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
         .map(|path| servo_agent_sdk::Completion::new(path, ""));
     let mut files = crate::files::Files::default();
-    files.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    files.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
@@ -2226,6 +2227,7 @@ fn carrying(text: &str, attachments: Vec<Attachment>) -> Block {
         files: Vec::new(),
         attachments,
         marks: Vec::new(),
+        agents: Vec::new(),
     }
 }
 
@@ -3849,6 +3851,7 @@ fn a_line_that_did_not_run_takes_the_alert_tone_on_its_mark() {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     }];
     let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
     let (x, y) = (0..16)
@@ -5660,6 +5663,7 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         ],
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
@@ -5725,24 +5729,28 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
         ..crate::input::Draft::default()
     };
     assert_eq!(
-        prompt_marks(&draft("/help jobs", Vec::new()), &[]),
+        prompt_marks(&draft("/help jobs", Vec::new()), &[], &[]),
         vec![(within(0, 5), Role::Accent)]
     );
     assert_eq!(
-        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[]),
+        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[], &[]),
         vec![(within(5, 17), Role::Steer)]
     );
     assert_eq!(
-        prompt_marks(&draft("!rg @src", Vec::new()), &[]),
+        prompt_marks(&draft("!rg @src", Vec::new()), &[], &[]),
         vec![(within(0, 1), Role::Shell)],
         "only the typed `!` is syntax; the `@` after it is a shell argument"
     );
     assert_eq!(
-        prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)]), &[]),
+        prompt_marks(
+            &draft("@src /help", vec![within(0, 4), within(5, 10)]),
+            &[],
+            &[]
+        ),
         vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
     );
     assert_eq!(
-        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[]),
+        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[], &[]),
         vec![(within(3, 9), Role::Paste)]
     );
 }
@@ -5775,21 +5783,25 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
         },
     ];
     assert_eq!(
-        prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates),
+        prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates, &[]),
         vec![(within(9, 13), Role::Accent)]
     );
     assert_eq!(
-        prompt_marks(&draft("use /rev and /okf now", Vec::new()), &candidates),
+        prompt_marks(
+            &draft("use /rev and /okf now", Vec::new()),
+            &candidates,
+            &[]
+        ),
         vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
         "a skill answers by alias too"
     );
     assert_eq!(
-        prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates),
+        prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates, &[]),
         Vec::new(),
         "a path and an unfinished skill are plain text"
     );
     assert_eq!(
-        prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates),
+        prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates, &[]),
         vec![(within(5, 10), Role::Paste)],
         "a pasted skill is text"
     );
@@ -8923,6 +8935,7 @@ fn a_marked_name_keeps_its_accent_in_the_transcript() {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: vec![std::ops::Range { start: 37, end: 41 }],
+        agents: Vec::new(),
     }];
     let view = view(&blocks, &Status::Idle);
     let frame = probe_at(&view, 30, 14);

@@ -90,6 +90,7 @@ impl AsideSeed {
                     | EventPayload::OutsideMessage { .. }
                     | EventPayload::DeveloperMessage { .. }
                     | EventPayload::AgentReport { .. }
+                    | EventPayload::AgentDirections { .. }
                     | EventPayload::ShellFinished { .. }
             )
         }) {

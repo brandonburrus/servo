@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent mentions
-description: "The planned @agent mention in the prompt field: a line that starts with one agent goes straight to it, and any other line goes to the main session with a note naming the agents."
+description: "The @agent mention in the prompt field: what counts as one, and the note that tells the main session, which does the delegating, about the agents a message names."
 tags: [spec, tech, tui, agents]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
@@ -9,36 +9,24 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Agent mentions
 
-**Status**: Planned, nothing built. The owner approved the [decisions](#decisions) and the [contracts](#contracts) on 2026-12-26. A mock of the [prompt field](#in-the-prompt-field) goes to them before it is built · **Owner**: @brandonburrus
+**Status**: Built. The owner approved the [decisions](#decisions) on 2026-12-26 and 2026-12-27, and a mock of the [prompt field](#in-the-prompt-field) on 2026-12-27 · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F178`) · **Builds on**: [Subagents](subagents.md), [names in a message](sessions.md#names-in-a-message)
 
-Today the owner opens `/agents` to message an agent, or types `/agents start --agent reviewer <task>`
-to start one. `@reviewer <task>` does both from the prompt field. `@` then names agents and files, as
-`/` names commands and skills.
+`@reviewer` in the prompt field names an agent for the main session, which does the delegating: it starts or
+messages the agent when its part is due. `@` names agents and files, as `/` names commands and skills.
 
 ## Examples
 
-`reviewer` and `tester` are [definitions](subagents.md#definition-files).
+`reviewer` and `tester` are [definitions](subagents.md#definition-files). Every line goes to the main session.
 
-| Line | What happens |
+| Line | What it asks for |
 |---|---|
-| `@reviewer check the parser` | No reviewer is running: one starts, with the task `check the parser` |
-| The same line while one reviewer runs | That agent gets `check the parser` as a message |
-| `@reviewer check @src/parser.rs` | Direct, since only one *agent* is named. The path stays in the task as typed |
-| `fix the parser, then have @reviewer check it` | To the main session, which starts the reviewer when the fix is done |
-| `@reviewer check the parser and @tester run the tests` | To the main session, which gives each agent its part |
+| `@reviewer check the parser` | A reviewer with that task, or a message to the one that is running |
+| `@reviewer` | A reviewer, with a task the main session takes from the conversation |
+| `fix the parser, then have @reviewer check it` | A reviewer once the fix is done |
+| `@reviewer check the parser and @tester run the tests` | One agent of each, with its part |
+| `@reviewer check the parser @reviewer check the lexer` | Two reviewers |
 | `@./reviewer is out of date` | The file `reviewer`, never the agent |
-
-## Which lines go direct
-
-A line goes **direct** to an agent when both hold:
-
-1. It starts with an agent mention, blanks aside.
-2. That is the only agent mention in it. Files do not count. The same agent named twice does.
-
-**Every other line that mentions an agent goes to the main session**, which starts or messages the
-agents. In a line with several mentions, or one in the middle, Servo cannot tell which words are
-meant for which agent, and the main session can.
 
 ## What `@name` means
 
@@ -47,62 +35,35 @@ meant for which agent, and the main session can.
   started without a definition has only a label, often one a model chose, so it is not matched by it
   and is reached through `/agents`.
 - **The whole word has to match**, in the same case. Punctuation that ends the word is the sentence's, as
-  for a file, and is taken off first: `@reviewer, check it` gives the agent `check it`. A quoted mention (`@"..."`) and one with a `/` or a `.` in the name are always files.
+  for a file, and is taken off first, so `@reviewer, check it` names the reviewer. A quoted mention (`@"..."`) and one with a `/` or a `.` in the name are always files.
 - **The agent wins over a file of the same name**, and `@./name` means the file.
 - **Only a typed `@` counts**, as for a file: not one that was pasted, not on a line that starts with `/`
   or `!`, not in a conversation opened from `/agents`, and not in the task of `servo run`.
 - **A name that matches no agent is a file mention**, so a misspelled agent is sent as typed to the main
   session with the warning a missing file gives.
 - With the `agents` plugin off, `max_depth` at `0`, or a project that is not trusted, the agents that
-  are then missing are not matched, and `@` works as it does today.
+  are then missing are not matched, and `@` names files only.
 
-## A direct line
-
-The words after the mention are the task or the message. No request is made to the main session's
-model, and a turn that is running goes on.
-
-| Agents of this definition, started by this session | What the line does |
-|---|---|
-| None queued or running | Starts one, as `/agents start --agent <name> <task>` does. One that has ended is not continued |
-| One queued or running | Messages it, as `/agents send <id> <message>` does |
-| Two or more | Goes to the main session instead, with the note below |
-
-- **It does not wait for the main session's turn**, whichever of steer or queue `Enter` would do there.
-- **The transcript shows the line and one row**: `Started agent 3 (reviewer)` or `Told agent 3 (reviewer)`,
-  with the agent's label. The main session's log records both, so they are there after a resume and in
-  every terminal.
-- **The main session is told at its next request**, as it is for `/agents`. That starts no turn. A developer
-  message says only which agent was started or messaged, and the owner's words follow in the `user` role:
-  a line can hold a pasted page, which must not arrive with developer authority. `/agents` puts the words
-  in the developer message today, and changes with this. The agent's answer [arrives](subagents.md#results)
-  like any other.
-- **It is not a message to the main session.** That session's `user_message` hooks do not see it, as they do
-  not see one from `/agents`, and it neither names the session nor moves it to a worktree.
-- **An agent that ends just before the line reaches it** is not continued: a new one starts.
-- **An agent gets words only**, as from `/agents`. A path in the line is not read into it, and the agent
-  can open the file itself. A skill named in it is not loaded.
-- **What cannot be done leaves the line in the field**, with the reason: a mention with no words after
-  it, a start or message that is refused, or a line that holds an
-  [attached file](terminal-attachments.md#the-placeholder), which an agent cannot be sent.
-
-To start a second agent of a definition while one runs, use `/agents start` or ask the main session.
-
-## A line for the main session
+## What the main session is told
 
 The model gets the line exactly as typed. With it goes one developer message, written by Servo, which
 names each agent mentioned and what is running:
 
 ```
-The owner's message names these agents. Give each the part of the message meant for it, when that part is due.
-- @reviewer: none is running. Start one with: agent start --agent reviewer "<task>"
-- @tester: agent 2 is running. Message it with: agent send 2 "<message>"
+The owner's message names these agents, and you do the delegating. Give each the part of the message meant for it, when that part is due, with what it needs to know from this conversation. If the message has no task for one, take the task from the conversation, or ask the owner when there is none.
+- @reviewer: none is running. Start a new one with: agent start --agent reviewer "<task>"
+- @tester: agent 2 is running. To go on with its work, message it with: agent send 2 "<message>". Start a new one with: agent start --agent tester "<task>"
 ```
 
+- **The line is an ordinary message**: it waits or steers while a turn runs, runs the `user_message` hooks, can carry
+  attached files, and names the session.
 - It holds only definition names, IDs, and states, and no words from a definition or a model.
 - It is written when the message is delivered, right after it, also when it joins a running turn. So a
   line that waited names what is running then, and a line that was taken back leaves no note.
-- A queued agent counts as running. With several, the line lists each ID. A definition that cannot start,
-  because its model is unknown for example, says why.
+- An agent that the line names more than once has one line in the note, which also says how often, and that the owner
+  wants that many separate agents.
+- A queued agent counts as running, and one that has ended does not. With several, the line lists each ID. Whether to message
+  one or start another is the model's choice. A definition that cannot start because its model is unknown says so.
 - The agents the model starts are its own. They follow every rule of the
   [`agent` command](subagents.md#the-agent-command), including the question that the `manual`
   permission mode asks.
@@ -110,75 +71,60 @@ The owner's message names these agents. Give each the part of the message meant 
 ## In the prompt field
 
 - **The list `@` opens holds agents and files.** Agents whose name starts with what was typed come first,
-  then files in today's order. Its top edge reads `Agents and files`, or `Files` when there are no agents.
+  then files in the order they have without agents. Its top edge names what it holds, such as `Agents and files`.
 - **An agent mention is purple and a file mention stays blue**, in the field, on a row of the list, and in
-  the sent line. It is the purple [the design](../DESIGN.md#notes) keeps for agents. A mention turns purple once its
-  whole name matches an agent, so the color says what `@reviewer` means before it is sent. Pasted text is
-  purple too, so the mock settles whether agents get a shade of their own, as a new theme role.
+  the sent line. The purple is the role [`Agent`](../DESIGN.md#colors). A mention turns purple once its
+  whole name matches an agent, so the color says what `@reviewer` means before it is sent. Pasted text, which had this
+  purple, is a gray lavender, as the owner chose.
 - **An agent's row** has its name, and at the right its description, or `running · agent 3`.
-- **The field shows where the line will go before `Enter`**: to an agent, which one and whether it starts,
-  or to the main session. The owner reviews a mock of this and of the rows before it is built.
+- **`Enter` locks a name in** with a space after it, and the next one sends the line. A name that starts a longer one,
+  as `echo` does `echo2`, keeps the [list](../DESIGN.md#completion-list) open.
 
 ## Contracts
 
 The session decides what a mention means, because a terminal can be a
 [client of a session in another process](detached-sessions.md#the-connection).
 
-- **The `agents` plugin is a [`NameSource`](plugin-system.md#other-contribution-traits) for `@`**, the contribution that
-  [GitHub references](github.md#what-the-sdk-needs) (`F95`) use for `#`. `holds` knows the definitions, `read` writes the note
-  of [a line for the main session](#a-line-for-the-main-session), and `direct` starts or messages the agent. Core knows
-  nothing of definitions. `mcp` reads `@<server>:<address>` through `ReferenceSource` today, which this replaces.
+- **The `agents` plugin is a [`NameSource`](plugin-system.md#other-contribution-traits) for `@`**
+  ([mention.rs](../../plugins/agents/src/mention.rs)). `holds` knows the definitions, `note` writes the note
+  that [the main session is told](#what-the-main-session-is-told). It starts nothing. Core knows
+  nothing of definitions.
 - **A surface marks an agent mention as it marks a file**, in `Input::expand`, and the session tells them apart.
-- **`SessionDriver::direct(input) -> Result<Option<DirectLine>>`**, and `direct` on the
-  [connection](protocols.md#session-connection), which takes `text`, `expand`, and `attachments`:
-
-  ```json
-  {"method": "direct", "params": {"text": "@reviewer check the parser", "expand": [{"start": 0, "end": 9}]}}
-  {"result": {"agent": {"id": "3", "label": "reviewer", "started": true}}}
-  ```
-
-  Without `agent` in the answer nothing was done, and the surface sends the line with `send` or `steer`, which stay as
-  they are. An error leaves the line in the field. A surface calls it only for a line that starts with an `@` name, and
-  `servo run` and `servo session send` never do.
-- **`ChildHandle::send_if_working(message) -> Result<Option<AgentSent>>`** messages an agent that is queued or working, and
-  answers `None` for one that has ended. `send` would continue it.
 - **A row of `complete` has `kind: "agent"`** when it is an agent. That is also how the field knows that a whole name is
-  one. Which are running, and from which definition, is in `state.agents` already.
-- **`agent.directed {id, label, started, text}`** in the main session's log, written when the agent has the line. The
-  transcript row is drawn from it. It adds nothing to the conversation where it stands, because a reply may be under way.
-- **`developer.message` gains `directed?: [seq]`**, the records it tells the model of. It is written before the next
-  request, and folds to its own text and then one `user` message with the words of each record. So a record that no
-  message names has not been read yet, also after a crash. `/agents start` and `/agents send` write the same records.
+  one. Which are running, and from which definition, the field reads from the session's agents and its log.
+- **`agent.directed {id, label, started, text}`** in the main session's log records what the owner did with `/agents`, written when
+  the agent has the words. The record adds nothing to the conversation where it stands, because a reply may be under way.
+- **`agent.directions {msg_id, content, directed}`** tells the model of the records whose `seq` are in `directed`, as one
+  `user` message with a part for each, right after a `developer.message` that names the agents. Both are written before the next
+  request. A record that no `agent.directions` names has not been read yet, also after a crash. It is an event of its own, so that nothing
+  that looks for what the owner told this session finds the words in it.
+- **`developer.message` has `quiet`** when only the model needs it, as for both kinds of note here, so a surface shows no line for it.
 
-The event schema and the session protocol each get a new number.
-
-It is built after image attachments (`S229`), which change how `@` is read.
+These events are in version 10 of the event schema.
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F178`.
+[End-to-end tests](../../testing/e2e/tests/tui/mentions.rs) cover every row, and are the acceptance test for `F178`. The terminal in them is a client of a session in another process.
 
 | Area | Cases |
 |---|---|
-| Direct | None, one, and two running; one queued; one that ended; while the main turn runs; a file in the line; no words after the name; a refused start; an attached file; an agent that ends as the line is sent; a resume; pasted text stays out of the developer message; the main session's model gets no request, and is told at its next one |
-| To the main session | A mention in the middle; two agents; one agent twice; the note names what runs at delivery, after a wait in the queue and when steered; a line taken back leaves none |
+| To the main session | A mention at the start, in the middle, and alone; two agents; one agent twice; two running; the note names what runs at delivery, after a wait in the queue and when steered; a line taken back leaves none |
 | Names | A file with an agent's name and `@./name`; a quoted name; ending punctuation; another case; a misspelled name; a pasted `@`; a `/` and a `!` line; a conversation with an agent; `servo run`; a label that is no definition; the plugin off; an untrusted project |
-| Recovery | A crash after a direct line and before the next request: the model is told once, after the resume; one while a reply is under way does not change what was already sent |
-| Field | Agents before files; the top edge; a running agent's row; the color of an agent, a file, and a half-typed name; where the line goes, before `Enter`; a client in another process |
+| Recovery | `/agents`: a crash after an agent was started or told something and before the next request: the model is told once, after the resume; one while a reply is under way does not change what was already sent |
+| Field | Agents before files; the top edge; a running agent's row; the color of an agent, a file, and a half-typed name; a name that starts a longer one; a client in another process |
 
 ## Decisions
 
 | Decision | Why |
 |---|---|
-| Only a line that starts with an agent and names no other goes direct | In any other line it is unclear which words are meant for which agent |
-| Files do not count as a second mention | Only one agent is named, so all the words are for it |
-| One running agent is messaged, not started again, and with two or more the main session decides | The owner is most often steering the agent at work, and Servo should not guess between two |
+| The main session always does the delegating, also for a line that starts with one agent | The owner writes `@reviewer review this`, or only `@reviewer`, and the session knows what `this` is. A line straight to the agent was built first and dropped when the owner tried it |
+| Two mentions of one agent ask for two agents | It is what the owner expects of naming it twice |
 | The agent wins over a file of its name | Few files have such a name, and `@./name` still reaches them |
-| Agent mentions are purple, file mentions blue | Both start with `@`, and the color tells them apart |
-| The main session gets the full line, with the owner's words in the `user` role, and `/agents` changes to match | It has to know what was asked, and pasted text must not gain developer authority |
+| Agent mentions are purple, file mentions blue, and a paste gray lavender | Both mentions start with `@`, and the color tells them apart. A paste had the same purple |
+| What the owner tells an agent with `/agents` reaches the main session in the `user` role | Pasted text must not gain developer authority |
 
 ## Out of scope
 
-- **Agents that a sub-agent started.** The owner messages those from `/agents`.
+- **Agents that a sub-agent started.** The note does not list them, and the owner messages those from `/agents`.
 - **Options in a mention**, such as a model or a worktree. The definition sets them, or `/agents start` does.
 - **Mentions in what a model writes.**

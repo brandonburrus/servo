@@ -17,7 +17,7 @@ pub(super) const STOP: &str = "stop";
 pub(super) const START: &str = "start";
 
 /// The tone of what an agent is doing, which no other work has.
-const AT_WORK: Role = Role::Paste;
+const AT_WORK: Role = Role::Agent;
 
 /// The list as it is shown: each row with what stands beside it.
 #[derive(Clone, Default, PartialEq)]

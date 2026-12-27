@@ -93,6 +93,7 @@ fn a_tip_about_what_was_used_is_passed_over() {
         assert!(!new.contains(&known), "{known}");
     }
     assert!(new.contains(&"diff"));
+    assert!(new.contains(&"mention"), "a file is no agent");
     // The key is remembered for the sessions after this one.
     assert!(
         Tips::at(Some(file))
@@ -110,6 +111,9 @@ fn a_tip_about_what_is_not_there_is_not_shown() {
     assert!(works(Part::Typed("/worktree new"), &app));
     app.candidates.retain(|command| command.name != "worktree");
     assert!(!works(Part::Typed("/worktree new"), &app));
+    assert!(works(Part::Typed(AN_AGENT), &app));
+    app.candidates.retain(|command| command.name != "agents");
+    assert!(!works(Part::Typed(AN_AGENT), &app));
 }
 
 /// The first one of all is up while the project loads, before any command is known.
