@@ -78,6 +78,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entries for its checkout, and refuses a looser mode.
 - **Changed file rules reach running agents.** A change to `permissions.files`
   applies to the sandbox of a running agent from its next command.
+- **The Linux keychain connection is harder to cut.** The library that Servo uses
+  to reach the keychain on Linux is updated, so another program can no longer
+  cut Servo off from it with a malformed message (RUSTSEC-2026-0724).
 - **A job started with `!` can't name a secret.** Only the `!` line itself can.
   What a job it starts asks of Servo counts as asked by the model.
 
