@@ -1,0 +1,122 @@
+---
+title: Background Jobs
+description: "Keep tests, builds, and servers running while you and the model go on working."
+order: 29
+---
+
+Some commands take minutes, and some never finish by themselves: a full test run, a
+release build, a dev server. Run one as a background job and nobody has to wait for it.
+The model goes on with other work and reads the output when it needs to.
+
+## Ask for a background job
+
+Say what to run in the background and what to do in the meantime:
+
+<Prompt>
+  Run the full test suite in the background and fix the typos in README.md
+</Prompt>
+
+The model can also decide by itself that a command belongs in the background. Asking
+for it makes sure.
+
+## Say what happens when it ends
+
+A job that ends does not call the model back unless it was asked to watch the job. If
+the result matters, put the next step in your prompt:
+
+<Prompt>
+  Run the full test suite in the background. When it finishes, fix what fails
+</Prompt>
+
+You can leave the session alone after that. When the tests end, the model reads the
+output and starts on the failures without another message from you.
+
+With several jobs, say whether to wait for all of them or to start with the first one
+that ends.
+
+## Run a server
+
+A server is a good fit, because it has to stay up while the model changes the code
+behind it:
+
+<Prompt>
+  Start the dev server in the background, then add a search box to the home page
+</Prompt>
+
+On macOS the sandbox does not let commands open a network port by default, so the
+server exits right after it starts. Its log usually says `Operation not permitted`.
+To allow ports for one session, start Servo like this:
+
+```sh
+servo -c sandbox.network.mode=open
+```
+
+This setting also lets every command in that session reach the internet.
+[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) explains what the sandbox
+blocks and why.
+
+## When a job needs your permission
+
+A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) holds
+for a command in the background too. With `"npm install": "ask"`, Servo asks you before
+a job runs `npm install`. A file you already allowed for the session is open to the job.
+
+On macOS, a job that runs into a file you guard with an `ask` entry fails there. Asking
+would mean running the job a second time, which Servo does not do.
+
+## Check on a job
+
+`/jobs` lists your jobs, each with a number. Use the number to read or stop one:
+
+| Type this | To do this |
+|---|---|
+| `/jobs` | See every job and whether it is still running |
+| `/jobs logs 2` | Read the last 200 lines job 2 printed |
+| `/jobs kill 2` | Stop job 2 |
+
+A job that ended by itself shows its exit code, such as `exited 0`. One that was stopped
+shows `killed`.
+
+You can also ask in your own words, such as "Why did the build fail?", and the model
+looks at the log for you.
+
+[Agents](/docs/use/agents/) are in the list too. An agent has a conversation and not a
+log, so use `/agents` to see what it is doing.
+
+## Stop every job at once
+
+Press `Esc` while the model is not working. Servo asks before it stops anything:
+`Enter` stops all running jobs, and any other key leaves them alone.
+
+## Know when jobs stop
+
+Jobs belong to your session. They go on when you [leave it running](/docs/use/detach/)
+with `/detach` or close the terminal, and a job that is still going keeps the session
+going. If you quit, Servo asks whether to leave the session or stop everything.
+
+When the session ends, its jobs stop. Opening it again does not start them again, so ask
+the model to start the ones you still need. A fork of the session starts without any.
+
+## If it does not work
+
+| What you see | Why, and what to do |
+|---|---|
+| A server ends as soon as it starts | The sandbox may have refused its port. See [Run a server](#run-a-server). |
+| A job ended and nothing happened | The model was not watching it. Ask for the result now, and next time say what to do when the job ends. |
+| A job is stuck on a question | A job has no keyboard input, so nobody can answer it. Ask for a form of the command that does not ask, such as one with a `--yes` flag. |
+| A job is marked `truncated` | Its log is full. A log keeps the first 50 MiB, and later output is lost. Start the job again for a fresh log, or raise [`jobs.max_log_bytes`](/reference/built-in-plugins/jobs/#settings) first. |
+| A job is marked `unverified` | Servo cannot tell whether the job is still running, and does not guess. The note beside it says why. |
+
+## Recap
+
+- Ask for a background job when a command is slow or never finishes by itself.
+- Say in the same prompt what should happen when the job ends.
+- Use `/jobs` to list jobs, read what they printed, or stop one.
+- On macOS, a server needs `sandbox.network.mode` set to `open` before it can use a port.
+- Jobs go on while the session runs, with or without a terminal, and stop when it ends.
+
+## Next
+
+- [Agents](/docs/use/agents/)
+- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Jobs reference](/reference/built-in-plugins/jobs/)

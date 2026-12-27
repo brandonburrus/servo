@@ -1,0 +1,86 @@
+---
+title: Changed files
+description: "The ChangeSource trait: compare two states of a session's files for a frontend to show."
+order: 47
+---
+
+A plugin that can compare two states of a session's files contributes a
+`ChangeSource`. A frontend shows what it finds, as the terminal does in
+[`/diff`](/reference/slash-commands/diff/).
+
+## ChangeSource
+
+```rust
+#[async_trait]
+pub trait ChangeSource: Send + Sync {
+    fn id(&self) -> &str;
+    async fn views(&self, session: &dyn SessionOps) -> Vec<ChangeView>;
+    async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool;
+    async fn files(&self, session: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet>;
+    async fn hunks(
+        &self,
+        session: &dyn SessionOps,
+        set: &ChangeSet,
+        file: usize,
+    ) -> Result<FileDiff>;
+    async fn causes(
+        &self,
+        session: &dyn SessionOps,
+        paths: &[String],
+    ) -> Option<Vec<Option<Vec<ChangeCause>>>>;
+}
+```
+
+Register one with `Registry::change_source(Arc::new(MySource))`. Each view is given by
+the first source that `has` it. Every call can come while a turn runs, and none may
+change a file of the checkout or run a program that the checkout configures.
+
+- `views` names the comparisons the source has for this session now.
+- `has` answers for one view, and also for one that `views` leaves out, such as an
+  agent's. By default it looks in `views`.
+- `files` compares the files as they are now. Its error says why the view cannot be
+  given, and is shown.
+- `hunks` gives the lines of one file of a set, as they were when the set was made.
+- `causes` says what changed each path in this session, oldest first. An inner `None`
+  is for a path the source cannot tell of. The default knows of none.
+
+## Types
+
+| Type | Carries |
+|---|---|
+| `ChangeView` | `Turn`, `Session`, `Uncommitted`, `Branch`, or `Agent { id }`, the worktree of an agent |
+| `ChangeSet` | `view`, `about` (what is compared, in one or two sentences), `files`, and `notes` for the person |
+| `ChangedFile` | `path`, `renamed_from`, `status`, `counts`, `sizes` before and after, `content` before and after, `filtered`, and `causes` |
+| `ChangeStatus` | `Added`, `Modified`, `Deleted`, or `Renamed` |
+| `LineCounts` | `added` and `removed`. A binary or filtered file has none. |
+| `ChangeCause` | `label`, `at_ms`, and the id of the `call`. An empty label is a change that no command made. |
+| `FileDiff` | `Hunks { hunks }`, `Binary`, `Filtered`, or `TooLarge` |
+| `Hunk` | The first line `before` and `after`, what it is `under` (such as a function), and `lines` |
+| `DiffLine` | `side` (`Both`, `Before`, or `After`), `text`, and `unended` for a last line with no line break |
+
+`content` names each side of a file in the source's own terms, so `hunks` can find it
+again. The two sides come back from a frontend, so check them before using them.
+
+`servo_agent_sdk::changes::git` compares two trees of a git repository:
+`files(run, from, to)` lists the files, and `hunks(run, file)` gives the lines of one.
+You pass the function that runs git, so your plugin decides on the repository and the
+environment.
+
+## Reading changes
+
+A frontend reads them from the session it drives:
+
+```rust
+async fn change_views(&self) -> Result<Vec<ChangeView>>;
+async fn changes(&self, view: &ChangeView) -> Result<ChangeSet>;
+async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff>;
+```
+
+`change_views` lists what any enabled plugin has, in the order to offer it. A plugin
+that panics costs its own answer and not the session.
+
+## Related
+
+- [Registration](/reference/plugin-sdk/registration/)
+- [Front-ends](/reference/plugin-sdk/frontends/)
+- [Hooks](/reference/plugin-sdk/hooks/)
