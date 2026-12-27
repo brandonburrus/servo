@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- The owner raised the limit of a [release archive](tech/distribution.md) from 20 to 30 MiB, and release binaries are built for size,
+  since 0.18.1 was over the old limit and did not build on a Mac in 10 minutes. The owner allowed those build jobs 15 minutes.
 - An agent's session that somebody opens directly is held to the permissions above it, and a running agent's sandbox follows a
   changed file entry from its next command, as the owner asked ([permissions](tech/permissions.md#questions-from-agents)).
 - A bare `http` or `https` address in a reply is a [link](DESIGN.md) too, not only a Markdown link (`S615`).
@@ -286,6 +288,9 @@
 
 ## 2026-12-25
 
+- Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
+  The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
+  the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
 - The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
   [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
   names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and
