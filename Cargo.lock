@@ -4144,6 +4144,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-github"
+version = "0.18.1"
+
+[[package]]
 name = "servo-agent-plugin-hooks"
 version = "0.18.1"
 dependencies = [

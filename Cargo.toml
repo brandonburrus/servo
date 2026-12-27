@@ -15,6 +15,7 @@ members = [
   "plugins/context",
   "plugins/context-files",
   "plugins/copilot",
+  "plugins/github",
   "plugins/hooks",
   "plugins/jobs",
   "plugins/mcp",
