@@ -10,6 +10,7 @@ headers: { retry-after-ms: "1500" }
 refusal: no
 finish_reason: content_filter
 served: { model: other, system_fingerprint: fp, service_tier: flex }
+disconnect: true
 assert: { min_gap_ms: 100 }
 "#,
     )
@@ -20,6 +21,7 @@ assert: { min_gap_ms: 100 }
     assert_eq!(reply.finish_reason.as_deref(), Some("content_filter"));
     let served = reply.served.expect("served");
     assert_eq!(served.service_tier.as_deref(), Some("flex"));
+    assert!(reply.disconnect);
     assert_eq!(reply.assert.min_gap_ms, Some(100));
 }
 

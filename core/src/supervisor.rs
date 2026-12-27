@@ -169,12 +169,17 @@ impl Supervisor {
     ///
     /// A failed SIGINT is ignored because the child may have exited while the
     /// timer won the race; the wait then reports what actually happened.
+    ///
+    /// The child exiting does not end its group. A shell starts what it puts in the
+    /// background with SIGINT ignored, so the rest of the group is killed then too.
+    /// That signal usually finds nobody, which is no failure.
     pub(crate) async fn stop(
         &mut self,
         grace: std::time::Duration,
     ) -> servo_agent_sdk::Result<ExitStatus> {
         let _ = self.signal_group(Signal::Int);
         if let Ok(status) = tokio::time::timeout(grace, self.wait()).await {
+            let _ = self.signal_group(Signal::Kill);
             return status;
         }
         self.signal_group(Signal::Kill)?;

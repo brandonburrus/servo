@@ -99,17 +99,15 @@ class PlanTest(unittest.TestCase):
         commands = self.plan("servo-agent-e2e")
         self.assertEqual(
             [command[:2] for command in commands],
-            [["cargo", "fmt"], ["cargo", "clippy"], ["task", "test:e2e"]],
+            [["cargo", "fmt"], ["task", "spec:lint"], ["cargo", "clippy"], ["task", "test:e2e"]],
         )
 
     def test_no_affected_crate_only_checks_formatting(self) -> None:
-        self.assertEqual(self.plan(), [["cargo", "fmt", "--all", "--check"]])
+        self.assertEqual(self.plan(), [*checker.ALWAYS])
 
     def test_gate_input_adds_the_audits_and_leaves_the_workspace_to_ci(self) -> None:
         gates = [["task", name] for name in ("deny", "machete", "deps:rule", "invariants")]
-        self.assertEqual(
-            checker.plan(True, set(), set()), [["cargo", "fmt", "--all", "--check"], *gates]
-        )
+        self.assertEqual(checker.plan(True, set(), set()), [*checker.ALWAYS, *gates])
 
     def test_gate_input_still_verifies_the_changed_crates(self) -> None:
         crate = {"servo-agent-plugin-context"}
