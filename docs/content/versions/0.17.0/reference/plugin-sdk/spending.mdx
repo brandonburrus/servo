@@ -1,0 +1,65 @@
+---
+title: Spending
+description: "The SpendingSource trait: report what a session and its agents spent, for a frontend to show."
+order: 48
+---
+
+A plugin that keeps count of what sessions spend contributes a `SpendingSource`. A
+frontend shows its report, as the terminal does in
+[`/cost`](/reference/slash-commands/cost/).
+
+## SpendingSource
+
+```rust
+#[async_trait]
+pub trait SpendingSource: Send + Sync {
+    fn id(&self) -> &str;
+    async fn report(&self, session: &dyn SessionOps) -> Result<SpendingReport>;
+}
+```
+
+Register one with `Registry::spending_source(Arc::new(MySource))`. With several, the
+first one by plugin priority is asked.
+
+`report` covers `session` and every session below it. It can be called while a turn
+runs, and an open `/cost` calls it about once a second, so do not read again what has
+not changed. Return an error only when the session's own spending cannot be read.
+When it is that of a session below, name it in `unreadable` and report the rest.
+
+## Types
+
+The report gives facts and no totals. Each frontend adds up the entries its own way.
+
+| Type | Carries |
+|---|---|
+| `SpendingReport` | `entries`, `limits`, `sessions`, `messages`, `unpriced_models`, and `unreadable` |
+| `SpendingEntry` | What one `session` used of one `model`, for one `message` and one `purpose`: `requests`, `usage`, and `cost`. No `purpose` is the conversation itself, and no `cost` is a model with no known price. |
+| `SpendingCost` | What the `input`, `cache_reads`, `cache_writes`, and `output` cost, and what the cache `saved`, which can be negative. `total()` adds the first four up. |
+| `SpendingLimit` | The `session` it is on, its `kind`, how much is `used`, and the `limit`. No `used` means that it is not known. |
+| `SpendingLimitKind` | `Cost`, `Requests`, `Tokens`, or `Turns` |
+| `SpendingSession` | A session's `id`, the one `above` it, its `label`, and its `task`. The session the report is about comes first, and each other one after the one that started it. |
+| `SpendingMessage` | The `id` and `text` of a message that an entry names, in the order they were sent |
+
+Money is in trillionths of a US dollar, so sums are exact. Divide by
+`COST_UNITS_PER_USD` for dollars, and write the result with `format_usd`.
+`Pricing::spending_of(&usage)` splits the cost of a reply into a `SpendingCost`.
+
+An entry for an agent names the message of the top session that the agent was working
+for, so the entries of one message are all the work done for it.
+
+## Reading a report
+
+A frontend reads it from the session it drives:
+
+```rust
+async fn spending_report(&self) -> Result<Option<SpendingReport>>;
+```
+
+`None` means that no enabled plugin keeps count. A source that panics costs its own
+answer and not the session.
+
+## Related
+
+- [Registration](/reference/plugin-sdk/registration/)
+- [Front-ends](/reference/plugin-sdk/frontends/)
+- [Budgeting plugin](/reference/built-in-plugins/budgeting/)
