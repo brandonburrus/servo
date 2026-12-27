@@ -83,11 +83,11 @@ class PublishCrates(unittest.TestCase):
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
-                file = index / self.path.rsplit("/", 1)[1]
-                self.send_response(200 if file.exists() else 404)
+                crates = {file.name: file.read_bytes() for file in index.iterdir()}
+                versions = crates.get(self.path.rsplit("/", 1)[1])
+                self.send_response(404 if versions is None else 200)
                 self.end_headers()
-                if file.exists():
-                    self.wfile.write(file.read_bytes())
+                self.wfile.write(versions or b"")
 
             def log_message(self, *_: object) -> None:
                 pass
