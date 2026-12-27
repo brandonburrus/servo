@@ -61,5 +61,11 @@ pub(crate) use state::Remembered;
 pub(crate) use state::plain_error;
 pub(crate) use tools::is_program;
 
+/// Whether `line` leaves a process behind that nothing keeps track of. Reading it can
+/// take a while, so this belongs on a thread that may block.
+pub(crate) fn leaves_a_process(line: &str, around: &Surroundings) -> bool {
+    reader::read_line(line, around).leaves_a_process()
+}
+
 #[cfg(test)]
 mod tests;

@@ -26,6 +26,8 @@ mod attachments;
 mod auto;
 #[path = "tui/backup.rs"]
 mod backup;
+#[path = "tui/composing.rs"]
+mod composing;
 #[path = "tui/cost.rs"]
 mod cost;
 #[path = "tui/diff.rs"]

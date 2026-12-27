@@ -10,9 +10,9 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt;
 
-const SUMMARY: &str = "Use when the context window approaches its limit, which is reported as a \
-     percentage `[context %]` periodically. Run `context usage` to list messages by ID, then \
-     drop, summarize, or pin them.";
+const SUMMARY: &str = "Manage your context window: list messages, then drop, summarize, or \
+     pin them. Use it when a finished step leaves long output you no longer need, several messages \
+     at once, and always when a `[context N%]` line says the window is filling up.";
 
 const HELP: &str = "usage: context [usage]
        context drop <id>...

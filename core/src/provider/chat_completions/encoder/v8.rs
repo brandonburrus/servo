@@ -9,15 +9,23 @@ pub(super) fn encode_body(
     extra_body: &Map<String, Value>,
     req: &ModelRequest,
 ) -> Result<WireRequest> {
-    let Some(key) = &req.cache_key else {
-        return super::v7::encode_body(model, extra_body, req);
-    };
+    super::v7::encode_body(model, &with_cache_key(extra_body, req), req)
+}
+
+/// `extra_body` with the key of the conversation, unless it has one of its own.
+pub(super) fn with_cache_key(
+    extra_body: &Map<String, Value>,
+    req: &ModelRequest,
+) -> Map<String, Value> {
     let mut body = extra_body.clone();
+    let Some(key) = &req.cache_key else {
+        return body;
+    };
     body.entry("prompt_cache_key")
         .or_insert_with(|| Value::String(key.clone()));
     // A `null` asks for none.
     if body.get("prompt_cache_key").is_some_and(Value::is_null) {
         body.remove("prompt_cache_key");
     }
-    super::v7::encode_body(model, &body, req)
+    body
 }

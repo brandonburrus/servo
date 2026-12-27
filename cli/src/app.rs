@@ -374,6 +374,8 @@ pub(crate) fn prepare_from(
 pub(crate) struct Rendered {
     pub prompt: Prompt,
     pub plugins: PluginSet,
+    /// What the `bash` tool says a call without a `timeout` gets, in seconds.
+    pub default_timeout_s: u64,
 }
 
 /// The prompt alone, which needs no model: `inspect` has to answer on a machine
@@ -411,7 +413,11 @@ async fn render_prompt_from(
     );
     let redaction = plugins.redaction().with_seeds(setup.sensitive_values);
     let prompt = redaction.redact_prompt(&prompt);
-    Ok(Rendered { prompt, plugins })
+    Ok(Rendered {
+        prompt,
+        plugins,
+        default_timeout_s: setup.default_timeout_s,
+    })
 }
 
 /// The sources of this process, with this build's plugins to say what they take of
@@ -562,7 +568,8 @@ pub(crate) fn with_program(mut index: Vec<IndexEntry>) -> Vec<IndexEntry> {
     let program = plugins::program();
     index.push(IndexEntry::new(
         program,
-        "Introspect, discover, and manage the servo harness you're running in.",
+        "Inspect and configure Servo, the harness you run in. `servo docs` is its manual; use \
+         it for questions about Servo.",
     ));
     index
 }

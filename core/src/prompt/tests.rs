@@ -360,9 +360,13 @@ async fn an_over_budget_prompt_names_its_largest_contributions() {
         "{warning}"
     );
 
-    // Largest first, and this command index is larger than the base prompt.
-    let top = prompt.top_contributors(1);
-    assert_eq!(top[0].id, CORE_INDEX);
+    // Largest first, and the base prompt is larger than this command index.
+    let top: Vec<String> = prompt
+        .top_contributors(2)
+        .iter()
+        .map(|size| size.id.clone())
+        .collect();
+    assert_eq!(top, [CORE_BASE, CORE_INDEX]);
 }
 
 /// A rendered prompt says which budget it was measured against, so a caller

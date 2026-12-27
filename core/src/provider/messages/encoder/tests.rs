@@ -84,7 +84,7 @@ fn a_plain_request_states_everything_the_api_requires() {
     for absent in ["cache_control", "output_config", "tool_choice"] {
         assert!(body.get(absent).is_none(), "{absent}: {body}");
     }
-    assert_eq!(ENCODER_VERSION, 1);
+    assert_eq!(ENCODER_VERSION, 2);
 }
 
 #[test]

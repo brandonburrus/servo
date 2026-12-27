@@ -3,14 +3,15 @@
 //! bytes mean a new module and a new [`ENCODER_VERSION`].
 
 mod v1;
+mod v2;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{Error, ModelRequest, Result, WireRequest};
 
 use crate::provider::EncodeError;
 
-pub(crate) const ENCODER_VERSION: u32 = 1;
-pub(crate) const SUPPORTED_ENCODER_VERSIONS: &[u32] = &[1];
+pub(crate) const ENCODER_VERSION: u32 = 2;
+pub(crate) const SUPPORTED_ENCODER_VERSIONS: &[u32] = &[1, 2];
 
 pub(super) fn encode_body(
     model: &str,
@@ -35,6 +36,7 @@ pub(crate) fn encode_body_at(
 ) -> std::result::Result<WireRequest, EncodeError> {
     match version {
         1 => v1::encode_body(model, extra_body, req).map_err(EncodeError::Encode),
+        2 => v2::encode_body(model, extra_body, req).map_err(EncodeError::Encode),
         other => Err(EncodeError::UnsupportedVersion(other)),
     }
 }

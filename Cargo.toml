@@ -77,9 +77,10 @@ servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.20.0" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/ROADMAP.md).
-# A dependency (`copilot-sdk`) turns on `serde_json`'s `preserve_order` for the whole
-# build, so nothing may count on a JSON object being sorted. Bytes that are hashed,
-# compared, or cached go through `servo_agent_sdk::json::sorted`.
+# `serde_json` keeps the order of an object's keys (`preserve_order`), because a model
+# writes a tool's arguments in the order they are declared in. So nothing may count on
+# a JSON object being sorted. Bytes that are hashed, compared, or cached go through
+# `servo_agent_sdk::json::sorted`.
 # The end-to-end suite's mock model server. The spec names it, and only
 # `servo-agent-e2e` dev-depends on it: nothing the binary builds pulls it in.
 # Plugin traits are `async fn`. A hand-rolled `BoxFuture` in every trait forced
@@ -198,7 +199,7 @@ regex = "1"
 sha2 = "0.11"
 strsim = "0.11"
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 # Derives JSON Schema for the public protocol types behind the SDK `schema`
 # feature, so the committed contract snapshot is generated from the same types
 # the wire uses rather than a hand-maintained copy.

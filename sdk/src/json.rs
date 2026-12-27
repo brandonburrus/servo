@@ -1,9 +1,9 @@
 //! JSON written the same way on every build.
 //!
-//! A `serde_json` object keeps its keys sorted unless some crate in the build turns on
-//! its `preserve_order` feature, and then it keeps the order they were put in. Cargo
-//! gives one answer to the whole program, and a dependency chooses it. Bytes that are
-//! hashed, compared, or cached by a provider are sorted here instead.
+//! A `serde_json` object keeps its keys in the order they were put in, because this
+//! crate turns on its `preserve_order` feature. The order tells nothing apart, so bytes
+//! that are hashed, compared, or cached by a provider are sorted here. The exceptions
+//! are a tool's parameters and a call's arguments, whose order a model follows.
 
 use serde::{Serialize as _, Serializer};
 use serde_json::{Map, Value};

@@ -12,9 +12,8 @@ use crate::pages;
 use crate::render::{list_rows, noun, safe_text, status_label_with};
 use crate::settings::Settings;
 
-const SUMMARY: &str = "Use when work should continue in the background, or a background job's \
-     status, output, or cleanup is needed: start, list, read logs of, or kill session jobs, agents \
-     included (wait for them with `wake`, not `sleep`).";
+const SUMMARY: &str = "Run a command in the background, such as a server or a long build (use \
+     this, not `nohup` or `&`), and list, read the log of, or kill background jobs.";
 
 const HELP: &str = "usage: job start [--name NAME] [--wake | --exclude] -- <command...>
        job list [--only agents|commands]

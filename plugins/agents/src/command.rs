@@ -18,10 +18,9 @@ use crate::transcript::{self, View};
 /// Neutral on purpose: it says what the command does and never when to use an agent. How to
 /// wait for one is the exception, because a session that sleeps for an agent pays for the
 /// sleep, and one that picks `run` out of habit holds its turn open.
-const SUMMARY: &str = "Start, follow, redirect, and stop agents: other sessions that each work \
-     on one task in a conversation of their own and report their answer back to this one (wait for \
-     them with `wake`, not `sleep`; prefer `start` over `run` for most uses; use `run` to pipe the \
-     answer into another command).";
+const SUMMARY: &str = "Give a self-contained task to another session, which works in its own \
+     context and reports its answer back here by itself. Use `agent start`; `agent run` waits and \
+     prints the answer, for a pipe.";
 
 const USAGE: &str = "usage: agent start [options] \"<task>\"
        agent run   [options] \"<task>\"
