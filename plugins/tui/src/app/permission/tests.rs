@@ -1,9 +1,9 @@
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, CallId, Capabilities, CommittedPayload,
-    Denial, Escalation, Event, PermissionAccess, PermissionAnswer, PermissionCause,
-    PermissionDecision, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
-    PermissionReport, PermissionVerdict, QuestionId, StreamItem, ToolCallDelta, TransientPayload,
-    TurnId, TurnReason,
+    ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, CallId, Capabilities,
+    CommittedPayload, Denial, Escalation, Event, PermissionAccess, PermissionAnswer,
+    PermissionCause, PermissionDecision, PermissionId, PermissionItem, PermissionMode,
+    PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode, QuestionId, Row, RowEntry,
+    RowTemplate, StreamItem, ToolCallDelta, TransientPayload, TurnId, TurnReason,
 };
 
 use crate::app::permission::Stage;
@@ -90,6 +90,7 @@ pub(crate) struct Asking {
     pub(crate) unreadable: Option<&'static str>,
     pub(crate) rerun: bool,
     pub(crate) agent: Option<AskingAgent>,
+    pub(crate) shell: Option<AskingShell>,
 }
 
 impl Asking {
@@ -102,6 +103,7 @@ impl Asking {
             unreadable: None,
             rerun: false,
             agent: None,
+            shell: None,
         }
     }
 
@@ -132,6 +134,7 @@ impl Asking {
             unreadable: self.unreadable.map(str::to_owned),
             rerun: self.rerun,
             agent: self.agent,
+            shell: self.shell,
         })
     }
 }
@@ -670,7 +673,7 @@ fn the_question_about_leaving_has_to_stand_once_an_approval_is_gone() {
 #[test]
 fn a_question_goes_over_the_agents_screen() {
     let mut app = app();
-    app.agents = Some(crate::agents::Screen::new(&app));
+    app.agents = Some(crate::agents::Screen::new(&app, Vec::new()));
     let before = drawn(&mut app, 80, 24);
     assert!(before.contains("Esc Close"), "{before}");
     app.apply(Asking::push().event());
@@ -1138,6 +1141,7 @@ fn a_waiting_call_keeps_one_row_from_being_written_to_running() {
             command: "git push origin main".to_owned(),
             timeout_s: 60,
             shell: None,
+            allowed: None,
         }));
         assert_eq!(calls(&app), 1, "{id:?}");
     }
@@ -1154,6 +1158,7 @@ fn a_question_about_a_running_call_adds_no_row() {
         command: "./migrate.sh".to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     }));
     app.apply(
         Asking {
@@ -1254,6 +1259,7 @@ fn running() -> StreamItem {
         command: "./publish.sh".to_owned(),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     })
 }
 
@@ -1337,55 +1343,54 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
     assert_eq!(calls(&app), 0, "nothing ran, so no command is shown as one");
 }
 
-fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionReport {
+pub(crate) fn report(mode: PermissionMode, project: Option<PermissionMode>) -> PermissionReport {
     let mut report = PermissionReport::default();
     report.mode = mode;
-    report.project_mode = project.map(|mode| (mode, ".servo.json".to_owned()));
+    report.project_mode = project.map(|mode| ProjectMode::new(mode, ".servo.json"));
     report
 }
 
 /// The row under the field, which names the model first.
-fn status_row(app: &mut App) -> String {
+pub(crate) fn status_row(app: &mut App) -> String {
     let screen = drawn(app, 100, 24);
     screen.lines().last().unwrap_or_default().to_owned()
 }
 
-#[test]
-fn the_status_row_shows_the_mode_unless_it_is_all() {
-    let mut app = app();
-    assert!(!status_row(&mut app).contains("permissions"));
-
-    app.permitted(&report(PermissionMode::Manual, None));
-    let row = status_row(&mut app);
-    assert!(row.starts_with("a/model  Manual permissions"), "{row}");
-
-    app.permitted(&report(PermissionMode::All, None));
-    assert!(!status_row(&mut app).contains("permissions"));
+/// A status line that shows the mode, in place of the one of the default.
+pub(crate) fn shows_the_mode(app: &mut App) {
+    let mode = RowTemplate::parse("{permission_mode}").expect("a template");
+    app.look.rows.statusline = Row::Parts {
+        left: vec![RowEntry::Template(mode)],
+        center: Vec::new(),
+        right: Vec::new(),
+    };
 }
 
-/// A mode looser than the project asks for is the owner's to choose, and the row
-/// keeps saying that they did.
 #[test]
-fn the_status_row_names_the_projects_mode_when_it_is_another() {
+fn the_status_row_shows_the_mode_only_when_a_template_does() {
     let mut app = app();
-    app.permitted(&report(PermissionMode::All, Some(PermissionMode::Manual)));
-    let row = status_row(&mut app);
-    assert!(row.contains("All permissions (project: manual)"), "{row}");
+    app.permitted(&report(PermissionMode::Manual, None));
+    assert!(!status_row(&mut app).contains("Manual"));
+
+    shows_the_mode(&mut app);
+    assert_eq!(status_row(&mut app).trim(), "Manual");
+    app.permitted(&report(PermissionMode::All, None));
+    assert_eq!(status_row(&mut app).trim(), "All");
 }
 
 #[test]
 fn a_mode_change_in_the_log_reaches_the_status_row() {
     let changed = |mode| event(CommittedPayload::PermissionModeChanged { mode });
     let mut app = app();
+    shows_the_mode(&mut app);
     app.permitted(&report(PermissionMode::All, Some(PermissionMode::Manual)));
     assert!(app.apply(changed(PermissionMode::Manual)));
-    let row = status_row(&mut app);
-    assert!(row.contains("Manual permissions"), "{row}");
-    assert!(!row.contains("project"), "{row}");
+    assert_eq!(status_row(&mut app).trim(), "Manual");
 
     let mut resumed = self::app();
+    shows_the_mode(&mut resumed);
     resumed.replay([changed(PermissionMode::Manual)], &[]);
-    assert!(status_row(&mut resumed).contains("Manual permissions"));
+    assert_eq!(status_row(&mut resumed).trim(), "Manual");
 }
 
 fn ctrl_p(app: &mut App) -> Action {
@@ -1491,6 +1496,7 @@ fn a_guarded_rerun_with_no_grant_leaves_only_deny() {
         command: "echo line\n".repeat(60),
         timeout_s: 60,
         shell: None,
+        allowed: None,
     }));
     app.apply(refused_by_the_sandbox(true, None));
     let screen = drawn(&mut app, 80, 24);

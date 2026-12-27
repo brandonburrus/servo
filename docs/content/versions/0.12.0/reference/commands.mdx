@@ -1,0 +1,53 @@
+---
+title: CLI Commands
+description: "The servo command line: its default interactive session, global options, and the top-level command list."
+order: 40
+---
+
+Running `servo` starts Servo from a terminal. Run it without a command and it
+opens an interactive session in the current working directory.
+
+The [Interactive Sessions](/docs/use/steering-and-questions/) guide walks
+through the interactive terminal session surface.
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
+| `--permissions <mode>` | With no command, start the interactive session in permission mode `all` or `manual`. It is about that session only: `/new` goes back to `permissions.mode`. Before a command it is a usage error; for a headless run, write it after `run`. See [permission modes](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else). |
+| `-h`, `--help` | Print the root help, or the help for the command it follows. |
+| `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |
+
+## Commands
+
+| Command | Action |
+|---|---|
+| [`servo run`](/reference/commands/run/) | Run one task headlessly and exit |
+| [`servo session`](/reference/commands/session/) | List, resume, fork, rename, or inspect stored sessions |
+| [`servo skill`](/reference/commands/skill/) | List the skills a session here could load, or print one |
+| [`servo mcp`](/reference/commands/mcp/) | List, add, or remove MCP servers, see their tools, or log in to one |
+| [`servo usage`](/reference/commands/usage/) | Report the turns, requests, tokens, and cost that stored sessions used |
+| [`servo plugin`](/reference/commands/plugin/) | List the plugins this build installs, or enable or disable one |
+| [`servo sandbox`](/reference/commands/sandbox/) | Show how commands would be confined in this directory |
+| [`servo trust`](/reference/commands/trust/) | Show, grant, or revoke trust in a project directory |
+| [`servo secret`](/reference/commands/secret/) | Store, list, show, and remove secrets from the OS keychain |
+| [`servo config`](/reference/commands/config/) | List, read, set, unset, or edit keys in the user config file |
+| [`servo doctor`](/reference/commands/doctor/) | Check the installation, configuration, plugins, credentials, trust, permissions, terminal, Git, and diagnostic log without changing anything |
+| [`servo docs`](/reference/commands/docs/) | Read or search the manual built into servo |
+| [`servo help`](/reference/help/) | Show root help, or the help for one command |
+
+## Aliases
+
+Wherever a command lists, `list` works as well as `ls`: `servo session list`,
+`servo skill list`, `servo mcp list`, `servo plugin list`, `servo secret list`,
+and `servo config list`. `servo secret rm` and `servo mcp rm` also answer to
+`remove` and `delete`. Each command's help names its aliases, and
+`servo help <command> <alias>` opens the page of the spelling it stands for. The
+slash commands that list take `list` too.
+
+## Related
+
+- [Installation](/docs/install/)
+- [Set Up a Model Provider](/docs/setup-provider/)
+- [Configuration reference](/reference/configuration/)

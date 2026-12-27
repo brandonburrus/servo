@@ -22,8 +22,8 @@ and is the default executor on macOS.
   `0700` directory and `0600` file without following symlinks. A failed append
   emits a `warning` event with code `sandbox.audit` carrying a redacted message.
 
-The [`/sandbox`](/reference/slash-commands/sandbox/) slash command, which reports
-this posture, belongs to the `tui` plugin, so it stays when `sandbox` is
+The [`/sandbox`](/reference/slash-commands/sandbox/) slash command, which shows
+these limits, belongs to the `commands` plugin, so it stays when `sandbox` is
 disabled.
 
 ## Availability
@@ -62,9 +62,10 @@ back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
 and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
 `~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
 `credentials.json`, `trust.json`, `run`, `sessions`, `deleted`,
-`history`, and `logs`; and
+`history`, `logs`, `locks`, and every `*.lock` file directly in it; and
 the resolved user config file (`SERVO_CONFIG`, otherwise
-`<servo_home>/config.json`) is protected wherever it points.
+`<servo_home>/config.json`) is protected wherever it points, with the `.lock`
+file beside it.
 
 `sandbox.read_deny` adds read-denied credential and history paths, defaulting to
 `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
@@ -91,8 +92,8 @@ protected path is still denied, then deduplicated. The current command's own
 session directory is readable after the protected denies, except its host-owned
 state (`blobs`, `outputs`, `bin`, `run`, `jobs`, `plugins`, `meta.json`,
 `meta.json.tmp`, `events.jsonl`, `events.jsonl.tmp`, `lock`, `dropped`,
-`dropped.tmp`, `reaped`, `reaped.tmp`, and `unsaved`), which stays
-write-denied.
+`dropped.tmp`, `reaped`, `reaped.tmp`, `unsaved`, and `storage.json`), which
+stays write-denied. Its `lock` cannot be read either.
 
 The whole Servo home is write-denied except that private session scratch and the
 session's own worktree, so `cache` (the models.dev prices a cost limit is
@@ -308,7 +309,9 @@ port, reason, and the session and command ids when known. Host, reason, and
 command id are redacted with the session's redactor before the event or audit
 line is written. Paths, query strings, headers, and bodies are never recorded.
 Audit lines live at `<servo_home>/logs/network-denials.jsonl` in a real `0700`
-directory, opened as a `0600` file without following symlinks.
+directory, opened as a `0600` file without following symlinks. When the file
+reaches 5 MiB it becomes `network-denials.jsonl.1`, in place of the one before it,
+so the two take at most 10 MiB.
 
 A failed append emits a `warning` event with code `sandbox.audit`; a sink-less
 executor prints the redacted warning to stderr.
@@ -318,9 +321,8 @@ executor prints the redacted warning to stderr.
 Commands executed inside the harness run in the sandbox. Hosted plugin commands
 that the harness invokes over its hosted boundary run outside this containment;
 `servo sandbox status` and `/sandbox` both say so. `servo sandbox status` opens
-no session, so it always reports `escalation_grants: 0`;
-[`/permissions`](/reference/slash-commands/permissions/) lists what a session
-was granted. File entries do not hold for hosted commands.
+no session, so it always reports `escalation_grants: 0`; `/sandbox` lists what a
+session was granted. File entries do not hold for hosted commands.
 
 ## Settings
 

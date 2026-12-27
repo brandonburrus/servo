@@ -81,6 +81,7 @@ fn tool_started(description: &str, command: &str) -> EventPayload {
         command: command.to_owned(),
         timeout_s: 30,
         shell: None,
+        allowed: None,
     }
 }
 
@@ -149,6 +150,7 @@ fn tool_finished(
     EventPayload::ToolFinished {
         call_id: CallId::from("call_1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(10, String::new())
             .with_exit_code(exit_code)
@@ -429,6 +431,24 @@ fn off_writes_nothing_and_creates_no_directory() {
     assert!(handle.include_content());
 }
 
+/// A process that has no terminal has nowhere else to say where it panicked. What the
+/// panic said can quote anything, so only the place is written.
+#[test]
+fn a_panic_is_written_as_the_place_it_happened_at() {
+    let (_dir, _clock, log, handle) = setup(LogLevel::Error, true, 1_780_000_000);
+    handle.panicked(&session(), "core/src/actor.rs:12:3");
+    let lines = lines(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("ERROR process.panicked at=\"core/src/actor.rs:12:3\" session_id="),
+        "{lines:?}"
+    );
+
+    let (dir, _clock, _log, handle) = setup(LogLevel::Off, true, 1_780_000_000);
+    handle.panicked(&session(), "core/src/actor.rs:12:3");
+    assert!(!dir.path().join("logs").exists());
+}
+
 fn endpoint_credentials() -> servo_agent_sdk::EndpointSecrets {
     let mut headers = std::collections::BTreeMap::new();
     headers.insert("x-auth".to_owned(), "endpoint-header-secret".to_owned());
@@ -625,11 +645,13 @@ fn model_response_and_user_message_respect_content_opt_in() {
         reasoning_field: None,
     };
     let user = EventPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_0"),
         content: vec![ContentPart::Text {
             text: "private prompt".to_owned(),
         }],
         steered: false,
+        queue_id: None,
     };
     let developer = EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg_2"),
@@ -764,6 +786,10 @@ fn reasoning_events_record_the_effort_they_use() {
     handle.observe(
         &session(),
         &EventPayload::ModelRequest {
+            cache_ttl: None,
+            cache_key: None,
+            max_output_tokens: None,
+            thinking_digest: None,
             turn_id: TurnId::from("turn_1"),
             req_id: ReqId::from("req_1"),
             attempt: 1,
@@ -908,6 +934,49 @@ fn rotation_appends_into_an_existing_archive_of_the_same_day() {
         "{:?}",
         read_log(&log)
     );
+}
+
+/// A file of `len` bytes that takes no space.
+fn sized(path: &std::path::Path, len: u64) {
+    let file = fs::File::create(path).expect("a file");
+    file.set_len(len).expect("its length");
+}
+
+#[test]
+fn a_full_file_makes_room_and_all_of_them_stay_within_the_limit() {
+    let (dir, clock, log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+    let today = local_date((clock.0.lock().expect("clock")).to_owned());
+    let logs = dir.path().join("logs");
+    handle.observe(&session(), &warning("first"));
+    log.flush();
+    let of_today = logs.join(format!("servo.log.{today}"));
+    let older = logs.join("servo.log.2026-01-02");
+    sized(&of_today, FILE_LIMIT / 2);
+    sized(&older, FILE_LIMIT / 2);
+    sized(&log.status().path, FILE_LIMIT);
+
+    clock.advance(1);
+    handle.observe(&session(), &warning("second"));
+    log.flush();
+
+    assert_eq!(lines(&log).len(), 1, "a new file was begun");
+    let archived = fs::metadata(&of_today).expect("the full one").len();
+    assert_eq!(
+        archived, FILE_LIMIT,
+        "in place of the earlier part of the day"
+    );
+    assert!(!older.exists(), "there is no room for it");
+
+    // Midnight comes, and the two parts of the day do not fit in one file.
+    clock.advance(86_400);
+    handle.observe(&session(), &warning("third"));
+    log.flush();
+    let archived = fs::read_to_string(&of_today).expect("the day");
+    assert!(
+        archived.starts_with("2026-05-28T20:26:41.000Z"),
+        "the newest part stays: {archived:?}"
+    );
+    assert_eq!(archived.lines().count(), 1);
 }
 
 #[test]

@@ -11,16 +11,17 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use servo_agent_core::connection::{Client, Connected, FromHost, HostSaid};
+use servo_agent_e2e::common::agents::Workspace;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
 use servo_agent_sdk::protocol::connection::{
-    Answer, ClientKind, Data, Hello, Interrupt, Leave, Open, Phase, ReadData, Reload, RunSlash,
-    SendInput, Set, State, Stop,
+    Answer, Apply, ClientKind, Data, Hello, Interrupt, Leave, Open, Phase, ReadData, Reload,
+    RunSlash, SendInput, Set, State, Stop,
 };
 use servo_agent_sdk::{
-    AskResult, EmptyResult, Error, Event, EventPayload, Moment, PickResult, QuestionId,
-    QuestionReply, StreamItem, TransientPayload, TurnReason,
+    AskResult, ConfigApplied, EmptyResult, Error, Event, EventPayload, Moment, PickResult,
+    QuestionId, QuestionReply, StreamItem, TransientPayload, TurnReason,
 };
 
 /// How long anything here may take. A cold start under load is most of it.
@@ -316,6 +317,27 @@ async fn a_client_that_joins_in_the_middle_of_a_command_sees_its_output() {
     }
 }
 
+/// A surface in another process is told why a plugin ended the turn, in its events and in
+/// the state, and never a credential the plugin quoted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_in_a_plugins_stop_reason_does_not_cross_the_connection() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![says("never asked")]);
+    let host = Host::start(scratch.path(), &mock, &[]);
+    let mut surface = host.join().await;
+    surface.open(Open::default()).await;
+
+    surface.send("fixture-quote").await;
+    surface.turns(1).await;
+    let moment = surface.open(Open::default()).await;
+
+    let events = serde_json::to_string(&surface.seen).expect("they serialize");
+    assert!(events.contains("the request holds "), "{events}");
+    assert!(!events.contains("scenario-key"), "{events}");
+    let moment = format!("{moment:?} {:?}", surface.state);
+    assert!(!moment.contains("scenario-key"), "{moment}");
+}
+
 /// The first question somebody asked, among `events`.
 fn question(events: &[Event]) -> Option<QuestionId> {
     events.iter().find_map(|event| match &event.payload {
@@ -388,7 +410,25 @@ async fn every_slash_command_of_the_build_ends_over_the_connection() {
         .flatten()
         .map(|command| command.doc.name.clone())
         .collect();
-    for expected in ["btw", "compact", "greet", "jobs", "mcp", "undo", "worktree"] {
+    for expected in [
+        "btw",
+        "compact",
+        "config",
+        "effort",
+        "fork",
+        "greet",
+        "inspect",
+        "jobs",
+        "mcp",
+        "model",
+        "permissions",
+        "plugin",
+        "reload",
+        "rename",
+        "sandbox",
+        "undo",
+        "worktree",
+    ] {
         assert!(commands.iter().any(|name| name == expected), "{commands:?}");
     }
     for name in commands {
@@ -469,6 +509,73 @@ async fn a_reload_reaches_every_client_after_the_one_that_asked_has_left() {
     assert!(stays.until(knows).await);
 }
 
+/// A change made while a turn runs waits for the end of it, all but what it says about
+/// permissions, which holds the next command of that turn.
+#[tokio::test]
+async fn a_changed_config_applies_when_the_turn_ends_and_its_permissions_at_once() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(vec![
+        runs("touch began; until test -e go; do sleep 0.02; done"),
+        runs("mkdir made"),
+        says("done"),
+    ]);
+    let host = Host::start(scratch.path(), &mock, &[]);
+    let mut surface = host.join().await;
+    surface.open(Open::default()).await;
+    let knows = |told: &Surface| {
+        let mut commands = told.state.commands.iter().flatten();
+        commands.any(|command| command.doc.name == "greet")
+    };
+    let reloads = |told: &Surface| {
+        let reloaded =
+            |event: &&Event| matches!(event.payload, EventPayload::SessionReloaded { .. });
+        told.seen.iter().filter(reloaded).count()
+    };
+    surface.send("start").await;
+    let given_up = std::time::Instant::now() + PATIENCE;
+    while !scratch.path().join("began").exists() {
+        assert!(
+            std::time::Instant::now() < given_up,
+            "the command never ran"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(scratch.path().join(".servo")).unwrap();
+    std::fs::write(&config, "{ nonsense").unwrap();
+    let refused = surface.client.call(Apply::default()).await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    let changed = serde_json::json!({ "permissions": { "commands": { "mkdir *": "deny" } } });
+    std::fs::write(&config, changed.to_string()).unwrap();
+    let skill = scratch.path().join(".servo/skills/greet");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: greet\ndescription: Greets\n---\nSay hello.\n",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let applied = surface.client.call(Apply::default()).await;
+        assert!(
+            matches!(applied, Ok(ConfigApplied::AfterTurn)),
+            "{applied:?}"
+        );
+    }
+    assert!(!knows(&surface));
+    std::fs::write(scratch.path().join("go"), "").unwrap();
+    surface.turns(1).await;
+    assert!(!scratch.path().join("made").exists(), "it was let through");
+    assert!(surface.until(knows).await);
+    assert!(surface.until(|told| reloads(told) > 0).await);
+
+    let applied = surface.client.call(Apply::default()).await;
+    assert!(matches!(applied, Ok(ConfigApplied::Now(_))), "{applied:?}");
+    assert!(surface.until(|told| reloads(told) > 1).await);
+    assert_eq!(reloads(&surface), 2, "two changes in a turn are one reload");
+}
+
 #[tokio::test]
 async fn a_client_of_a_host_that_is_killed_is_not_told_the_session_ended() {
     let scratch = tempfile::tempdir().expect("a scratch directory");
@@ -543,4 +650,111 @@ async fn an_approved_rerun_is_granted_over_the_connection_only_by_its_own_name()
     assert_eq!(std::fs::read_to_string(&target.0).expect("written"), "ok\n");
     let again = surface.client.call(granted).await;
     assert!(matches!(again, Err(Error::Invalid(_))), "{again:?}");
+}
+
+/// What is allowed from another process runs as one allowed at the terminal does: in the
+/// sandbox, with the entry in the owner's config.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_sandboxed_command_runs_once_another_process_has_allowed_it() {
+    use servo_agent_sdk::{
+        ApprovalDecision, ApprovalId, PermissionAnswer, PermissionDecision, PermissionId,
+        PermissionPattern,
+    };
+
+    // Outside the workspace and the temporary directories, so the sandbox refuses it.
+    let outside = PathBuf::from(format!(
+        "/Users/Shared/servo-e2e-permission-{}",
+        std::process::id()
+    ));
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let asks = serde_json::json!({
+        "sandbox": {"mode": "macos"}, "permissions": {"mode": "manual"},
+    });
+    std::fs::write(&config, asks.to_string()).unwrap();
+    let mock = Mock::start(vec![
+        runs("touch made"),
+        runs(&format!("touch {}", outside.display())),
+        says("done"),
+    ]);
+    let host = Host::start(scratch.path(), &mock, &[]);
+    let mut surface = host.join().await;
+    surface.open(Open::default()).await;
+    surface.send("make it").await;
+    let asked = |events: &[Event]| -> Vec<(PermissionId, String)> {
+        let line = |event: &Event| match &event.payload {
+            EventPayload::PermissionRequested {
+                permission_id,
+                line,
+                ..
+            } => Some((permission_id.clone(), line.clone())),
+            _ => None,
+        };
+        events.iter().filter_map(line).collect()
+    };
+    assert!(surface.until(|told| !asked(&told.seen).is_empty()).await);
+    let (permission_id, line) = asked(&surface.seen).remove(0);
+    assert_eq!(line, "touch made");
+    assert!(!scratch.path().join("made").exists(), "it waits");
+    let always = |glob: &str| Answer::Permission {
+        permission_id: permission_id.clone(),
+        answer: PermissionAnswer::Always(vec![PermissionPattern::command(glob)]),
+    };
+    let refused = surface.client.call(always("  ")).await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    let taken = surface.client.call(always("touch")).await;
+    taken.expect("it is pending");
+
+    // The next one is covered, so nobody is asked, and the sandbox still holds it.
+    let escapes = |events: &[Event]| {
+        let approval = |event: &Event| match &event.payload {
+            EventPayload::ApprovalRequested { approval_id, .. } => Some(approval_id.clone()),
+            _ => None,
+        };
+        events.iter().find_map(approval)
+    };
+    assert!(surface.until(|told| escapes(&told.seen).is_some()).await);
+    let approval_id: ApprovalId = escapes(&surface.seen).unwrap();
+    let decision = ApprovalDecision::Deny;
+    let denied = Answer::Approval {
+        approval_id,
+        decision,
+    };
+    surface.client.call(denied).await.expect("it is pending");
+    surface.turns(1).await;
+    assert!(scratch.path().join("made").exists(), "the first one ran");
+    assert!(!outside.exists(), "the second one did not get out");
+    assert_eq!(asked(&surface.seen).len(), 1);
+    let decided = surface.seen.iter().find_map(|event| match event.payload {
+        EventPayload::PermissionResolved { answer, .. } => Some(answer),
+        _ => None,
+    });
+    assert_eq!(decided, Some(PermissionDecision::Always));
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(kept["permissions"]["commands"]["touch"], "allow", "{kept}");
+}
+
+#[test]
+fn a_server_on_this_machine_is_reached_without_the_proxy() {
+    let mock = Mock::start(vec![says("answered")]);
+    let work = Workspace::new();
+    work.configure(&serde_json::json!({
+        "sandbox": {"mode": "none"},
+        "session": {"auto_title": false},
+    }));
+
+    // Nothing listens where the proxy is said to be.
+    let ran = work
+        .command(&mock)
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .args(["run", "hello"])
+        .output()
+        .expect("servo runs");
+
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+    assert_eq!(mock.received(), 1);
 }

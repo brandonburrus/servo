@@ -269,6 +269,16 @@ fn a_section_value_of_the_wrong_kind_is_refused_by_its_full_key() {
             "true or false",
         ),
         (
+            json!({"session": {"on_disconnect": true}}),
+            "session.on_disconnect",
+            "a string",
+        ),
+        (
+            json!({"session": {"on_ask_detached": 10}}),
+            "session.on_ask_detached",
+            "a string",
+        ),
+        (
             json!({"telemetry": {"otlp": 1}}),
             "telemetry.otlp",
             "an object",
@@ -324,6 +334,14 @@ fn a_value_outside_its_allowed_set_is_refused_with_the_accepted_spellings() {
         (
             json!({"trust": {"deny_behavior": "ask"}}),
             "quit or no_config",
+        ),
+        (
+            json!({"session": {"on_disconnect": "quit"}}),
+            "detach, finish_turn, or stop",
+        ),
+        (
+            json!({"session": {"on_ask_detached": "fail"}}),
+            "wait, refuse, or a time such as 10m",
         ),
         (
             json!({"permissions": {"approval": {"headless": "maybe"}}}),
@@ -487,7 +505,7 @@ fn an_endpoint_without_an_address_says_where_to_put_one() {
             providers.insert("acme".to_owned(), ProviderConfig::default());
         }
         let error = endpoint_for(
-            "acme",
+            ("acme", None),
             &mut providers,
             &BTreeMap::new(),
             overrides,
@@ -520,7 +538,8 @@ fn an_address_from_the_environment_is_not_used_over_one_pinned_on_the_command_li
     ]);
     let mut providers = BTreeMap::from([("acme".to_owned(), provider)]);
 
-    let endpoint = endpoint_for("acme", &mut providers, &env, true, &pinned).expect("an endpoint");
+    let endpoint =
+        endpoint_for(("acme", None), &mut providers, &env, true, &pinned).expect("an endpoint");
 
     assert_eq!(endpoint.base_url, "https://flag.test");
     assert_eq!(endpoint.key, KeySource::Secret("flag-secret".to_owned()));
@@ -537,7 +556,7 @@ fn a_provider_naming_two_key_sources_is_refused_rather_than_guessing() {
     let mut providers = BTreeMap::from([("acme".to_owned(), provider)]);
 
     let error = endpoint_for(
-        "acme",
+        ("acme", None),
         &mut providers,
         &BTreeMap::new(),
         false,

@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
 use servo_agent_sdk::testing::FakeSession;
@@ -9,17 +10,25 @@ use crate::testing::{agents, definition, fake};
 
 /// A surface that keeps what it is told, and whether that was a short answer.
 #[derive(Default)]
-struct Surface(Mutex<Vec<(String, bool)>>);
+struct Surface {
+    said: Mutex<Vec<(String, bool)>>,
+    /// Whether the command said that it did its work.
+    done: AtomicBool,
+}
 
 #[async_trait]
 impl FrontendServices for Surface {
     fn print(&self, markdown: &str) {
-        self.0.lock().unwrap().push((markdown.to_owned(), false));
+        self.said.lock().unwrap().push((markdown.to_owned(), false));
     }
 
     fn notice(&self, kind: NoticeKind, message: &str) {
         assert_eq!(kind, NoticeKind::Feedback);
-        self.0.lock().unwrap().push((message.to_owned(), true));
+        self.said.lock().unwrap().push((message.to_owned(), true));
+    }
+
+    fn done(&self) {
+        self.done.store(true, Ordering::SeqCst);
     }
 
     async fn ask(&self, _: &str) -> Result<String> {
@@ -56,7 +65,7 @@ async fn answered(slash: &AgentsSlash, args: &str, session: &Arc<FakeSession>) -
         .run(args, &surface, Arc::clone(session) as _)
         .await
         .unwrap();
-    let printed = surface.0.lock().unwrap();
+    let printed = surface.said.lock().unwrap();
     assert_eq!(printed.len(), 1, "one line gets one answer");
     printed[0].clone()
 }
@@ -238,6 +247,46 @@ async fn send_and_stop_reach_the_agent_they_name() {
         ),
     ] {
         assert_eq!(typed(args, &session).await, said, "{args}");
+    }
+}
+
+/// Whether `/agents <args>` says that it did its work.
+async fn did_its_work(args: &str, session: &Arc<FakeSession>) -> bool {
+    let slash = AgentsSlash::new(Arc::new(agents(json!({}), Vec::new())));
+    let surface = Surface::default();
+    slash
+        .run(args, &surface, Arc::clone(session) as _)
+        .await
+        .unwrap();
+    surface.done.into_inner()
+}
+
+/// The word that answers is all there is to see of any of these. An agent that has ended
+/// is as stopped as it was asked to be, and that there are none is what a list was asked.
+#[tokio::test]
+async fn an_agent_listed_started_told_or_stopped_is_work_done() {
+    let session = session();
+    for args in ["", "start Fix it", "send 1 also this", "stop 1", "stop 1"] {
+        assert!(did_its_work(args, &session).await, "/agents {args}");
+    }
+}
+
+#[tokio::test]
+async fn what_agents_refuses_is_not_work_done() {
+    let session = session();
+    typed("start Fix it", &session).await;
+    for args in [
+        "list all",
+        "start",
+        "start --bogus t",
+        "start --agent nobody t",
+        "send 1",
+        "send 9 hello",
+        "stop",
+        "stop 1 9",
+        "dance",
+    ] {
+        assert!(!did_its_work(args, &session).await, "/agents {args}");
     }
 }
 

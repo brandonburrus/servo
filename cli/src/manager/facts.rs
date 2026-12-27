@@ -1,7 +1,8 @@
 //! What a run's own flags need to be known about its model, checked before anything is
 //! stored or sent.
 
-use std::time::SystemTime;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 use servo_agent_sdk::{OpenOptions, SpendLimits};
@@ -9,6 +10,9 @@ use servo_agent_sdk::{OpenOptions, SpendLimits};
 use crate::app::Prepared;
 use crate::args::Fail;
 use crate::assemble::due_catalog;
+
+/// How long the first session on a machine waits for the catalog.
+pub(crate) const FIRST_CATALOG: Duration = Duration::from_secs(3);
 
 /// Refuse a flag the model is not known to be able to keep.
 pub(super) fn check(prepared: &Prepared, open: &OpenOptions) -> Result<(), Fail> {
@@ -47,24 +51,41 @@ fn priced(prepared: &Prepared) -> bool {
 /// fetched, when a flag needs a fact from a catalog that is due to be. The first run on
 /// a machine has none yet, and would otherwise be refused before it ever asked for one.
 ///
+/// An interactive session waits too, though not for long, when there is no catalog at all:
+/// it would go without prices, windows, and effort levels until it ends, and ask a gateway
+/// over the wrong API.
+///
 /// It blocks on the fetch, so it runs on a thread the runtime set aside for that.
 pub(super) fn informed(
     prepared: Prepared,
     open: &OpenOptions,
     again: impl FnOnce() -> Result<Prepared, Fail>,
 ) -> Result<Prepared, Fail> {
-    if !missing(&prepared, open) {
+    let limit = if missing(&prepared, open) {
+        Duration::MAX
+    } else if open.asks && prepared.config.catalog.is_empty() {
+        FIRST_CATALOG
+    } else {
         return Ok(prepared);
-    }
+    };
     let Some((url, path)) = due_catalog(&prepared, SystemTime::now()) else {
         return Ok(prepared);
     };
-    let fetch = servo_agent_core::refresh_models_dev(&url, &path, SystemTime::now());
-    match tokio::runtime::Handle::current().block_on(fetch) {
-        Ok(()) => again(),
+    if tokio::runtime::Handle::current().block_on(fetched(url, path, limit)) {
+        again()
+    } else {
         // What is missing stays missing, and the check says so.
-        Err(_) => Ok(prepared),
+        Ok(prepared)
     }
+}
+
+/// Whether the catalog at `url` came to `path` within `limit`. One that takes longer goes
+/// on by itself, for the next session.
+pub(crate) async fn fetched(url: String, path: PathBuf, limit: Duration) -> bool {
+    let fetch = tokio::spawn(async move {
+        servo_agent_core::refresh_models_dev(&url, &path, SystemTime::now()).await
+    });
+    matches!(tokio::time::timeout(limit, fetch).await, Ok(Ok(Ok(()))))
 }
 
 /// Refuse limits nothing would keep.

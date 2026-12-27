@@ -103,7 +103,7 @@ fn remove_moved(path: &Path) -> io::Result<()> {
 
 /// Remove `path` and everything below it, following no link. Nothing there is
 /// success, and so is another process removing the same tree at the same time.
-fn remove_tree(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_tree(path: &Path) -> io::Result<()> {
     let (mut attempts, mut openings) = (0, 0);
     loop {
         let removed = match fs::symlink_metadata(path) {

@@ -12,6 +12,8 @@ fn the_last_turn_begins_at_the_message_that_opened_it() {
     assert_eq!(last_turn(&info), Some(2), "a steered message opens nothing");
     info.entries[4] = entry("msg_5", "developer", 10);
     assert_eq!(last_turn(&info), Some(4), "a wake does");
+    info.entries[4] = entry("msg_5", "outside", 10);
+    assert_eq!(last_turn(&info), Some(4), "text from elsewhere does");
     assert_eq!(last_turn(&ContextInfo::default()), None);
 }
 

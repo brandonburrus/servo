@@ -204,6 +204,7 @@ pub(crate) struct Dirs {
     /// Empty when the host named no project.
     pub(crate) project: Vec<PathBuf>,
     pub(crate) project_root: Option<PathBuf>,
+    pub(crate) home: Option<PathBuf>,
     /// Whether the project's own files may define agents.
     pub(crate) project_trusted: bool,
     /// Entries that could not be used here, one line each.
@@ -245,6 +246,7 @@ impl Dirs {
                 .flat_map(|root| relative.iter().map(|dir| root.join(dir)))
                 .collect(),
             project_root,
+            home: host.home().map(Path::to_path_buf),
             project_trusted: host.project_trusted(),
             warnings,
         })

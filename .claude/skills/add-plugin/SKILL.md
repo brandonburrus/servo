@@ -31,7 +31,7 @@ A plugin is one crate under `plugins/<name>/` that depends only on `servo-agent-
 | `cli/Cargo.toml` | The dependency |
 | `cli/src/plugins.rs` | One line in `builtins()`, which is the load order. Gate it with a feature if the default build leaves it out |
 | `cli/src/plugins/tests.rs` | A test that the build links it |
-| `plugins/tui/src/commands.rs` | A slash command's place in `LISTED`, the order of `/help` and completion |
+| `plugins/tui/src/commands.rs` | A slash command's place in `LISTED`, the order of `/help` and completion. One added to the `tui` or `commands` plugin also needs a place in `OFFERED`, the order `/help <partial>` completes in |
 
 A crate ships unless its manifest sets `publish = []`. Set `publish = true` and stop there: `scripts/publish-plan.py` derives the release set and order, so add no crate name or count to a script, a doc, or the release skill. The first version is published by `/release` like any other.
 

@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures::FutureExt as _;
 use servo_agent_sdk::protocol::connection::{
-    ActivityState, Adornment, GuardState, ModelState, Phase, PromptState, SessionState, SlashState,
-    State, TurnEnd,
+    ActivityState, Adornment, AgentsState, GuardState, ModelState, Phase, PromptState,
+    SessionState, SlashState, State, TurnEnd,
 };
 use servo_agent_sdk::{
-    CommandDoc, FrontendHost, Presentation, PromptAdornment, PromptAdornmentEnv, SandboxPosture,
-    SessionHandle, SlashCommandEntry, StatusContribution,
+    AgentInfo, CommandDoc, FrontendHost, Presentation, PromptAdornment, PromptAdornmentEnv,
+    SandboxPosture, SessionHandle, SlashCommandEntry, StatusContribution,
 };
 
 /// How long a branch is believed before it is read again. Nothing tells the host that
@@ -31,6 +32,8 @@ struct Live {
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
     display: Presentation,
+    /// Nothing until they were listed once.
+    agents: Option<Vec<AgentInfo>>,
     branch: Option<(Instant, PathBuf, Option<String>)>,
 }
 
@@ -43,6 +46,7 @@ impl Default for Live {
             adornments: Vec::new(),
             statuses: Vec::new(),
             display: Presentation::default(),
+            agents: None,
             branch: None,
         }
     }
@@ -80,6 +84,31 @@ impl Surfaces {
         }
     }
 
+    /// Take it up again if the session's commands are others by now. A session can load its
+    /// plugins again by itself, when a turn ends, and they are new objects each time.
+    pub(super) fn catch_up(&self, host: &FrontendHost, session: &Arc<dyn SessionHandle>) {
+        let now = host
+            .surfaces()
+            .and_then(|surfaces| surfaces.slash_commands(session));
+        let Some(now) = now else { return };
+        let same = {
+            let live = self.live();
+            live.commands.len() == now.len()
+                && live
+                    .commands
+                    .iter()
+                    .zip(&now)
+                    .all(|(up, now)| Arc::ptr_eq(up, now))
+        };
+        if !same {
+            self.refresh(host, session);
+        }
+    }
+
+    pub(super) fn list_agents(&self, agents: Vec<AgentInfo>) {
+        self.live().agents = Some(agents);
+    }
+
     /// The command `name` spells, by its own name or an alias.
     pub(super) fn command(&self, name: &str) -> Option<Arc<SlashCommandEntry>> {
         let live = self.live();
@@ -94,7 +123,7 @@ impl Surfaces {
 
     pub(super) fn docs(&self) -> Vec<CommandDoc> {
         let commands = self.live().commands.clone();
-        commands.iter().map(|command| described(command)).collect()
+        commands.iter().map(|command| command.doc()).collect()
     }
 
     /// What a surface shows around the conversation, as it is now. The commands are left
@@ -105,21 +134,25 @@ impl Surfaces {
             .background()
             .map(|background| background.active_ids())
             .unwrap_or_default();
-        let agents = session.agent_load();
+        let load = session.agent_load();
         let model = ModelState::new(session.model(), session.reasoning());
         // A path that is not UTF-8 cannot be told, and would keep the rest from being.
         let cwd = session.cwd().filter(|cwd| cwd.to_str().is_some());
         let sandbox = session.sandbox().filter(writable);
+        let read_denied = session
+            .read_denied()
+            .filter(|denied| denied.iter().all(|path| path.to_str().is_some()));
         let phase = match (activity.ended, activity.busy) {
             (true, _) => Phase::Ended,
             (false, true) => Phase::Working,
             (false, false) => Phase::Idle,
         };
-        let (branch, display, commands, statuses, adornments) = {
+        let (branch, display, agents, commands, statuses, adornments) = {
             let mut live = self.live();
             (
                 cwd.as_deref().and_then(|cwd| live.branch(cwd)),
-                live.display,
+                live.display.clone(),
+                live.agents.clone(),
                 (live.replaced != told.0).then(|| {
                     told.0 = live.replaced;
                     live.commands.clone()
@@ -138,7 +171,7 @@ impl Surfaces {
             .with_busy(activity.busy)
             .with_turn_ms(activity.turn_ms)
             .with_background_jobs(jobs.len())
-            .with_agents(agents.running + agents.queued);
+            .with_agents(load.running + load.queued);
         let adornments = adornments
             .iter()
             .filter_map(|adornment| {
@@ -156,21 +189,26 @@ impl Surfaces {
                 SessionState::new(session.id())
                     .with_cwd(cwd)
                     .with_title(session.title())
-                    .with_branch(branch),
+                    .with_branch(branch)
+                    .with_read_denied(read_denied),
             ))
-            .with_activity(Some(ActivityState::new(
-                phase,
-                activity.last.as_deref().map(TurnEnd::from),
-            )))
+            .with_activity(Some(
+                ActivityState::new(phase, activity.last.as_deref().map(TurnEnd::from))
+                    .with_turn_started_at_ms(activity.turn_started_at_ms)
+                    .with_standing(Some(session.standing())),
+            ))
             .with_guard(Some(GuardState::new(sandbox, session.approval_report())))
+            // A session answers this at once. One that had to wait would hold up the rest.
+            .with_permissions(session.permissions().now_or_never().and_then(Result::ok))
             .with_model(Some(model))
             .with_jobs(Some(jobs))
+            .with_agents(agents.map(|list| AgentsState::new(load, list)))
             .with_display(Some(display))
             .with_commands(commands.map(|commands| {
                 commands
                     .iter()
                     .map(|command| {
-                        SlashState::new(described(command), command.cancellable(), command.echoed())
+                        SlashState::new(command.doc(), command.cancellable(), command.echoed())
                     })
                     .collect()
             }))
@@ -206,19 +244,73 @@ fn writable(posture: &SandboxPosture) -> bool {
         .all(|path| path.to_str().is_some())
 }
 
-fn described(command: &SlashCommandEntry) -> CommandDoc {
-    CommandDoc::new(command.name(), command.summary())
-        .with_usage(command.usage())
-        .with_kind(command.kind().map(ToOwned::to_owned))
-        .with_details(command.details())
-        .with_aliases(
-            command
-                .aliases()
-                .into_iter()
-                .map(ToOwned::to_owned)
-                .collect(),
-        )
-        .with_subcommands(command.subcommands())
+/// `state` as a client may be told it: `clean` goes over every text that a person, a
+/// model, or a plugin wrote. A name, an ID, and a path stay as they are, as they do in the
+/// events, since a client goes by them. The title is clean already.
+pub(super) fn redacted(mut state: State, clean: impl Fn(&str) -> String) -> State {
+    let clean = &clean;
+    if let Some(session) = &mut state.session {
+        session.title = session.title.as_deref().map(clean);
+    }
+    if let Some(agents) = &mut state.agents {
+        let list = std::mem::take(&mut agents.list);
+        let list = list.into_iter().map(|agent| redacted_agent(agent, clean));
+        agents.list = list.collect();
+    }
+    if let Some(permissions) = &mut state.permissions {
+        let entries = permissions
+            .entries
+            .iter_mut()
+            .map(|entry| &mut entry.pattern);
+        for glob in entries.chain(&mut permissions.answers) {
+            glob.pattern = clean(&glob.pattern);
+        }
+    }
+    let last = state.activity.as_mut().and_then(|it| it.last_turn.as_mut());
+    if let Some(stopped_by) = last.and_then(|turn| turn.stopped_by.as_mut()) {
+        stopped_by.reason = clean(&stopped_by.reason);
+        stopped_by.hint = stopped_by.hint.as_deref().map(clean);
+    }
+    if let Some(prompt) = &mut state.prompt {
+        prompt.status = prompt.status.as_deref().map(clean);
+        for span in prompt.adornments.iter_mut().flat_map(|it| &mut it.spans) {
+            span.text = clean(&span.text);
+        }
+    }
+    for command in state.commands.iter_mut().flatten() {
+        redact_doc(&mut command.doc, clean);
+    }
+    state
+}
+
+/// The help of a command can be a skill's own description, which anyone may have written.
+fn redact_doc(doc: &mut CommandDoc, clean: &impl Fn(&str) -> String) {
+    for text in [&mut doc.usage, &mut doc.summary, &mut doc.details] {
+        *text = clean(text);
+    }
+    for doc in &mut doc.subcommands {
+        redact_doc(doc, clean);
+    }
+    let Some(section) = &mut doc.section else {
+        return;
+    };
+    for text in [&mut section.about, &mut section.empty] {
+        *text = clean(text);
+    }
+    for entry in &mut section.entries {
+        let facts = entry.facts.iter_mut().map(|(_, says)| says);
+        for text in facts.chain([&mut entry.summary, &mut entry.text]) {
+            *text = clean(text);
+        }
+    }
+}
+
+/// The same for one agent. Its label is clean before it is kept.
+pub(super) fn redacted_agent(mut agent: AgentInfo, clean: impl Fn(&str) -> String) -> AgentInfo {
+    agent.task = clean(&agent.task);
+    agent.reason = agent.reason.as_deref().map(&clean);
+    agent.activity = agent.activity.as_deref().map(&clean);
+    agent
 }
 
 /// The branch the working tree that holds `dir` is on, or `None` outside one and with

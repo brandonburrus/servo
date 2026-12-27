@@ -21,6 +21,16 @@
 //! | `cwd`, `pid` | where, and in which process, the server runs |
 //! | `elicit` | a form or URL question asked through MRTR, answered back as JSON |
 //!
+//! One that is [offering](Fixture::offering) has these too:
+//!
+//! | Prompt or resource | What it gives the plugin |
+//! |---|---|
+//! | `review` | a prompt with an argument that is needed and one that is not |
+//! | `greet me` | a prompt with no arguments, whose name cannot be typed as it is |
+//! | `guide://money` | a resource with a title and Markdown |
+//! | `guide://logo` | a resource that is an image |
+//! | `api://{name}` | an address with a place to fill in, with suggestions |
+//!
 //! `ask` and `many` are callable without being listed: they exercise protocol
 //! responses and a hundred-tool listing without changing the server tools the
 //! user-facing help scenarios count.
@@ -34,9 +44,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
-    ElicitRequestParams, Implementation, InputRequest, InputRequests, InputRequiredResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CompleteRequestParams, CompleteResult,
+    CompletionInfo, ContentBlock, ElicitRequest, ElicitRequestParams, GetPromptRequestParams,
+    GetPromptResponse, GetPromptResult, Implementation, InputRequest, InputRequests,
+    InputRequiredResult, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
+    ListToolsResult, PaginatedRequestParams, Prompt, PromptArgument, PromptMessage,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ResourceTemplate, Role, ServerCapabilities, ServerConfig, Tool,
     ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
@@ -63,6 +77,8 @@ pub(crate) struct Fixture {
     tags: Tags,
     /// A JSON file with more of them, read again for every `tools/list`.
     tag_file: Option<PathBuf>,
+    /// Whether it has prompts and resources besides its tools.
+    offers: bool,
     die: Die,
 }
 
@@ -81,6 +97,7 @@ impl Fixture {
             many: AtomicBool::new(false),
             tags: Tags::default(),
             tag_file: None,
+            offers: false,
             die,
         }
     }
@@ -101,6 +118,12 @@ impl Fixture {
     /// for them by name, so another process can change one while the server runs.
     pub(crate) fn tagging_from(mut self, file: Option<PathBuf>) -> Self {
         self.tag_file = file;
+        self
+    }
+
+    /// A fixture that has prompts and resources when `offers` says so.
+    pub(crate) fn offering(mut self, offers: bool) -> Self {
+        self.offers = offers;
         self
     }
 
@@ -251,13 +274,22 @@ fn integer_argument(arguments: &Map<String, Value>, key: &str) -> Result<i64, Er
 
 impl ServerHandler for Fixture {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(
-            ServerCapabilities::builder()
-                .enable_tools()
-                .enable_tool_list_changed()
-                .build(),
-        )
-        .with_server_info(Implementation::new("mcp-fixture", "0.0.0"))
+        let mut capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_tool_list_changed()
+            .build();
+        if self.offers {
+            let offers = ServerCapabilities::builder()
+                .enable_prompts()
+                .enable_resources()
+                .enable_completions()
+                .build();
+            capabilities.prompts = offers.prompts;
+            capabilities.resources = offers.resources;
+            capabilities.completions = offers.completions;
+        }
+        ServerConfig::new(capabilities)
+            .with_server_info(Implementation::new("mcp-fixture", "0.0.0"))
     }
 
     async fn list_tools(
@@ -269,6 +301,111 @@ impl ServerHandler for Fixture {
             std::future::pending::<()>().await;
         }
         Ok(ListToolsResult::with_all_items(self.tools()))
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        let number = PromptArgument::new("number")
+            .with_description("The pull request.")
+            .with_required(true);
+        let focus = PromptArgument::new("focus").with_description("What to look at most closely.");
+        let mut prompts = vec![
+            Prompt::new(
+                "review",
+                Some("Review a pull request against the guidelines."),
+                Some(vec![number, focus]),
+            ),
+            Prompt::new("greet me", Some("Say hello."), None),
+        ];
+        if self.grown.load(Ordering::SeqCst) {
+            prompts.push(Prompt::new("grown", None::<String>, None));
+        }
+        Ok(ListPromptsResult::with_all_items(prompts))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        let arguments = request.arguments.unwrap_or_default();
+        let text = match request.name.as_str() {
+            "review" => {
+                let number = string_argument(&arguments, "number")?;
+                let focus = string_argument(&arguments, "focus").unwrap_or("everything");
+                format!("Review pull request {number}. Look at {focus} most closely.")
+            }
+            "greet me" => "Say hello to me.".to_owned(),
+            other => {
+                let problem = format!("unknown prompt `{other}`");
+                return Err(ErrorData::invalid_params(problem, None));
+            }
+        };
+        Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).into())
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let money = Resource::new("guide://money", "money")
+            .with_title("Money and rounding")
+            .with_description("How prices are stored and rounded.")
+            .with_mime_type("text/markdown");
+        let logo = Resource::new("guide://logo", "logo").with_mime_type("image/png");
+        Ok(ListResourcesResult::with_all_items(vec![money, logo]))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+        let page = ResourceTemplate::new("api://{name}", "page").with_title("Any API page");
+        Ok(ListResourceTemplatesResult::with_all_items(vec![page]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let uri = request.uri;
+        let contents = match uri.as_str() {
+            "guide://money" => ResourceContents::text("# Money\n\nRound once, on the total.", &uri),
+            "guide://logo" => {
+                use base64::Engine as _;
+                let data = base64::engine::general_purpose::STANDARD.encode(PNG_SIGNATURE);
+                ResourceContents::blob(data, &uri).with_mime_type("image/png")
+            }
+            _ => match uri.strip_prefix("api://") {
+                Some(name) => ResourceContents::text(format!("The page of {name}."), &uri),
+                None => {
+                    let problem = format!("there is no resource {uri}");
+                    return Err(ErrorData::resource_not_found(problem, None));
+                }
+            },
+        };
+        Ok(ReadResourceResult::new(vec![contents]).into())
+    }
+
+    async fn complete(
+        &self,
+        request: CompleteRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CompleteResult, ErrorData> {
+        let values = ["orders", "order-lines", "customers"]
+            .into_iter()
+            .filter(|name| name.starts_with(&request.argument.value))
+            .map(str::to_owned)
+            .collect();
+        let completion = CompletionInfo::new(values)
+            .map_err(|problem| ErrorData::internal_error(problem, None))?;
+        Ok(CompleteResult::new(completion))
     }
 
     async fn call_tool(
@@ -320,6 +457,10 @@ impl ServerHandler for Fixture {
             }
             "grow" => {
                 self.grown.store(true, Ordering::SeqCst);
+                if self.offers {
+                    let told = context.peer.notify_prompt_list_changed().await;
+                    told.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+                }
                 context
                     .peer
                     .notify_tool_list_changed()

@@ -8,18 +8,19 @@ use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    CommandLevel, CommittedPayload, CreateOpts, Event, FrontendHost, ListFilter, Listing,
-    NoticeKind, Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
-    SlashCommand,
+    CommandLevel, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind, Page, PickItem,
+    Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, ResumeOpts,
+    SessionId, SessionMeta, SessionSurfaces, Sessions, SlashCommand, TurnId,
 };
 use tokio::sync::Notify;
 
 use super::*;
-use crate::agents::fake::{FakeTree, event};
+use crate::agents::fake::FakeTree;
 use crate::app::SETTLE;
 use crate::commands::tests::{ThemeManager, meta};
 use crate::frontend::tests::{Compacts, Fixed, Goes, Quiet, Unloadable, entry};
+use crate::queue::fake::FakeQueue;
+use crate::sessions::fake::{FakeLibrary, runs, saved};
 use crate::terminal::Keyboard;
 
 /// Something the host is asked for, which takes until the test says what it came to.
@@ -72,6 +73,8 @@ pub(crate) struct Host {
     unplaced: Mutex<Option<Error>>,
     session: OnceLock<Arc<FakeTree>>,
     closed: Mutex<Vec<(SessionId, EndReason)>>,
+    /// What it was told of each session a surface left, which it does not end.
+    left: Mutex<Vec<EndReason>>,
     /// The surface, and how many frames it had drawn when it asked for the project.
     shared: OnceLock<std::sync::Weak<Shared>>,
     frames: OnceLock<usize>,
@@ -85,6 +88,11 @@ pub(crate) struct Host {
     statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
     /// What closing a session comes to, when it takes until the test says so.
     pub(crate) closes: Mutex<Option<Arc<Step<Result<()>>>>>,
+    /// What the project of a session elsewhere comes to; there is nothing to settle without
+    /// one. And the folders it was asked about.
+    elsewhere: Mutex<Option<StartupStep>>,
+    settled_in: Mutex<Vec<std::path::PathBuf>>,
+    resumed: Mutex<Vec<ResumeOpts>>,
 }
 
 impl Host {
@@ -96,6 +104,10 @@ impl Host {
         self.session().took.lock().expect("not poisoned").clone()
     }
 
+    pub(crate) fn left(&self) -> Vec<EndReason> {
+        self.left.lock().expect("not poisoned").clone()
+    }
+
     pub(crate) fn closed(&self) -> Vec<EndReason> {
         let closed = self.closed.lock().expect("not poisoned");
         closed.iter().map(|(_, reason)| *reason).collect()
@@ -103,7 +115,7 @@ impl Host {
 
     /// The project is settled as `answer`, without anything to ask.
     fn settles(&self, answer: StartupAnswer) {
-        self.startup.comes_to(Ok(StartupStep::Ready(answer)));
+        self.startup.comes_to(Ok(StartupStep::ready(answer)));
     }
 
     /// The project is settled and the session opens.
@@ -126,7 +138,8 @@ impl Sessions for Host {
         self.opened().await
     }
 
-    async fn resume(&self, _opts: ResumeOpts) -> Result<Opened> {
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+        self.resumed.lock().expect("not poisoned").push(opts);
         self.opened().await
     }
 
@@ -152,6 +165,11 @@ impl Sessions for Host {
         }
     }
 
+    async fn leave(&self, _session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.left.lock().expect("not poisoned").push(reason);
+        Ok(())
+    }
+
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
         Err(Error::Invalid("this manager cannot fork".to_owned()))
     }
@@ -165,6 +183,13 @@ impl SessionControl for Host {
             .frames
             .set(shared.map_or(0, |shared| shared.drawn().len()));
         self.startup.ask().await
+    }
+
+    async fn startup_in(&self, dir: &std::path::Path) -> Result<StartupStep> {
+        let mut settled = self.settled_in.lock().expect("not poisoned");
+        settled.push(dir.to_path_buf());
+        let step = self.elsewhere.lock().expect("not poisoned").take();
+        Ok(step.unwrap_or(StartupStep::ready(StartupAnswer::proceed())))
     }
 
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
@@ -216,6 +241,20 @@ impl Desk {
     }
 
     fn with(start: FrontendStart) -> Self {
+        Self::on(start, None, None)
+    }
+
+    /// The same on a host that can set providers up.
+    pub(crate) fn over(start: FrontendStart, providers: Option<Arc<dyn ProviderAdmin>>) -> Self {
+        Self::on(start, None, providers)
+    }
+
+    /// A desk whose host has `library` and can set `providers` up.
+    fn on(
+        start: FrontendStart,
+        library: Option<Arc<FakeLibrary>>,
+        providers: Option<Arc<dyn ProviderAdmin>>,
+    ) -> Self {
         let host = Arc::new(Host::default());
         let (typed, mut keys) = mpsc::unbounded_channel();
         let mut app = blank(&start, Keymap::default(), History::at(None));
@@ -223,11 +262,16 @@ impl Desk {
             app.cwd = "~/project".to_owned();
         }
         let signals = Arc::new(Signals::none());
-        let shared = Arc::new(Shared::detached_with(
-            app,
-            FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
-                .with_config(Arc::new(ThemeManager::new())),
-        ));
+        let mut offers = FrontendHost::new(Arc::clone(&host) as Arc<dyn Sessions>)
+            .with_control(Arc::clone(&host) as Arc<dyn SessionControl>)
+            .with_config(Arc::new(ThemeManager::new()));
+        if let Some(library) = library {
+            offers = offers.with_library(library);
+        }
+        if let Some(providers) = &providers {
+            offers = offers.with_providers(Arc::clone(providers));
+        }
+        let shared = Arc::new(Shared::detached_with(app, offers));
         let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
         shared.read_with(Keyboard::reading(Some(keys)));
         let _ = host.shared.set(Arc::downgrade(&shared));
@@ -235,6 +279,7 @@ impl Desk {
             sessions: Arc::clone(&host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(&host) as Arc<dyn SessionControl>),
             surfaces: Some(Arc::clone(&host) as Arc<dyn SessionSurfaces>),
+            providers,
         };
         let running = tokio::spawn(crate::frontend::show(
             Arc::clone(&shared),
@@ -261,6 +306,11 @@ impl Desk {
         for c in text.chars() {
             self.press(KeyCode::Char(c), KeyModifiers::NONE);
         }
+    }
+
+    pub(crate) fn pastes(&self, text: &str) {
+        let paste = Input::Paste(text.to_owned());
+        self.typed.send(Ok(paste)).expect("the surface reads keys");
     }
 
     /// Type `text` and send it.
@@ -345,6 +395,57 @@ async fn the_directory_is_blank_until_a_resumed_session_says_it() {
     assert_ne!(desk.shared.app().cwd, "");
 }
 
+/// The log says what was sent and not what still waits, so the session is asked for that.
+#[tokio::test(start_paused = true)]
+async fn what_waits_in_a_session_is_in_the_dock_once_it_is_open() {
+    let holds = |session: &FakeTree, unsent: &str, queued: &str| {
+        let mut queue = FakeQueue::default();
+        queue.left(unsent.into());
+        queue.waits(queued.into(), TurnId::new("t2"));
+        *session.queue.lock().expect("not poisoned") = Some(queue);
+    };
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let session = desk.host.session();
+    holds(session, "left over", "theirs");
+    session.turn.send_replace(true);
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.shows("theirs").await;
+    desk.shows("Not sent · left over").await;
+    assert!(desk.shared.app().status.busy());
+
+    // The same for one that is opened in its place.
+    session.turn.send_replace(false);
+    desk.until("at rest", |desk| !desk.shared.app().status.busy())
+        .await;
+    let other = FakeTree::of([]);
+    holds(&other, "left there", "another");
+    *desk.host.other.lock().expect("not poisoned") = Some(other);
+    desk.host.open.comes_to(Ok(()));
+    desk.sends("/new");
+    desk.shows("another").await;
+    desk.shows("Not sent · left there").await;
+    assert!(!desk.screen().contains("theirs"));
+}
+
+/// Nothing sends one but the person, so the surface is at rest with it and leaves without a
+/// question.
+#[tokio::test(start_paused = true)]
+async fn what_was_not_sent_is_no_work_to_ask_about_on_leaving() {
+    let desk = Desk::new();
+    desk.shared.replace_slash_commands(Vec::new());
+    let mut queue = FakeQueue::default();
+    queue.left("left over".into());
+    *desk.host.session().queue.lock().expect("not poisoned") = Some(queue);
+    desk.host.goes_on();
+    desk.ready().await;
+    desk.shows("Not sent · left over").await;
+    assert!(!desk.shared.app().status.busy());
+    desk.sends("/quit");
+    assert_eq!(desk.ends().await.expect("it leaves"), 0);
+}
+
 /// The values come in without moving anything that was on the screen.
 #[tokio::test(start_paused = true)]
 async fn the_model_and_effort_are_blank_until_the_session_has_them() {
@@ -405,7 +506,7 @@ async fn lines_sent_early_go_to_the_session_in_order() {
         .await;
     desk.host.session().turn.send_replace(false);
     desk.until("sent both", |desk| {
-        desk.host.took().len() + desk.shared.app().queued.len() > 1
+        desk.host.took().len() + desk.shared.app().queue.queued().len() > 1
     })
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -452,15 +553,11 @@ async fn the_mode_key_is_no_answer_to_the_startup_question() {
     assert!(!desk.host.answered.asked());
 }
 
-/// Files are the workspace's, and so is what a slash means: neither is known before the
-/// session, so nothing is read or looked up before then.
+/// What a slash means is the session's to say, so a line is looked at for names once there
+/// is one.
 #[tokio::test(start_paused = true)]
-async fn a_held_line_takes_its_files_from_the_session_and_pasted_text_stays_text() {
-    let workspace = tempfile::tempdir().expect("a workspace");
-    std::fs::write(workspace.path().join("a.txt"), "alpha").expect("write");
+async fn a_held_line_names_its_files_to_the_session_and_pasted_text_stays_text() {
     let desk = Desk::new();
-    *desk.host.session().log.lock().expect("not poisoned") =
-        vec![created(&workspace.path().display().to_string())];
     desk.sends("read @a.txt");
     desk.typed
         .send(Ok(Input::Paste("/x".to_owned())))
@@ -474,11 +571,10 @@ async fn a_held_line_takes_its_files_from_the_session_and_pasted_text_stays_text
     desk.until("sent both", |desk| desk.host.took().len() == 2)
         .await;
     let took = desk.host.took();
-    assert!(
-        took[0].starts_with("read @a.txt") && took[0].contains("alpha"),
-        "{took:?}"
-    );
-    assert_eq!(took[1], "/x", "it was pasted, so it runs nothing");
+    assert_eq!(took, ["read @a.txt", "/x"], "a pasted slash runs nothing");
+    let session = desk.host.session();
+    let named = session.named.lock().expect("not poisoned").clone();
+    assert_eq!(named, ["@a.txt"]);
 }
 
 /// A command runs between turns: one that was held is not refused for the turn ahead of
@@ -660,6 +756,48 @@ async fn lines_sent_before_a_start_that_fails_or_is_declined_are_kept_to_recall(
     }
 }
 
+/// The first throws the draft away, as it does in a session, and says what the next does.
+/// The host never answers here, so nothing else ends the start.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_a_start_that_does_not_end() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("hello");
+    desk.draft_is("hello").await;
+
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("Checking project trust, press Ctrl+C again to quit")
+        .await;
+    assert_eq!(desk.shared.app().input.text(), "");
+
+    // Somebody who goes on writing did not ask to leave.
+    desk.writes("more");
+    desk.until("said no longer", |desk| !desk.screen().contains("again"))
+        .await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.press(
+        KeyCode::Modifier(crossterm::event::ModifierKeyCode::LeftControl),
+        KeyModifiers::CONTROL,
+    );
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
+}
+
+/// A draft that comes between, or anything else that takes the key, holds nobody.
+#[tokio::test(start_paused = true)]
+async fn a_second_ctrl_c_leaves_whatever_the_first_was_taken_for() {
+    let desk = Desk::new();
+    desk.shows("Checking project trust").await;
+    desk.writes("one");
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.shows("press Ctrl+C again to quit").await;
+    desk.pastes("two");
+    desk.draft_is("two").await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(desk.ends().await, Ok(0));
+}
+
 /// Somebody who leaves on purpose has let go of what they had sent.
 #[tokio::test(start_paused = true)]
 async fn lines_sent_before_the_person_leaves_are_not_kept() {
@@ -818,6 +956,26 @@ async fn what_the_project_brings_is_on_the_surface_of_the_session() {
         CommandLevel::Output,
         "and the next one"
     );
+}
+
+/// Vim editing is on from the first frame, and once the project is settled it is
+/// what the config with the project's says.
+#[tokio::test(start_paused = true)]
+async fn vim_editing_is_on_before_the_session_and_after_it() {
+    let vim = || Presentation::default().with_editing_mode(servo_agent_sdk::EditingMode::Vim);
+    let desk = Desk::with(FrontendStart::default().with_presentation(vim()));
+    desk.writes("one two");
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.writes("diwx");
+    desk.draft_is("one").await;
+    desk.shows("NORMAL").await;
+    desk.host
+        .settles(StartupAnswer::proceed().with_presentation(Some(vim())));
+    desk.host.open.comes_to(Ok(()));
+    desk.ready().await;
+    desk.writes("u");
+    desk.draft_is("one ").await;
+    desk.shows("NORMAL").await;
 }
 
 /// A prompt adornment that draws its own name.
@@ -1015,9 +1173,7 @@ async fn the_first_line_of_all_takes_the_startup_warnings_down() {
 #[tokio::test(start_paused = true)]
 async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
     let desk = warned(&["fix it"]).await;
-    desk.host.session().commit(CommittedPayload::TurnStarted {
-        turn_id: servo_agent_sdk::TurnId::new("turn"),
-    });
+    desk.host.session().begins();
     desk.until("running", |desk| desk.shared.app().turn.is_some())
         .await;
     assert!(desk.still_warns());
@@ -1033,7 +1189,7 @@ async fn a_line_that_joins_an_early_turn_takes_the_startup_warnings_down() {
 #[tokio::test(start_paused = true)]
 async fn a_command_behind_early_lines_leaves_the_startup_warnings_up() {
     let desk = warned(&["fix it", "then test it"]).await;
-    desk.sends("/permissions");
+    desk.sends("/help");
     desk.host.session().finish_turn(TurnReason::Completed);
     desk.until("the second is sent", |desk| desk.host.took().len() == 2)
         .await;
@@ -1332,9 +1488,12 @@ async fn what_waits_behind_a_prompt_the_session_would_not_take_comes_back() {
     desk.until("given back", |desk| desk.waiting() == 0).await;
     settled().await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    desk.draft_is("fix it").await;
+    assert!(desk.recall().contains(&"!make".to_owned()));
+    let why = "of the error above";
     assert_eq!(
         desk.notices(),
-        ["1 command was not run because of the error above; it is back in the prompt"],
+        [unsent(why), unrun(why)],
         "no turn failed, for there was none"
     );
 }
@@ -1438,6 +1597,7 @@ async fn words_sent_after_a_failed_command_are_held_to_their_own_turn() {
 enum Did {
     Nothing,
     Says,
+    SaysDone,
     Warns,
     Prints,
     WarnsAndPrints,
@@ -1472,6 +1632,10 @@ impl SlashCommand for Does {
         match self.0 {
             Did::Nothing => {}
             Did::Says => services.notice(NoticeKind::Feedback, "nothing was changed"),
+            Did::SaysDone => {
+                services.done();
+                services.notice(NoticeKind::Feedback, "it is changed");
+            }
             Did::Warns => services.warn(&warning),
             Did::Prints => services.print("the report"),
             Did::WarnsAndPrints => {
@@ -1518,7 +1682,12 @@ fn behind_does(did: Did) -> Desk {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_command_seen_to_do_its_work_is_sent() {
-    for did in [Did::Prints, Did::WarnsAndPrints, Did::Floats(true)] {
+    for did in [
+        Did::SaysDone,
+        Did::Prints,
+        Did::WarnsAndPrints,
+        Did::Floats(true),
+    ] {
         let desk = behind_does(did);
         desk.until("sent", |desk| !desk.host.took().is_empty())
             .await;
@@ -1597,8 +1766,6 @@ async fn what_waits_behind_a_page_and_a_question_comes_back() {
 async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
     for (line, said) in [
         ("/resume nosuchsession", "There is no session"),
-        ("/fork", "This session has no finished turn to fork"),
-        ("/model no/such", "could not be switched"),
         ("/theme bogus", "No theme is named bogus"),
         ("/changelog", "No changelog is installed"),
         ("/help nosuch", "There is no command named /nosuch"),
@@ -1614,16 +1781,7 @@ async fn what_waits_behind_a_builtin_that_refuses_comes_back() {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_builtin_that_does_its_work_is_sent() {
-    for line in [
-        "/model",
-        "/effort",
-        "/help",
-        "/help quit",
-        "/sandbox",
-        "/permissions",
-        "/theme light",
-        "/agents",
-    ] {
+    for line in ["/help quit", "/theme light", "/agents"] {
         let desk = released_command(line);
         desk.until(line, |desk| !desk.host.took().is_empty()).await;
         assert_eq!(desk.host.took(), ["then this"], "{line}");
@@ -1641,7 +1799,7 @@ fn released_command(line: &str) -> Desk {
 
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_a_list_left_with_escape_comes_back() {
-    for (line, title) in [("/resume", "Resume which session?"), ("/theme", "Theme")] {
+    for (line, title) in [("/resume", "Open which session?"), ("/theme", "Theme")] {
         let desk = Desk::new();
         desk.shared.replace_slash_commands(Vec::new());
         *desk.host.stored.lock().expect("not poisoned") =
@@ -1742,8 +1900,28 @@ async fn a_session_that_opens_after_the_person_left_is_closed() {
         host.open.comes_to(Ok(()));
         assert_eq!(desk.ends().await, Ok(0), "{leave:?}");
         assert_eq!(host.closed(), [EndReason::Completed], "{leave:?}");
+        assert!(host.left().is_empty(), "{leave:?}");
         assert!(host.took().is_empty());
     }
+}
+
+/// One that is served to its surfaces may be at work, or be shown by another of them, which
+/// nobody was asked about.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_can_do_without_this_surface_goes_on_when_the_person_left() {
+    let desk = Desk::new();
+    desk.host.settles(StartupAnswer::proceed());
+    desk.until("asked for the session", |desk| desk.host.open.asked())
+        .await;
+    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    desk.until("gone", |desk| desk.shared.gone()).await;
+    let host = Arc::clone(&desk.host);
+    *host.session().hosted.lock().expect("one at a time") =
+        Some((1, servo_agent_sdk::Standing::default()));
+    host.open.comes_to(Ok(()));
+    assert_eq!(desk.ends().await, Ok(0));
+    assert_eq!(host.left(), [EndReason::Completed]);
+    assert!(host.closed().is_empty());
 }
 
 /// Settling a project can take as long as a slow disk does, and nobody waits for it who
@@ -1811,7 +1989,8 @@ async fn a_termination_signal_leaves_at_any_point_of_the_opening() {
     let host = Arc::clone(&desk.host);
     host.open.comes_to(Ok(()));
     assert_eq!(desk.ends().await, Ok(3), "while the session is opened");
-    assert_eq!(host.closed(), [EndReason::Interrupted]);
+    assert_eq!(host.left(), [EndReason::Interrupted]);
+    assert!(host.closed().is_empty(), "nobody chose to end it");
 }
 
 /// A terminal that is gone has nobody at it, and says so rather than waiting for a key.
@@ -1853,6 +2032,7 @@ async fn without_a_terminal_the_project_is_still_what_is_reported_first() {
             sessions: Arc::clone(host) as Arc<dyn Sessions>,
             control: Some(Arc::clone(host) as Arc<dyn SessionControl>),
             surfaces: None,
+            providers: None,
         };
         let nowhere = nowhere.clone();
         async move {
@@ -1873,7 +2053,8 @@ async fn without_a_terminal_the_project_is_still_what_is_reported_first() {
     let host = Arc::new(Host::default());
     host.goes_on();
     assert_eq!(run(&host).await, Err(nowhere.clone()));
-    assert_eq!(host.closed(), [EndReason::Error], "it is not left open");
+    assert_eq!(host.left(), [EndReason::Error], "it is given back");
+    assert!(host.closed().is_empty(), "nobody chose to end it");
 
     let host = Arc::new(Host::default());
     host.settles(StartupAnswer::stop());
@@ -1937,26 +2118,236 @@ async fn keys_typed_before_the_terminal_answered_grant_nothing() {
     assert_eq!(*desk.host.agreed.lock().expect("not poisoned"), [true]);
 }
 
-/// The event a session working in `cwd` begins with.
-fn created(cwd: &str) -> Event {
-    event(
-        1,
-        CommittedPayload::SessionCreated {
-            schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
-            session_id: SessionId::new("tree"),
-            parent_id: None,
-            depth: 0,
-            cwd: cwd.to_owned(),
-            model: "m".to_owned(),
-            provider: "p".to_owned(),
-            api: "chat_completions".to_owned(),
-            executor: "host".to_owned(),
-            servo_version: "0.0.0".to_owned(),
-            plugins: Vec::new(),
-            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("0".repeat(64)),
-            system_prompt_blob: servo_agent_sdk::BlobRef::new(""),
-            reasoning_effort: None,
-            forked_from: None,
-        },
+/// One session that runs and a saved one, each in a project of its own.
+fn two_sessions() -> Arc<FakeLibrary> {
+    let since = "2026-01-01T00:00:00.000Z";
+    let here = std::env::current_dir().expect("a directory");
+    let state = servo_agent_sdk::RunningState::Idle;
+    FakeLibrary::of(
+        [runs("api", "Rate limiter", "/work/api", state, since, "")],
+        [saved(
+            "docs",
+            "Docs search",
+            &here.display().to_string(),
+            since,
+        )],
     )
+}
+
+/// A desk with a session on it and others to go to.
+async fn among_others() -> Desk {
+    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None);
+    desk.shared.replace_slash_commands(Vec::new());
+    desk.host.goes_on();
+    desk.ready().await;
+    desk
+}
+
+fn named(id: &str) -> Arc<FakeTree> {
+    let tree = FakeTree::of([]);
+    *tree.id.lock().expect("not poisoned") = SessionId::new(id);
+    tree
+}
+
+impl Desk {
+    /// The next session that is opened is `session`.
+    fn opens(&self, session: &Arc<FakeTree>) {
+        *self.host.other.lock().expect("not poisoned") = Some(Arc::clone(session));
+        self.host.open.comes_to(Ok(()));
+    }
+
+    async fn lists(&self) {
+        self.press(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        self.shows("Docs search").await;
+    }
+
+    async fn list_is_gone(&self) {
+        self.until("gone", |desk| desk.shared.app().sessions.is_none())
+            .await;
+    }
+}
+
+/// What was not sent stays with the session it was written in.
+#[tokio::test(start_paused = true)]
+async fn each_session_keeps_what_was_not_sent_in_it() {
+    let desk = among_others().await;
+    let first = Arc::clone(desk.host.session());
+    let second = named("api");
+    desk.writes("for the first");
+    desk.lists().await;
+    desk.opens(&second);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.list_is_gone().await;
+    desk.draft_is("").await;
+    assert!(
+        desk.host
+            .settled_in
+            .lock()
+            .expect("not poisoned")
+            .is_empty(),
+        "one that runs has settled its project"
+    );
+
+    desk.writes("for the second");
+    desk.lists().await;
+    desk.writes("/docs");
+    desk.opens(&first);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.list_is_gone().await;
+    desk.draft_is("for the first").await;
+    assert_eq!(desk.host.settled_in.lock().expect("not poisoned").len(), 1);
+
+    desk.lists().await;
+    desk.opens(&second);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.list_is_gone().await;
+    desk.draft_is("for the second").await;
+}
+
+/// The screen goes away as it came, with nothing changed under it.
+#[tokio::test(start_paused = true)]
+async fn leaving_the_list_leaves_the_session_as_it_was() {
+    for line in [None, Some("/sessions"), Some("/resume")] {
+        let desk = among_others().await;
+        match line {
+            Some(line) => {
+                desk.sends(line);
+                desk.shows("Docs search").await;
+            }
+            None => {
+                desk.writes("half a line");
+                desk.lists().await;
+            }
+        }
+        desk.press(KeyCode::Esc, KeyModifiers::NONE);
+        desk.list_is_gone().await;
+        desk.draft_is(line.map_or("half a line", |_| "")).await;
+        assert!(desk.host.left().is_empty());
+    }
+}
+
+/// A line sent behind `/sessions` while the session was still opening was not meant for it.
+#[tokio::test(start_paused = true)]
+async fn what_waits_behind_the_list_is_not_sent_to_the_session_under_it() {
+    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None);
+    desk.shared.replace_slash_commands(Vec::new());
+    desk.sends("/sessions");
+    desk.sends("then this");
+    desk.host.goes_on();
+    desk.shows("Docs search").await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.draft_is("then this").await;
+    settled().await;
+    assert!(desk.host.took().is_empty());
+}
+
+/// Whoever says no is back at the list, with what they wrote where it was.
+#[tokio::test(start_paused = true)]
+async fn a_project_that_is_not_trusted_is_asked_about_over_the_list() {
+    let desk = among_others().await;
+    desk.writes("half a line");
+    let ask = |desk: &Desk| {
+        *desk.host.elsewhere.lock().expect("not poisoned") = Some(question());
+        desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    };
+    desk.lists().await;
+    desk.writes("/docs");
+    ask(&desk);
+    desk.shows("Trust this project?").await;
+    desk.host.answered.comes_to(Ok(StartupAnswer::stop()));
+    stood().await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.shows("its project is not trusted").await;
+    assert!(desk.shared.app().sessions.is_some());
+
+    ask(&desk);
+    desk.shows("Trust this project?").await;
+    desk.host.answered.comes_to(Ok(StartupAnswer::proceed()));
+    let docs = named("docs");
+    desk.opens(&docs);
+    desk.takes_the_first_row().await;
+    desk.list_is_gone().await;
+    desk.draft_is("").await;
+    let agreed = desk.host.agreed.lock().expect("not poisoned").clone();
+    assert_eq!(agreed, [false, true]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_cannot_be_opened_says_why_on_the_list() {
+    let desk = among_others().await;
+    desk.lists().await;
+    let refused = Error::Locked("another servo has it".to_owned());
+    desk.host.open.comes_to(Err(refused));
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("another servo has it").await;
+    assert!(desk.host.left().is_empty(), "the session is still here");
+}
+
+fn at_the_list() -> FrontendStart {
+    FrontendStart::default().with_sessions(true)
+}
+
+/// Nothing is opened before the person has picked it.
+#[tokio::test(start_paused = true)]
+async fn a_start_at_the_list_opens_the_session_that_is_picked() {
+    let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
+    desk.shows("Docs search").await;
+    settled().await;
+    assert!(!desk.host.open.asked() && !desk.host.startup.asked());
+
+    let refused = Error::Locked("another servo has it".to_owned());
+    desk.host.open.comes_to(Err(refused));
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("another servo has it").await;
+
+    *desk.host.elsewhere.lock().expect("not poisoned") = Some(question());
+    desk.writes("/docs");
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("Trust this project?").await;
+    desk.host.answered.comes_to(Ok(StartupAnswer::stop()));
+    stood().await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.shows("its project is not trusted").await;
+
+    *desk.host.elsewhere.lock().expect("not poisoned") = Some(question());
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.shows("Trust this project?").await;
+    desk.host.answered.comes_to(Ok(StartupAnswer::proceed()));
+    desk.host.open.comes_to(Ok(()));
+    desk.takes_the_first_row().await;
+    desk.ready().await;
+    assert!(desk.shared.app().sessions.is_none());
+    let resumed = desk.host.resumed.lock().expect("not poisoned");
+    let targets: Vec<_> = resumed.iter().map(|opts| opts.target.clone()).collect();
+    let id = |id: &str| servo_agent_sdk::ResumeTarget::Id(id.to_owned());
+    assert_eq!(targets, [id("api"), id("docs")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_at_the_list_can_be_left_with_no_session() {
+    for (code, held) in [
+        (KeyCode::Esc, KeyModifiers::NONE),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL),
+    ] {
+        let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
+        desk.shows("Docs search").await;
+        desk.press(code, held);
+        let host = Arc::clone(&desk.host);
+        assert_eq!(desk.ends().await.expect("it leaves"), 0);
+        assert!(!host.open.asked());
+    }
+}
+
+/// The session comes after they have left, and goes on without them.
+#[tokio::test(start_paused = true)]
+async fn leaving_while_one_is_opened_lets_go_of_it() {
+    let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
+    desk.shows("Docs search").await;
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("asked for", |desk| desk.host.open.asked()).await;
+    desk.press(KeyCode::Esc, KeyModifiers::NONE);
+    desk.host.open.comes_to(Ok(()));
+    let host = Arc::clone(&desk.host);
+    assert_eq!(desk.ends().await.expect("it leaves"), 0);
+    assert_eq!(host.left().len() + host.closed().len(), 1);
 }

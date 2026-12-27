@@ -82,22 +82,32 @@ fn config(args: ConfigArgs) -> Command {
 
 #[test]
 fn config_reads_each_sub_command() {
-    let list = config(ConfigArgs::List { json: false });
+    let list = config(ConfigArgs::List {
+        json: false,
+        resolved: false,
+    });
     assert_eq!(parse_args(&["config"]).unwrap(), list);
     assert_eq!(parse_args(&["config", "list"]).unwrap(), list);
     assert_eq!(parse_args(&["config", "ls"]).unwrap(), list);
     assert_eq!(
         parse_args(&["config", "--json"]).unwrap(),
-        config(ConfigArgs::List { json: true })
+        config(ConfigArgs::List {
+            json: true,
+            resolved: false,
+        })
     );
     assert_eq!(
         parse_args(&["config", "ls", "--json"]).unwrap(),
-        config(ConfigArgs::List { json: true })
+        config(ConfigArgs::List {
+            json: true,
+            resolved: false,
+        })
     );
     assert_eq!(
         parse_args(&["config", "get", "tui.bash_verbosity"]).unwrap(),
         config(ConfigArgs::Get {
-            key: "tui.bash_verbosity".to_owned()
+            key: "tui.bash_verbosity".to_owned(),
+            resolved: false,
         })
     );
     assert_eq!(
@@ -110,7 +120,7 @@ fn config_reads_each_sub_command() {
     assert_eq!(
         parse_args(&["config", "unset", "tui.bash_verbosity"]).unwrap(),
         config(ConfigArgs::Unset {
-            key: "tui.bash_verbosity".to_owned()
+            key: "tui.bash_verbosity".to_owned(),
         })
     );
     assert_eq!(
@@ -270,6 +280,12 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
     assert!(Access::AgentBash.denies_overrides(&[]).is_none());
     let run = parse_args(&["run", "task"]).expect("a run");
     let doctor = parse_args(&["doctor"]).expect("a doctor report");
+    for name in ["SERVO_MODELS_DEV_URL", "SERVO_API_KEY_ENV"] {
+        let fail = Access::AgentBash
+            .denies_env_overrides_with(&run, |asked| (asked == name).then(|| "x".into()))
+            .expect("an env override is refused");
+        assert!(fail.to_string().contains(name), "{fail}");
+    }
     let fail = Access::AgentBash
         .denies_env_overrides_with(&run, |name| {
             (name == "SERVO_BASE_URL").then(|| "http://x".into())
@@ -518,7 +534,10 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
         parse_args(&["session", "list", "--all"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
-            json: false
+            running: false,
+            archived: false,
+            json: false,
+            limit: None
         })
     );
     assert_eq!(
@@ -885,8 +904,15 @@ fn permissions_names_a_mode_for_a_session_or_a_run() {
     };
     assert_eq!(args.permissions, Some(PermissionMode::All));
 
+    assert_eq!(
+        parse_args(&["--permissions", "auto"]).unwrap(),
+        Command::Tui(TerminalArgs {
+            permissions: Some(PermissionMode::Auto),
+            ..TerminalArgs::default()
+        })
+    );
+
     for bad in [
-        &["--permissions", "auto"][..],
         &["--permissions"][..],
         &["run", "--permissions", "none", "x"][..],
         // Before a command it would name no session, and saying nothing would
@@ -904,7 +930,7 @@ fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
         let mut line = vec!["run", "x"];
         line.extend(flags);
         match parse_args(&line) {
-            Ok(Command::Run(args)) => Ok(args.end_on_ask),
+            Ok(Command::Run(args)) => Ok(args.on_ask == Some(OnAsk::Fail)),
             Ok(other) => panic!("not a run: {other:?}"),
             Err(fail) => Err(fail),
         }
@@ -914,6 +940,17 @@ fn on_ask_ends_the_run_only_when_it_is_told_to_fail() {
     assert!(ends(&["--on-ask", "fail"]).unwrap());
     assert!(ends(&["--on-ask", "ask"]).is_err());
     assert!(ends(&["--on-ask"]).is_err());
+}
+
+#[test]
+fn a_question_can_only_wait_for_somebody_who_can_come() {
+    let args = ["run", "-d", "--on-ask", "wait", "x"];
+    let Command::Run(run) = parse_args(&args).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(run.on_ask, Some(OnAsk::Wait));
+    let fail = parse_args(&["run", "--on-ask", "wait", "x"]).unwrap_err();
+    assert_eq!(fail.to_string(), "--on-ask wait needs --detach");
 }
 
 #[test]
@@ -975,7 +1012,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
     let command = parse_args(&["run", "--json", "-m", "local/llama", "-q", "do it"]).unwrap();
     assert_eq!(
         command,
-        Command::Run(RunArgs {
+        Command::Run(Box::new(RunArgs {
             task: Task::Text("do it".to_owned()),
             json: true,
             no_stream: false,
@@ -987,14 +1024,24 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             resume: None,
             approve: None,
             permissions: None,
-            end_on_ask: false,
+            on_ask: None,
             worktree: WorktreeChoice::Auto,
             attach: Vec::new(),
+            from: None,
             output_schema: None,
             limits: SpendLimits::default(),
             max_time: None,
             no_session: false,
-        })
+            name: None,
+            detach: false,
+            base: None,
+            fork: false,
+            read_only: false,
+            simple: false,
+            trust: false,
+            allow: Vec::new(),
+            deny: Vec::new(),
+        }))
     );
 }
 
@@ -1204,27 +1251,60 @@ fn inspect_request_needs_a_session_and_a_number() {
 }
 
 #[test]
-fn a_bare_session_lists_and_ls_says_the_same() {
+fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
     let listed = Command::Session(SessionArgs::Ls {
         all: false,
+        running: false,
+        archived: false,
         json: false,
+        limit: None,
     });
-    assert_eq!(parse_args(&["session"]).unwrap(), listed);
     assert_eq!(parse_args(&["session", "ls"]).unwrap(), listed);
     assert_eq!(
         parse_args(&["session", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
-            json: true
+            running: false,
+            archived: false,
+            json: true,
+            limit: None
         })
     );
     assert_eq!(
         parse_args(&["session", "ls", "--all", "--json"]).unwrap(),
         Command::Session(SessionArgs::Ls {
             all: true,
-            json: true
+            running: false,
+            archived: false,
+            json: true,
+            limit: None
         })
     );
+}
+
+#[test]
+fn the_running_sessions_are_asked_for_with_and_without_ls() {
+    let running = |json| {
+        Command::Session(SessionArgs::Ls {
+            all: false,
+            running: true,
+            archived: false,
+            json,
+            limit: None,
+        })
+    };
+    for args in [
+        &["session", "--running"][..],
+        &["session", "ls", "--running"],
+    ] {
+        assert_eq!(parse_args(args).unwrap(), running(false), "{args:?}");
+    }
+    assert_eq!(
+        parse_args(&["session", "ls", "--running", "--json"]).unwrap(),
+        running(true)
+    );
+    let refused = parse_args(&["session", "ls", "--running=yes"]).unwrap_err();
+    assert!(refused.to_string().contains("--running"), "{refused}");
 }
 
 #[test]
@@ -1288,7 +1368,7 @@ fn resume_takes_its_id_on_the_flag() {
 
 fn run_of(argv: &[&str]) -> RunArgs {
     match parse_args(argv).unwrap() {
-        Command::Run(args) => args,
+        Command::Run(args) => *args,
         other => panic!("expected run, got {other:?}"),
     }
 }
@@ -1453,6 +1533,7 @@ fn an_agent_bash_call_cannot_ask_for_a_worktree() {
     for argv in [
         &["run", "--worktree", "x"][..],
         &["run", "--worktree=fix", "x"][..],
+        &["run", "-r", "01ABC", "--fork", "x"][..],
     ] {
         let command = invoke(argv).unwrap();
         let fail = Access::AgentBash.denied(&command).expect("refused");
@@ -1582,7 +1663,7 @@ fn a_terminal_session_takes_the_model_effort_and_worktree_run_takes() {
         model: Some("a/b".to_owned()),
         effort: effort("low"),
         worktree: WorktreeChoice::Off,
-        prompt: None,
+        ..TerminalArgs::default()
     };
     let options = [
         "--permissions",
@@ -1895,7 +1976,7 @@ fn help_names_the_command_to_describe() {
 fn the_index_carries_no_command_options() {
     let index = help(HelpTopic::Root, Access::Human);
     assert!(index.contains("Commands:"));
-    for flag in ["--json", "--no-stream", "--quiet", "--agent"] {
+    for flag in ["--json", "--no-stream", "--quiet", "--trust"] {
         assert!(!index.contains(flag), "root help mentions {flag}");
     }
     assert!(!index.contains("a small coding agent with one tool"));
@@ -1915,7 +1996,7 @@ fn run_help_names_every_exit_code_a_run_can_give() {
         "1 on a model or tool failure",
         "2 on a usage or config problem",
         "3 when interrupted",
-        "4 when a budget limit stopped the turn",
+        "4 when a budget or time limit stopped it",
         "6 when the answer does not fit --output-schema",
     ] {
         assert!(
@@ -1932,7 +2013,7 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
     for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
         assert!(run.contains(flag), "run help is missing {flag}");
     }
-    assert!(!run.contains("--all"), "run help borrowed a sessions flag");
+    assert!(!run.contains("--all "), "run help borrowed a sessions flag");
     assert!(!run.contains("--cmd"), "run help still offers --cmd");
 
     let session = help(HelpTopic::Session, Access::Human);
@@ -1942,13 +2023,8 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
     }
 
     let fork = help(HelpTopic::SessionFork, Access::Human);
-    assert!(fork.starts_with("Usage: servo session fork <id> [--at <turn>]"));
+    assert!(fork.starts_with("Usage: servo session fork <id> [--at <turn>] [--here]"));
     assert!(fork.contains("--at <turn>"));
-    assert_eq!(
-        help(HelpTopic::SessionFork, Access::AgentBash),
-        fork,
-        "forking is not interactive, so an agent reads the same page"
-    );
     assert!(
         !session.contains("--all"),
         "the session index borrowed a ls flag"
@@ -1965,6 +2041,9 @@ fn a_command_help_lists_its_own_options_and_nothing_else() {
         HelpTopic::Session,
         HelpTopic::SessionLs,
         HelpTopic::SessionResume,
+        HelpTopic::SessionStop,
+        HelpTopic::SessionSend,
+        HelpTopic::SessionWait,
         HelpTopic::SessionFork,
         HelpTopic::SessionRename,
         HelpTopic::SessionInspect,
@@ -2070,22 +2149,60 @@ fn an_option_at_the_wrong_level_points_at_the_sub_command_help() {
 
 #[test]
 fn a_session_sub_command_that_is_not_one_is_refused() {
-    let error = parse_args(&["session", "rm"]).unwrap_err();
-    assert_eq!(error.problem, "session rm is not a sub-command");
+    let error = parse_args(&["session", "drop"]).unwrap_err();
+    assert_eq!(error.problem, "session drop is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, resume, fork, move, rename, and inspect"
+        "the sub-commands are ls, search, resume, stop, send, wait, fork, take, move, export, archive, unarchive, keep, rm, rename, and inspect"
     );
+}
+
+#[test]
+fn search_takes_words_and_its_options() {
+    let search = |args: &[&str]| match parse_args(&[&["session", "search"], args].concat()) {
+        Ok(Command::Session(SessionArgs::Search(args))) => Ok(args),
+        Ok(other) => panic!("{other:?}"),
+        Err(fail) => Err(fail.problem),
+    };
+    let plain = search(&["token", "bucket"]).expect("a search");
+    assert_eq!(plain.text, "token bucket");
+    assert!(!plain.here && !plain.json && plain.since.is_none() && plain.limit.is_none());
+    let all = search(&[
+        "--here",
+        "--since",
+        "2026-12-18",
+        "--limit",
+        "3",
+        "--json",
+        "x",
+    ]);
+    let all = all.expect("a search");
+    assert!(all.here && all.json);
+    assert_eq!(all.since.expect("a day").as_str(), "2026-12-18");
+    assert_eq!(all.limit, Some(3));
+
+    for (args, problem) in [
+        (&[][..], "session search needs the words to look for"),
+        (&["  "], "session search needs the words to look for"),
+        (&["x", "--since", "May"], "--since May is not a date"),
+        (
+            &["x", "--since", "2026-12-18", "--since", "2026-12-19"],
+            "--since was given twice",
+        ),
+        (
+            &["x", "--limit", "0"],
+            "--limit 0 is not a whole number of at least 1",
+        ),
+    ] {
+        assert_eq!(search(args).unwrap_err(), problem);
+    }
 }
 
 #[test]
 fn fork_takes_an_id_and_an_optional_turn() {
     assert_eq!(
         parse_args(&["session", "fork", "01ABC"]).unwrap(),
-        Command::Session(SessionArgs::Fork {
-            id: "01ABC".to_owned(),
-            at: None
-        })
+        Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC")))
     );
     for args in [
         &["session", "fork", "01ABC", "--at", "3"][..],
@@ -2093,13 +2210,14 @@ fn fork_takes_an_id_and_an_optional_turn() {
     ] {
         assert_eq!(
             parse_args(args).unwrap(),
-            Command::Session(SessionArgs::Fork {
-                id: "01ABC".to_owned(),
-                at: Some(3)
-            }),
+            Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC").at(3))),
             "{args:?}"
         );
     }
+    assert_eq!(
+        parse_args(&["session", "fork", "01ABC", "--here"]).unwrap(),
+        Command::Session(SessionArgs::Fork(ForkOpts::new("01ABC").with_here(true)))
+    );
     assert_eq!(
         parse_args(&["session", "fork", "--help"]).unwrap(),
         Command::Help(HelpTopic::SessionFork)
@@ -2108,6 +2226,58 @@ fn fork_takes_an_id_and_an_optional_turn() {
         parse_args(&["help", "session", "fork"]).unwrap(),
         Command::Help(HelpTopic::SessionFork)
     );
+}
+
+#[test]
+fn take_asks_unless_it_is_told_not_to() {
+    let take = |how| {
+        let id = "01ABC".to_owned();
+        Command::Session(SessionArgs::Take { id, how })
+    };
+    for (args, how) in [
+        (&["session", "take", "01ABC"][..], TakeHow::Ask),
+        (&["session", "take", "--yes", "01ABC"][..], TakeHow::Yes),
+        (&["session", "take", "01ABC", "--undo"][..], TakeHow::Undo),
+    ] {
+        assert_eq!(parse_args(args).unwrap(), take(how), "{args:?}");
+    }
+    for (args, problem) in [
+        (&["take"][..], "session take needs the fork to take from"),
+        (
+            &["take", "01ABC", "01DEF"][..],
+            "session take takes one session id",
+        ),
+        (
+            &["take", "01ABC", "--yes", "--undo"][..],
+            "--yes and --undo cannot be combined",
+        ),
+    ] {
+        let line = [&["session"][..], args].concat();
+        assert_eq!(parse_args(&line).unwrap_err().problem, problem);
+    }
+    assert_eq!(
+        parse_args(&["session", "take", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionTake)
+    );
+}
+
+#[test]
+fn fork_takes_which_files_it_starts_with() {
+    for (name, files) in [("turn", ForkFiles::Turn), ("now", ForkFiles::Now)] {
+        assert_eq!(
+            parse_args(&["session", "fork", "01ABC", "--files", name]).unwrap(),
+            Command::Session(SessionArgs::Fork(
+                ForkOpts::new("01ABC").with_files(Some(files))
+            ))
+        );
+    }
+    let error = parse_args(&["session", "fork", "01ABC", "--files", "then"]).unwrap_err();
+    assert_eq!(error.problem, "--files then is not known");
+    let both = ["session", "fork", "01ABC", "--here", "--files", "turn"];
+    let error = parse_args(&both).unwrap_err();
+    assert_eq!(error.problem, "--files turn does not go with --here");
+    let both = ["session", "fork", "01ABC", "--here", "--files", "now"];
+    assert!(parse_args(&both).is_ok());
 }
 
 #[test]
@@ -2202,10 +2372,16 @@ fn an_agent_may_rename_a_session() {
 }
 
 #[test]
-fn an_agent_may_fork_a_session() {
+fn an_agent_may_not_fork_a_session() {
     let fork = invoke(&["session", "fork", "01ABC"]).unwrap();
-    assert!(Access::AgentBash.denied(&fork).is_none());
-    assert!(help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
+    let denied = Access::AgentBash.denied(&fork).expect("it is refused");
+    assert!(
+        denied
+            .problem
+            .contains("servo session fork is not available"),
+        "{denied}"
+    );
+    assert!(!help(HelpTopic::Session, Access::AgentBash).contains("fork <id>"));
 }
 
 #[test]
@@ -2585,6 +2761,14 @@ fn the_mcp_forms_refuse_what_they_cannot_read() {
             "--scope",
         ),
         (&["mcp", "login"][..], "mcp login needs a server name"),
+        (&["mcp", "logout"][..], "mcp logout needs a server name"),
+        (&["mcp", "logout", "a", "b"][..], "one server name"),
+        (&["mcp", "add-json"][..], "mcp add-json needs"),
+        (
+            &["mcp", "add-json", "a", "{}", "--scope", "global"][..],
+            "global is not a scope",
+        ),
+        (&["mcp", "add-json", "a", "{}", "--bogus"][..], "--bogus"),
         (&["mcp", "login", "a", "b"][..], "one server name"),
         (&["mcp", "approve"][..], "mcp approve needs a server name"),
         (&["mcp", "approve", "a", "b"][..], "one server name"),
@@ -2636,6 +2820,10 @@ fn every_mcp_help_topic_is_reachable() {
         (&["mcp", "rm", "--help"][..], HelpTopic::McpRm),
         (&["mcp", "remove", "-h"][..], HelpTopic::McpRm),
         (&["mcp", "login", "--help"][..], HelpTopic::McpLogin),
+        (&["mcp", "logout", "--help"][..], HelpTopic::McpLogout),
+        (&["mcp", "add-json", "--help"][..], HelpTopic::McpAddJson),
+        (&["help", "mcp", "logout"][..], HelpTopic::McpLogout),
+        (&["help", "mcp", "add-json"][..], HelpTopic::McpAddJson),
         (&["help", "mcp"][..], HelpTopic::Mcp),
         (&["help", "mcp", "ls"][..], HelpTopic::McpLs),
         (&["help", "mcp", "list"][..], HelpTopic::McpLs),
@@ -2669,6 +2857,8 @@ fn the_index_lists_mcp_and_each_mcp_page_says_what_it_takes() {
         (HelpTopic::McpAdd, "Usage: servo mcp add <name>"),
         (HelpTopic::McpRm, "Usage: servo mcp rm <name> [options]"),
         (HelpTopic::McpLogin, "Usage: servo mcp login <name>"),
+        (HelpTopic::McpLogout, "Usage: servo mcp logout <name>"),
+        (HelpTopic::McpAddJson, "Usage: servo mcp add-json [<name>]"),
         (HelpTopic::McpApprove, "Usage: servo mcp approve <name>"),
     ] {
         let text = help(topic, Access::Human);
@@ -2735,6 +2925,10 @@ fn an_agent_bash_call_cannot_change_approve_or_log_in_to_a_server_or_read_about_
         &["mcp", "rm", "x"][..],
         &["mcp", "remove", "x", "--scope", "project"][..],
         &["mcp", "login", "x"][..],
+        &["mcp", "logout", "x"][..],
+        &["mcp", "add-json", "x", "{}"][..],
+        &["mcp", "logout", "--help"][..],
+        &["help", "mcp", "add-json"][..],
         &["mcp", "approve", "x"][..],
         &["mcp", "add", "--help"][..],
         &["mcp", "rm", "--help"][..],
@@ -2776,13 +2970,27 @@ fn an_agent_bash_call_does_not_see_how_to_change_approve_or_log_in_in_help() {
     let mcp = help(HelpTopic::Mcp, Access::AgentBash);
     assert!(mcp.contains("ls [options]"), "{mcp}");
     assert!(mcp.contains("tools <name>"), "{mcp}");
-    for hidden in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+    for hidden in [
+        "add <name>",
+        "add-json",
+        "rm <name>",
+        "login <name>",
+        "logout <name>",
+        "approve <name>",
+    ] {
         assert!(!mcp.contains(hidden), "{hidden} shown: {mcp}");
     }
     assert!(mcp.ends_with('\n'), "{mcp:?}");
 
     let human = help(HelpTopic::Mcp, Access::Human);
-    for shown in ["add <name>", "rm <name>", "login <name>", "approve <name>"] {
+    for shown in [
+        "add <name>",
+        "add-json",
+        "rm <name>",
+        "login <name>",
+        "logout <name>",
+        "approve <name>",
+    ] {
         assert!(human.contains(shown), "{shown} missing: {human}");
     }
     assert!(
@@ -2809,8 +3017,10 @@ fn the_mcp_help_pages_read_as_written() {
         ("mcp ls", HelpTopic::McpLs, Access::Human),
         ("mcp tools", HelpTopic::McpTools, Access::Human),
         ("mcp add", HelpTopic::McpAdd, Access::Human),
+        ("mcp add-json", HelpTopic::McpAddJson, Access::Human),
         ("mcp rm", HelpTopic::McpRm, Access::Human),
         ("mcp login", HelpTopic::McpLogin, Access::Human),
+        ("mcp logout", HelpTopic::McpLogout, Access::Human),
         ("mcp approve", HelpTopic::McpApprove, Access::Human),
     ] {
         pages.push_str(&format!("=== {name} ===\n{}\n", help(topic, access)));
@@ -3053,5 +3263,663 @@ fn mcp_enable_and_disable_take_a_name_and_a_scope() {
         &["mcp", "disable", "a", "--scope", "global"][..],
     ] {
         assert!(parse_args(argv).is_err(), "{argv:?}");
+    }
+}
+
+#[test]
+fn stop_takes_sessions_by_id_or_all_of_them() {
+    let stop = |ids: &[&str], all| {
+        let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+        Command::Session(SessionArgs::Stop { ids, all })
+    };
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB"]).unwrap(),
+        stop(&["01AB"], false)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB", "01CD"]).unwrap(),
+        stop(&["01AB", "01CD"], false)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "--all"]).unwrap(),
+        stop(&[], true)
+    );
+    assert_eq!(
+        parse_args(&["session", "stop", "01AB", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionStop)
+    );
+    let none = parse_args(&["session", "stop"]).unwrap_err();
+    assert_eq!(none.problem, "session stop needs the sessions to stop");
+    assert!(none.hint.contains("--all"), "{none:?}");
+    let both = parse_args(&["session", "stop", "--all", "01AB"]).unwrap_err();
+    assert!(both.problem.contains("--all"), "{both:?}");
+    // It would name every session there is.
+    let empty = parse_args(&["session", "stop", ""]).unwrap_err();
+    assert_eq!(empty.problem, "session stop needs the sessions to stop");
+}
+
+fn sent(argv: &[&str]) -> SendArgs {
+    match parse_args(&[&["session", "send"], argv].concat()).unwrap() {
+        Command::Session(SessionArgs::Send(args)) => args,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn send_takes_a_session_a_message_and_what_goes_with_it() {
+    let plain = SendArgs {
+        id: "01AB".to_owned(),
+        message: Task::Text("carry on".to_owned()),
+        steer: false,
+        attach: Vec::new(),
+        from: None,
+        wait: false,
+    };
+    assert_eq!(sent(&["01AB", "carry on"]), plain);
+    assert_eq!(
+        sent(&["01AB", "-"]),
+        SendArgs {
+            message: Task::Stdin,
+            ..plain
+        }
+    );
+    let everything = [
+        "--steer",
+        "01AB",
+        "--attach",
+        "a.png",
+        "--from=acme/app#7",
+        "see @this and /that",
+        "--attach=b.pdf",
+        "--wait",
+    ];
+    assert_eq!(
+        sent(&everything),
+        SendArgs {
+            id: "01AB".to_owned(),
+            message: Task::Text("see @this and /that".to_owned()),
+            steer: true,
+            attach: vec!["a.png".into(), "b.pdf".into()],
+            from: Some("acme/app#7".to_owned()),
+            wait: true,
+        }
+    );
+    // A message that starts with a dash.
+    assert_eq!(
+        sent(&["01AB", "--", "--no"]).message,
+        Task::Text("--no".to_owned())
+    );
+    assert_eq!(
+        parse_args(&["session", "send", "01AB", "hi", "--help"]).unwrap(),
+        Command::Help(HelpTopic::SessionSend)
+    );
+}
+
+#[test]
+fn send_says_what_it_lacks_and_what_it_cannot_take() {
+    let refused = |argv: &[&str]| {
+        let fail = parse_args(&[&["session", "send"], argv].concat()).unwrap_err();
+        assert!(!fail.hint.is_empty(), "{fail:?}");
+        fail.to_string()
+    };
+    for none in [&[][..], &["01AB"], &["", "hi"]] {
+        assert_eq!(
+            refused(none),
+            "session send needs a session and a message",
+            "{none:?}"
+        );
+    }
+    assert_eq!(refused(&["01AB", "hi", "there"]), "send takes one message");
+    assert_eq!(
+        refused(&["01AB", "hi", "--attach"]),
+        "--attach takes a file"
+    );
+    assert_eq!(
+        refused(&["01AB", "hi", "--from"]),
+        "--from takes the name of where the text came from"
+    );
+    assert_eq!(
+        refused(&["01AB", "hi", "--from", "a", "--from", "b"]),
+        "text comes from one place"
+    );
+    assert!(refused(&["01AB", "hi", "--timeout", "5"]).contains("--timeout"));
+}
+
+#[test]
+fn where_text_came_from_is_named_in_a_few_plain_characters() {
+    let forty = "a".repeat(40);
+    for name in ["acme/app#7", "mail", "A-z_0.9/#:", &forty] {
+        let Command::Run(run) = parse_args(&["run", "fix it", "--from", name]).unwrap() else {
+            panic!("a run");
+        };
+        assert_eq!(run.from.as_deref(), Some(name));
+        assert_eq!(sent(&["01AB", "hi", "--from", name]).from, run.from);
+    }
+    let long = "a".repeat(41);
+    for name in ["", "two words", "a\nb", "issue]", "\u{e9}", &long] {
+        for argv in [
+            ["run", "fix it", "--from", name].as_slice(),
+            &["session", "send", "01AB", "hi", "--from", name],
+        ] {
+            let fail = parse_args(argv).unwrap_err();
+            assert!(fail.to_string().contains("at most 40"), "{fail:?}");
+            assert!(fail.hint.contains("--from"), "{fail:?}");
+        }
+    }
+    let Command::Run(run) = parse_args(&["run", "fix it"]).unwrap() else {
+        panic!("a run");
+    };
+    assert_eq!(run.from, None);
+    assert!(help(HelpTopic::Run, Access::Human).contains("--from <name>"));
+}
+
+#[test]
+fn a_run_can_be_named_and_left_to_itself() {
+    for flag in ["-d", "--detach"] {
+        let run = run_of(&["run", flag, "--name", "Fix  it", "fix it"]);
+        assert!(run.detach);
+        assert_eq!(run.name.as_deref(), Some("Fix  it"));
+        assert_eq!(run.task, Task::Text("fix it".to_owned()));
+    }
+    let long = "a".repeat(90);
+    let resumed = run_of(&["run", "-r=01AB", "--name", &long, "go on"]);
+    assert_eq!((resumed.name, resumed.detach), (Some(long), false));
+
+    for (argv, why) in [
+        (&["--no-session", "-d"][..], "cannot be used with --detach"),
+        (
+            &["--no-session", "--name", "x"],
+            "cannot be used with --name",
+        ),
+        (&["--name", " "], "at least one character"),
+        (&["--name", "a\nb"], "control character"),
+        (&["--name"], "takes a title"),
+        (&["--name", "x", "--name", "y"], "one name"),
+    ] {
+        let fail = parse_args(&[&["run", "fix it"], argv].concat()).unwrap_err();
+        assert!(fail.to_string().contains(why), "{argv:?}: {fail:?}");
+    }
+}
+
+#[test]
+fn an_agent_bash_call_cannot_leave_a_run_to_itself() {
+    let detached = invoke(&["run", "-d", "x"]).unwrap();
+    assert!(Access::AgentBash.denied(&detached).is_some());
+    assert!(Access::Human.denied(&detached).is_none());
+    assert!(!help(HelpTopic::Run, Access::AgentBash).contains("--detach"));
+    let human = help(HelpTopic::Run, Access::Human);
+    assert!(human.contains("--detach") && human.contains("--name <name>"));
+}
+
+#[test]
+fn wait_takes_a_session_a_limit_and_how_to_say_it() {
+    let waits = |argv: &[&str]| match parse_args(&[&["session", "wait"], argv].concat()).unwrap() {
+        Command::Session(SessionArgs::Wait(args)) => args,
+        other => panic!("{other:?}"),
+    };
+    let plain = WaitArgs {
+        id: "01AB".to_owned(),
+        timeout: None,
+        progress: false,
+        json: false,
+    };
+    assert_eq!(waits(&["01AB"]), plain);
+    assert_eq!(
+        waits(&["--timeout", "90", "--progress", "01AB", "--json"]),
+        WaitArgs {
+            id: "01AB".to_owned(),
+            timeout: Some(std::time::Duration::from_secs(90)),
+            progress: true,
+            json: true,
+        }
+    );
+    assert_eq!(
+        parse_args(&["session", "wait", "-h"]).unwrap(),
+        Command::Help(HelpTopic::SessionWait)
+    );
+    for argv in [&[][..], &[""], &["--json"]] {
+        let fail = parse_args(&[&["session", "wait"], argv].concat()).unwrap_err();
+        assert_eq!(fail.to_string(), "session wait needs a session", "{argv:?}");
+    }
+    let fail = parse_args(&["session", "wait", "01AB", "01CD"]).unwrap_err();
+    assert_eq!(fail.to_string(), "wait takes one session");
+    for time in [
+        "0",
+        "-1",
+        "+5",
+        "1.5",
+        "30s",
+        "soon",
+        "",
+        "99999999999999999999",
+    ] {
+        let time = format!("--timeout={time}");
+        let fail = parse_args(&["session", "wait", "01AB", &time]).unwrap_err();
+        assert!(fail.to_string().contains("at least 1"), "{time}: {fail:?}");
+    }
+}
+
+#[test]
+fn a_run_reads_the_further_start_options() {
+    let run = run_of;
+    let args = run(&[
+        "run",
+        "--read-only",
+        "--simple",
+        "--trust",
+        "--allow",
+        "git  push",
+        "--allow=npm test",
+        "--deny",
+        "rm *",
+        "do it",
+    ]);
+    assert!(args.read_only && args.simple && args.trust);
+    assert_eq!(args.allow, ["git push", "npm test"]);
+    assert_eq!(args.deny, ["rm *"]);
+
+    let args = run(&["run", "--worktree=fix", "--base", "origin/main", "do it"]);
+    assert_eq!(args.worktree, WorktreeChoice::New(Some("fix".to_owned())));
+    assert_eq!(args.base.as_deref(), Some("origin/main"));
+
+    assert!(run(&["run", "-r", "01ABC", "--fork", "do it"]).fork);
+}
+
+#[test]
+fn the_terminal_reads_the_further_start_options() {
+    let started = terminal_of(&[
+        "--agent",
+        "reviewer",
+        "--attach",
+        "shot.png",
+        "--attach=spec.pdf",
+        "--name",
+        "Login page",
+        "--read-only",
+        "--simple",
+    ]);
+    assert_eq!(
+        started,
+        TerminalArgs {
+            agent: Some("reviewer".to_owned()),
+            attach: vec!["shot.png".into(), "spec.pdf".into()],
+            name: Some("Login page".to_owned()),
+            read_only: true,
+            simple: true,
+            ..TerminalArgs::default()
+        }
+    );
+    for argv in [
+        &["-r", "01ABC", "--fork", "--read-only"][..],
+        &["session", "resume", "--fork", "--read-only", "01ABC"][..],
+    ] {
+        let resumed = terminal_of(argv);
+        assert_eq!(resumed.resume, reopened("01ABC"), "{argv:?}");
+        assert!(resumed.fork && resumed.read_only, "{argv:?}");
+    }
+}
+
+#[test]
+fn start_options_that_do_not_fit_together_are_refused_with_what_to_type() {
+    for (argv, why, hint) in [
+        (&["run", "--fork", "go"][..], "--fork needs --resume", "-r"),
+        (&["--fork"][..], "--fork needs --resume", "-r"),
+        (
+            &["run", "--base", "main", "go"][..],
+            "--base needs --worktree",
+            "--worktree --base",
+        ),
+        (
+            &["--base", "main"][..],
+            "--base needs --worktree",
+            "--worktree --base",
+        ),
+        (
+            &["--worktree", "--base", "main", "--base", "dev"][..],
+            "one commit",
+            "only once",
+        ),
+        (
+            &["--worktree", "--base", ""][..],
+            "--base takes a commit",
+            "origin/main",
+        ),
+        (
+            &["run", "--read-only", "--worktree", "go"][..],
+            "--read-only cannot be used with --worktree",
+            "drop one",
+        ),
+        (
+            &["--read-only", "--worktree"][..],
+            "--read-only cannot be used with --worktree",
+            "drop one",
+        ),
+        (
+            &["-r", "01ABC", "--name", "Login"][..],
+            "--name cannot be used with --resume",
+            "servo session rename",
+        ),
+        (
+            &["session", "resume", "01ABC", "--name", "Login"][..],
+            "--name cannot be used with --resume",
+            "servo session rename",
+        ),
+        (&["--name", " "][..], "", "one line"),
+        (&["--name", "a", "--name", "b"][..], "one name", "only once"),
+        (
+            &["--name", "Login", "run", "go"][..],
+            "--name",
+            "servo session rename",
+        ),
+        (
+            &["--agent", "a", "--agent", "b"][..],
+            "one agent",
+            "only once",
+        ),
+        (&["--attach"][..], "--attach takes a file", "shot.png"),
+        (
+            &["run", "--allow", "git push", "--deny", "git  push", "go"][..],
+            "both --allow and --deny",
+            "one of them",
+        ),
+        (
+            &["run", "--allow", " ", "go"][..],
+            "not a command",
+            "git push",
+        ),
+        (&["run", "--deny"][..], "--deny takes a command", "git push"),
+    ] {
+        let refused = parse_args(argv).expect_err("refused");
+        assert!(refused.problem.contains(why), "{argv:?}: {refused:?}");
+        assert!(refused.hint.contains(hint), "{argv:?}: {refused:?}");
+    }
+}
+
+/// What only plain `servo` takes is not silently dropped in front of a command.
+#[test]
+fn a_terminal_start_option_in_front_of_a_command_is_refused() {
+    for argv in [
+        &["--agent", "a", "run", "go"][..],
+        &["--attach", "a.png", "run", "go"][..],
+        &["--read-only", "run", "go"][..],
+        &["--simple", "run", "go"][..],
+        &["--fork", "session", "resume"][..],
+        &["--base", "main", "run", "go"][..],
+    ] {
+        parse_args(argv).expect_err(&format!("{argv:?}"));
+    }
+}
+
+#[test]
+fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
+    let denied = |argv: &[&str]| {
+        let raw = argv.iter().map(OsString::from);
+        Access::AgentBash.denied(&parse_invocation(raw).unwrap())
+    };
+    for (flag, argv) in [
+        ("--fork", &["run", "-r", "01ABC", "--fork", "go"][..]),
+        ("--simple", &["run", "--simple", "go"][..]),
+        ("--trust", &["run", "--trust", "go"][..]),
+        ("--allow", &["run", "--allow", "git push", "go"][..]),
+    ] {
+        let failure = denied(argv).expect("refused").to_string();
+        assert!(
+            failure.contains(&format!("{flag} is not available from a bash tool call")),
+            "{failure}"
+        );
+        assert!(!help(HelpTopic::Run, Access::AgentBash).contains(&format!("      {flag}")));
+        assert!(help(HelpTopic::Run, Access::Human).contains(&format!("      {flag}")));
+    }
+    for argv in [
+        &["run", "--deny", "git push", "go"][..],
+        &["run", "--read-only", "go"][..],
+    ] {
+        assert_eq!(denied(argv).map(|fail| fail.to_string()), None, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_session_listing_takes_a_limit_of_at_least_one() {
+    let limited = Command::Session(SessionArgs::Ls {
+        all: false,
+        running: false,
+        archived: false,
+        json: false,
+        limit: Some(3),
+    });
+    for argv in [
+        &["session", "ls", "--limit", "3"][..],
+        &["session", "ls", "--limit=3"],
+        &["session", "--limit", "3"],
+        &["session", "--limit=3"],
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), limited, "{argv:?}");
+    }
+    for argv in [
+        &["session", "ls", "--limit", "0"][..],
+        &["session", "ls", "--limit=-1"],
+        &["session", "ls", "--limit", "few"],
+        &["session", "ls", "--limit"],
+        &["session", "--limit", "1", "--limit", "2"],
+    ] {
+        let error = parse_args(argv).expect_err(&format!("{argv:?} is refused"));
+        assert!(error.problem.contains("--limit"), "{argv:?}: {error}");
+        assert!(!error.hint.is_empty(), "{argv:?}");
+    }
+}
+
+#[test]
+fn mcp_add_json_takes_the_json_last_and_a_name_before_it() {
+    let added = |name: Option<&str>, json: &str, scope| {
+        Command::Mcp(McpArgs::AddJson {
+            name: name.map(str::to_owned),
+            json: json.to_owned(),
+            scope,
+        })
+    };
+    assert_eq!(
+        parse_args(&["mcp", "add-json", "{}"]).unwrap(),
+        added(None, "{}", ConfigScope::User)
+    );
+    assert_eq!(
+        parse_args(&["mcp", "add-json", "github", "-", "--scope", "project"]).unwrap(),
+        added(Some("github"), "-", ConfigScope::Project)
+    );
+    // An unquoted object reaches the program as several words.
+    let split = parse_args(&["mcp", "add-json", "a", "{", "}"]).unwrap_err();
+    assert!(split.hint.contains("quote the JSON"), "{split}");
+}
+
+#[test]
+fn resolved_is_for_reading_config_and_not_for_changing_it() {
+    let list = |json| {
+        config(ConfigArgs::List {
+            json,
+            resolved: true,
+        })
+    };
+    assert_eq!(parse_args(&["config", "--resolved"]).unwrap(), list(false));
+    assert_eq!(
+        parse_args(&["config", "ls", "--json", "--resolved"]).unwrap(),
+        list(true)
+    );
+    let get = config(ConfigArgs::Get {
+        key: "model".to_owned(),
+        resolved: true,
+    });
+    for argv in [
+        ["config", "get", "--resolved", "model"],
+        ["config", "get", "model", "--resolved"],
+    ] {
+        assert_eq!(parse_args(&argv).unwrap(), get, "{argv:?}");
+    }
+    assert!(parse_args(&["config", "unset", "model", "--resolved"]).is_err());
+}
+
+/// `servo session` alone is the list on a terminal and what `ls` prints anywhere else.
+#[test]
+fn a_bare_session_is_a_list_to_look_at_or_to_print() {
+    let read = |args: &[&str], browse| {
+        let args = args.iter().map(std::ffi::OsString::from);
+        let mut invocation = parse_invocation(args).expect("it parses");
+        invocation.browses(browse);
+        invocation.command
+    };
+    let list = Command::Tui(TerminalArgs {
+        sessions: true,
+        ..TerminalArgs::default()
+    });
+    let printed = parse_args(&["session", "ls"]).unwrap();
+    assert_eq!(read(&["session"], true), list);
+    assert_eq!(read(&["session"], false), printed);
+    assert_eq!(read(&["--cwd", "/work", "session"], true), list);
+    for args in [&["session", "ls"][..], &["session", "--all"]] {
+        assert_eq!(read(args, true), parse_args(args).unwrap(), "{args:?}");
+    }
+    for args in [&["-s"][..], &["--sessions"], &["-s", "--cwd", "/work"]] {
+        assert_eq!(read(args, false), list, "{args:?}");
+    }
+}
+
+#[test]
+fn the_list_of_sessions_takes_no_other_option_and_no_command() {
+    for args in [
+        &["-s", "-m", "a/model"][..],
+        &["-r", "-s"],
+        &["-s", "--simple"],
+        &["-s", "-p", "fix it"],
+        &["--name", "docs", "--sessions"],
+    ] {
+        let error = parse_args(args).unwrap_err();
+        assert!(
+            error.problem.contains("only --cwd goes with it"),
+            "{args:?}: {}",
+            error.problem
+        );
+    }
+    let error = parse_args(&["-s", "run", "fix it"]).unwrap_err();
+    assert!(
+        error.problem.contains("no command can follow it"),
+        "{}",
+        error.problem
+    );
+}
+
+#[test]
+fn storage_reads_its_options_and_refuses_what_does_not_fit_together() {
+    let trim = |args: StorageTrimArgs| Command::Storage(StorageArgs::Trim(args));
+    let parsed = |line: &str| {
+        parse_invocation(line.split_whitespace().map(OsString::from))
+            .map(|invocation| invocation.command)
+            .map_err(|fail| fail.message())
+    };
+    assert_eq!(
+        parsed("storage --json"),
+        Ok(Command::Storage(StorageArgs::Show { json: true }))
+    );
+    assert_eq!(parsed("storage trim"), Ok(trim(StorageTrimArgs::default())));
+    assert_eq!(
+        parsed("storage trim --yes --dry-run --older-than 14 outputs jobs outputs"),
+        Ok(trim(StorageTrimArgs {
+            dry_run: true,
+            yes: true,
+            older_than: Some(14),
+            session: None,
+            kinds: vec!["outputs".to_owned(), "jobs".to_owned()],
+        }))
+    );
+    assert_eq!(
+        parsed("session keep 01MAN5 --off"),
+        Ok(Command::Session(SessionArgs::Keep {
+            id: "01MAN5".to_owned(),
+            off: true,
+        }))
+    );
+    for (line, problem) in [
+        ("storage rm", "storage rm is not a sub-command"),
+        ("storage trim --older-than soon", "not a number of days"),
+        ("storage trim --session a --older-than 1", "together"),
+        ("storage trim --force", "--force"),
+        ("session keep", "takes a session id"),
+        ("session keep a b", "b"),
+    ] {
+        let refused = parsed(line).expect_err(line);
+        assert!(refused.contains(problem), "{line}: {refused}");
+    }
+}
+
+#[test]
+fn sessions_are_archived_and_brought_back_by_their_ids() {
+    for (verb, archived) in [("archive", true), ("unarchive", false)] {
+        assert_eq!(
+            parse_args(&["session", verb, "01MAN5", "01MAN6"]).unwrap(),
+            Command::Session(SessionArgs::Archive {
+                ids: vec!["01MAN5".to_owned(), "01MAN6".to_owned()],
+                archived,
+            })
+        );
+        for none in [&["session", verb][..], &["session", verb, "a", ""]] {
+            let refused = parse_args(none).expect_err("no id");
+            assert!(refused.problem.contains(verb), "{}", refused.problem);
+        }
+    }
+    for args in [
+        &["session", "ls", "--archived"][..],
+        &["session", "--archived"],
+    ] {
+        let parsed = parse_args(args).unwrap();
+        assert!(matches!(
+            parsed,
+            Command::Session(SessionArgs::Ls { archived: true, .. })
+        ));
+    }
+}
+
+#[test]
+fn sessions_are_deleted_by_their_ids() {
+    for verb in ["rm", "remove", "delete"] {
+        for (line, yes) in [
+            (&["session", verb, "01MAN5", "01MAN6"][..], false),
+            (&["session", verb, "--yes", "01MAN5", "01MAN6"], true),
+        ] {
+            let ids = vec!["01MAN5".to_owned(), "01MAN6".to_owned()];
+            let rm = Command::Session(SessionArgs::Rm { ids, yes });
+            assert_eq!(parse_args(line).unwrap(), rm);
+        }
+    }
+    for none in [&["session", "rm"][..], &["session", "rm", "a", ""]] {
+        let refused = parse_args(none).expect_err("no id");
+        assert!(refused.problem.contains("ids of sessions"));
+    }
+}
+
+#[test]
+fn an_export_names_one_session_and_at_most_one_file() {
+    let export = |id: &str, out: Option<&str>, json, thinking| {
+        Command::Session(SessionArgs::Export(ExportArgs {
+            id: id.to_owned(),
+            out: out.map(PathBuf::from),
+            json,
+            thinking,
+        }))
+    };
+    assert_eq!(
+        parse_args(&["session", "export", "01MAN5"]).unwrap(),
+        export("01MAN5", None, false, false)
+    );
+    let every = "session export --json --out a.jsonl 01MAN5 --thinking";
+    assert_eq!(
+        parse_args(&every.split(' ').collect::<Vec<_>>()).unwrap(),
+        export("01MAN5", Some("a.jsonl"), true, true)
+    );
+    for refused in [
+        &[][..],
+        &[""],
+        &["a", "b"],
+        &["a", "--out", ""],
+        &["a", "--out", "b", "--out", "c"],
+    ] {
+        let line = [&["session", "export"], refused].concat();
+        parse_args(&line).expect_err("it is refused");
     }
 }

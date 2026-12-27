@@ -17,7 +17,7 @@ fn prepare_from(
     inherited: Option<&str>,
 ) -> Result<Prepared, Fail> {
     let loaded = LoadedConfig::read(&sources).map_err(fail_from)?;
-    super::prepare_from(&loaded, model, inherited, None)
+    super::prepare_from(&loaded, &Given::default(), model, inherited, None)
 }
 
 const USER_CONFIG: &str = r#"{
@@ -641,15 +641,16 @@ fn a_roles_provider_keeps_its_own_endpoint_and_key_when_the_default_has_override
         sources
     };
 
-    let applied = prepare_from(overridden(), Some("other/small"), None).expect("loads");
+    let named = prepare_from(overridden(), Some("other/small"), None).expect("loads");
     assert_eq!(
-        applied.config.endpoint.base_url, "https://gateway.test/v1",
-        "as a default model it would take the default's override"
+        named.config.endpoint.base_url, "https://other.test/v1",
+        "naming another provider's model does not move the override to it"
     );
 
     let loaded = LoadedConfig::read(&overridden()).expect("reads");
     let role = super::prepare_from(
         &loaded.without_default_overrides(),
+        &Given::default(),
         Some("other/small"),
         None,
         None,
@@ -980,7 +981,7 @@ fn a_childs_prompt_lists_only_the_commands_it_was_given() {
     let index = prepared.plugins.index_for(false);
     let (given, withheld) = (&index[0].name, &index[1].name);
 
-    let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), None, &[]);
+    let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), false, None, &[]);
     assert!(
         narrowed.text().contains(&format!("- {given}:")),
         "{}",
@@ -993,13 +994,13 @@ fn a_childs_prompt_lists_only_the_commands_it_was_given() {
     );
     assert!(
         !prepared
-            .child_prompt("/work", &["ask-user".to_owned()], None, &[])
+            .child_prompt("/work", &["ask-user".to_owned()], false, None, &[])
             .text()
             .contains("- ask-user:"),
         "an owner-only command is advertised to a child"
     );
 
-    let nothing = prepared.child_prompt("/work", &[], None, &[]);
+    let nothing = prepared.child_prompt("/work", &[], false, None, &[]);
     assert!(
         !nothing.text().contains(&format!("- {given}:")),
         "{}",
@@ -1012,8 +1013,9 @@ fn a_childs_prompt_lists_only_the_commands_it_was_given() {
 #[test]
 fn a_child_named_a_base_prompt_runs_on_that_instead_of_the_registered_one() {
     let (_dir, prepared) = configured(&[]);
-    let chosen = prepared.child_prompt("/work", &[], Some("be brief and never explain"), &[]);
-    let registered = prepared.child_prompt("/work", &[], None, &[]);
+    let chosen =
+        prepared.child_prompt("/work", &[], false, Some("be brief and never explain"), &[]);
+    let registered = prepared.child_prompt("/work", &[], false, None, &[]);
     assert!(chosen.text().contains("be brief and never explain"));
     assert!(!registered.text().contains("be brief and never explain"));
     assert_ne!(chosen.text(), registered.text());
@@ -1036,7 +1038,7 @@ fn a_model_switch_resolves_against_the_environment_startup_read() {
         .expect("the key came from the environment startup read");
     assert_eq!(choice.model, "gpt-5-mini");
     assert_eq!(choice.provider, "openai");
-    assert_eq!(choice.api, servo_agent_core::DEFAULT_API);
+    assert_eq!(choice.api, "responses");
 }
 
 /// A build with no encoder for the api the endpoint names says so and lists
@@ -1048,12 +1050,17 @@ fn a_model_switch_resolves_against_the_environment_startup_read() {
 #[test]
 fn an_api_this_build_has_no_provider_for_is_refused_by_name() {
     let (_dir, mut prepared) = configured(&[]);
-    prepared.config.endpoint.api = "messages".to_owned();
+    prepared.config.endpoint.api = "house".to_owned();
     let fail = prepared.provider().err().expect("no encoder for it");
-    assert_eq!(fail.to_string(), "this build has no provider for messages");
+    assert_eq!(fail.to_string(), "this build has no provider for house");
+    // The api of decision models holds no conversation, so it is not offered here.
+    let talking: Vec<&str> = servo_agent_core::AVAILABLE_APIS
+        .iter()
+        .copied()
+        .filter(|api| *api != servo_agent_core::SYSTEMONE_API)
+        .collect();
     assert!(
-        fail.message()
-            .contains(&servo_agent_core::AVAILABLE_APIS.join(", ")),
+        fail.message().contains(&talking.join(", ")),
         "{}",
         fail.message()
     );
@@ -1198,7 +1205,7 @@ fn a_base_over_its_own_budget_is_reported_even_when_the_prompt_fits() {
         r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
     )]);
     let long = "spend it on the task at hand. ".repeat(200);
-    let prompt = prepared.child_prompt("/work", &[], Some(&long), &[]);
+    let prompt = prepared.child_prompt("/work", &[], false, Some(&long), &[]);
     assert!(
         prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS,
         "the base chosen for the test is not over the budget"
@@ -1494,6 +1501,7 @@ fn ask_user_is_visible_only_when_the_surface_can_ask_the_owner() {
             .iter()
             .map(|registered| registered.spec().name.clone())
             .collect::<Vec<_>>(),
+        false,
         None,
         &[],
     );
@@ -1593,11 +1601,17 @@ fn a_verbs_sources_carry_its_trust_policy_and_the_overrides() {
 fn a_second_model_selection_comes_from_the_read_of_the_first() {
     let dir = tree(&[("home/config.json", USER_CONFIG)]);
     let loaded = LoadedConfig::read(&sources_in(dir.path(), ".")).expect("reads");
-    let first = super::prepare_from(&loaded, None, None, None).expect("loads");
+    let first = super::prepare_from(&loaded, &Given::default(), None, None, None).expect("loads");
     fs::write(dir.path().join("home/config.json"), "{ not a config").expect("overwrite");
 
-    let second = super::prepare_from(&loaded, Some("openai/mini"), None, Some(first.plugins))
-        .expect("the files are not read again");
+    let second = super::prepare_from(
+        &loaded,
+        &Given::default(),
+        Some("openai/mini"),
+        None,
+        Some(first.plugins),
+    )
+    .expect("the files are not read again");
 
     assert_eq!(second.config.model.id, "mini");
     assert_eq!(second.config.providers, first.config.providers);
@@ -1627,7 +1641,8 @@ fn the_first_session_uses_what_startup_loaded() {
     let startup = started_on(&workspace_asking(dir.path(), "gpt-at-startup"));
     let sources = workspace_asking(dir.path(), "gpt-since");
 
-    let prepared = prepare_opening(Some(startup), None, &sources).expect("prepared");
+    let prepared =
+        prepare_opening(Some(startup), None, &sources, &Given::default()).expect("prepared");
 
     assert_eq!(prepared.config.model.id, "gpt-at-startup");
 }
@@ -1647,7 +1662,8 @@ fn another_workspace_or_trust_is_read_from_its_own_files() {
         )
         .expect("write the config");
 
-        let prepared = prepare_opening(Some(startup), None, &sources).expect("prepared");
+        let prepared =
+            prepare_opening(Some(startup), None, &sources, &Given::default()).expect("prepared");
 
         assert_eq!(prepared.config.model.id, expected);
     }
@@ -1659,7 +1675,7 @@ fn a_config_that_broke_since_startup_fails_a_later_open() {
     let sources = workspace_asking(dir.path(), "gpt-at-startup");
     fs::write(dir.path().join("config.json"), "{ not json").expect("break the config");
 
-    let error = prepare_opening(None, None, &sources).expect_err("read again");
+    let error = prepare_opening(None, None, &sources, &Given::default()).expect_err("read again");
 
     assert!(error.message().contains("config"), "{}", error.message());
 }
@@ -1669,8 +1685,8 @@ fn preparing_a_session_walks_each_checkout_once() {
     let checkouts = Checkouts::trusted();
     for (cwd, expected) in checkouts.each() {
         let sources = checkouts.sources(&cwd);
-        let (walks, prepared) =
-            checkouts.walks(|| prepare_opening(None, None, &sources).expect("prepares"));
+        let (walks, prepared) = checkouts
+            .walks(|| prepare_opening(None, None, &sources, &Given::default()).expect("prepares"));
 
         assert!(has_project_skill(&prepared.plugins), "{}", cwd.display());
         assert_eq!(walks, expected, "{}", cwd.display());
@@ -1683,11 +1699,12 @@ fn preparing_a_session_walks_each_checkout_once() {
 fn a_reload_decides_on_the_project_as_it_then_is() {
     let checkouts = Checkouts::trusted();
     let sources = checkouts.sources(&checkouts.main());
-    prepare_opening(None, None, &sources).expect("a trusted project");
+    prepare_opening(None, None, &sources, &Given::default()).expect("a trusted project");
 
     checkouts.edit_skill();
 
-    let refused = prepare_opening(None, None, &sources).expect_err("the project changed");
+    let refused =
+        prepare_opening(None, None, &sources, &Given::default()).expect_err("the project changed");
     assert!(
         refused.message().contains("not trusted"),
         "{}",

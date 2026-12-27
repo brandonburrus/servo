@@ -37,7 +37,7 @@ expect:
     - exit: 2
       stderr_contains:
         - "is listed without audio input in the models.dev catalog"
-        - "overrides the catalog"
+        - "overrides the models.dev catalog"
         - "capabilities.parts"
     - exit: 2
       stderr_contains:

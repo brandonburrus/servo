@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0027](0027-settle-descendants-on-resume.md)
+**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md)
 
 ## Context
 

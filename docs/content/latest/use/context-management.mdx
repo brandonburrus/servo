@@ -94,8 +94,8 @@ Automatic compaction needs two numbers and skips the turn if either is missing:
   can compact on its first turn. If you edited context or switched models after
   that reply, the count is out of date and compaction waits for the next one.
 - The model's context window. Set `providers.<name>.models.<id>.context_window`
-  in your config, or use a model the [models.dev](https://models.dev) catalog
-  lists.
+  in your config, or use a model that the [models.dev](https://models.dev) catalog
+  or your provider's saved model list states a window for.
 
 Automatic compaction does not run in a helper session, and headless `servo run`
 is a single turn, so in practice it is for the interactive terminal.

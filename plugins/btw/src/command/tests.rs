@@ -190,11 +190,11 @@ async fn the_question_is_put_to_a_fork_and_its_answer_fills_the_aside() {
 }
 
 /// The aside returns at once on a surface that floats it, so there is nothing
-/// for Esc to cancel; the box is what closes, and closing it stops the fork.
+/// for Esc to cancel; the sidebar is where the question is stopped.
 #[test]
 fn the_command_is_btw_with_a_question_to_give_it_and_nothing_to_cancel() {
     assert_eq!(SideQuestion.name(), "btw");
-    assert_eq!(SideQuestion.usage(), "<question>");
+    assert_eq!(SideQuestion.usage(), "[question]");
     assert!(SideQuestion.aliases().is_empty());
     assert!(!SideQuestion.cancellable());
     assert!(!SideQuestion.summary().is_empty());
@@ -216,7 +216,7 @@ fn the_line_that_asks_is_not_echoed() {
 /// With nothing to ask there is nothing to fork: a fork is a copy of the whole
 /// conversation, and no one should pay for one to be asked nothing.
 #[tokio::test]
-async fn no_question_prints_the_usage_and_forks_nothing() {
+async fn no_question_says_how_to_ask_one_and_forks_nothing() {
     for blank in ["", "   \n\t "] {
         let (session, _) = Fake::offering(Some(Fake::answering("unused")));
         let surface = Surface::default();
@@ -230,7 +230,11 @@ async fn no_question_prints_the_usage_and_forks_nothing() {
         assert!(surface.asides.lock().unwrap().is_empty());
         let printed = surface.printed.lock().unwrap();
         assert_eq!(printed.len(), 1, "{printed:?}");
-        assert!(printed[0].contains("/btw <question>"), "{}", printed[0]);
+        assert!(
+            printed[0].contains("Type /btw and your question"),
+            "{}",
+            printed[0]
+        );
     }
 }
 

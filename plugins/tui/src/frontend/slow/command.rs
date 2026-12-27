@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
-    Completion, FrontendServices, Result, SessionHandle, SlashCommand, SlashCommandEntry,
+    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, Completion, FrontendServices,
+    Page, PagePart, PageRow, Result, SessionHandle, Sheet, SlashCommand, SlashCommandEntry,
     SlashCommandOptions,
 };
 
@@ -13,6 +15,10 @@ use super::host::{Call, Gates};
 
 /// What a command says once its work is done.
 pub(super) const DONE: &str = "the work is done";
+
+/// The one row of a page, and the text behind it.
+pub(super) const ROW: &str = "the only row";
+pub(super) const DETAIL: &str = "all that is known of it";
 
 /// What is said of the one way there is to finish a command's arguments.
 pub(super) const OFFERED: &str = "the only one there is";
@@ -25,6 +31,8 @@ pub(super) fn commands(gates: &Arc<Gates>) -> Vec<Arc<SlashCommandEntry>> {
         ("block", Manner::Blocking),
         ("grind", Manner::Grinding),
         ("okf", Manner::Skill),
+        ("rows", Manner::Page),
+        ("look", Manner::Browser),
     ]
     .map(|(name, manner)| {
         let options = match manner {
@@ -53,6 +61,10 @@ enum Manner {
     Grinding,
     /// It loads a skill, which is a turn to send.
     Skill,
+    /// It shows a page of one row, whose text is a [`Call::Detail`].
+    Page,
+    /// It shows a page to look through, whose one row is read by a [`Call::Detail`].
+    Browser,
 }
 
 /// A command whose work is a [`Call::Command`].
@@ -95,6 +107,24 @@ impl SlashCommand for Works {
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         match self.manner {
+            Manner::Page => {
+                let gates = Arc::clone(&self.gates);
+                let row = PageRow::new([ROW]).with_detail_lazy(move || {
+                    gates.block(Call::Detail);
+                    DETAIL.to_owned()
+                });
+                return services.page(Page::table("Rows", ["Row"], vec![row])).await;
+            }
+            Manner::Browser => {
+                let mark = BrowserCell::new("·", Role::Dim);
+                let page = Browser::new(
+                    vec![BrowserView::new("Everything", Vec::new())],
+                    Vec::new(),
+                    vec![BrowserRow::new(ROW, mark, vec![0])],
+                );
+                let sheets = Reads(Arc::clone(&self.gates));
+                return services.page(Page::browser("Look", page, sheets)).await;
+            }
             Manner::Blocking | Manner::Grinding => {
                 // What it says wakes the loop, which must not then wait for this thread.
                 services.print("one moment");
@@ -109,5 +139,51 @@ impl SlashCommand for Works {
                 Ok(())
             }
         }
+    }
+}
+
+/// What answers for the row of [`Manner::Browser`].
+struct Reads(Arc<Gates>);
+
+impl BrowserSource for Reads {
+    fn read(&self, _row: usize, _sheet: Sheet) -> Vec<PagePart> {
+        self.0.block(Call::Detail);
+        vec![PagePart::text(DETAIL)]
+    }
+
+    fn find(&self, _text: &str) -> Vec<usize> {
+        self.0.block(Call::Detail);
+        Vec::new()
+    }
+}
+
+/// A command called `name` that does nothing but say `words`.
+pub(super) fn says(name: &'static str, words: &'static str) -> Arc<SlashCommandEntry> {
+    Arc::new(SlashCommandEntry::ordinary(Arc::new(Says { name, words })))
+}
+
+struct Says {
+    name: &'static str,
+    words: &'static str,
+}
+
+#[async_trait]
+impl SlashCommand for Says {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn summary(&self) -> &str {
+        "says one thing"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        services.print(self.words);
+        Ok(())
     }
 }

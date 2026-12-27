@@ -35,7 +35,7 @@ expect:
         - '"required":true'
         - '"commands":["hello","delegate"]'
         - '"providers":["fixture_api"]'
-        - '"executors":["fixture_mode"]'
+        - '"executors":["fixture_mode","fixture_confined"]'
         - '"context_policies":["fixture_policy"]'
         - '"external_commands":["fixture-ext"]'
         - '{"id":"base","order":0}'

@@ -1,0 +1,70 @@
+//! Reading what changed in the files, over a connection.
+
+use servo_agent_core::ChangeSources;
+use servo_agent_sdk::protocol::connection::{ReadChangeViews, ReadChanges, ReadFileChanges};
+use servo_agent_sdk::{
+    ChangeSet, ChangeSource, ChangeStatus, ChangeView, ChangedFile, FileDiff, Registry,
+};
+
+use super::*;
+
+/// A source with two files, the second of which is binary.
+struct Two;
+
+#[async_trait]
+impl ChangeSource for Two {
+    fn id(&self) -> &str {
+        "two"
+    }
+
+    async fn views(&self, _: &dyn SessionOps) -> Vec<ChangeView> {
+        vec![ChangeView::Uncommitted]
+    }
+
+    async fn files(&self, _: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet> {
+        let files = ["a", "b"].map(|path| ChangedFile::new(path, ChangeStatus::Added));
+        Ok(ChangeSet::new(view.clone(), "since then", files.to_vec()))
+    }
+
+    async fn hunks(&self, _: &dyn SessionOps, set: &ChangeSet, file: usize) -> Result<FileDiff> {
+        Ok(match set.files[file].path.as_str() {
+            "b" => FileDiff::Binary,
+            _ => FileDiff::TooLarge,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_surface_reads_the_views_the_files_and_one_file_while_a_turn_runs() {
+    let mut registry = Registry::new("two");
+    registry.change_source(Arc::new(Two));
+    let sources = registry.into_contributions();
+    let host = Host::with(Contributed {
+        changes: ChangeSources::new(sources.change_sources()),
+        ..Contributed::default()
+    });
+    let surface = host.join().await;
+    surface.send("go").await;
+
+    let views = surface.client.call(ReadChangeViews::default()).await;
+    assert_eq!(views.expect("the views").views, [ChangeView::Uncommitted]);
+    let set = surface
+        .client
+        .call(ReadChanges::new(ChangeView::Uncommitted))
+        .await
+        .expect("the files");
+    assert_eq!(set.files.len(), 2);
+    let second = set.only(1).expect("two files");
+    let read = surface.client.call(ReadFileChanges::new(second)).await;
+    assert_eq!(read.expect("the file"), FileDiff::Binary);
+
+    let refused = surface
+        .client
+        .call(ReadChanges::new(ChangeView::Turn))
+        .await
+        .expect_err("nobody has it");
+    assert!(refused.to_string().contains("not available"), "{refused}");
+    let empty = ChangeSet::new(ChangeView::Uncommitted, "", Vec::new());
+    let refused = surface.client.call(ReadFileChanges::new(empty)).await;
+    assert!(refused.is_err());
+}

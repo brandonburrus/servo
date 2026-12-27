@@ -1,0 +1,36 @@
+---
+title: /new
+description: "Start a fresh session in this session's directory and switch to it. /clear is an alias."
+order: 10
+---
+
+`/new` starts a fresh session in the directory the session on screen works in,
+such as its worktree, and switches the terminal interface to it. The new session
+has its own event log, and nothing from the old transcript carries over.
+
+The session you leave keeps running, so `/new` works during a turn and asks nothing.
+When something is still going there, a line says what. With nothing to do and no
+terminal showing it, the session ends after 10 minutes and is saved.
+
+`/clear` is an alias, for when you want to start over with an empty screen. It
+never deletes anything: the session you leave is kept, and `/help` lists
+`/clear` as an alias of `/new`. When that session committed anything, whether a
+turn or a command you ran with `!`, the new transcript opens with a line naming
+it and how to return:
+
+```text
+The previous session is 01M9RSRHRQXQVP9MNMW4FWXF47; /resume 01M9RSRHRQXQVP9MNMW4FWXF47 opens it again.
+```
+
+A session that committed nothing has no log to come back to, so it is not named.
+
+With
+[`worktree.auto`](/reference/built-in-plugins/worktree/#automatic-worktrees) on,
+the new session moves into a git worktree of its own when you send its first
+prompt. To start a session in a new worktree right away, use
+[`/worktree new`](/reference/slash-commands/worktree/).
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [Interactive Sessions](/docs/use/steering-and-questions/)

@@ -59,6 +59,7 @@ pub(crate) fn render(id: &str, events: &[Event], view: View, redact: Redact<'_>)
         let message = &entry.message;
         let who = match message {
             Message::User { .. } => "user",
+            Message::Outside { from, .. } => &format!("from {}", clean(from)),
             Message::Developer { .. } => "servo",
             Message::Report { .. } => "its agents",
             Message::Assistant { .. } => "agent",
@@ -100,7 +101,8 @@ pub(crate) fn render(id: &str, events: &[Event], view: View, redact: Redact<'_>)
             entries_of(skipped)
         ));
     }
-    out.push_str(&shown[skipped..].join("\n\n"));
+    let entries: Vec<String> = shown[skipped..].iter().map(|entry| fenced(entry)).collect();
+    out.push_str(&entries.join("\n\n"));
     out.push('\n');
     out
 }
@@ -164,6 +166,20 @@ impl Log {
         log.transcript.finish();
         log
     }
+}
+
+/// `entry` with every line after its first set in, so that no text in it reads as
+/// the start of another entry.
+fn fenced(entry: &str) -> String {
+    entry
+        .split('\n')
+        .enumerate()
+        .map(|(at, line)| match (at, line.is_empty()) {
+            (0, _) | (_, true) => line.to_owned(),
+            _ => format!("  {line}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn entries_of(count: usize) -> String {

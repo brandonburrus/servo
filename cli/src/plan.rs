@@ -5,33 +5,37 @@
 //! them in one place keeps a child, a resumed child and a reload from disagreeing
 //! about what any of those mean.
 
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 
 use servo_agent_core::{
-    BlobStore, ChildHost, Children, ConfigOverride, CurrentSession, Dispatcher, Emitter,
-    HookFaults, Hosting, Identity, ModelSelector, OpenSession, Permissions, Place,
-    ProjectConfigPolicy, Prompt, ReasoningSelector, RedactionBoundary, RetryPolicy, Session,
-    SessionSettings, SharedContext, Shell, StoredLog,
+    BlobStore, ChangeSources, ChildHost, Children, CurrentSession, Dispatcher, Emitter, HookFaults,
+    Hosting, Identity, ModelSelector, OpenSession, Permissions, Place, ProjectConfigPolicy, Prompt,
+    ReasoningSelector, RedactionBoundary, RetryPolicy, Session, SessionSettings, SharedContext,
+    Shell, SpendingSources, StoredLog,
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, FileRule, Provider,
-    ReasoningEffort, ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId,
-    SessionOps, Warning,
+    ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook, Result as PluginResult,
+    SessionId, SessionOps, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::{
-    CliRefresher, Installed, effective_approval, effective_hook_timeouts, ignored_effort_warnings,
-    store_prompt, validate_reasoning,
+    CliRefresher, Installed, config_warnings, effective_approval, effective_hook_timeouts,
+    held::RunApproval, store_prompt, validate_reasoning,
 };
 use crate::child::HeadlessPolicy;
 
 use crate::version::VERSION as SERVO_VERSION;
+
+use servo_agent_plugin_hooks::PLUGIN_ID as HOOKS;
 
 /// What a session is, beyond the configuration it loaded.
 #[derive(Clone, Debug)]
@@ -43,6 +47,8 @@ pub(crate) enum Role {
         run_as: Option<RunAs>,
         /// Whether the run was given limits of its own.
         limited: bool,
+        /// What a session that may not write to its project is told of that.
+        read_only: Option<&'static str>,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -73,10 +79,6 @@ impl Role {
 
     pub(crate) fn no_tools(&self) -> bool {
         matches!(self, Self::Child { no_tools: true, .. })
-    }
-
-    pub(crate) fn is_top(&self) -> bool {
-        matches!(self, Self::Top { .. })
     }
 
     /// Whether it can be held to limits its own config does not have.
@@ -112,15 +114,28 @@ impl Role {
             Self::Top {
                 owner,
                 run_as: None,
+                read_only: None,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
-                run_as: Some(run_as),
+                owner,
+                run_as,
+                read_only,
                 ..
-            } => prepared.child_prompt(workspace, hosted, None, &run_as.prompt.blocks()),
+            } => {
+                let mut added = run_as
+                    .as_ref()
+                    .map(|run_as| run_as.prompt.clone())
+                    .unwrap_or_default();
+                if let Some(note) = read_only {
+                    added.about = Some((*note).to_owned());
+                }
+                prepared.child_prompt(workspace, hosted, *owner, None, &added.blocks())
+            }
             Self::Child { base, agent, .. } => {
                 let added = agent.as_ref().map(AgentPrompt::blocks).unwrap_or_default();
-                let prompt = prepared.child_prompt(workspace, hosted, base.as_deref(), &added);
+                let prompt =
+                    prepared.child_prompt(workspace, hosted, false, base.as_deref(), &added);
                 match agent.as_ref().and_then(|agent| agent.verbatim.as_ref()) {
                     // Already scrubbed by the session that sent it.
                     Some(text) => prompt.with_text(text),
@@ -184,7 +199,7 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) socket: Socket,
     pub(crate) emitter: Emitter,
     pub(crate) host: Arc<dyn ChildHost>,
@@ -203,6 +218,64 @@ pub(crate) struct SharedPermissions {
     /// Set for the session a surface has open. One it started is handed its
     /// parent's, and neither records in them nor reloads them.
     pub(crate) own: bool,
+    /// The handlers of the run's own session, which those it started keep.
+    pub(crate) hooks: RunHooks,
+}
+
+/// The handlers the run's own session has, and how long they get. A session it starts
+/// has these in place of what the config of its folder names, as it does permissions.
+#[derive(Clone, Default)]
+pub(crate) struct RunHooks(Arc<Mutex<Handlers>>);
+
+/// What [`RunHooks`] holds.
+#[derive(Clone, Default)]
+pub(crate) struct Handlers {
+    hooks: Vec<RegisteredHook>,
+    timeout: Option<Duration>,
+}
+
+impl Handlers {
+    /// Those of `hooks` that the `hooks` plugin was configured with.
+    pub(crate) fn of(hooks: &[RegisteredHook], timeouts: &BTreeMap<String, Duration>) -> Self {
+        Self {
+            hooks: hooks
+                .iter()
+                .filter(|hook| hook.plugin() == HOOKS)
+                .cloned()
+                .collect(),
+            timeout: timeouts.get(HOOKS).copied(),
+        }
+    }
+}
+
+impl RunHooks {
+    pub(crate) fn set(&self, handlers: Handlers) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = handlers;
+    }
+
+    /// Put the run's handlers where a started session's own are.
+    pub(crate) fn hold(
+        &self,
+        hooks: &mut Vec<RegisteredHook>,
+        timeouts: &mut BTreeMap<String, Duration>,
+    ) {
+        let held = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let at = hooks
+            .iter()
+            .position(|hook| hook.plugin() == HOOKS)
+            .unwrap_or(hooks.len());
+        hooks.retain(|hook| hook.plugin() != HOOKS);
+        let at = at.min(hooks.len());
+        hooks.splice(at..at, held.hooks);
+        match held.timeout {
+            Some(timeout) => timeouts.insert(HOOKS.to_owned(), timeout),
+            None => timeouts.remove(HOOKS),
+        };
+    }
 }
 
 impl SharedPermissions {
@@ -229,16 +302,18 @@ pub(crate) struct SessionPlan {
     pub(crate) role: Role,
     pub(crate) approval: ApprovalReport,
     pub(crate) asks: bool,
-    pub(crate) approve: Option<ApprovalPolicy>,
+    pub(crate) approve: RunApproval,
     pub(crate) host: Arc<dyn ChildHost>,
     pub(crate) children: Children,
     pub(crate) emitter: Emitter,
     pub(crate) policy: ProjectConfigPolicy,
-    overrides: Vec<ConfigOverride>,
+    overrides: Given,
     pub(crate) headless: HeadlessPolicy,
     permissions: SharedPermissions,
     sandbox: RunSandbox,
     place: Place,
+    /// Whether the sandbox keeps the session from writing to its project.
+    enforced: bool,
     pub(crate) prompt: Prompt,
     pub(crate) redaction: RedactionBoundary,
     pub(crate) warnings: Vec<Warning>,
@@ -249,6 +324,8 @@ pub(crate) struct SessionPlan {
     pub(crate) reasoning_selector: ReasoningSelector,
     pub(crate) identity: Identity,
     pub(crate) context: SharedContext,
+    changes: ChangeSources,
+    accounts: SpendingSources,
     pub(crate) hosting: Hosting,
     pub(crate) handle: Arc<dyn SessionOps>,
     pub(crate) shadowed: Vec<Warning>,
@@ -287,6 +364,11 @@ impl SessionPlan {
         let reasoning = prepared.config.reasoning_profile(&prepared.config.model);
         if let Some(effort) = &effort {
             validate_reasoning(prepared, &reasoning, effort)?;
+        } else {
+            let model = &prepared.config.model;
+            reasoning
+                .check_default(&model.provider, &model.id)
+                .map_err(|(problem, hint)| Fail::new(problem, hint))?;
         }
         let reasoning_selector = ReasoningSelector::new(
             ReasoningInfo::default()
@@ -302,6 +384,11 @@ impl SessionPlan {
                         .iter()
                         .map(|effort| effort.as_str().to_owned())
                         .collect(),
+                )
+                .with_source(
+                    reasoning
+                        .efforts_source
+                        .map(|source| source.as_str().to_owned()),
                 ),
         );
         let identity = Identity::pending();
@@ -309,12 +396,12 @@ impl SessionPlan {
         let faults = HookFaults::default();
 
         let approval = approval
-            .unwrap_or_else(|| effective_approval(asks, approve, &prepared.config.permissions));
+            .unwrap_or_else(|| effective_approval(asks, None, &prepared.config.permissions));
         // What the session hosts and the commands its socket starts are filtered
         // by the same role, so a child's prompt index names only what it can run.
         // Every provider built from this plan seeds the one boundary as it
         // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared.providers();
+        let providers = prepared.providers().for_session(open.meta().id.as_str());
         let redaction = providers.redaction();
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
@@ -341,7 +428,7 @@ impl SessionPlan {
         let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
         warnings.extend(app::budget_warning(&prompt));
-        warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+        warnings.extend(config_warnings(&prepared.config));
         store_prompt(&open, prompt.text())?;
         let provider = prepared.lazy_provider(&providers)?;
         if let Some(effort) = &effort {
@@ -369,6 +456,7 @@ impl SessionPlan {
             .with_posture(Arc::clone(&posture))
             .with_place(place.clone())
             .with_permissions(Arc::clone(&permissions.held));
+        place.tree.stores(hosting.id());
         place.tree.configure(
             hosting.id(),
             prepared.plugins.spend_cap().unwrap_or_default(),
@@ -398,6 +486,7 @@ impl SessionPlan {
             &extra_env,
         );
         hosting.set_posture(shell.posture());
+        hosting.set_read_denied(prepared.attachment_read_denied());
         if let Some(background) = shell.background() {
             hosting.set_background(background);
         }
@@ -405,6 +494,14 @@ impl SessionPlan {
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.warnings().to_vec());
         let blobs: Arc<dyn BlobStore> = open.clone();
+        let mut hooks = prepared.plugins.session_hooks(role.held());
+        let mut hook_timeouts =
+            effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
+        if permissions.own {
+            permissions.hooks.set(Handlers::of(&hooks, &hook_timeouts));
+        } else {
+            permissions.hooks.hold(&mut hooks, &mut hook_timeouts);
+        }
         let settings = SessionSettings {
             session_id: open.meta().id.clone(),
             parent_id,
@@ -423,8 +520,8 @@ impl SessionPlan {
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
-            hooks: prepared.plugins.session_hooks(role.held()),
-            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+            hooks,
+            hook_timeouts,
             session_dir: Some(open.dir().to_path_buf()),
         };
         // No list ever shows a session that is not saved, so a title is a request for
@@ -447,6 +544,7 @@ impl SessionPlan {
             headless,
             permissions,
             sandbox,
+            enforced: place.read_only && prepared.enforces_read_only(),
             place,
             prompt,
             redaction,
@@ -457,6 +555,8 @@ impl SessionPlan {
             selector,
             reasoning_selector,
             identity,
+            changes: ChangeSources::new(prepared.plugins.change_sources()),
+            accounts: SpendingSources::new(prepared.plugins.spending_sources()),
             context,
             hosting,
             handle,
@@ -501,6 +601,19 @@ impl SessionPlan {
 
     pub(crate) fn install(&self, session: &mut Session) {
         session.join(self.place.clone());
+        {
+            let installed = self
+                .installed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            session.set_slash_commands(installed.slash_commands());
+            session.set_reference_sources(installed.reference_sources.clone());
+            // Not by its role: the owner can open a session that another one started.
+            if self.permissions.own {
+                let statuses = installed.statuses.clone();
+                self.place.tree.watch_statuses(statuses);
+            }
+        }
         session.set_redaction(self.redaction.clone());
         session.set_approvals(self.approval.clone());
         if self.role.owner() {
@@ -509,6 +622,8 @@ impl SessionPlan {
         session.share_model(&self.selector);
         session.share_reasoning(&self.reasoning_selector);
         session.share_context(&self.context);
+        session.share_change_sources(&self.changes);
+        session.share_spending_sources(&self.accounts);
         if self.role.no_tools() {
             session.disable_tools();
         }
@@ -520,6 +635,8 @@ impl SessionPlan {
         session.set_context_policy(self.context_policy.clone());
         session.set_refresher(Arc::new(CliRefresher {
             installed: Arc::clone(&self.installed),
+            changes: self.changes.clone(),
+            accounts: self.accounts.clone(),
             policy: self.policy,
             overrides: self.overrides.clone(),
             open: Arc::clone(&self.open),
@@ -530,11 +647,12 @@ impl SessionPlan {
             emitter: self.emitter.clone(),
             role: self.role.clone(),
             asks: self.asks,
-            approve: self.approve,
+            approve: self.approve.clone(),
             headless: Arc::clone(&self.headless),
             permissions: self.permissions.clone(),
             sandbox: Arc::clone(&self.sandbox),
             read_only: self.place.read_only,
+            enforced: self.enforced,
         }));
         let permissions = Arc::clone(&self.permissions.held);
         if self.permissions.own {
@@ -595,7 +713,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         permissions,
         read_only,
     } = input;
-    let providers = prepared.providers();
+    let providers = prepared.providers().for_session(open.meta().id.as_str());
     let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
@@ -629,7 +747,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
     let mut warnings = prepared.plugins.warnings().to_vec();
     warnings.extend(app::budget_warning(&prompt));
-    warnings.extend(ignored_effort_warnings(&prepared.config.providers));
+    warnings.extend(config_warnings(&prepared.config));
     let provider = prepared
         .lazy_provider(&providers)
         .map_err(|fail| Error::Other(fail.message()))?;
@@ -652,7 +770,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         .as_ref()
         .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
     let shell = prepared.shell_over(executor, Path::new(workspace), Some(open), &extra_env);
-    let approval = if role.is_top() {
+    let approval = if permissions.own {
         effective_approval(asks, approve, &prepared.config.permissions)
     } else {
         let mut approval = headless

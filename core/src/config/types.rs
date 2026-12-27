@@ -1,11 +1,29 @@
 //! What a loaded configuration holds: the settings types, the sources they are
 //! read from, and the questions a [`Config`] answers about its own values.
 
+use std::time::Duration;
+
 use super::*;
 
-/// The only encoder this build ships: the OpenAI-compatible Chat Completions
-/// wire format (`spec/adr/0004-chat-completions-only-core.md`).
+/// The encoder a provider uses when it names none: the OpenAI-compatible Chat
+/// Completions wire format.
 pub const DEFAULT_API: &str = "chat_completions";
+
+/// The Anthropic Messages API.
+pub(crate) const MESSAGES_API: &str = "messages";
+
+/// The OpenAI Responses API.
+pub(crate) const RESPONSES_API: &str = "responses";
+
+/// Google's Generate Content API.
+pub(crate) const GENERATE_CONTENT_API: &str = "generate_content";
+
+/// Google's Interactions API.
+pub(crate) const INTERACTIONS_API: &str = "interactions";
+
+/// The API of decision models, which answer questions with probabilities and hold no
+/// conversation.
+pub const SYSTEMONE_API: &str = "systemone";
 
 /// The unconfined sandbox mode.
 pub const DEFAULT_SANDBOX_MODE: &str = "none";
@@ -24,8 +42,19 @@ pub fn default_sandbox_mode() -> &'static str {
     }
 }
 
+/// The output limit for a model the catalog does not list, on an API that
+/// requires one. Every current model allows it.
+pub(crate) const DEFAULT_OUTPUT_LIMIT: u64 = 8_192;
+
 /// What a `model` string may name as its encoder.
-pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API];
+pub const AVAILABLE_APIS: &[&str] = &[
+    DEFAULT_API,
+    MESSAGES_API,
+    RESPONSES_API,
+    GENERATE_CONTENT_API,
+    INTERACTIONS_API,
+    SYSTEMONE_API,
+];
 
 /// Headers that frame the connection. They belong to the transport, so no
 /// provider may be configured with one. An encoder reserves its own on top of
@@ -161,6 +190,8 @@ impl CacheMode {
 /// One configured model profile.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelProfile {
+    /// What a person reads in place of its ID.
+    pub display_name: Option<String>,
     /// Default reasoning effort for new sessions using this model.
     pub default_reasoning_effort: Option<ReasoningEffort>,
     /// Model-level capability overrides.
@@ -173,10 +204,56 @@ pub struct ModelProfile {
     pub cache_rates: CacheRates,
     /// How this model's prompt cache is fed, overriding the endpoint's.
     pub caching: Option<CacheMode>,
+    /// How long this model's marked cache entries are kept, overriding the
+    /// endpoint's.
+    pub cache_ttl: Option<CacheTtl>,
     /// The request knobs sent with every request to this model. There is no
     /// provider-level form: a seed or a response format is a property of one
     /// model's use, not of an endpoint.
     pub request: RequestKnobs,
+    /// The probability from which a decision model's answer counts as a yes.
+    pub flag_above: Option<Cutoff>,
+    /// The models to go on with when this one's provider is down, as they are
+    /// written, instead of `model.backup`.
+    pub backup: Option<Vec<String>>,
+}
+
+/// The probability from which a decision model's answer to a question that raises a
+/// concern counts as a yes: above 0 and at most 0.5. One that excuses something
+/// counts from one minus it.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct Cutoff(f64);
+
+/// It is never NaN.
+impl Eq for Cutoff {}
+
+impl Cutoff {
+    /// For Jev, from one published test on an older version of it.
+    const JEV: Self = Self(0.22);
+    /// For a decision model nobody has measured.
+    const UNKNOWN: Self = Self(0.2);
+
+    /// `None` for a value out of range.
+    #[must_use]
+    pub fn new(value: f64) -> Option<Self> {
+        (value > 0.0 && value <= 0.5).then_some(Self(value))
+    }
+
+    /// The estimate Servo ships for a model that the config sets none for.
+    #[must_use]
+    pub fn estimate(model: &str) -> Self {
+        let name = model.rsplit('/').next().unwrap_or(model);
+        if name.starts_with("jev") {
+            Self::JEV
+        } else {
+            Self::UNKNOWN
+        }
+    }
+
+    #[must_use]
+    pub fn get(self) -> f64 {
+        self.0
+    }
 }
 
 /// What the config and the models.dev cache say about one resolved model: its
@@ -189,24 +266,41 @@ pub struct ModelProfile {
 /// type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReasoningProfile {
-    /// Levels the model accepts, in declared order.
+    /// Levels the model is known to accept, in the order its source lists them.
     pub supported: Vec<ReasoningEffort>,
+    /// Who listed `supported`, which may be a list of none. `None` is a model
+    /// nobody lists levels for: any level is sent, because unknown is not refused.
+    pub efforts_source: Option<FactSource>,
+    /// Levels the endpoint rejected when it was probed, which are not sent even when
+    /// nobody lists any. A declaration overrides them, so beside one this is empty.
+    pub rejected_efforts: Vec<ReasoningEffort>,
     /// Configured default for the model, if any.
     pub default: Option<ReasoningEffort>,
-    /// The model's context window in tokens, when the config states it. There
+    /// The model's context window in tokens, when anything states it. There
     /// is no built-in guess: an unstated window is unknown.
     pub context_window: Option<u64>,
+    /// Who stated `context_window`.
+    pub context_window_source: Option<FactSource>,
     /// How the model's prompt cache is fed: the model's own setting, else its
-    /// endpoint's, else [`CacheMode::Prefix`].
+    /// endpoint's, else what its API needs, which is [`CacheMode::Prefix`] for
+    /// one that caches by itself.
     pub caching: CacheMode,
-    /// The kinds of input the model accepts, when the config declares them.
-    /// Undeclared is `None`, not empty: an endpoint is never assumed to refuse
-    /// what nobody said it refuses.
+    /// How long marked cache entries are kept, when the config says.
+    pub cache_ttl: Option<CacheTtl>,
+    /// Whether a request names the conversation its prompt cache belongs to, which
+    /// some providers use to find the cache again.
+    pub cache_key: bool,
+    /// The most tokens a reply may hold, for an API that requires a limit: what
+    /// the catalog lists, else 8,192. A configured
+    /// `request.max_completion_tokens` is in `request` and wins over it.
+    pub max_output_tokens: Option<u64>,
+    /// The kinds of input the model accepts, when the config declares them or a
+    /// source rules one out. `None` is not empty: an endpoint is never assumed to
+    /// refuse what nobody said it refuses.
     pub parts: Option<BTreeSet<Part>>,
-    /// Whether `parts` came from the models.dev catalog rather than a declaration.
-    /// The catalog only ever rules audio out, so a refusal that rests on it says
-    /// so and names the declaration that overrides it.
-    pub parts_from_catalog: bool,
+    /// Who ruled out each kind that `parts` leaves out, when it was not the config.
+    /// A refusal names the source, and says that a declaration overrides it.
+    pub refused_parts: BTreeMap<Part, FactSource>,
     /// The wire dialect the encoder speaks to this model: each choice is the
     /// config's declaration, else the catalog's fact, else the original behavior
     /// (ADR-0041). It is copied onto every request, so it is recorded and a replay
@@ -229,35 +323,40 @@ impl ReasoningProfile {
                 .is_none_or(|declared| declared.contains(&part))
     }
 
+    /// Whether the config itself lists the kinds, rather than another source having
+    /// ruled one out or nobody saying.
+    #[must_use]
+    pub fn declares_parts(&self) -> bool {
+        self.parts.is_some() && self.refused_parts.is_empty()
+    }
+
     /// Why a kind of input the model does not take is refused, as a sentence that
     /// leaves the way out to [`part_refusal_hint`](Self::part_refusal_hint).
     #[must_use]
     pub fn part_refusal_problem(&self, provider: &str, model: &str, part: Part) -> String {
-        if self.parts_from_catalog {
-            format!(
-                "provider {provider} model {model} is listed without {} input in the \
-                 models.dev catalog",
-                part.as_str()
-            )
-        } else {
-            format!(
+        match self.refused_parts.get(&part) {
+            None => format!(
                 "provider {provider} model {model} is declared not to accept {} input",
                 part.as_str()
-            )
+            ),
+            Some(source) => format!(
+                "provider {provider} model {model} is listed without {} input in {source}",
+                part.as_str()
+            ),
         }
     }
 
-    /// Where to declare the kinds a model accepts; for a refusal that rests on the
-    /// catalog it adds that a declaration overrides the catalog.
+    /// Where to declare the kinds a model accepts; for a refusal that rests on
+    /// another source it adds that a declaration overrides that source.
     #[must_use]
-    pub fn part_refusal_hint(&self) -> String {
-        if self.parts_from_catalog {
-            format!(
-                "{PARTS_CAPABILITIES_HINT}; a declaration overrides the catalog, so naming \
-                 audio sends it"
-            )
-        } else {
-            PARTS_CAPABILITIES_HINT.to_owned()
+    pub fn part_refusal_hint(&self, part: Part) -> String {
+        match self.refused_parts.get(&part) {
+            None => PARTS_CAPABILITIES_HINT.to_owned(),
+            Some(source) => format!(
+                "{PARTS_CAPABILITIES_HINT}; a declaration overrides {source}, so naming {} \
+                 sends it",
+                part.as_str()
+            ),
         }
     }
 
@@ -267,31 +366,90 @@ impl ReasoningProfile {
         format!(
             "{}; {}",
             self.part_refusal_problem(provider, model, part),
-            self.part_refusal_hint()
+            self.part_refusal_hint(part)
         )
     }
 
-    /// Whether `effort` is among the declared levels.
+    /// Whether anything says which levels the model takes, none included.
     #[must_use]
-    pub fn supports(&self, effort: &ReasoningEffort) -> bool {
-        self.supported.contains(effort)
+    pub fn knows_efforts(&self) -> bool {
+        self.efforts_source.is_some() || !self.supported.is_empty()
     }
 
-    /// Why an effort the model does not declare is refused.
+    /// Whether `effort` may be sent: it is a listed level, or nothing lists any and
+    /// no probe found it rejected.
+    #[must_use]
+    pub fn supports(&self, effort: &ReasoningEffort) -> bool {
+        if self.knows_efforts() {
+            self.supported.contains(effort)
+        } else {
+            !self.rejected_efforts.contains(effort)
+        }
+    }
+
+    /// Why an effort the model does not list is refused, as a sentence that leaves
+    /// the way out to [`REASONING_CAPABILITIES_HINT`].
+    #[must_use]
+    pub fn refusal_problem(&self, provider: &str, model: &str, effort: &ReasoningEffort) -> String {
+        if self.rejected_efforts.contains(effort) {
+            return format!(
+                "provider {provider} model {model} rejected reasoning effort {effort} when it \
+                 was probed"
+            );
+        }
+        if self.supported.is_empty() {
+            return match self.efforts_source {
+                None | Some(FactSource::Declared) => format!(
+                    "provider {provider} model {model} declares no reasoning levels, so \
+                     {effort} cannot be selected"
+                ),
+                Some(source) => format!(
+                    "provider {provider} model {model} has no reasoning levels according to \
+                     {source}, so {effort} cannot be selected"
+                ),
+            };
+        }
+        let supported: Vec<&str> = self.supported.iter().map(ReasoningEffort::as_str).collect();
+        let from = self
+            .efforts_source
+            .map(|source| format!(" (from {source})"))
+            .unwrap_or_default();
+        format!(
+            "provider {provider} model {model} does not support reasoning effort {effort}; \
+             supported: {}{from}",
+            supported.join(", ")
+        )
+    }
+
+    /// Why an effort the model does not list is refused, and where to override it.
     #[must_use]
     pub fn refusal(&self, provider: &str, model: &str, effort: &ReasoningEffort) -> String {
-        if self.supported.is_empty() {
-            format!(
-                "provider {provider} model {model} declares no reasoning levels, so \
-                 {effort} cannot be selected; {REASONING_CAPABILITIES_HINT}"
-            )
-        } else {
-            let supported: Vec<&str> = self.supported.iter().map(ReasoningEffort::as_str).collect();
-            format!(
-                "provider {provider} model {model} does not support reasoning effort \
-                 {effort}; supported: {}",
-                supported.join(", ")
-            )
+        format!(
+            "{}; {REASONING_CAPABILITIES_HINT}",
+            self.refusal_problem(provider, model, effort)
+        )
+    }
+
+    /// Refuse a configured `default_reasoning_effort` that a source other than the
+    /// config rules out. A config that lists levels settled this when it loaded;
+    /// the other sources are only asked once the model is known.
+    ///
+    /// # Errors
+    ///
+    /// The level, who rules it out, and the two keys that settle it.
+    pub fn check_default(&self, provider: &str, model: &str) -> Result<(), (String, String)> {
+        match &self.default {
+            Some(effort) if !self.supports(effort) => Err((
+                format!(
+                    "default_reasoning_effort cannot be used: {}",
+                    self.refusal_problem(provider, model, effort)
+                ),
+                format!(
+                    "change providers.{provider}.models.{model}.default_reasoning_effort, or \
+                     {REASONING_CAPABILITIES_HINT}"
+                ),
+            )),
+            _ => Ok(()),
         }
     }
 }
@@ -303,10 +461,25 @@ impl ReasoningProfile {
 /// defaults to the keychain name `provider/<name>`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
-    /// The encoder that speaks this endpoint's dialect.
+    /// The provider Servo ships defaults for that this entry takes them from: the one
+    /// `preset` names, or the one at `base_url` when the entry says no `api` either.
+    pub preset: Option<&'static Preset>,
+    /// What a person reads in place of its name in the config.
+    pub display_name: Option<String>,
+    /// The encoder that speaks this endpoint's dialect, for a model nothing below
+    /// says otherwise about.
     pub api: String,
+    /// Whether the entry states `api` itself, over what the preset would choose.
+    pub api_stated: bool,
+    /// The API of the models a glob matches, over `api`.
+    pub api_by_model: BTreeMap<String, String>,
+    /// The API the models.dev catalog records for a model, for a gateway that decides
+    /// it model by model.
+    pub(super) cataloged_apis: BTreeMap<String, String>,
     /// Where requests go, without the trailing path a client adds.
     pub base_url: Option<String>,
+    /// Where they go instead, by API.
+    pub base_url_by_api: BTreeMap<String, String>,
     /// The environment variable holding the key. Never the key itself: the value
     /// is read when a request is sent, so it cannot end up in a log or a `Debug`
     /// dump of the config.
@@ -330,6 +503,9 @@ pub struct ProviderConfig {
     pub models: BTreeMap<String, ModelProfile>,
     /// How this endpoint's prompt cache is fed, unless a model says otherwise.
     pub caching: Option<CacheMode>,
+    /// How long this endpoint keeps marked cache entries, unless a model says
+    /// otherwise.
+    pub cache_ttl: Option<CacheTtl>,
 }
 
 // A header value, a body value, or a base URL may carry a session token, so the
@@ -337,9 +513,19 @@ pub struct ProviderConfig {
 // deliberately avoids.
 impl fmt::Debug for ProviderConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let base_url_by_api: BTreeMap<_, _> = self
+            .base_url_by_api
+            .iter()
+            .map(|(api, url)| (api, redacted_url(url)))
+            .collect();
         f.debug_struct("ProviderConfig")
+            .field("preset", &self.preset.map(|preset| preset.name))
+            .field("display_name", &self.display_name)
             .field("api", &self.api)
+            .field("api_stated", &self.api_stated)
+            .field("api_by_model", &self.api_by_model)
             .field("base_url", &self.base_url.as_deref().map(redacted_url))
+            .field("base_url_by_api", &base_url_by_api)
             .field("api_key_env", &self.api_key_env)
             .field("api_key_secret", &self.api_key_secret)
             .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
@@ -349,6 +535,7 @@ impl fmt::Debug for ProviderConfig {
             .field("cache_rates", &self.cache_rates)
             .field("models", &self.models)
             .field("caching", &self.caching)
+            .field("cache_ttl", &self.cache_ttl)
             .finish()
     }
 }
@@ -356,8 +543,14 @@ impl fmt::Debug for ProviderConfig {
 impl Default for ProviderConfig {
     fn default() -> Self {
         Self {
+            preset: None,
+            display_name: None,
             api: DEFAULT_API.to_owned(),
+            api_stated: false,
+            api_by_model: BTreeMap::new(),
+            cataloged_apis: BTreeMap::new(),
             base_url: None,
+            base_url_by_api: BTreeMap::new(),
             api_key_env: None,
             api_key_secret: None,
             extra_body: Map::new(),
@@ -367,13 +560,165 @@ impl Default for ProviderConfig {
             cache_rates: CacheRates::default(),
             models: BTreeMap::new(),
             caching: None,
+            cache_ttl: None,
         }
+    }
+}
+
+impl ProviderConfig {
+    /// The API `model` is asked over: that of the most specific glob in
+    /// `api_by_model` that matches it, else the stated `api`, else what the preset
+    /// chooses for it. Two globs that tie choose nothing.
+    #[must_use]
+    pub fn api_for(&self, model: &str) -> &str {
+        if let Ok(Some(api)) = by_glob(&self.api_by_model, model) {
+            return api;
+        }
+        match self.preset {
+            Some(preset) if !self.api_stated && preset.decides(model) => SYSTEMONE_API,
+            Some(preset) if !self.api_stated => self
+                .cataloged_apis
+                .get(model)
+                .map_or_else(|| preset.api_for(model), String::as_str),
+            _ => &self.api,
+        }
+    }
+
+    /// Where the key of this entry, `name`, is read from. With both an `api_key_env` and
+    /// an `api_key_secret` it is the first, which loading a config refuses.
+    #[must_use]
+    pub fn key_source(&self, name: &str) -> KeySource {
+        match (&self.api_key_env, &self.api_key_secret) {
+            (Some(env), _) => KeySource::Env(env.clone()),
+            (None, Some(secret)) => KeySource::Secret(secret.clone()),
+            (None, None) if self.preset.is_some_and(|preset| !preset.needs_key()) => {
+                KeySource::Unneeded
+            }
+            (None, None) => KeySource::Secret(format!("provider/{name}")),
+        }
+    }
+
+    /// `name`, the name of this entry, when its preset chose the API and not the config.
+    pub(crate) fn unchosen<'a>(&self, name: &'a str) -> Option<&'a str> {
+        (self.preset.is_some() && !self.api_stated).then_some(name)
+    }
+
+    /// Every address of the entry.
+    pub(super) fn urls(&self) -> impl Iterator<Item = &str> {
+        self.base_url
+            .iter()
+            .chain(self.base_url_by_api.values())
+            .map(String::as_str)
+    }
+
+    /// The credentials its addresses, headers, and extra body hold.
+    pub(super) fn secrets(&self) -> Vec<String> {
+        let held = EndpointSecrets::derive(
+            None,
+            None,
+            servo_agent_sdk::secret_header_values(&self.headers),
+            &self.extra_body,
+        );
+        let in_urls = self.urls().flat_map(|url| {
+            EndpointSecrets::derive(Some(url), None, std::iter::empty::<&str>(), &Map::new())
+                .values()
+                .to_vec()
+        });
+        held.values().iter().cloned().chain(in_urls).collect()
+    }
+
+    /// Every API a model of this provider can be asked over.
+    #[must_use]
+    pub fn possible_apis(&self) -> BTreeSet<&str> {
+        let chosen = self
+            .preset
+            .filter(|_| !self.api_stated)
+            .map(Preset::apis)
+            .unwrap_or_default();
+        self.stated_apis().chain(chosen).collect()
+    }
+
+    /// Every API the entry itself names, each once.
+    pub fn stated_apis(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.api.as_str()).chain(
+            self.api_by_model
+                .values()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter(|api| *api != self.api),
+        )
+    }
+
+    /// Where a request over `api` goes.
+    #[must_use]
+    pub fn url_for(&self, api: &str) -> Option<&str> {
+        self.base_url_by_api
+            .get(api)
+            .or(self.base_url.as_ref())
+            .map(String::as_str)
+    }
+
+    /// How the prompt cache of `model` is fed over `api` when nothing states a mode
+    /// for the model itself. A provider with several APIs can state `markers` for
+    /// those that have them, which says nothing about the others.
+    #[must_use]
+    pub(crate) fn cache_mode(&self, api: &str, model: &str) -> CacheMode {
+        self.caching
+            .filter(|mode| *mode != CacheMode::Markers || crate::provider::takes_cache_markers(api))
+            .unwrap_or_else(|| match self.preset {
+                Some(preset) => preset.cache_mode(api, model),
+                None => crate::provider::default_cache_mode(api),
+            })
+    }
+
+    /// Whether a request over `api` can name the conversation its prompt cache belongs to.
+    #[must_use]
+    pub(crate) fn takes_cache_key(&self, api: &str) -> bool {
+        crate::provider::takes_cache_key(api)
+            || (api == DEFAULT_API && self.preset.is_some_and(|preset| preset.chat_cache_key))
+    }
+
+    /// What the models.dev catalog calls the provider this entry, `name`, reaches.
+    #[must_use]
+    pub fn catalog_name<'a>(&self, name: &'a str) -> &'a str {
+        self.preset
+            .and_then(|preset| preset.catalog)
+            .unwrap_or(name)
+    }
+
+    /// Where the provider lists its models, for one served from `endpoint`. A gateway
+    /// has one list, whichever API each of its models is asked over.
+    pub(crate) fn list_endpoint(&self, endpoint: &Endpoint) -> Endpoint {
+        let base_url = if self.url_for(&endpoint.api) == Some(&endpoint.base_url) {
+            self.url_for(&self.api).unwrap_or(&endpoint.base_url)
+        } else {
+            &endpoint.base_url
+        };
+        Endpoint {
+            api: self.api.clone(),
+            base_url: base_url.to_owned(),
+            ..endpoint.clone()
+        }
+    }
+
+    /// Take the API of each model from `catalog`, for a gateway whose own choice it
+    /// records.
+    pub(super) fn with_cataloged_apis(mut self, catalog: &super::ModelCatalog) -> Self {
+        if let Some(preset) = self.preset.filter(|preset| preset.by_maker)
+            && let Some(name) = preset.catalog
+        {
+            self.cataloged_apis = catalog.apis(name);
+        }
+        self
     }
 }
 
 /// Where a provider's key comes from.
 #[derive(Clone, PartialEq, Eq)]
 pub enum KeySource {
+    /// None is needed, as by a server on this machine.
+    Unneeded,
     /// An environment variable, read when a request is sent.
     Env(String),
     /// A logical secret name in the configured secret store, e.g. `provider/openai`.
@@ -386,7 +731,7 @@ impl KeySource {
     pub fn env_var(&self) -> Option<&str> {
         match self {
             Self::Env(name) => Some(name),
-            Self::Secret(_) => None,
+            Self::Secret(_) | Self::Unneeded => None,
         }
     }
 
@@ -395,7 +740,7 @@ impl KeySource {
     pub fn secret_name(&self) -> Option<&str> {
         match self {
             Self::Secret(name) => Some(name),
-            Self::Env(_) => None,
+            Self::Env(_) | Self::Unneeded => None,
         }
     }
 }
@@ -403,6 +748,7 @@ impl KeySource {
 impl fmt::Debug for KeySource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Unneeded => f.write_str("Unneeded"),
             Self::Env(name) => f.debug_tuple("Env").field(name).finish(),
             Self::Secret(name) => f.debug_tuple("Secret").field(name).finish(),
         }
@@ -460,12 +806,21 @@ impl Default for SandboxConfig {
     }
 }
 
+/// `tui.max_width` until config sets it.
+pub(super) const DEFAULT_MAX_WIDTH: u16 = 120;
+/// `tui.max_completions` until config sets it.
+pub(super) const DEFAULT_MAX_COMPLETIONS: u8 = 8;
+/// The most `tui.max_completions` can ask for.
+pub(super) const MOST_COMPLETIONS: u8 = 32;
+/// The fewest columns `tui.max_width` can ask for.
+pub(super) const MIN_MAX_WIDTH: u64 = 60;
+
 /// How much of a command the terminal surface shows without being asked.
 ///
 /// The one key core reads for a surface, and it reads it because the setting has
 /// to reach both surfaces from one place: what `servo run` prints and what the
 /// TUI draws are the same block at the same level.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TuiConfig {
     /// `description`, `command`, or `output`.
     pub bash_verbosity: CommandLevel,
@@ -474,10 +829,91 @@ pub struct TuiConfig {
     /// `steer` or `queue`. User-only: it decides what a typed line does to a turn
     /// that is running, which a repository has no business choosing.
     pub submit_while_running: SubmitWhileRunning,
+    /// `default` or `vim`. User-only: it is how a person types.
+    pub editing_mode: EditingMode,
+    /// Whether `/diff` fills changed lines with a color. User-only: it is how a person
+    /// reads.
+    pub diff_tint: bool,
+    /// What plain `servo` opens. User-only: a repository has no say in where a person starts.
+    pub start: TuiStart,
+    /// `line` or `block`: how much of a thought shows while the model has it.
+    pub thinking_verbosity: ThinkingVerbosity,
+    /// The most columns the conversation takes, or `None` for the whole terminal.
+    /// User-only: it is how a person reads.
+    pub max_width: Option<u16>,
+    /// Whether an empty conversation shows a tip. User-only.
+    pub tips: bool,
+    /// The most options the completion list shows at once, or 0 for no list. User-only.
+    pub max_completions: u8,
+    /// What the title line and the status line show. A project may arrange them, and
+    /// only the user names a program.
+    pub components: Rows,
+    /// What the owner is told while they look elsewhere, and how. User-only: a
+    /// repository has no say in what appears on their screen.
+    pub notifications: Notifications,
+    /// What tells the owner about a session that no terminal shows. User-only too.
+    pub notify_detached: NotifyDetached,
     /// The theme every terminal surface draws with: `-c theme`, else
     /// `$SERVO_THEME`, else the `theme` key, else `dark`. User-only, because a
     /// theme file is read from the user's own directory by name.
     pub theme: Theme,
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            bash_verbosity: CommandLevel::default(),
+            transcript_verbosity: TranscriptVerbosity::default(),
+            submit_while_running: SubmitWhileRunning::default(),
+            editing_mode: EditingMode::default(),
+            diff_tint: true,
+            start: TuiStart::default(),
+            thinking_verbosity: ThinkingVerbosity::default(),
+            max_width: Some(DEFAULT_MAX_WIDTH),
+            tips: true,
+            max_completions: DEFAULT_MAX_COMPLETIONS,
+            components: Rows::default(),
+            notifications: Notifications::default(),
+            notify_detached: NotifyDetached::default(),
+            theme: Theme::default(),
+        }
+    }
+}
+
+/// `tui.start`: what `servo` with nothing after it opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TuiStart {
+    /// A new session.
+    #[default]
+    New,
+    /// The list of sessions.
+    Sessions,
+}
+
+/// `tui.notifications.detached`: how the owner is told about a session that no terminal
+/// shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotifyDetached {
+    /// By a notification of the operating system.
+    #[default]
+    System,
+    /// By none.
+    Off,
+}
+
+impl NotifyDetached {
+    pub(crate) const ALL: [Self; 2] = [Self::System, Self::Off];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Off => "off",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|way| way.as_str() == text)
+    }
 }
 
 /// Timeouts and truncation for the `bash` tool.
@@ -535,6 +971,16 @@ pub struct ModelRoles {
     pub default: ResolvedModel,
     pub summarizer: ResolvedModel,
     pub decision: ResolvedModel,
+}
+
+/// The model that reviews commands in the permission mode `auto`, as the owner's own
+/// config chooses it. What a project file says about models does not reach it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewerModel {
+    pub model: ResolvedModel,
+    /// What chose it: `model.permissions`, `model.decision`, `model.default`,
+    /// `--model`, or `$SERVO_MODEL`.
+    pub chosen_by: String,
 }
 
 /// Which wire protocol carries OTLP trace export.
@@ -673,17 +1119,128 @@ impl Default for LoggingConfig {
 }
 
 /// Session behavior settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionConfig {
     /// Whether a new session is titled from its first message by the summarizer
     /// role. On unless `session.auto_title` says otherwise.
     pub auto_title: bool,
+    /// What stored sessions may take on disk.
+    pub storage: StorageConfig,
+    /// What becomes of a session in a process of its own when the last terminal that
+    /// shows it is lost.
+    pub on_disconnect: OnDisconnect,
+    /// What becomes of a question for the owner while no terminal shows the session.
+    pub on_ask_detached: OnAskDetached,
 }
 
 impl Default for SessionConfig {
     fn default() -> Self {
-        Self { auto_title: true }
+        Self {
+            auto_title: true,
+            storage: StorageConfig::default(),
+            on_disconnect: OnDisconnect::default(),
+            on_ask_detached: OnAskDetached::default(),
+        }
     }
+}
+
+/// What a session does when its terminal is lost rather than left, and no other shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnDisconnect {
+    /// Go on, as when the person leaves it.
+    #[default]
+    Detach,
+    /// End once the turn that runs is over.
+    FinishTurn,
+    /// End at once.
+    Stop,
+}
+
+impl OnDisconnect {
+    /// The value spelled in config.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Detach => "detach",
+            Self::FinishTurn => "finish_turn",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+/// What becomes of a question for the owner while nobody is there to answer it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnAskDetached {
+    /// It waits until somebody is.
+    #[default]
+    Wait,
+    /// It is refused.
+    Refuse,
+    /// It waits this long, and is refused then.
+    After(Duration),
+}
+
+impl OnAskDetached {
+    /// The value spelled in config: `wait`, `refuse`, or a time such as `90s`, `10m`, or `2h`.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "wait" => return Some(Self::Wait),
+            "refuse" => return Some(Self::Refuse),
+            _ => {}
+        }
+        let (count, seconds) = [("s", 1), ("m", 60), ("h", 60 * 60)]
+            .into_iter()
+            .find_map(|(unit, seconds)| Some((value.strip_suffix(unit)?, seconds)))?;
+        // A number is also read with a sign.
+        if !count.bytes().all(|digit| digit.is_ascii_digit()) {
+            return None;
+        }
+        let seconds = count.parse::<u64>().ok()?.checked_mul(seconds)?;
+        (seconds > 0).then(|| Self::After(Duration::from_secs(seconds)))
+    }
+}
+
+/// What stored sessions may take on disk, and what goes to keep them there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageConfig {
+    /// The most that all of them may take together, in bytes. `None` is no limit.
+    pub limit: Option<u64>,
+    /// The most that the extras of one session and its agents may take while it is open.
+    /// `None` is no limit.
+    pub session_limit: Option<u64>,
+    /// What a pass does over the limit.
+    pub over_limit: OverLimit,
+    /// The kinds that may be removed, in the order they go, each once. Which kinds there
+    /// are depends on the plugins of the build: see [`Kinds`](crate::storage::Kinds).
+    pub trim: Vec<String>,
+    /// How many days a session goes unused before those kinds go from it. `None`
+    /// keeps them whatever their age.
+    pub trim_after_days: Option<u64>,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            limit: Some(16 * 1024 * 1024 * 1024),
+            session_limit: Some(1024 * 1024 * 1024),
+            over_limit: OverLimit::Trim,
+            trim: ["checkpoints", "snapshots", "outputs", "jobs"]
+                .map(str::to_owned)
+                .to_vec(),
+            trim_after_days: Some(30),
+        }
+    }
+}
+
+/// What happens to stored sessions that no person asked to trim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverLimit {
+    /// Remove what may go, by age and then by size.
+    #[default]
+    Trim,
+    /// Remove nothing, and say when the limit is passed.
+    Warn,
 }
 
 /// What the TUI does after the user declines to trust a project.
@@ -739,6 +1296,28 @@ pub struct PermissionsConfig {
     /// `permissions.read_only_commands`: whether the built-in list runs without
     /// a question in `manual`.
     pub read_only_commands: bool,
+    /// `permissions.auto`: what the reviewer is shown and told.
+    pub auto: AutoConfig,
+}
+
+/// How the permission mode `auto` reviews.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoConfig {
+    pub context: ReviewContext,
+    /// What the owner says is fine, in their words.
+    pub allow: Vec<ReviewPolicy>,
+    /// What to be careful about. A project's entries stand beside the owner's.
+    pub flag: Vec<ReviewPolicy>,
+}
+
+/// One entry of the policy a reviewer is given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewPolicy {
+    pub text: String,
+    /// The file that holds it, or `-c`.
+    pub source: Option<String>,
+    /// A project file holds it.
+    pub from_project: bool,
 }
 
 impl Default for PermissionsConfig {
@@ -753,6 +1332,7 @@ impl Default for PermissionsConfig {
             commands: Vec::new(),
             files: Vec::new(),
             read_only_commands: true,
+            auto: AutoConfig::default(),
         }
     }
 }
@@ -774,7 +1354,8 @@ pub struct GuardedFile {
 }
 
 /// How a load treats trust-gated project config for an untrusted root.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProjectConfigPolicy {
     /// Refuse with a typed trust error.
@@ -796,6 +1377,20 @@ pub enum ProjectConfigPolicy {
     UserOnly,
 }
 
+/// The owner's own `extra_body` by provider. It can hold a credential.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct OwnerExtraBody(pub(crate) BTreeMap<String, Map<String, Value>>);
+
+impl std::fmt::Debug for OwnerExtraBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let keys = self
+            .0
+            .iter()
+            .map(|(name, body)| (name, body.keys().collect::<Vec<_>>()));
+        f.debug_map().entries(keys).finish()
+    }
+}
+
 /// The merged, validated, resolved configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -811,6 +1406,14 @@ pub struct Config {
     pub bash: BashConfig,
     /// All resolved model roles.
     pub model_roles: ModelRoles,
+    /// The models to go on with when a provider is down.
+    pub backups: Backups,
+    /// Who reviews commands in the permission mode `auto`. `None` when only a project
+    /// file names a model.
+    pub reviewer: Option<ReviewerModel>,
+    /// The `extra_body` of each provider without what a project file adds, which is
+    /// what a review sends.
+    pub(crate) owner_extra_body: OwnerExtraBody,
     /// Token budgets and soft warning limits.
     pub budgets: BudgetsConfig,
     /// What the terminal surface shows for a command.
@@ -831,6 +1434,8 @@ pub struct Config {
     /// unset: a model whose `context_window` it does not state, one it states no
     /// `pricing` for, and a capability it does not declare.
     pub catalog: ModelCatalog,
+    /// The model lists endpoints have published, read from the servo home.
+    pub listings: ModelListings,
     /// Which commands and files need permission, and who answers when nobody can.
     pub permissions: PermissionsConfig,
     /// The key paths a `-c` override set, which the `SERVO_*` variables yield to.
@@ -839,6 +1444,9 @@ pub struct Config {
     /// source made the endpoint ignore it: it still holds a key, and commands
     /// must not see it.
     pub key_env_named: Option<String>,
+    /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe, which is the
+    /// owner's own default whatever the session runs on.
+    pub(super) env_provider: Option<String>,
 }
 
 impl Config {
@@ -877,8 +1485,8 @@ impl Config {
     }
 
     /// Whether the config itself states everything the models.dev catalog has a
-    /// fact about that `model` would otherwise take from it: the reasoning echo,
-    /// the input parts, and, for each configured request knob a fact could refuse,
+    /// fact about that `model` would otherwise take from it: the effort levels, the
+    /// reasoning echo, the input parts, and, for each configured request knob a fact could refuse,
     /// a `request_params` list that names it. A model with all of them stated
     /// never needs the cache's facts.
     #[must_use]
@@ -888,16 +1496,13 @@ impl Config {
         };
         let profile = provider.models.get(&model.id);
         let declared = profile.and_then(|profile| profile.capabilities.as_ref());
-        let echo = declared
-            .and_then(|capabilities| capabilities.reasoning.as_ref())
-            .and_then(|reasoning| reasoning.echo)
-            .or_else(|| {
-                provider
-                    .capabilities
-                    .reasoning
-                    .as_ref()
-                    .and_then(|reasoning| reasoning.echo)
-            });
+        let reasoning = [
+            declared.and_then(|capabilities| capabilities.reasoning.as_ref()),
+            provider.capabilities.reasoning.as_ref(),
+        ];
+        let reasoning = || reasoning.into_iter().flatten();
+        let echo = reasoning().any(|reasoning| reasoning.echo.is_some());
+        let efforts = reasoning().any(|reasoning| reasoning.efforts.is_some());
         let parts = declared.is_some_and(|capabilities| capabilities.parts.is_some())
             || provider.capabilities.parts.is_some();
         let request_params = declared
@@ -909,14 +1514,23 @@ impl Config {
                 !has_fact || request_params.is_some_and(|declared| declared.contains(&knob))
             })
         });
-        echo.is_some() && parts && knobs
+        let output_limit = !crate::provider::requires_output_limit(provider.api_for(&model.id))
+            || profile.is_some_and(|profile| profile.request.max_completion_tokens.is_some());
+        echo && efforts && parts && knobs && output_limit
     }
 
     /// Whether `model` takes a JSON Schema in `response_format`: what its
-    /// `request_params` declares, else what the models.dev catalog says. `None` is a
-    /// model neither speaks of.
+    /// `request_params` declares, else yes when its endpoint's list or the models.dev
+    /// catalog says so, else no when one of them says that. `None` is a model neither
+    /// speaks of.
     #[must_use]
     pub fn structured_output(&self, model: &ResolvedModel) -> Option<bool> {
+        self.structured_output_source(model).map(|(takes, _)| takes)
+    }
+
+    /// [`structured_output`](Self::structured_output), with who says so.
+    #[must_use]
+    pub fn structured_output_source(&self, model: &ResolvedModel) -> Option<(bool, FactSource)> {
         let provider = self.providers.get(&model.provider);
         let declared = provider
             .and_then(|provider| provider.models.get(&model.id))
@@ -926,12 +1540,13 @@ impl Config {
                 provider.and_then(|provider| provider.capabilities.request_params.as_ref())
             });
         match declared {
-            Some(declared) => Some(declared.contains(&RequestParam::ResponseFormat)),
-            None => {
-                self.catalog
-                    .facts(&model.provider, &model.id)
-                    .structured_output
-            }
+            Some(declared) => Some((
+                declared.contains(&RequestParam::ResponseFormat),
+                FactSource::Declared,
+            )),
+            None => self
+                .known_facts(model, self.endpoint_of(model).as_ref())
+                .structured_output(),
         }
     }
 
@@ -972,18 +1587,27 @@ impl Config {
             .iter()
             .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
         let model = model::resolve(spec, &providers, env_provides, source)?;
-        let endpoint =
-            extract::endpoint_for(&model.provider, &mut providers, env, true, &self.overridden)?;
+        let endpoint = extract::endpoint_for(
+            (&model.provider, Some(&model.id)),
+            &mut providers,
+            env,
+            self.env_describes(&model.provider),
+            &self.overridden,
+        )?;
         Ok((model, endpoint))
+    }
+
+    /// Whether `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe `provider`.
+    fn env_describes(&self, provider: &str) -> bool {
+        self.env_provider.as_deref() == Some(provider)
     }
 
     /// The model a role resolved to and the endpoint it is served from.
     ///
-    /// A role that lands on the provider the session's own model uses is served
-    /// from the same endpoint, overrides included. One on another provider keeps
-    /// its provider's endpoint and key source: `SERVO_BASE_URL` and
-    /// `SERVO_API_KEY_ENV` describe the default role, and sending another
-    /// provider's request to that address with that key would be a leak.
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply to a role on the provider
+    /// of the owner's own default model. One on another provider keeps its
+    /// provider's endpoint and key source: sending another provider's request to
+    /// that address with that key would be a leak.
     pub fn resolve_role(
         &self,
         role: servo_agent_sdk::ModelRole,
@@ -995,16 +1619,57 @@ impl Config {
             _ => &self.model_roles.default,
         }
         .clone();
-        let overrides = model.provider == self.model.provider;
+        let overrides = self.env_describes(&model.provider);
         let mut providers = self.providers.clone();
         let endpoint = extract::endpoint_for(
-            &model.provider,
+            (&model.provider, Some(&model.id)),
             &mut providers,
             env,
             overrides,
             &self.overridden,
         )?;
         Ok((model, endpoint))
+    }
+
+    /// The endpoint `model` is served from.
+    ///
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the
+    /// owner's own default model, as they do for a role.
+    pub fn model_endpoint(
+        &self,
+        model: &ResolvedModel,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let overrides = self.env_describes(&model.provider);
+        let mut providers = self.providers.clone();
+        extract::endpoint_for(
+            (&model.provider, Some(&model.id)),
+            &mut providers,
+            env,
+            overrides,
+            &self.overridden,
+        )
+    }
+
+    /// The endpoint the provider named `provider` is served from, for work that is
+    /// about the provider and not about a model.
+    ///
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the
+    /// owner's own default model, as they do for a role.
+    pub fn provider_endpoint(
+        &self,
+        provider: &str,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let overrides = self.env_describes(provider);
+        let mut providers = self.providers.clone();
+        extract::endpoint_for(
+            (provider, None),
+            &mut providers,
+            env,
+            overrides,
+            &self.overridden,
+        )
     }
 
     /// Resolve another role's provider endpoint without applying the
@@ -1015,41 +1680,118 @@ impl Config {
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
         let mut providers = self.providers.clone();
-        extract::endpoint_for(&role.provider, &mut providers, env, false, &self.overridden)
+        extract::endpoint_for(
+            (&role.provider, Some(&role.id)),
+            &mut providers,
+            env,
+            false,
+            &self.overridden,
+        )
     }
 
-    /// The kinds of input the catalog leaves `model` with, when it rules one out.
+    /// The reviewer and the endpoint it is served from.
     ///
-    /// Only audio has a catalog fact, and only a listing that names other inputs
-    /// without it rules anything out, so the answer is every other kind. A model
-    /// the catalog does not speak to, or lists with audio, is `None`: unknown means
-    /// sent (ADR-0041).
-    fn cataloged_parts(&self, model: &ResolvedModel) -> Option<BTreeSet<Part>> {
-        (self.catalog.facts(&model.provider, &model.id).audio_input == Some(false))
-            .then(|| BTreeSet::from([Part::Text, Part::Image, Part::Pdf]))
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the owner's default model,
+    /// so they apply only to a reviewer on the same provider.
+    pub fn resolve_reviewer(
+        &self,
+        reviewer: &ReviewerModel,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let mut providers = self.providers.clone();
+        if let Some(provider) = providers.get_mut(&reviewer.model.provider) {
+            provider.extra_body = self
+                .owner_extra_body
+                .0
+                .get(&reviewer.model.provider)
+                .cloned()
+                .unwrap_or_default();
+        }
+        extract::endpoint_for(
+            (&reviewer.model.provider, Some(&reviewer.model.id)),
+            &mut providers,
+            env,
+            self.env_describes(&reviewer.model.provider),
+            &self.overridden,
+        )
+    }
+
+    /// The cutoff for a decision model, and whether the config sets it.
+    #[must_use]
+    pub fn flag_above(&self, model: &ResolvedModel) -> (Cutoff, bool) {
+        let set = self
+            .providers
+            .get(&model.provider)
+            .and_then(|provider| provider.models.get(&model.id))
+            .and_then(|profile| profile.flag_above);
+        (
+            set.unwrap_or_else(|| Cutoff::estimate(&model.id)),
+            set.is_some(),
+        )
+    }
+
+    /// The endpoint `model` is served from when nothing else names one: the session's
+    /// own for that model, else what the config states.
+    fn endpoint_of(&self, model: &ResolvedModel) -> Option<Endpoint> {
+        if *model == self.model {
+            return Some(self.endpoint.clone());
+        }
+        // The providers hold what the environment said about the session's own already.
+        let mut providers = self.providers.clone();
+        let mut endpoint = extract::endpoint_for(
+            (&model.provider, Some(&model.id)),
+            &mut providers,
+            &BTreeMap::new(),
+            false,
+            &self.overridden,
+        )
+        .ok()?;
+        if model.provider == self.model.provider {
+            endpoint.key = self.endpoint.key.clone();
+        }
+        Some(endpoint)
+    }
+
+    /// What the config says about `provider`, or nothing for one only the environment
+    /// supplies.
+    pub(crate) fn provider(&self, provider: &str) -> std::borrow::Cow<'_, ProviderConfig> {
+        self.providers.get(provider).map_or_else(
+            || std::borrow::Cow::Owned(ProviderConfig::default()),
+            std::borrow::Cow::Borrowed,
+        )
+    }
+
+    /// What the endpoint's own list and the models.dev catalog say about `model`,
+    /// served from `endpoint`, whatever the config declares.
+    #[must_use]
+    pub fn known_facts(&self, model: &ResolvedModel, endpoint: Option<&Endpoint>) -> KnownFacts {
+        super::facts::known(
+            &self.catalog,
+            &self.listings,
+            (&model.provider, &self.provider(&model.provider)),
+            endpoint,
+            &model.id,
+        )
     }
 
     /// The effective reasoning capability and default for `model`.
     #[must_use]
     pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
-        let cataloged = || self.catalog.context_window(&model.provider, &model.id);
-        let Some(provider) = self.providers.get(&model.provider) else {
-            // An endpoint the environment supplies has no block to declare in, so
-            // the catalog is all there is for the echo shape and the audio kind.
-            let parts = self.cataloged_parts(model);
-            return ReasoningProfile {
-                context_window: cataloged(),
-                parts_from_catalog: parts.is_some(),
-                parts,
-                dialect: Dialect::default().with_reasoning_echo(
-                    self.catalog
-                        .facts(&model.provider, &model.id)
-                        .reasoning_field
-                        .unwrap_or_default(),
-                ),
-                ..ReasoningProfile::default()
-            };
-        };
+        self.reasoning_profile_at(model, self.endpoint_of(model).as_ref())
+    }
+
+    /// [`reasoning_profile`](Self::reasoning_profile) for a model served from
+    /// `endpoint`, which the environment can move away from what the config states.
+    #[must_use]
+    pub fn reasoning_profile_at(
+        &self,
+        model: &ResolvedModel,
+        endpoint: Option<&Endpoint>,
+    ) -> ReasoningProfile {
+        let facts = self.known_facts(model, endpoint);
+        // An endpoint only the environment supplies has no block to declare in.
+        let provider = self.provider(&model.provider);
+        let api = endpoint.map_or_else(|| provider.api_for(&model.id), |endpoint| &endpoint.api);
         let profile = provider.models.get(&model.id);
         let model_capabilities = profile.and_then(|profile| profile.capabilities.as_ref());
         let model_reasoning =
@@ -1057,26 +1799,50 @@ impl Config {
         let provider_reasoning = provider.capabilities.reasoning.as_ref();
         // Each reasoning capability resolves on its own, so a model that declares
         // only an echo keeps its provider's levels.
-        let supported = model_reasoning
+        let declared_efforts = model_reasoning
             .and_then(|reasoning| reasoning.efforts.clone())
-            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()))
-            .unwrap_or_default();
+            .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.efforts.clone()));
+        let rejected_efforts = match declared_efforts {
+            Some(_) => Vec::new(),
+            None => facts.rejected_efforts,
+        };
+        let (supported, efforts_source) = declared_efforts
+            .map(|declared| (declared, FactSource::Declared))
+            .or(facts.efforts)
+            .map_or_else(Default::default, |(levels, source)| (levels, Some(source)));
         let default = profile.and_then(|profile| profile.default_reasoning_effort.clone());
-        // The config states the window; the cache only fills a gap it leaves.
-        let context_window = profile
+        let window = profile
             .and_then(|profile| profile.context_window)
-            .or_else(cataloged);
+            .map(|window| (window, FactSource::Declared))
+            .or(facts.context_window);
         let caching = profile
             .and_then(|profile| profile.caching)
-            .or(provider.caching)
-            .unwrap_or_default();
-        // A declaration wins; the catalog only fills a list nobody declared.
+            .unwrap_or_else(|| provider.cache_mode(api, &model.id));
+        let cache_ttl = profile
+            .and_then(|profile| profile.cache_ttl)
+            .or(provider.cache_ttl)
+            .filter(|_| api == MESSAGES_API);
+        let max_output_tokens = crate::provider::requires_output_limit(api).then(|| {
+            facts
+                .max_output_tokens
+                .map_or(DEFAULT_OUTPUT_LIMIT, |(limit, _)| limit)
+        });
+        // A declaration wins, so nothing else rules a kind out beside one.
         let declared_parts = model_capabilities
             .and_then(|capabilities| capabilities.parts.clone())
             .or_else(|| provider.capabilities.parts.clone());
-        let undeclared_parts = declared_parts.is_none();
-        let parts = declared_parts.or_else(|| self.cataloged_parts(model));
-        let parts_from_catalog = undeclared_parts && parts.is_some();
+        let refused_parts = match declared_parts {
+            Some(_) => BTreeMap::new(),
+            None => facts.refused_parts,
+        };
+        let parts = declared_parts.or_else(|| {
+            (!refused_parts.is_empty()).then(|| {
+                [Part::Text, Part::Image, Part::Pdf, Part::Audio]
+                    .into_iter()
+                    .filter(|part| !refused_parts.contains_key(part))
+                    .collect()
+            })
+        });
         let system_role = model_capabilities
             .and_then(|capabilities| capabilities.system_role)
             .or(provider.capabilities.system_role)
@@ -1087,24 +1853,29 @@ impl Config {
         let reasoning_echo = model_reasoning
             .and_then(|reasoning| reasoning.echo)
             .or_else(|| provider_reasoning.and_then(|reasoning| reasoning.echo))
-            .or_else(|| {
-                self.catalog
-                    .facts(&model.provider, &model.id)
-                    .reasoning_field
-            })
+            .or(facts.reasoning_field)
             .unwrap_or_default();
         let knobs = profile.map(|profile| &profile.request);
         ReasoningProfile {
             supported,
+            efforts_source,
+            rejected_efforts,
             default,
-            context_window,
+            context_window: window.map(|(window, _)| window),
+            context_window_source: window.map(|(_, source)| source),
             caching,
+            cache_ttl,
+            cache_key: provider.takes_cache_key(api),
+            max_output_tokens,
             parts,
-            parts_from_catalog,
+            refused_parts,
             dialect: Dialect::default()
                 .with_system_role(system_role)
                 .with_reasoning_echo(reasoning_echo)
-                .with_strict_tools(knobs.is_some_and(|knobs| knobs.strict_tools == Some(true))),
+                .with_strict_tools(knobs.is_some_and(|knobs| knobs.strict_tools == Some(true)))
+                .with_google_response_format(provider.url_for(api).is_some_and(|base_url| {
+                    crate::provider::takes_google_response_format(api, base_url)
+                })),
             request: knobs.map(RequestKnobs::params).unwrap_or_default(),
         }
     }
@@ -1150,33 +1921,27 @@ impl Config {
             }
         };
         push(&mut values, &self.endpoint.base_url);
-        for value in self.endpoint.headers.values() {
+        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            self.endpoint.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
             push(&mut values, value);
         }
         for provider in self.providers.values() {
-            if let Some(base_url) = &provider.base_url {
-                push(&mut values, base_url);
+            for url in provider.urls() {
+                push(&mut values, url);
             }
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
-            let secrets = EndpointSecrets::derive(
-                provider.base_url.as_deref(),
-                None,
-                provider.headers.values().map(String::as_str),
-                &provider.extra_body,
-            );
-            for value in secrets.values() {
-                push(&mut values, value);
+            for value in provider.secrets() {
+                push(&mut values, &value);
             }
         }
         for name in self.secret_env_names() {
@@ -1227,30 +1992,24 @@ impl Config {
                 values.push(value.to_owned());
             }
         };
-        for value in self.endpoint.headers.values() {
+        for value in servo_agent_sdk::secret_header_values(&self.endpoint.headers) {
             push(&mut values, value);
         }
         let endpoint_secrets = EndpointSecrets::derive(
             Some(&self.endpoint.base_url),
             None,
-            self.endpoint.headers.values().map(String::as_str),
+            servo_agent_sdk::secret_header_values(&self.endpoint.headers),
             &self.endpoint.extra_body,
         );
         for value in endpoint_secrets.values() {
             push(&mut values, value);
         }
         for provider in self.providers.values() {
-            for value in provider.headers.values() {
+            for value in servo_agent_sdk::secret_header_values(&provider.headers) {
                 push(&mut values, value);
             }
-            let secrets = EndpointSecrets::derive(
-                provider.base_url.as_deref(),
-                None,
-                provider.headers.values().map(String::as_str),
-                &provider.extra_body,
-            );
-            for value in secrets.values() {
-                push(&mut values, value);
+            for value in provider.secrets() {
+                push(&mut values, &value);
             }
         }
         if let Some(otlp) = &self.telemetry.otlp {
@@ -1309,23 +2068,38 @@ pub struct Sources {
     /// The `-c key=value` overrides, applied above the environment and below the
     /// dedicated flags, in the order given.
     pub overrides: Vec<Override>,
+    /// What `servo run --trust` trusts, for this run alone.
+    pub run_trust: Option<RunTrust>,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
+    /// What the process that began this start found (see [`Sources::with_walk`]).
+    pub(super) walk: ProjectWalk,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
 ///
 /// It is the person's own command line, so it may set any key user config may,
 /// including the ones a project file may not.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Override {
-    /// The key path, as [`parse_key`] reads it.
+    /// The key path, as [`parse_key`] reads it. Empty for what `-m` named.
     pub key: Vec<String>,
     /// The value, as [`parse_value`] reads it.
     pub value: Value,
 }
 
 impl Override {
+    /// The model that `-m` named. It is no setting, because a session can go on to
+    /// another model, but it stays the owner's choice of who reviews commands when
+    /// their config names nobody for that.
+    #[must_use]
+    pub fn model_flag(spec: &str) -> Self {
+        Self {
+            key: Vec::new(),
+            value: Value::String(spec.to_owned()),
+        }
+    }
+
     /// Read one `key=value`.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let (key, value) = keys::split_assignment(text).map_err(|problem| {
@@ -1365,7 +2139,9 @@ impl Sources {
             env: BTreeMap::new(),
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            run_trust: None,
             held: None,
+            walk: ProjectWalk::default(),
         }
     }
 
@@ -1374,21 +2150,29 @@ impl Sources {
     /// The command line's `-c` overrides are not part of the process: whoever
     /// parsed them adds them with [`Sources::with_overrides`].
     pub fn from_process() -> Result<Self, ConfigError> {
-        let env: BTreeMap<String, String> = crate::env::vars().collect();
         let cwd = std::env::current_dir().map_err(|error| {
             ConfigError::global(
                 format!("could not read the working directory: {error}"),
                 "run servo from a directory that exists",
             )
         })?;
-        Ok(Self {
+        Ok(Self::from_process_in(cwd))
+    }
+
+    /// Read the real environment, for a process that works in `cwd`.
+    #[must_use]
+    pub fn from_process_in(cwd: PathBuf) -> Self {
+        let env: BTreeMap<String, String> = crate::env::vars().collect();
+        Self {
             user_config: files::user_config_path(&env),
             cwd,
             env,
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
+            run_trust: None,
             held: None,
-        })
+            walk: ProjectWalk::default(),
+        }
     }
 
     /// Where sessions live: `SERVO_HOME`, else `~/.servo`.
@@ -1428,6 +2212,39 @@ impl Sources {
     #[must_use]
     pub fn with_overrides(mut self, items: &[Override]) -> Self {
         self.overrides.extend_from_slice(items);
+        self
+    }
+
+    /// Look for the project's trust files where `walk` found them rather than walk it again.
+    ///
+    /// Of the files added since, only those are noticed that a start opens without being told
+    /// where: config down to its directory, and what is below a dot name of the root. Config
+    /// that has a plugin look elsewhere needs a walk of its own.
+    pub fn with_walk(mut self, walk: ProjectWalk) -> Self {
+        self.walk = walk;
+        self
+    }
+
+    /// What the review these sources hold was made of, for [`with_walk`](Self::with_walk) in
+    /// another process.
+    #[must_use]
+    pub fn walk(&self) -> ProjectWalk {
+        let Some(held) = &self.held else {
+            return ProjectWalk::default();
+        };
+        match &held.outcome {
+            Ok(review) => ProjectWalk::from(&**review),
+            // The project was walked, and it was the store that could not be read.
+            Err(error) if error.project().is_some() => ProjectWalk::default(),
+            Err(error) => ProjectWalk::refused(&held.root, error.clone()),
+        }
+    }
+
+    /// Trust what `trust` covers for the run these are read in.
+    #[must_use]
+    pub fn with_run_trust(mut self, trust: Option<RunTrust>) -> Self {
+        self.run_trust = trust;
+        self.held = None;
         self
     }
 
@@ -1486,8 +2303,8 @@ impl Sources {
         {
             return Ok(Arc::clone(held));
         }
-        Ok(Arc::new(match ProjectContent::of(root.clone()) {
-            Ok(content) => Held::of(store, content),
+        Ok(Arc::new(match self.walk.content(root.clone(), &self.cwd) {
+            Ok(content) => Held::of(store, content, &self.walk, self.run_trust.as_ref()),
             Err(error) => Held {
                 root,
                 store: path,
@@ -1507,12 +2324,17 @@ pub(super) struct Held {
 }
 
 impl Held {
-    fn of(store: Result<TrustStore, TrustError>, content: ProjectContent) -> Self {
+    fn of(
+        store: Result<TrustStore, TrustError>,
+        content: ProjectContent,
+        walk: &ProjectWalk,
+        run: Option<&RunTrust>,
+    ) -> Self {
         let root = content.root().clone();
         Self {
             store: store_path(&store),
             outcome: store
-                .and_then(|store| store.review(content))
+                .and_then(|store| store.review_for(content, walk, run))
                 .map(Arc::new)
                 .map_err(|error| error.of_project(root.clone())),
             root,
@@ -1539,8 +2361,14 @@ pub struct StoredKey {
 pub struct RuntimeSelection {
     pub(super) providers: BTreeMap<String, ProviderConfig>,
     pub(super) default_provider: Option<String>,
+    /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe.
+    pub(super) env_provider: Option<String>,
+    /// The model a session starts on, when the config or environment names one.
+    pub(super) default_model: Option<ResolvedModel>,
+    /// The models the other roles and `model.backup` name.
+    pub(super) role_models: Vec<ResolvedModel>,
     pub(super) env_provides: bool,
-    /// Whether `SERVO_API_KEY_ENV` names the default provider's key.
+    /// Whether `SERVO_API_KEY_ENV` is set, to name the key of `env_provider`.
     pub(super) env_key: bool,
     /// The providers the summarizer and decision roles name.
     pub(super) role_providers: Vec<String>,
@@ -1552,24 +2380,96 @@ impl RuntimeSelection {
     /// `model` is `None`. Returns `None` when the model does not resolve.
     #[must_use]
     pub fn provider_api(&self, model: Option<&str>) -> Option<String> {
-        let provider = self.provider_name(model)?;
+        let model = self.resolved(model)?;
         // A resolved provider that no file defines is the environment's.
-        Some(self.providers.get(&provider).map_or_else(
+        Some(self.providers.get(&model.provider).map_or_else(
             || DEFAULT_API.to_owned(),
-            |configured| configured.api.clone(),
+            |configured| configured.api_for(&model.id).to_owned(),
         ))
+    }
+
+    /// The model `model` names, or the configured default when it names none.
+    fn resolved(&self, model: Option<&str>) -> Option<ResolvedModel> {
+        match model.map(str::trim) {
+            Some(spec) if !spec.is_empty() => {
+                model::resolve(spec, &self.providers, self.env_provides, "model").ok()
+            }
+            _ => self.default_model.clone(),
+        }
     }
 
     /// The provider `model` names, or the configured default's when it names none.
     fn provider_name(&self, model: Option<&str>) -> Option<String> {
-        match model.map(str::trim) {
-            Some(spec) if !spec.is_empty() => {
-                model::resolve(spec, &self.providers, self.env_provides, "model")
-                    .ok()
-                    .map(|resolved| resolved.provider)
+        self.resolved(model).map(|model| model.provider)
+    }
+
+    /// Every model the config names, as `provider/model`: the default first, then the
+    /// roles', then each provider's profiles. Nothing is asked of a provider.
+    #[must_use]
+    pub fn named_models(&self) -> Vec<String> {
+        let selected = self.default_model.iter().chain(&self.role_models);
+        let profiled = self.providers.iter().flat_map(|(provider, config)| {
+            config
+                .models
+                .keys()
+                .map(move |model| format!("{provider}/{model}"))
+        });
+        let mut named: Vec<String> = Vec::new();
+        for model in selected
+            .map(|model| format!("{}/{}", model.provider, model.id))
+            .chain(profiled)
+        {
+            if !named.contains(&model) {
+                named.push(model);
             }
-            _ => self.default_provider.clone(),
         }
+        named
+    }
+
+    /// What the config says of the provider called `name`.
+    #[must_use]
+    pub fn provider_config(&self, name: &str) -> Option<&ProviderConfig> {
+        self.providers.get(name)
+    }
+
+    /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe.
+    #[must_use]
+    pub fn env_provider(&self) -> Option<&str> {
+        self.env_provider.as_deref()
+    }
+
+    /// The model a session starts on, when the config or environment names one.
+    #[must_use]
+    pub fn default_model(&self) -> Option<&ResolvedModel> {
+        self.default_model.as_ref()
+    }
+
+    /// Every provider the config names.
+    pub fn named_providers(&self) -> impl Iterator<Item = &str> {
+        self.providers.keys().map(String::as_str)
+    }
+
+    /// The reasoning levels declared for `model`, or for the configured default when
+    /// it is `None`. Empty when the model does not resolve or declares none.
+    #[must_use]
+    pub fn efforts(&self, model: Option<&str>) -> Vec<ReasoningEffort> {
+        let Some(resolved) = self.resolved(model) else {
+            return Vec::new();
+        };
+        let Some(provider) = self.providers.get(&resolved.provider) else {
+            return Vec::new();
+        };
+        provider
+            .models
+            .get(&resolved.id)
+            .and_then(|profile| profile.capabilities.as_ref())
+            .and_then(|capabilities| capabilities.reasoning.as_ref())
+            .and_then(|reasoning| reasoning.efforts.clone())
+            .or_else(|| {
+                let reasoning = provider.capabilities.reasoning.as_ref()?;
+                reasoning.efforts.clone()
+            })
+            .unwrap_or_default()
     }
 
     /// The provider api the configured default model selects.
@@ -1582,14 +2482,15 @@ impl RuntimeSelection {
     ///
     /// In use means the one `model` selects, the configured default, and the
     /// summarizer and decision roles, whose keys are all resolved by a run.
-    /// `SERVO_API_KEY_ENV` reaches the first two and never a separate role.
+    /// `SERVO_API_KEY_ENV` stands in for the key of the one provider it describes.
     #[must_use]
     pub fn stored_key(&self, model: Option<&str>) -> Option<StoredKey> {
         let selected = self.provider_name(model);
+        let named_by_env = |name: &String| self.env_key && self.env_provider.as_ref() == Some(name);
         let overridable = selected
             .iter()
             .chain(&self.default_provider)
-            .filter(|_| !self.env_key);
+            .filter(|name| !named_by_env(name));
         // A role on the default provider is covered by the check above only
         // while that provider is the selected one.
         let default_selected = selected == self.default_provider;
@@ -1599,8 +2500,10 @@ impl RuntimeSelection {
             .filter(|role| !default_selected || Some(*role) != self.default_provider.as_ref());
         overridable.chain(roles).find_map(|name| {
             let secret = match self.providers.get(name) {
-                Some(provider) if provider.api_key_env.is_some() => return None,
-                Some(provider) => provider.api_key_secret.clone(),
+                Some(provider) => match provider.key_source(name) {
+                    KeySource::Secret(secret) => Some(secret),
+                    KeySource::Env(_) | KeySource::Unneeded => return None,
+                },
                 None if self.env_provides => None,
                 None => return None,
             };
@@ -1620,9 +2523,9 @@ impl RuntimeSelection {
     /// Every configured provider's name and api, for validating the enabled
     /// plugins without resolving a model or reading credentials.
     pub fn configured_providers(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.providers
-            .iter()
-            .map(|(name, provider)| (name.as_str(), provider.api.as_str()))
+        self.providers.iter().flat_map(|(name, provider)| {
+            provider.stated_apis().map(move |api| (name.as_str(), api))
+        })
     }
 }
 

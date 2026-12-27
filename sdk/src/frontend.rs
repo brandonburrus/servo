@@ -16,13 +16,21 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
+use crate::attachment::Attachment;
+use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
+use crate::changes::{ChangeStatus, FileDiff, LineCounts};
+use crate::dictation::Dictation;
+use crate::library::SessionLibrary;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
+use crate::page_actions::OpenPage;
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
+use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
+use crate::storage::StorageAdmin;
 use crate::theme::{Role, Theme};
 use crate::warning::Warning;
 
@@ -145,6 +153,15 @@ pub struct FrontendStart {
     /// The colours a surface draws in. User-only, so it is the same in every
     /// workspace and is read once, when the process starts.
     pub theme: Theme,
+    /// Files to put in the prompt field, for the person to send with a message.
+    pub attachments: Vec<Attachment>,
+    /// A line about this start that stays on screen for as long as the surface is open.
+    pub notice: Option<String>,
+    /// Whether to let the person choose among the sessions of
+    /// [`FrontendHost::library`] rather than open one. Until they have, there is no session,
+    /// and leaving opens none. A host sets it only when it has a library, and with nothing
+    /// that is about one session.
+    pub sessions: bool,
 }
 
 impl FrontendStart {
@@ -157,6 +174,9 @@ impl FrontendStart {
         with_prompt => prompt: Option<String>,
         with_presentation => presentation: Presentation,
         with_theme => theme: Theme,
+        with_attachments => attachments: Vec<Attachment>,
+        with_notice => notice: Option<String>,
+        with_sessions => sessions: bool,
     );
 }
 
@@ -213,6 +233,45 @@ impl fmt::Display for SubmitWhileRunning {
     }
 }
 
+/// How keys edit the line in the prompt field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EditingMode {
+    /// A plain character is always text.
+    #[default]
+    Default,
+    /// Vim-style modes: a plain character is text in INSERT and a command in NORMAL.
+    Vim,
+}
+
+impl EditingMode {
+    /// Every mode.
+    pub const ALL: [Self; 2] = [Self::Default, Self::Vim];
+
+    /// The mode a config value names, or `None` when it names no mode.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+
+    /// The name config and an error message spell this mode with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Vim => "vim",
+        }
+    }
+}
+
+impl fmt::Display for EditingMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// How much of a session's working the terminal surface shows.
 ///
 /// `Full` draws every block on its own. `Condensed` folds contiguous pure
@@ -251,6 +310,45 @@ impl TranscriptVerbosity {
 }
 
 impl fmt::Display for TranscriptVerbosity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How much of a thought the terminal surface shows while the model has it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ThinkingVerbosity {
+    /// The start of its newest line, on one row.
+    #[default]
+    Line,
+    /// All of it as it arrives, in a block of limited height.
+    Block,
+}
+
+impl ThinkingVerbosity {
+    /// Every level, from the most compact to the most complete.
+    pub const ALL: [Self; 2] = [Self::Line, Self::Block];
+
+    /// The level a config value names, or `None` when it names no level.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == name)
+    }
+
+    /// The name config and an error message spell this level with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::Block => "block",
+        }
+    }
+}
+
+impl fmt::Display for ThinkingVerbosity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -469,6 +567,9 @@ pub struct FrontendHost {
     config: Option<Arc<dyn ConfigAdmin>>,
     plugins: Option<Arc<dyn PluginAdmin>>,
     worktrees: Option<Arc<dyn WorktreeAdmin>>,
+    library: Option<Arc<dyn SessionLibrary>>,
+    storage: Option<Arc<dyn StorageAdmin>>,
+    providers: Option<Arc<dyn ProviderAdmin>>,
 }
 
 impl fmt::Debug for FrontendHost {
@@ -479,6 +580,9 @@ impl fmt::Debug for FrontendHost {
             .field("config", &self.config.is_some())
             .field("plugins", &self.plugins.is_some())
             .field("worktrees", &self.worktrees.is_some())
+            .field("library", &self.library.is_some())
+            .field("storage", &self.storage.is_some())
+            .field("providers", &self.providers.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -494,6 +598,9 @@ impl FrontendHost {
             config: None,
             plugins: None,
             worktrees: None,
+            library: None,
+            storage: None,
+            providers: None,
         }
     }
 
@@ -518,6 +625,19 @@ impl FrontendHost {
         self
     }
 
+    /// Add what sets providers up.
+    #[must_use]
+    pub fn with_providers(mut self, providers: Arc<dyn ProviderAdmin>) -> Self {
+        self.providers = Some(providers);
+        self
+    }
+
+    /// What sets providers up, when the host can.
+    #[must_use]
+    pub fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        self.providers.clone()
+    }
+
     /// Add plugin administration.
     #[must_use]
     pub fn with_plugins(mut self, plugins: Arc<dyn PluginAdmin>) -> Self {
@@ -529,6 +649,20 @@ impl FrontendHost {
     #[must_use]
     pub fn with_worktrees(mut self, worktrees: Arc<dyn WorktreeAdmin>) -> Self {
         self.worktrees = Some(worktrees);
+        self
+    }
+
+    /// Add the list of every session there is, whichever process has it.
+    #[must_use]
+    pub fn with_library(mut self, library: Arc<dyn SessionLibrary>) -> Self {
+        self.library = Some(library);
+        self
+    }
+
+    /// Add what shows and trims the space that stored sessions take.
+    #[must_use]
+    pub fn with_storage(mut self, storage: Arc<dyn StorageAdmin>) -> Self {
+        self.storage = Some(storage);
         self
     }
 
@@ -566,6 +700,18 @@ impl FrontendHost {
     #[must_use]
     pub fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
         self.worktrees.clone()
+    }
+
+    /// Every session there is, when this host opens each in a process of its own.
+    #[must_use]
+    pub fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
+        self.library.clone()
+    }
+
+    /// What shows and trims the space that stored sessions take, when this host has it.
+    #[must_use]
+    pub fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        self.storage.clone()
     }
 }
 
@@ -606,6 +752,14 @@ pub trait Frontend: Send + Sync + 'static {
         let _ = statuses;
     }
 
+    /// Take the sources of spoken text the build registered, at most one.
+    ///
+    /// Called once, before [`run`](Frontend::run), alongside [`install`](Self::install).
+    /// A surface with no prompt field to write in can ignore this.
+    fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
+    }
+
     /// Run until the surface closes, and report the exit status.
     ///
     /// A frontend owns the process for the length of this call: it sets up its
@@ -624,7 +778,7 @@ pub trait Frontend: Send + Sync + 'static {
 /// it reaches the model.
 ///
 /// A frontend builds none of its own; a command builds one with [`Page::text`],
-/// [`Page::parts`], or [`Page::table`]. The struct is `#[non_exhaustive]` so that a field added later does
+/// [`Page::parts`], [`Page::table`], or [`Page::browser`]. The struct is `#[non_exhaustive]` so that a field added later does
 /// not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -651,6 +805,18 @@ impl Page {
         Self {
             title: title.into(),
             content: PageContent::Parts(parts),
+        }
+    }
+
+    /// A page to look through `browser` in, whose rows `source` answers for.
+    #[must_use]
+    pub fn browser(title: impl Into<String>, browser: Browser, source: impl BrowserSource) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Browser {
+                browser,
+                sheets: BrowserSheets::new(source),
+            },
         }
     }
 
@@ -689,9 +855,17 @@ pub enum PageContent {
         /// One line each, in the order given.
         rows: Vec<PageRow>,
     },
+    /// Rows to look through in several views, with what is behind the chosen one beside
+    /// them.
+    Browser {
+        browser: Browser,
+        /// What is behind the rows.
+        sheets: BrowserSheets,
+    },
 }
 
-/// One part of a page of [`PageContent::Parts`].
+/// One part of a page of [`PageContent::Parts`], or of what is behind a row of a
+/// [`PageContent::Browser`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -707,8 +881,166 @@ pub enum PagePart {
     },
     /// Words about what is being read, drawn dimmed so they are not taken for it.
     Note { text: String },
+    /// Markdown, drawn as a reply is.
+    Markdown { text: String },
     /// A line across the page.
     Rule,
+    /// What the parts after it are about.
+    Heading {
+        text: String,
+        /// What is said beside it, dimmed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default = "prose")]
+        tone: Role,
+        /// How many lines came and went in what is under it, each in its own colour.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counts: Option<LineCounts>,
+    },
+    /// One thing and what it is, its name in a column of its own.
+    Field {
+        name: String,
+        value: String,
+        #[serde(default = "prose")]
+        tone: Role,
+    },
+    /// A command line, drawn as one the agent runs.
+    Command { text: String },
+    /// What a command printed, dimmed so that it stands apart from what is said of it.
+    Output { text: String },
+    /// How much of a whole something is, or when it was.
+    Bar {
+        name: String,
+        /// The filled stretches, each where it begins and how long it is, in thousandths
+        /// of the width.
+        fill: Vec<(u16, u16)>,
+        value: String,
+        tone: Role,
+    },
+    /// Words that lead to another row of the browser, to another sheet of this one, or to
+    /// a sheet of another row.
+    Link {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sheet: Option<Sheet>,
+    },
+    /// One record of the log, for a surface to lay out or to show as it is stored.
+    Record {
+        seq: u64,
+        /// Its type, such as `tool.finished`.
+        kind: String,
+        /// When it was written, as a clock shows it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        clock: String,
+        /// The line the log holds for it, or nothing when it holds none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        json: Option<String>,
+    },
+    /// Parts under a line of their own, which the person opens and closes.
+    Fold {
+        name: String,
+        /// The start of what is inside, for while it is closed.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        preview: String,
+        /// What is said at the right of the line, such as a size.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        size: String,
+        /// Whether it is new, which is said beside its size.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new: bool,
+        /// Whether it starts open.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
+        parts: Vec<PagePart>,
+    },
+    /// One changed file, on a line.
+    File {
+        /// Where it is, from the top of the checkout.
+        path: String,
+        status: ChangeStatus,
+        /// What became of it, in words.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// Absent for a file that has no lines to count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counts: Option<LineCounts>,
+    },
+    /// How one file differs, drawn as `/diff` draws it.
+    Diff {
+        /// The file, whose name says which language to colour it as.
+        path: String,
+        diff: FileDiff,
+    },
+}
+
+fn prose() -> Role {
+    Role::Prose
+}
+
+impl PagePart {
+    /// Text with no marker.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            marker: None,
+        }
+    }
+
+    #[must_use]
+    pub fn note(text: impl Into<String>) -> Self {
+        Self::Note { text: text.into() }
+    }
+
+    #[must_use]
+    pub fn markdown(text: impl Into<String>) -> Self {
+        Self::Markdown { text: text.into() }
+    }
+
+    /// A heading that says nothing by its tone. A surface draws it apart from the text under
+    /// it.
+    #[must_use]
+    pub fn heading(text: impl Into<String>) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: None,
+            tone: Role::Prose,
+            counts: None,
+        }
+    }
+
+    /// A heading that says `note` beside it, in `tone`.
+    #[must_use]
+    pub fn heading_with(text: impl Into<String>, note: impl Into<String>, tone: Role) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: Some(note.into()),
+            tone,
+            counts: None,
+        }
+    }
+
+    /// A heading of files that gained and lost lines.
+    #[must_use]
+    pub fn heading_of(text: impl Into<String>, counts: LineCounts) -> Self {
+        Self::Heading {
+            text: text.into(),
+            note: None,
+            tone: Role::Prose,
+            counts: Some(counts),
+        }
+    }
+
+    #[must_use]
+    pub fn field(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::Field {
+            name: name.into(),
+            value: value.into(),
+            tone: Role::Prose,
+        }
+    }
 }
 
 /// What opening a [`PageRow`] shows, as text drawn exactly as given.
@@ -745,7 +1077,9 @@ impl PageDetail {
     }
 
     /// The detail's text. A lazy provider runs each time this is called, so a
-    /// frontend showing the same open detail across frames should hold the result.
+    /// frontend showing the same open detail across frames should hold the result. It
+    /// can block for as long as the provider needs, so a frontend calls it away from the
+    /// thread that draws.
     #[must_use]
     pub fn text(&self) -> Cow<'_, str> {
         match &*self.source {
@@ -818,15 +1152,20 @@ impl PageRow {
     }
 }
 
-/// One way to finish the arguments of a [`SlashCommand`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One way to finish what a person types: the arguments of a [`SlashCommand`], or the
+/// name of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Completion {
-    /// What replaces everything typed after the command's name.
+    /// What replaces what was typed: everything after the command's name, or everything
+    /// after the `@` of a file.
     pub value: String,
     /// What the row shows, when the value is not what a person reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// What the row says about it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
 }
 
@@ -847,6 +1186,30 @@ impl Completion {
         self.label = Some(label.into());
         self
     }
+}
+
+/// The ways to finish what a person types, best first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Completions {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Completion>,
+    /// Whether the files or a server are still being read, so that asking again can find more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
+}
+
+impl Completions {
+    #[must_use]
+    pub fn new(rows: Vec<Completion>) -> Self {
+        Self {
+            rows,
+            reading: false,
+        }
+    }
+
+    with_fields!(with_reading => reading: bool);
 }
 
 /// A command a frontend runs when the owner types `/<name>`.
@@ -897,6 +1260,16 @@ pub trait SlashCommand: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// What this command adds to `/help` besides itself: a named list of things that a
+    /// person set up and can use through it, such as the agents of their own.
+    ///
+    /// `None`, the default, when it adds nothing. A section with no entries still shows,
+    /// with what [`HelpSection::empty`] says. A frontend that prints `/help` may leave it
+    /// out.
+    fn help_section(&self) -> Option<HelpSection> {
+        None
+    }
+
     /// Whether a person may cancel the command with Esc or Ctrl-C while it runs.
     ///
     /// One command runs at a time, so what the person sends waits until one that is slow
@@ -914,8 +1287,9 @@ pub trait SlashCommand: Send + Sync + 'static {
         false
     }
 
-    /// Whether the line that ran the command is shown in the conversation, where a
-    /// typed line goes.
+    /// Whether the line that ran the command is shown in the conversation, over what the
+    /// command says there. A command that says nothing, such as one that only opens a view,
+    /// leaves no line.
     ///
     /// A command whose answer is kept out of the conversation returns `false`, so
     /// that nothing of it is left on screen once it is done. The line is still kept
@@ -925,8 +1299,8 @@ pub trait SlashCommand: Send + Sync + 'static {
     }
 
     /// The ways to finish `args`, what is typed after the command's name, for a
-    /// frontend that lists them. A command that offers none, the default, has
-    /// its arguments typed in full.
+    /// frontend that lists them. `args` is empty when nothing is typed after the name
+    /// yet. A command that offers none, the default, has its arguments typed in full.
     ///
     /// Asked while the person types, so it only reads: what `services` would
     /// print, ask, or switch is not shown or done.
@@ -949,8 +1323,146 @@ pub trait SlashCommand: Send + Sync + 'static {
     ) -> Result<()>;
 }
 
-/// How a slash command is registered: whether its names are fixed, and what a
-/// listing calls it.
+/// Slash commands that a plugin learns of while a session runs, such as the prompts an MCP
+/// server offers.
+///
+/// Register one with
+/// [`Registry::slash_command_source`](crate::Registry::slash_command_source).
+pub trait SlashCommandSource: Send + Sync + 'static {
+    /// The commands there are now, in the order a list shows them.
+    ///
+    /// Each name is a spelling as other commands have, a colon, and up to 128 letters,
+    /// digits, and any of `_`, `-`, `.` and `/`, such as `github:review_pull_request`. One
+    /// that is not, or that is there twice, is left out.
+    ///
+    /// Asked several times a second, so it only hands out what it holds, and an entry that
+    /// did not change is the same [`Arc`] each time: that is how a surface sees that it has
+    /// nothing to do.
+    fn commands(&self) -> Vec<Arc<SlashCommandEntry>>;
+}
+
+/// What a command is for, which is what `/help` groups it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HelpTopic {
+    /// Starting, finding, naming, and leaving sessions.
+    Sessions,
+    /// The conversation the person is in.
+    Conversation,
+    /// The model, its provider, and its settings.
+    Model,
+    /// The files of the checkout, and git.
+    Files,
+    /// Agents, jobs, and whatever else goes on while the person does something else.
+    Background,
+    /// What may run, and what it can reach.
+    Permissions,
+    /// Settings, colours, keys, plugins, and Servo itself.
+    Setup,
+    /// None of these, including a topic from a newer peer.
+    #[serde(other)]
+    Other,
+}
+
+/// A named list that a command adds to `/help`. See [`SlashCommand::help_section`].
+///
+/// Every text of it may come from a file, so a frontend makes it safe to show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HelpSection {
+    /// What the entries are, capitalised and plural: `Agents`.
+    pub name: String,
+    /// A sentence or two on what they are and how to use one.
+    pub about: String,
+    /// Markdown shown when there are no entries: how to set the first one up.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub empty: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<HelpEntry>,
+}
+
+impl HelpSection {
+    #[must_use]
+    pub fn new(name: impl Into<String>, about: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            about: about.into(),
+            empty: String::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    /// What is shown in place of the entries when there are none.
+    #[must_use]
+    pub fn with_empty(mut self, empty: impl Into<String>) -> Self {
+        self.empty = empty.into();
+        self
+    }
+
+    #[must_use]
+    pub fn with_entries(mut self, entries: Vec<HelpEntry>) -> Self {
+        self.entries = entries;
+        self
+    }
+}
+
+/// One thing in a [`HelpSection`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HelpEntry {
+    pub name: String,
+    /// One line on what it is for.
+    pub summary: String,
+    /// What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<(String, String)>,
+    /// The Markdown it consists of, such as the instructions of an agent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// What choosing it writes in the prompt, for the person to finish and send.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub insert: String,
+}
+
+impl HelpEntry {
+    #[must_use]
+    pub fn new(name: impl Into<String>, summary: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            summary: summary.into(),
+            facts: Vec::new(),
+            text: String::new(),
+            insert: String::new(),
+        }
+    }
+
+    /// Add a fact below the ones it has.
+    #[must_use]
+    pub fn with_fact(mut self, label: impl Into<String>, says: impl Into<String>) -> Self {
+        self.facts.push((label.into(), says.into()));
+        self
+    }
+
+    #[must_use]
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
+
+    /// What choosing it writes in the prompt.
+    #[must_use]
+    pub fn with_insert(mut self, insert: impl Into<String>) -> Self {
+        self.insert = insert.into();
+        self
+    }
+}
+
+/// How a slash command is registered: whether its names are fixed, what a listing
+/// calls it, what it is about, and which side it is for.
 ///
 /// These are properties of the registration rather than of the command itself:
 /// a command's code answers what it does, while the plugin that installs it
@@ -960,6 +1472,8 @@ pub trait SlashCommand: Send + Sync + 'static {
 pub struct SlashCommandOptions {
     yields: bool,
     kind: Option<String>,
+    topic: Option<HelpTopic>,
+    for_surface: bool,
 }
 
 impl SlashCommandOptions {
@@ -992,6 +1506,25 @@ impl SlashCommandOptions {
         self
     }
 
+    /// Say what the command is for, which is where `/help` lists it. One that says
+    /// nothing is listed under a heading for the rest.
+    #[must_use]
+    pub fn topic(mut self, topic: HelpTopic) -> Self {
+        self.topic = Some(topic);
+        self
+    }
+
+    /// Say that this command acts on the surface it is typed in, such as its colours,
+    /// its keys, the clipboard, or which session it shows.
+    ///
+    /// A command is for the session unless its registration says this: it acts on the
+    /// session through its [`SessionHandle`], and works the same in any surface.
+    #[must_use]
+    pub fn for_surface(mut self) -> Self {
+        self.for_surface = true;
+        self
+    }
+
     /// Whether this command gives way to another plugin's command.
     #[must_use]
     pub fn yields(&self) -> bool {
@@ -1002,6 +1535,18 @@ impl SlashCommandOptions {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.kind.as_deref()
+    }
+
+    /// What the command is for, when its registration says.
+    #[must_use]
+    pub fn help_topic(&self) -> Option<HelpTopic> {
+        self.topic
+    }
+
+    /// Whether this command acts on the surface rather than on the session.
+    #[must_use]
+    pub fn is_for_surface(&self) -> bool {
+        self.for_surface
     }
 }
 
@@ -1051,6 +1596,32 @@ impl SlashCommandEntry {
     #[must_use]
     pub fn kind(&self) -> Option<&str> {
         self.options.kind.as_deref()
+    }
+
+    /// What the command is for, when its registration says.
+    #[must_use]
+    pub fn help_topic(&self) -> Option<HelpTopic> {
+        self.options.topic
+    }
+
+    /// Everything a frontend's help says of the command, asked of it now.
+    #[must_use]
+    pub fn doc(&self) -> CommandDoc {
+        let aliases = self.command.aliases();
+        CommandDoc::new(self.command.name(), self.command.summary())
+            .with_usage(self.command.usage())
+            .with_kind(self.options.kind.clone())
+            .with_topic(self.options.topic)
+            .with_details(self.command.details())
+            .with_aliases(aliases.into_iter().map(ToOwned::to_owned).collect())
+            .with_subcommands(self.command.subcommands())
+            .with_section(self.command.help_section())
+    }
+
+    /// Whether this command acts on the surface rather than on the session.
+    #[must_use]
+    pub fn is_for_surface(&self) -> bool {
+        self.options.is_for_surface()
     }
 }
 
@@ -1114,6 +1685,20 @@ pub trait FrontendServices: Send + Sync {
         let _ = (kind, message);
     }
 
+    /// Say that the command did what was asked of it, when nothing else shows that it did.
+    ///
+    /// [`SlashCommand::run`] answers `Ok` for a command that refused as well as for one
+    /// that did its work, and a [`notice`](Self::notice) can say either. So a command
+    /// whose only sign of success is a notice calls this too, once the work is done or
+    /// was done already, and never when it refused. One that submitted a turn, switched
+    /// sessions, or printed or showed a page without asking the person anything has shown
+    /// it already.
+    ///
+    /// A surface may hold the lines a person sends while a command runs. Without a sign
+    /// that the command did its work, it gives them back unsent. The default does
+    /// nothing, for a surface that holds none.
+    fn done(&self) {}
+
     /// Send `text` to the model as the next turn, once the command has returned.
     ///
     /// This is how a command hands the model something a person asked for, such as
@@ -1129,13 +1714,25 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
+    /// Put `text` in the field the person types in once the command has returned, for them
+    /// to go on with, with the cursor at its end.
+    ///
+    /// It is as if they had typed it, so a name in it is read when they send it. Refused
+    /// when something is in the field already, and by default, for a surface that has none.
+    fn fill_prompt(&self, text: &str) -> Result<()> {
+        let _ = text;
+        Err(crate::Error::Invalid(
+            "this surface has no prompt to fill".to_owned(),
+        ))
+    }
+
     /// Show what `reply` resolves to apart from the conversation, until the person
     /// closes it.
     ///
     /// For an answer that is not part of the conversation: nothing is added to it
     /// or to the log, and nothing is left behind once it is closed. A surface that
     /// can float it returns at once and owns `reply`, so the conversation goes on
-    /// drawing while the answer is out; closing it before the answer lands drops
+    /// drawing while the answer is out; giving it up before the answer lands drops
     /// `reply`, which is how a command's work is cancelled. The default waits for
     /// the answer and prints it with `title`, for a surface with nowhere to float
     /// one.
@@ -1174,6 +1771,33 @@ pub trait FrontendServices: Send + Sync {
         self.pick(title, items).await
     }
 
+    /// Let the person choose a model and its effort from `offers`, or back out.
+    ///
+    /// The surface draws the list and searches it, and may ask the session it shows for
+    /// newer offers meanwhile. It changes nothing itself: what was chosen is the
+    /// command's to apply. The default refuses, for a surface that draws no list.
+    async fn pick_model(&self, offers: crate::ModelOffers) -> Result<Option<crate::ModelPick>> {
+        let _ = offers;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a list of models".to_owned(),
+        ))
+    }
+
+    /// What sets providers up, when this surface's host can. The default is a host that
+    /// cannot.
+    fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
+        None
+    }
+
+    /// Lead the person through setting a provider up: which one, its key, and a model of
+    /// it. Nothing is written when they back out, which is `None`.
+    ///
+    /// The session that is open knows the provider once it has reloaded. The default
+    /// refuses, for a surface that has nowhere to type a key unseen.
+    async fn set_up_provider(&self) -> Result<Option<crate::ProviderSetUp>> {
+        Err(crate::providers::no_setup())
+    }
+
     /// The theme the surface is drawn in now, which a command that offers a
     /// choice of themes needs to open on and to put back.
     ///
@@ -1207,6 +1831,17 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
+    /// Show `page` and go on, to hear what the person does on it.
+    ///
+    /// The page is up until the person closes it or the answer is dropped. Like
+    /// [`page`](Self::page) otherwise, and refused by default like it.
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        let _ = page;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a page".to_owned(),
+        ))
+    }
+
     /// The session lifecycle, for opening, listing, and closing sessions.
     fn sessions(&self) -> Arc<dyn Sessions>;
 
@@ -1232,6 +1867,12 @@ pub trait FrontendServices: Send + Sync {
 
     /// Worktree administration, when the surface is backed by a host that has it.
     fn worktrees(&self) -> Option<Arc<dyn WorktreeAdmin>> {
+        None
+    }
+
+    /// The space that stored sessions take, when the surface is backed by a host that
+    /// can say and trim it.
+    fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         None
     }
 
@@ -1271,6 +1912,22 @@ pub trait FrontendServices: Send + Sync {
         let _ = statuses;
     }
 
+    /// Replace the surface's source of spoken text after a reload or a session switch.
+    fn replace_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {
+        let _ = dictations;
+    }
+
+    /// Start a recording into the prompt field once the command has returned, or stop
+    /// the one that is on, whatever the source's [`RecordMode`](crate::RecordMode): a
+    /// typed command has no key to hold.
+    ///
+    /// The default refuses, for a surface that cannot take spoken text.
+    fn dictate(&self) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this surface cannot take spoken text".to_owned(),
+        ))
+    }
+
     /// Leave the frontend, as `/quit` does.
     fn quit(&self);
 }
@@ -1296,6 +1953,9 @@ pub struct CommandDoc {
     /// What kind of command it is, when it is not an ordinary one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// What it is for, which is where `/help` lists it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<HelpTopic>,
     /// One line, for the listing.
     pub summary: String,
     /// What it does in full, for `/help <name>`.
@@ -1307,6 +1967,9 @@ pub struct CommandDoc {
     /// The subcommands it takes, each documented like a command of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subcommands: Vec<CommandDoc>,
+    /// What it adds to `/help` besides itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<HelpSection>,
 }
 
 impl CommandDoc {
@@ -1318,10 +1981,12 @@ impl CommandDoc {
             name: name.into(),
             usage: String::new(),
             kind: None,
+            topic: None,
             summary: summary.into(),
             details: String::new(),
             aliases: Vec::new(),
             subcommands: Vec::new(),
+            section: None,
         }
     }
 
@@ -1336,6 +2001,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_kind(mut self, kind: Option<String>) -> Self {
         self.kind = kind;
+        self
+    }
+
+    /// What it is for, as [`SlashCommandEntry::help_topic`] gives it.
+    #[must_use]
+    pub fn with_topic(mut self, topic: Option<HelpTopic>) -> Self {
+        self.topic = topic;
         self
     }
 
@@ -1357,6 +2029,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_subcommands(mut self, subcommands: Vec<CommandDoc>) -> Self {
         self.subcommands = subcommands;
+        self
+    }
+
+    /// What it adds to `/help`, as [`SlashCommand::help_section`] gives it.
+    #[must_use]
+    pub fn with_section(mut self, section: Option<HelpSection>) -> Self {
+        self.section = section;
         self
     }
 

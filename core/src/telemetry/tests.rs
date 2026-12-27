@@ -125,6 +125,10 @@ fn session_created(id: &str) -> CommittedPayload {
 
 fn model_request(req: &str) -> EventPayload {
     EventPayload::ModelRequest {
+        cache_ttl: None,
+        cache_key: None,
+        max_output_tokens: None,
+        thinking_digest: None,
         turn_id: TurnId::from("turn-1"),
         req_id: ReqId::from(req),
         attempt: 1,
@@ -195,6 +199,7 @@ fn tool_started(description: &str, command: &str) -> EventPayload {
         command: command.into(),
         timeout_s: 30,
         shell: Some("zsh".into()),
+        allowed: None,
     }
 }
 
@@ -202,6 +207,7 @@ fn tool_finished(output: &str, exit_code: i32) -> EventPayload {
     EventPayload::ToolFinished {
         call_id: CallId::from("call-1"),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: Some("/tmp/work".into()),
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(120, output)
             .with_exit_code(Some(exit_code))
@@ -306,11 +312,13 @@ impl EventSink for Recorder {
 fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
     trace.observe(&EventPayload::from(session_created("sess-1")));
     trace.observe(&EventPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg-0"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: format!("USER_{suffix}"),
         }],
         steered: false,
+        queue_id: None,
     });
     trace.observe(&EventPayload::DeveloperMessage {
         msg_id: MsgId::from("msg-dev"),
@@ -686,9 +694,11 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
     {
         let mut trace = session.lock().unwrap();
         let user = |id: &str, text: &str, steered: bool| EventPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(id),
             content: vec![servo_agent_sdk::ContentPart::Text { text: text.into() }],
             steered,
+            queue_id: None,
         };
         let turn = |id: &str| TurnId::from(id);
         trace.observe(&EventPayload::from(session_created("sess-1")));
@@ -743,11 +753,13 @@ async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
         let mut trace = session.lock().unwrap();
         trace.observe(&session_created("sess-late").into());
         trace.observe(&EventPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg-late"),
             content: vec![servo_agent_sdk::ContentPart::Text {
                 text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
             }],
             steered: false,
+            queue_id: None,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-late"),
@@ -801,11 +813,13 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
         let mut trace = session.lock().unwrap();
         trace.observe(&EventPayload::from(session_created("sess-1")));
         trace.observe(&EventPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg-0"),
             content: vec![servo_agent_sdk::ContentPart::Text {
                 text: format!("USER_VISIBLE {message}"),
             }],
             steered: false,
+            queue_id: None,
         });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
@@ -916,6 +930,7 @@ async fn missing_tool_exit_code_is_exported_as_a_failure() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-1"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: Some("/tmp/work".into()),
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "spawn failed")
                 .with_exit_code(None)
@@ -1128,6 +1143,7 @@ async fn unmatched_tool_result_during_turn_synthesizes_an_error_span() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-missing"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "cancelled before start")
                 .with_exit_code(None)
@@ -1173,6 +1189,7 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
         trace.observe(&EventPayload::ToolFinished {
             call_id: CallId::from("call-repaired"),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(0, "interrupted")
                 .with_exit_code(None)
@@ -1298,6 +1315,9 @@ async fn failed_export_warns_once_and_sessions_continue() {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     });
     let events = first.events();
     let warnings: Vec<_> = events
@@ -1329,6 +1349,9 @@ async fn failed_export_warns_once_and_sessions_continue() {
         provider: "provider-a".into(),
         model: "model-b".into(),
         api: "chat".into(),
+        reason: servo_agent_sdk::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     });
     assert!(second.warnings().is_empty());
     assert!(child.failure().is_none());

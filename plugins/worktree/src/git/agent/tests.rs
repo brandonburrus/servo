@@ -56,7 +56,7 @@ impl World {
         start(
             source,
             &self.root(),
-            label,
+            Owner::Agent(label),
             "ses_1",
             Scratch {
                 dir: scratch.path(),
@@ -688,6 +688,68 @@ fn the_command_that_deletes_a_kept_ref_deletes_it_and_does_nothing_else() {
     assert!(!world.repo.join("ran").exists());
 }
 
+#[test]
+fn what_is_held_for_a_deleted_session_goes_while_it_is_what_was_seen() {
+    let world = World::new();
+    world.write("draft", "the only copy\n");
+    let agent = world.start("parser");
+    run(&world.repo, &["branch", "-D", &agent.branch]);
+    run(
+        &world.repo,
+        &["update-ref", "refs/servo/forks/ses_1/a", "HEAD"],
+    );
+    let refs = held(&world.repo, &["ses_1"]).expect("git answers");
+    let seen: Vec<_> = refs
+        .iter()
+        .map(|held| (held.reference.as_str(), held.only_copy))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("refs/servo/agents/ses_1/parser", true),
+            ("refs/servo/forks/ses_1/a", false)
+        ]
+    );
+    assert_eq!(held(&world.repo, &["ses_"]), Ok(Vec::new()));
+
+    run(&world.repo, &["update-ref", &refs[0].reference, "HEAD"]);
+    for held in refs.iter().chain([&refs[1]]) {
+        let commit = &held.commit;
+        let gone = let_go_of(&world.repo, &held.reference, commit, &sandboxed);
+        assert_eq!(gone, Ok(()));
+    }
+    let left = held(&world.repo, &["ses_1"]).expect("git answers");
+    assert_eq!(left.len(), 1, "it is at another commit now");
+    assert_eq!(left[0].reference, refs[0].reference);
+    let (reference, commit) = (&left[0].reference, &left[0].commit);
+    assert!(let_go_of(&world.repo, reference, commit, &broken).is_err());
+}
+
+#[test]
+fn a_worktree_says_what_would_be_lost_with_it() {
+    let world = World::new();
+    let agent = world.start("parser");
+    let path = world.tree(&agent).attach(&sandboxed).expect("made");
+    assert_eq!(
+        holds(&path),
+        Ok(Some("a lock on it")),
+        "it is not filled yet"
+    );
+    world.tree(&agent).fill(&path, &sandboxed).expect("filled");
+    world.tree(&agent).settle(&path).expect("ready");
+    assert_eq!(holds(&path), Ok(None));
+    assert_eq!(branch(&world.repo, &agent.branch), Ok(Branch::Merged));
+    fs::write(path.join("work"), "w\n").expect("written");
+    assert_eq!(holds(&path), Ok(Some("uncommitted work")));
+    run(&path, &["add", "work"]);
+    run(&path, &["commit", "-q", "-m", "work"]);
+    assert_eq!(holds(&path), Ok(None));
+    assert_eq!(branch(&world.repo, &agent.branch), Ok(Branch::Unmerged));
+    drop_merged(&world.repo, &agent.branch, &sandboxed).expect("git answers");
+    assert!(world.has_branch(&agent.branch));
+    assert_eq!(branch(&world.repo, "main"), Ok(Branch::None));
+}
+
 /// `git update-ref` follows such a link unless it is told not to.
 #[test]
 fn a_ref_that_is_a_link_goes_without_what_it_leads_to() {
@@ -794,7 +856,7 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
     let refusal = start(
         &world.repo,
         &world.root(),
-        Some("parser"),
+        Owner::Agent(Some("parser")),
         "ses_1",
         Scratch {
             dir: &world.base,
@@ -818,7 +880,7 @@ fn changes_that_cannot_be_copied_stop_the_start_and_leave_nothing() {
     start(
         &world.repo,
         &world.root(),
-        Some("parser"),
+        Owner::Agent(Some("parser")),
         "not..a ref",
         Scratch {
             dir: scratch.path(),
@@ -848,7 +910,7 @@ fn a_link_among_the_refs_is_only_ever_followed_in_the_sandbox() {
     let refusal = start(
         &world.repo,
         &world.root(),
-        Some("parser"),
+        Owner::Agent(Some("parser")),
         "ses_1",
         Scratch {
             dir: scratch.path(),
@@ -1331,7 +1393,7 @@ fn an_unchanged_file_nobody_may_read_is_copied_as_git_has_it() {
         start(
             &world.repo,
             &world.root(),
-            Some("parser"),
+            Owner::Agent(Some("parser")),
             "ses_1",
             Scratch {
                 dir: scratch.path(),
@@ -1471,4 +1533,209 @@ fn a_file_the_worktree_will_not_have_is_named() {
         world.tree(&held).left_out(&[]).expect("nothing asked"),
         Vec::<&str>::new()
     );
+}
+
+/// The worktree of the fork `ses_1`, and where it is.
+fn forked(world: &World) -> (AgentWorktree, PathBuf) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let held = start(
+        &world.repo,
+        &world.root(),
+        Owner::Fork("agents", None),
+        "ses_1",
+        Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        },
+        RUN,
+    )
+    .expect("started")
+    .worktree;
+    let tree = Tree::of_fork(&held, Some(&world.root()), "ses_1")
+        .expect("git answers")
+        .expect("the checkout is there");
+    let path = made(&tree);
+    drop(tree);
+    (held, path)
+}
+
+const RUN: Sandboxes<'static> = Sandboxes {
+    files: &sandboxed,
+    refs: &sandboxed,
+};
+
+fn made(tree: &Tree<'_>) -> PathBuf {
+    let path = tree.attach(&sandboxed).expect("attached");
+    tree.fill(&path, &sandboxed).expect("filled");
+    tree.settle(&path).expect("settled");
+    path
+}
+
+fn fork_tree<'a>(held: &'a AgentWorktree, place: &Path) -> Tree<'a> {
+    Tree::of_fork(held, None, "ses_1")
+        .expect("git answers")
+        .expect("the checkout is there")
+        .at(place)
+}
+
+/// It goes with its branch and with what marks that, what it started from stays, and it is
+/// made again from that where it was.
+#[test]
+fn an_unused_worktree_of_a_fork_goes_and_is_made_again() {
+    let world = World::new();
+    world.write("dirty", "mine\n");
+    let (held, path) = forked(&world);
+    let state = world.state();
+    let marked = || super::super::is_servo_branch(&world.repo, &held.branch).expect("git answers");
+    assert!(marked());
+
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(true));
+    assert!(!path.exists());
+    assert!(!world.has_branch(&held.branch));
+    assert!(!marked());
+    assert!(world.kept().contains("refs/servo/forks/ses_1/start"));
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(false), "gone");
+
+    assert_eq!(made(&fork_tree(&held, &path)), path);
+    assert_eq!(
+        fs::read_to_string(path.join("dirty")).expect("a file"),
+        "mine\n"
+    );
+    assert!(marked(), "its branch is Servo's again");
+    assert_eq!(world.state(), state);
+
+    fork_tree(&held, &path).forget(&sandboxed);
+    assert!(world.has_branch(&held.branch), "it is checked out");
+    assert_eq!(world.kept(), "");
+}
+
+/// A person who takes the name of a branch that went has it.
+#[test]
+fn a_fork_does_not_take_a_branch_of_its_name_that_is_not_its_own() {
+    let world = World::new();
+    let (held, path) = forked(&world);
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(true));
+    run(&world.repo, &["branch", &held.branch]);
+    let refusal = fork_tree(&held, &path)
+        .attach(&sandboxed)
+        .expect_err("it is somebody's");
+    assert!(
+        refusal.to_string().contains("not this fork's branch"),
+        "{refusal}"
+    );
+}
+
+/// Whatever git cannot answer for keeps it.
+#[test]
+fn a_worktree_of_a_fork_that_cannot_be_judged_stays() {
+    let world = World::new();
+    let (held, path) = forked(&world);
+    let tree = || fork_tree(&held, &path);
+    tree()
+        .end_unused(Sandboxes {
+            files: &broken,
+            refs: &sandboxed,
+        })
+        .expect_err("git could not look");
+    assert!(path.exists());
+
+    run(&path, &["checkout", "--quiet", "--detach"]);
+    assert_eq!(tree().end_unused(RUN), Ok(false), "off its branch");
+    run(&path, &["checkout", "--quiet", &held.branch]);
+
+    let git_dir = Checkout::detect(&path).expect("a checkout").git_dir;
+    let head = run(&path, &["rev-parse", "HEAD"]);
+    fs::write(git_dir.join("MERGE_HEAD"), head).expect("write");
+    assert_eq!(tree().end_unused(RUN), Ok(false), "in a merge");
+    fs::remove_file(git_dir.join("MERGE_HEAD")).expect("removed");
+    assert_eq!(tree().end_unused(RUN), Ok(true));
+}
+
+/// Uncommitted work a fork started from can be the only copy when its session is deleted.
+#[test]
+fn a_deleted_fork_lets_go_of_a_start_that_is_kept_elsewhere() {
+    let world = World::new();
+    world.write("dirty", "mine\n");
+    let (held, path) = forked(&world);
+    assert_eq!(fork_tree(&held, &path).end_unused(RUN), Ok(true));
+    let kept = let_go(&world.repo, &["ses_1"], &sandboxed).expect("git answers");
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].only_copy);
+    run(&world.repo, &["branch", "saved", &held.start]);
+    assert_eq!(let_go(&world.repo, &["ses_1"], &sandboxed), Ok(Vec::new()));
+    assert_eq!(world.kept(), "");
+}
+
+/// A root inside the checkout is one a command can write, links and all.
+#[test]
+fn a_link_on_the_way_to_a_worktree_is_refused() {
+    let world = World::new();
+    let held = world.start("parser");
+    let root = world.repo.join(".worktrees");
+    let elsewhere = world.base.join("elsewhere");
+    let refused = |link: &Path, root: &Path| {
+        fs::create_dir_all(link.parent().expect("a folder")).expect("mkdir");
+        fs::create_dir_all(&elsewhere).expect("mkdir");
+        std::os::unix::fs::symlink(&elsewhere, link).expect("link");
+        let tree = Tree::find(&held, Some(root))
+            .expect("git answers")
+            .expect("the checkout is there");
+        let refusal = tree.attach(&sandboxed).expect_err("refused");
+        assert!(refusal.problem.contains("is a link"), "{}", refusal.problem);
+        assert_eq!(
+            fs::read_dir(&elsewhere).expect("a folder").count(),
+            0,
+            "nothing was written where it leads"
+        );
+        fs::remove_file(link).expect("unlink");
+    };
+    refused(&root, &root);
+    refused(&root.join("proj"), &root);
+    refused(&root.join("proj/agents"), &root);
+    refused(
+        &world.repo.join("deep"),
+        &world.repo.join("deep/.worktrees"),
+    );
+    // And below a root outside the checkout.
+    refused(&world.root().join("proj/agents"), &world.root());
+}
+
+#[test]
+fn a_worktree_that_a_link_now_leads_elsewhere_is_not_opened() {
+    let world = World::new();
+    let held = world.start("parser");
+    let path = world.open(&held);
+    let group = path.parent().expect("a folder").to_path_buf();
+    let moved = world.base.join("moved");
+    fs::rename(&group, &moved).expect("moved");
+    std::os::unix::fs::symlink(&moved, &group).expect("link");
+    let tree = world.tree(&held);
+    assert_eq!(tree.path(), None);
+    let refusal = tree.attach(&sandboxed).expect_err("refused");
+    assert!(refusal.problem.contains("is a link"), "{}", refusal.problem);
+}
+
+/// A root that is itself a link, outside any checkout, is the owner's to choose.
+#[test]
+fn a_root_that_is_the_owners_own_link_is_followed() {
+    let world = World::new();
+    let held = world.start("parser");
+    let real = world.base.join("disk");
+    fs::create_dir(&real).expect("mkdir");
+    std::os::unix::fs::symlink(&real, world.root()).expect("link");
+    let path = world.open(&held);
+    assert!(path.starts_with(&real), "{}", path.display());
+    assert_eq!(world.tree(&held).path(), Some(path.as_path()));
+}
+
+#[test]
+fn a_lock_that_is_a_link_is_not_read() {
+    let world = World::new();
+    let held = world.start("parser");
+    let path = world.open(&held);
+    let checkout = Checkout::detect(&path).expect("a checkout");
+    let outside = world.base.join("outside");
+    fs::write(&outside, MARK).expect("write");
+    std::os::unix::fs::symlink(&outside, checkout.git_dir.join("locked")).expect("link");
+    assert!(!is_marked(&path));
 }

@@ -12,22 +12,19 @@ use std::sync::Arc;
 use serde_json::{Map, Number, Value};
 use servo_agent_sdk::{
     CallId, CommittedPayload, ElicitationOutcome, ElicitationRequest, HookPayload, HookPoint,
-    QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
+    QuestionReply, QuestionRequest,
 };
 
 use servo_agent_sdk::host::SessionState;
 
+use super::owner::asking::{Asked, ask};
 use super::{Approvals, Ids};
 use crate::events::Emitter;
 use crate::hooks::{ElicitationHandler, HookChain, Verdict};
 use crate::shell::CallClocks;
 
-/// The outcome of one owner question.
-enum Asked {
-    Answered(QuestionReply),
-    Declined,
-    Cancelled(String),
-}
+/// Why a request is declined that no owner could be asked about.
+const NO_OWNER: &str = "no_owner";
 
 /// The decision before it is logged and observed.
 struct Resolution {
@@ -61,6 +58,10 @@ impl Resolution {
             reason,
             accepted_fields: None,
         }
+    }
+
+    fn no_owner() -> Self {
+        Self::decline("policy", Some(NO_OWNER.to_owned()))
     }
 
     fn cancel(reason: impl Into<String>) -> Self {
@@ -203,55 +204,8 @@ impl ElicitationService {
                 return Asked::Cancelled(format!("the request could not be shown: {error}"));
             }
         };
-        let question_id = QuestionId::new(self.ids.next("q"));
         let _pauses = self.call_clocks.pause_all();
-        let (receiver, mut attempt) = match self.approvals.begin_question_with_choices(
-            question_id.clone(),
-            call_id.clone(),
-            request.choices.clone(),
-            false,
-            request.allow_blank,
-            self.emitter.clone(),
-            None,
-        ) {
-            Ok(pair) => pair,
-            Err(error) => {
-                return Asked::Cancelled(format!("the question could not be recorded: {error}"));
-            }
-        };
-        if self.emitter.failure().is_some() {
-            return Asked::Cancelled("the session log cannot record a question".to_owned());
-        }
-        self.emitter.commit(CommittedPayload::QuestionRequested {
-            question_id,
-            call_id: call_id.clone(),
-            question: request.question,
-            title: request.title,
-            choices: request.choices,
-            multiple: request.multiple,
-            allow_blank: request.allow_blank,
-        });
-        if self.emitter.failure().is_some() {
-            return Asked::Cancelled("the session log cannot record a question".to_owned());
-        }
-        attempt.mark_requested();
-        match receiver.await {
-            Ok(reply @ QuestionReply::Answered(_))
-            | Ok(reply @ QuestionReply::AnsweredChoices { .. }) => {
-                attempt.finish(QuestionOutcome::Answered);
-                Asked::Answered(reply)
-            }
-            // A reply kind this build does not know answers nothing the server
-            // asked for, so it is a decline rather than an accept.
-            Ok(_) => {
-                attempt.finish(QuestionOutcome::Declined);
-                Asked::Declined
-            }
-            Err(_) => {
-                attempt.finish(QuestionOutcome::Cancelled);
-                Asked::Cancelled("the question was cancelled".to_owned())
-            }
-        }
+        ask(&self.approvals, &self.emitter, &self.ids, call_id, request).await
     }
 
     async fn url_mode(
@@ -290,6 +244,7 @@ impl ElicitationService {
             }
             Asked::Answered(_) => Resolution::decline("user", None),
             Asked::Declined => Resolution::decline("user", None),
+            Asked::Unattended => Resolution::no_owner(),
             Asked::Cancelled(reason) => Resolution::cancel(reason),
         }
     }
@@ -358,6 +313,7 @@ impl ElicitationService {
                     }
                 }
                 Asked::Answered(_) | Asked::Declined => Resolution::decline("user", None),
+                Asked::Unattended => Resolution::no_owner(),
                 Asked::Cancelled(reason) => Resolution::cancel(reason),
             };
         }
@@ -402,6 +358,8 @@ impl ElicitationService {
                 .await;
             match reply {
                 Asked::Declined => return Err(FieldAnswer::Decline(None)),
+                // Of the whole form, optional or not: the next field would find nobody either.
+                Asked::Unattended => return Err(FieldAnswer::Policy(NO_OWNER.to_owned())),
                 Asked::Cancelled(reason) => return Err(FieldAnswer::Cancel(reason)),
                 Asked::Answered(reply) => match field.parse(reply) {
                     Some(value) => return Ok(value),
@@ -434,8 +392,8 @@ impl ElicitationService {
             }
             _ => {}
         }
-        if !self.approvals.report().asks {
-            return Resolution::decline("policy", Some("no_owner".to_owned()));
+        if !self.approvals.asks_now() {
+            return Resolution::no_owner();
         }
         match request.mode.as_str() {
             "url" => {
@@ -726,6 +684,7 @@ fn parse_form(schema: Option<&Value>) -> Result<Vec<FieldSpec>, FormError> {
                 .collect::<Vec<_>>()
         });
     let mut names: Vec<String> = properties.keys().cloned().collect();
+    names.sort_unstable();
     if let Some(order) = order {
         let mut ordered = Vec::new();
         for name in &order {

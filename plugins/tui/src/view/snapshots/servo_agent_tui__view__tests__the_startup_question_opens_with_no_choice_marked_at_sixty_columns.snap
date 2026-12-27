@@ -2,7 +2,7 @@
 source: plugins/tui/src/view/tests.rs
 expression: "drawn_at(&View::from(&trusting(None)), 60, 20)"
 ---
-~/src/servo ⤷ main
+ ~/src/servo ⤷ main
 
 
 
@@ -13,12 +13,12 @@ expression: "drawn_at(&View::from(&trusting(None)), 60, 20)"
 
 
 
-╭──────────────────────────────────────────────────────────╮
-│ Project /Users/ada/src/servo is not trusted.             │
-│ Trust this project?                                      │
-│ Press ↑ or ↓ to choose, then Enter                       │
-│   Trust                                                  │
-│   Decline and quit                                       │
-╰──────────────────────────────────────────────────────────╯
+ ╭────────────────────────────────────────────────────────╮
+ │ Project /Users/ada/src/servo is not trusted.           │
+ │ Trust this project?                                    │
+ │ Press ↑ or ↓ to choose, then Enter                     │
+ │   Trust                                                │
+ │   Decline and quit                                     │
+ ╰────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                      ↑/↓ Choose  Esc Decline
+ claude-sonnet-5                    ↑/↓ Choose  Esc Decline

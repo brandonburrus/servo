@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
-use servo_agent_sdk::{Error, PluginConfig, Result};
+use servo_agent_sdk::{Error, PluginConfig, Result, parse_size};
 
 /// The plugin's id: its top-level config key and the name its session state
 /// directory takes under `plugins/`.
@@ -17,11 +17,16 @@ pub(crate) const DEFAULT_MAX_HISTORY: usize = 50;
 /// and the shadow repository grows with every row it keeps.
 pub(crate) const MAX_HISTORY_LIMIT: usize = 1000;
 
+/// The size past which a file is left out when the config does not say.
+pub(crate) const DEFAULT_MAX_FILE_SIZE: u64 = 50 * 1024 * 1024;
+
 /// The `checkpoints` block of the config, less the keys the host owns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
     /// The restore points kept for a session. A new one past this drops the oldest.
     pub max_history: usize,
+    /// The bytes past which a checkpoint leaves a file out.
+    pub max_file_size: u64,
     /// Gitignore-style patterns a checkpoint skips on top of what the checkout
     /// already ignores: neither captured nor put back.
     pub exclude: Vec<String>,
@@ -31,6 +36,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             max_history: DEFAULT_MAX_HISTORY,
+            max_file_size: DEFAULT_MAX_FILE_SIZE,
             exclude: Vec::new(),
         }
     }
@@ -49,6 +55,13 @@ pub(crate) struct Raw {
         extend("default" = DEFAULT_MAX_HISTORY)
     ))]
     max_history: Option<Value>,
+    /// A file larger than this is left out of checkpoints, so `/undo` does not cover it. A
+    /// size is a number with `KB`, `MB`, `GB`, `KiB`, `MiB`, or `GiB`.
+    #[cfg_attr(feature = "schema", schemars(
+        with = "Option<String>",
+        extend("default" = "50MiB")
+    ))]
+    max_file_size: Option<Value>,
     /// Gitignore-style patterns a checkpoint skips, on top of what the checkout
     /// ignores: neither captured nor put back.
     #[cfg_attr(feature = "schema", schemars(with = "Option<Vec<String>>"))]
@@ -61,7 +74,7 @@ impl Settings {
     /// # Errors
     ///
     /// A setting the plugin does not have, a `max_history` that is not a whole
-    /// number from 1 to 1000, or an `exclude` that is not a list of patterns. The
+    /// number from 1 to 1000, a `max_file_size` that is not a size, or an `exclude` that is not a list of patterns. The
     /// message names the key.
     pub(crate) fn read(config: &PluginConfig) -> Result<Self> {
         let raw: Raw = config.parse()?;
@@ -74,9 +87,22 @@ impl Settings {
                 .ok_or_else(|| bad_max_history(&Value::Number(number.clone())))?,
             Some(other) => return Err(bad_max_history(&other)),
         };
+        let max_file_size = match raw.max_file_size {
+            None => DEFAULT_MAX_FILE_SIZE,
+            Some(value) => value
+                .as_str()
+                .and_then(parse_size)
+                .filter(|bytes| *bytes > 0)
+                .ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "{ID}.max_file_size is {value}, which is not a size such as \"50MiB\""
+                    ))
+                })?,
+        };
         let exclude = exclude_patterns(raw.exclude)?;
         Ok(Self {
             max_history,
+            max_file_size,
             exclude,
         })
     }

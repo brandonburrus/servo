@@ -1,12 +1,12 @@
 ---
 title: /rename
-description: "Name the current session so it is easy to find in /resume and servo session ls."
+description: "Name the current session so it is easy to find in /sessions and servo session ls."
 order: 13
 ---
 
 `/rename <name>` names the session you are in. The name is what
 [`servo session ls`](/reference/commands/session/) and the
-[`/resume`](/reference/slash-commands/resume/) picker show for it in place of
+[`/sessions`](/reference/slash-commands/sessions/) screen show for it in place of
 the first line of its first message, and it is kept when the session is resumed
 or [forked](/reference/slash-commands/fork/).
 
@@ -34,7 +34,7 @@ to hold the name. With no name it says how it is used and changes nothing.
 A rename is not activity: the session keeps the date of its last turn. From
 outside the terminal interface,
 [`servo session rename`](/reference/commands/session/) does the same for a
-session no Servo process is running.
+session that is not running.
 
 ## See also
 

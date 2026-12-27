@@ -46,7 +46,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S406** — Toggle the newest expandable block with `Ctrl+O` and collapse with `Esc` without moving scroll.
   - [x] **S407** — Grow the prompt upward while keeping five transcript rows visible.
   - [x] **S408** — Set the title row’s branch glyph one cell from the path.
-- [x] **F25 — Interactive controls** (M1) ([slash commands](../../../plugins/tui/src/commands.rs), [frontend](../../../plugins/tui/src/frontend.rs))
+- [x] **F25 — Interactive controls** (M1) ([slash commands](../../../plugins/tui/src/commands.rs), [`/model`](../../../plugins/commands/src/model.rs), [frontend](../../../plugins/tui/src/frontend.rs))
   - [x] **S67** — Use Enter to send, Shift-Enter for newline, and alternate submit for inverse mode; paste bypasses slash routing.
   - [x] **S390** — Show running turns with the reply’s leading wedge settling into its filled disc.
   - [x] **S389** — Draw selection boxes with keys in the title, truncated metadata, numbered overflow, and shared navigation.
@@ -123,11 +123,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S614** — Answer `/reload` with one line, plus a warning for anything that leaves commands less confined than asked.
   - [x] **S615** — Make `http`, `https`, and `mailto` links in a reply clickable through OSC 8, keeping the address readable beside the text.
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
-- [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [menu](../../../plugins/tui/src/menu.rs))
+- [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [session commands](../../../plugins/commands/src/lib.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [x] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.
   - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.
   - [x] **S622** — Complete `/help` with the commands and subcommands it can explain.
   - [x] **S623** — Write each command's help as a short lead and a bullet for each fact.
+  - [x] **S821** — Complete `/effort` with the model's levels, `/branch` with the branches it can switch to, and `/fork` with the finished turns, from the space after the name.
 - [x] **F168 — A terminal that never waits** (P1) ([ADR-0097](../../adr/0097-draw-before-trust.md), [spec](../../tech/surfaces.md#terminal-opening), [opening](../../../plugins/tui/src/opening.rs), [held lines](../../../plugins/tui/src/held.rs))
   - [x] **S757** — Decide on a project's trust from one walk of its tree for a whole start, the first session included, on several threads when the tree is large, and find the same files as before. ([trust](../../../core/src/trust.rs), [test](../../../cli/src/tests/walks.rs))
   - [x] **S758** — Draw the first frame from the person's own settings before the project is looked at, and settle the project beside it through `SessionControl::startup()`, saying `Checking project trust` or `Opening the session` once that takes a moment. ([manager](../../../cli/src/manager.rs), [test](../../../plugins/tui/src/opening/tests.rs))
@@ -138,3 +139,43 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S763** — Take typing while a slash command runs, holding a line entered meanwhile, and cancel only a command that says it can be cancelled. ([command](../../../plugins/tui/src/frontend/command.rs), [boxes](../../../plugins/tui/src/app/modal.rs), [test](../../../plugins/tui/src/frontend/command/tests.rs))
   - [x] **S764** — Keep frames and keys going while a session is placed in a worktree or replaced, with the draft, the input history, and the held lines going to the new one. ([placing](../../../plugins/tui/src/frontend/placing.rs), [test](../../../plugins/tui/src/frontend/slow/late.rs))
   - [x] **S765** — Fail a test in CI when any action of the surface stops frames or typing, against a host whose calls never finish. ([test](../../../plugins/tui/src/frontend/slow/actions.rs))
+- [x] **F93 — Keybindings** (M12) (P2) ([keymap](../../../plugins/tui/src/keymap.rs), [loader and writer](../../../plugins/tui/src/keymap_file.rs), [vim editing](../../../plugins/tui/src/input/vim.rs), [screen](../../../plugins/tui/src/keybinds.rs), [docs](../../../docs/content/latest/reference/configuration/keybinds.mdx))
+  - [x] **S412** — `/keybinds [filter]` lists and lets the owner edit user keybinds, persisting changes to `~/.servo/keybinds.json` while keeping fixed keys safe. ([spec](../../tech/surfaces.md#tui-keymap))
+  - [x] **S299** — Load user keybinding overrides once at startup, validating conflicts and refreshing key hints live without stopping on bad files. ([spec](../../tech/surfaces.md#tui-keymap))
+  - [x] **S300** — Offer vim-style modal editing in the prompt field, and make the keys that scroll the transcript scroll every screen that scrolls. ([spec](../../tech/vim-editing.md), [scroll keys](../../tech/surfaces.md#scroll-keys), [test](../../../testing/e2e/tests/tui.rs))
+- [x] **F128 — Voice input** (M12) (P2) ([ADR-0055](../../adr/0055-local-voice-input.md), [spec](../../tech/voice.md))
+  - [x] **S533** — Choose the runtime by a trial that measures delay, memory, download size, accuracy on coding prompts, and the static Linux build.
+  - [x] **S189** — Transcribe voice into editable input without silently sending it, with a key that toggles or, by config, is held.
+  - [x] **S531** — Choose the model from `voice.language`: `en` by default, or a locale or `auto` for the multilingual model.
+  - [x] **S532** — Download the model on first use after the owner agrees, check it against a hash fixed in the build, and run it in a process of its own that ends when idle.
+- [x] **F154 — Notifications** (M9) (P1) (after `F54`) ([spec](../../tech/visibility.md#notifications), [docs](../../../docs/content/latest/reference/configuration/config-json.mdx))
+  - [x] **S523** — Notify the owner through the terminal, or the bell, when a session or an agent needs an answer or a turn fails, only while the terminal is not in front. ([presence and sequences](../../../plugins/tui/src/notify.rs), [E2E](../../../testing/e2e/tests/hosts/notifying.rs), `a_question_in_a_window_that_is_not_in_front_is_told_by_its_terminal_alone`)
+  - [x] **S522** — Notify the owner when a long turn or the last running agent ends, under the same rule. ([surface](../../../plugins/tui/src/frontend/notifying.rs), [E2E](../../../testing/e2e/tests/hosts/notifying.rs), `work_with_an_agent_in_it_is_told_once_when_all_of_it_is_over`)
+- [x] **F180 — Help screen** (P1) (after `F147`) ([spec](../../tech/surfaces.md#help-screen), [screen](../../../plugins/tui/src/help.rs), [E2E](../../../testing/e2e/tests/tui.rs))
+  - [x] **S839** — Open `/help` as a screen of commands by topic, with each one's help beside it, a search over everything, and Enter writing the command in the prompt.
+  - [x] **S822** — Let a command name its topic and add a section to `/help`, and list the agents a person set up. ([agents](../../../plugins/agents/src/help.rs))
+- [x] **F139 — Sessions screen** (M9) (P1) (after `F136`) ([spec](../../tech/sessions-screen.md))
+  - [x] **S581** — Show every running session and this project's saved ones with `/sessions`, `servo -s|--sessions [--cwd DIR]`, and `servo session`, grouped by what needs the owner, with what each is doing, no model asked for it, and what finished unseen kept in view. A search filters by title and folder, until `S284` searches everything. `/resume` stays as a second name.
+  - [x] **S582** — Switch to a session chosen in the screen, and bring unsent text back with its session after any switch.
+  - [x] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
+  - [x] **S584** — Start a session in the background from the screen, in this folder or another, and open the screen from plain `servo` when `tui.start` says so.
+- [x] **F155 — Configurable title line and status line** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
+  - [x] **S706** — Lay out the title line and the status line from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of templates such as `{context.percent} context`.
+  - [x] **S707** — Give templates the session, its title and models, the context, the sandbox, the jobs and agents, the permission mode, and the vim mode, each empty when there is nothing to show.
+  - [x] **S708** — Run a program as an entry, given the same values as environment variables, run when they change or on a timer and never while a frame is drawn, and show the one line it prints with its colors mapped to the theme.
+  - [x] **S709** — Hand a whole line to one program with `command`, and refuse that beside the lists.
+  - [x] **S710** — Let a project arrange templates, and refuse an entry that names a program anywhere but in user config.
+- [x] **F186 — A calmer main view** (M12) (P2) ([design](../../DESIGN.md#layout))
+  - [x] **S859** — Keep one cell clear at both edges and hold the conversation to `tui.max_width` columns in the middle of the terminal, 120 by default, with every screen a command opens at the full width.
+  - [x] **S860** — Call models and providers by a display name wherever a person reads one, from the config, the catalog, or the ID, with the provider's before it only when two usable models read the same.
+  - [x] **S861** — Say what needs the person on a line of its own above the status line, and that the microphone is on at the field's edge.
+  - [x] **S862** — Close a turn with how it ended and how long it took, name the one command of a folded line, keep the question of a long answer in view, and show a running thought on one row unless `tui.thinking_verbosity` is `block`.
+  - [x] **S867** — Draw a short list in the place of the prompt field, scroll past the end until one row is left, and size the completion list with `tui.max_completions`.
+  - [x] **S864** — Show a tip in an empty conversation, from first steps to advanced ones and each once, unless `tui.tips` is off, and vary what an empty prompt asks with the time of day.
+  - [x] **S865** — Add the cost and the changed lines of a turn to its closing row, and the cost of its agents as they go on. ([figures](../../../plugins/tui/src/figures.rs), [E2E](../../../testing/e2e/tests/tui/cost.rs))
+  - [x] **S866** — Put the `/btw` sidebar beside the conversation on a terminal of 130 columns or more. ([view](../../../plugins/tui/src/view.rs))
+- [x] **F125 — Agent visibility** (M10) (P1) (after `F54`, `F136`) ([spec](../../tech/visibility.md))
+  - [x] **S80** — Show what the last turn changed with `/diff`, and uncommitted, session, and branch changes as other views, and an agent's own worktree, file by file, without changing anything.
+  - [x] **S551** — Comment on lines in `/diff` and send the comments to the prompt field, or open the file at a line in the editor.
+  - [x] **S74** — Show what each session and model in the tree has spent with `/cost`, with limits and cache savings, giving no total and a link to the pricing docs when a model has no known price (after `F12` and `S468`).
+  - [x] **S552** — Show the tree's cost at the right edge of the title line, and the session's added and removed lines in a template that asks for them, leaving out what is not known. ([figures](../../../plugins/tui/src/figures.rs), [E2E](../../../testing/e2e/tests/tui/cost.rs))

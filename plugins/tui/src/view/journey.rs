@@ -52,11 +52,13 @@ fn delta(app: &mut App, reasoning: Option<&str>, text: Option<&str>, call: Optio
 
 fn said(n: usize, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from(format!("u{n}")),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -94,6 +96,7 @@ fn ran(app: &mut App, id: &str, command: &str, exit: i32, lines: usize) {
             command: command.to_owned(),
             timeout_s: 60,
             shell: None,
+            allowed: None,
         },
     );
     let output: String = (1..=lines)
@@ -104,6 +107,7 @@ fn ran(app: &mut App, id: &str, command: &str, exit: i32, lines: usize) {
         CommittedPayload::ToolFinished {
             call_id: CallId::new(id),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(1_500, output.clone())
                 .with_exit_code(Some(exit))
@@ -141,6 +145,7 @@ fn history() -> Vec<Event> {
                 command: command.clone(),
                 timeout_s: 60,
                 shell: None,
+                allowed: None,
             }));
             let lines = if call == 2 { 30 } else { 2 };
             let output: String = (1..=lines)
@@ -149,6 +154,7 @@ fn history() -> Vec<Event> {
             app.push(committed(CommittedPayload::ToolFinished {
                 call_id: id,
                 shell_reset: false,
+                shell: servo_agent_sdk::protocol::ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(1_500, output.clone())
                     .with_exit_code(Some(i32::from(turn == 3 && call == 3)))

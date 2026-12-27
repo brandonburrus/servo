@@ -15,22 +15,27 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::admin::{
-    ConfigChange, ConfigEntry, PluginListing, PluginToggle, SettingEdit, SettingEditReport,
-    ThemeList,
+    ConfigChange, ConfigEntry, ConfigSetting, PluginListing, PluginToggle, SettingEdit,
+    SettingEditReport, ThemeList,
 };
 use crate::attachment::Attachment;
+use crate::attention::Notifications;
+use crate::changes::{ChangedFile, FileDiff};
+use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, PromptAdornment, SlashCommandEntry, SubmitWhileRunning, TranscriptVerbosity,
+    CommandLevel, EditingMode, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
+    ThinkingVerbosity, TranscriptVerbosity,
 };
 use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, SpendLimits, TurnReason,
 };
+use crate::rows::Rows;
 use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::theme::Theme;
 use crate::warning::Warning;
-use crate::{EndReason, Result};
+use crate::{EndReason, Error, Result};
 use async_trait::async_trait;
 
 /// A session that was opened, and anything worth saying about how.
@@ -491,7 +496,7 @@ impl ListFilter {
 /// A resumed session runs where it was stored, so its surface reads the
 /// presentation settings of that workspace rather than those of the directory the
 /// resume was typed in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Presentation {
@@ -501,6 +506,69 @@ pub struct Presentation {
     pub transcript: TranscriptVerbosity,
     /// What a line sent while a turn runs does by default.
     pub submit_while_running: SubmitWhileRunning,
+    /// How keys edit the line in the prompt field.
+    pub editing_mode: EditingMode,
+    /// Whether changed lines are filled with a color where they are shown.
+    #[serde(default = "tinted")]
+    pub diff_tint: bool,
+    /// What the person is told while they look elsewhere, and how. A host from before it
+    /// had this says nothing of it.
+    #[serde(default)]
+    pub notifications: Notifications,
+    /// How much of a thought the surface shows while the model has it.
+    #[serde(default)]
+    pub thinking: ThinkingVerbosity,
+    /// The most columns the conversation takes, or `None` for all there are.
+    #[serde(default = "widest")]
+    pub max_width: Option<u16>,
+    /// Whether an empty conversation shows a tip.
+    #[serde(default = "with_tips")]
+    pub tips: bool,
+    /// The most options a completion list shows at once, or 0 for no list.
+    #[serde(default = "most_completions")]
+    pub max_completions: u8,
+    /// What the title line and the status line show. It never leaves the process: it can
+    /// name programs to run, and a surface runs only those of the config it read itself.
+    #[serde(skip)]
+    pub rows: Rows,
+}
+
+/// The most columns the conversation takes until config says otherwise.
+fn widest() -> Option<u16> {
+    Some(120)
+}
+
+/// The options a completion list shows until config says otherwise.
+fn most_completions() -> u8 {
+    8
+}
+
+/// What a peer that does not know the setting shows.
+fn with_tips() -> bool {
+    true
+}
+
+/// What a peer that does not know the setting draws.
+fn tinted() -> bool {
+    true
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            commands: CommandLevel::default(),
+            transcript: TranscriptVerbosity::default(),
+            submit_while_running: SubmitWhileRunning::default(),
+            editing_mode: EditingMode::default(),
+            diff_tint: true,
+            notifications: Notifications::default(),
+            thinking: ThinkingVerbosity::default(),
+            max_width: widest(),
+            tips: true,
+            max_completions: most_completions(),
+            rows: Rows::default(),
+        }
+    }
 }
 
 impl Presentation {
@@ -508,6 +576,14 @@ impl Presentation {
         with_commands => commands: CommandLevel,
         with_transcript => transcript: TranscriptVerbosity,
         with_submit_while_running => submit_while_running: SubmitWhileRunning,
+        with_editing_mode => editing_mode: EditingMode,
+        with_diff_tint => diff_tint: bool,
+        with_notifications => notifications: Notifications,
+        with_thinking => thinking: ThinkingVerbosity,
+        with_max_width => max_width: Option<u16>,
+        with_tips => tips: bool,
+        with_max_completions => max_completions: u8,
+        with_rows => rows: Rows,
     );
 }
 
@@ -519,7 +595,15 @@ pub enum StartupStep {
     /// [`SessionControl::answer_startup`], and open no session before it has answered.
     Ask(StartupQuestion),
     /// There is nothing to ask: go on as this says.
-    Ready(StartupAnswer),
+    Ready(Box<StartupAnswer>),
+}
+
+impl StartupStep {
+    /// Nothing to ask, and `answer` to go on with.
+    #[must_use]
+    pub fn ready(answer: StartupAnswer) -> Self {
+        Self::Ready(Box::new(answer))
+    }
 }
 
 /// A question the manager needs a frontend to ask before it can open a session.
@@ -572,6 +656,8 @@ pub struct StartupAnswer {
     pub prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
     /// The live statuses the surface should poll, when they changed.
     pub statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+    /// The sources of spoken text the surface should listen through, when they changed.
+    pub dictations: Option<Vec<Arc<dyn Dictation>>>,
     /// How the surface should present a workspace's session, when it changed.
     pub presentation: Option<Presentation>,
 }
@@ -587,6 +673,7 @@ impl fmt::Debug for StartupAnswer {
                 &self.prompt_adornments.as_ref().map(Vec::len),
             )
             .field("statuses", &self.statuses.as_ref().map(Vec::len))
+            .field("dictations", &self.dictations.as_ref().map(Vec::len))
             .field("presentation", &self.presentation)
             .finish()
     }
@@ -602,6 +689,7 @@ impl StartupAnswer {
             commands: None,
             prompt_adornments: None,
             statuses: None,
+            dictations: None,
             presentation: None,
         }
     }
@@ -615,6 +703,7 @@ impl StartupAnswer {
             commands: None,
             prompt_adornments: None,
             statuses: None,
+            dictations: None,
             presentation: None,
         }
     }
@@ -624,7 +713,73 @@ impl StartupAnswer {
         with_commands => commands: Option<Vec<Arc<SlashCommandEntry>>>,
         with_prompt_adornments => prompt_adornments: Option<Vec<Arc<dyn PromptAdornment>>>,
         with_statuses => statuses: Option<Vec<Arc<dyn StatusContribution>>>,
+        with_dictations => dictations: Option<Vec<Arc<dyn Dictation>>>,
         with_presentation => presentation: Option<Presentation>,
+    );
+}
+
+/// Which files a fork starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ForkFiles {
+    /// As they were at the end of the turn it is forked at.
+    Turn,
+    /// As they are now.
+    Now,
+}
+
+impl ForkFiles {
+    /// Read what a command line calls it.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Turn, Self::Now]
+            .into_iter()
+            .find(|files| files.as_str() == name)
+    }
+
+    /// What a command line calls it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Turn => "turn",
+            Self::Now => "now",
+        }
+    }
+}
+
+/// What a person chooses between when a session went on after the turn it is forked at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ForkStart {
+    /// The turn the fork ends on, counted from 1.
+    pub turn: u32,
+    /// The files that are not as that turn left them. With none, and `unknown` absent, there
+    /// is nothing to choose.
+    pub changed: Vec<ChangedFile>,
+    /// Why the files as that turn left them are not known, as the end of a sentence. The
+    /// fork can then only start with the files as they are now.
+    pub unknown: Option<String>,
+}
+
+impl ForkStart {
+    /// A fork at `turn` with nothing to choose.
+    #[must_use]
+    pub fn new(turn: u32) -> Self {
+        Self {
+            turn,
+            ..Self::default()
+        }
+    }
+
+    /// Whether [`ForkOpts::files`] has to say which files the fork gets.
+    #[must_use]
+    pub fn is_choice(&self) -> bool {
+        self.unknown.is_some() || !self.changed.is_empty()
+    }
+
+    with_fields!(
+        with_changed => changed: Vec<ChangedFile>,
+        with_unknown => unknown: Option<String>,
     );
 }
 
@@ -637,6 +792,11 @@ pub struct ForkOpts {
     /// The turn the fork ends on, counted from 1. `None` is the latest turn that
     /// finished.
     pub turn: Option<u32>,
+    /// Work in the source's folder, and make no worktree for the fork.
+    pub here: bool,
+    /// The files its worktree starts with. `None` is those of now, and is refused where
+    /// [`Sessions::fork_start`] says that there is a choice.
+    pub files: Option<ForkFiles>,
 }
 
 impl ForkOpts {
@@ -646,6 +806,8 @@ impl ForkOpts {
         Self {
             source: source.into(),
             turn: None,
+            here: false,
+            files: None,
         }
     }
 
@@ -655,6 +817,11 @@ impl ForkOpts {
         self.turn = Some(turn);
         self
     }
+
+    with_fields!(
+        with_here => here: bool,
+        with_files => files: Option<ForkFiles>,
+    );
 }
 
 /// A session copied from another one at a finished turn.
@@ -667,14 +834,111 @@ pub struct Forked {
     pub from: ForkedFrom,
     /// How the turn it ends on finished.
     pub reason: TurnReason,
+    /// What the person should know about its folder, such as why it has none of its own.
+    pub notes: Vec<String>,
 }
 
 impl Forked {
     /// The session `id` copied from `from`.
     #[must_use]
     pub fn new(id: SessionId, from: ForkedFrom, reason: TurnReason) -> Self {
-        Self { id, from, reason }
+        Self {
+            id,
+            from,
+            reason,
+            notes: Vec::new(),
+        }
     }
+
+    with_fields!(with_notes => notes: Vec<String>);
+}
+
+/// What is new in a fork that has a worktree of its own, for a person to look at before it
+/// is taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ForkChanges {
+    /// The fork.
+    pub session: SessionId,
+    /// The branch it works on.
+    pub branch: String,
+    /// The checkout it was forked from, which the changes go into.
+    pub to: String,
+    /// What differs from what the fork started with, or from what was taken last. Empty when
+    /// nothing is new.
+    pub files: Vec<ChangedFile>,
+    /// What changed and is never taken: submodules, and files that configure Servo.
+    pub left_out: Vec<String>,
+    /// The files that do not fit what is in `to` now. With any, nothing can be taken.
+    pub misfits: Vec<String>,
+    /// What still runs in either session and may be writing files, as a sentence.
+    pub busy: Option<String>,
+    /// What [`Sessions::fork_take`] is told was seen. Only the manager knows what it means.
+    pub seen: String,
+}
+
+impl ForkChanges {
+    /// The changes of the fork `session` on `branch`, which go into `to`.
+    #[must_use]
+    pub fn new(
+        session: SessionId,
+        branch: impl Into<String>,
+        to: impl Into<String>,
+        seen: impl Into<String>,
+    ) -> Self {
+        Self {
+            session,
+            branch: branch.into(),
+            to: to.into(),
+            files: Vec::new(),
+            left_out: Vec::new(),
+            misfits: Vec::new(),
+            busy: None,
+            seen: seen.into(),
+        }
+    }
+
+    with_fields!(
+        with_files => files: Vec<ChangedFile>,
+        with_left_out => left_out: Vec<String>,
+        with_misfits => misfits: Vec<String>,
+        with_busy => busy: Option<String>,
+    );
+}
+
+/// The files that were taken from a fork, or put back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Taken {
+    /// The branch of the fork.
+    pub branch: String,
+    /// The checkout they are in, or were.
+    pub to: String,
+    pub files: Vec<String>,
+    /// What else the person should know, such as what was left out.
+    pub notes: Vec<String>,
+}
+
+impl Taken {
+    /// `files` between the fork on `branch` and the checkout at `to`.
+    #[must_use]
+    pub fn new(branch: impl Into<String>, to: impl Into<String>, files: Vec<String>) -> Self {
+        Self {
+            branch: branch.into(),
+            to: to.into(),
+            files,
+            notes: Vec::new(),
+        }
+    }
+
+    with_fields!(with_notes => notes: Vec<String>);
+}
+
+/// The answer of a manager whose forks have no files of their own.
+fn no_worktrees<T>() -> Result<T> {
+    Err(crate::Error::Invalid(
+        "this host does not bring back the changes of a fork".to_owned(),
+    ))
 }
 
 /// What a frontend opens sessions through.
@@ -709,22 +973,85 @@ pub trait Sessions: Send + Sync + 'static {
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     /// The model names a session can be switched to, as `provider/model`.
     fn models(&self) -> Vec<String>;
-    /// Copy a stored session up to a finished turn into a new one.
+    /// Copy a stored session up to a finished turn into a new one, with a git worktree of
+    /// its own unless [`ForkOpts::here`] is set or none can be made. Where it works is in
+    /// [`ForkedFrom::workspace`].
     ///
     /// The new session is stored, not opened: a frontend that wants to show it
     /// resumes it by the id it gets back. The source is read without its lock and
     /// never written, so a session that is running, this process's included, can
     /// be forked. A source another session started, a turn its log does not hold,
     /// and a turn that has not finished are refused.
-    ///
     async fn fork(&self, opts: ForkOpts) -> Result<Forked>;
+    /// What a person has to choose before [`fork`](Self::fork) is asked for `opts`: which
+    /// files the fork gets, when the session went on after the turn and they changed.
+    ///
+    /// Nothing is made. What `opts` settles already is not asked again. The default has
+    /// nothing to choose.
+    async fn fork_start(&self, opts: &ForkOpts) -> Result<ForkStart> {
+        Ok(ForkStart::new(opts.turn.unwrap_or_default()))
+    }
+    /// What is new in the fork `session` since it was made, or since its changes were last
+    /// taken. Nothing is written, and either session can be running.
+    ///
+    /// # Errors
+    ///
+    /// `session` is not a fork with a worktree of its own, or what is new in it cannot be
+    /// told: a folder is gone, or the two were merged.
+    async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
+        let _ = session;
+        no_worktrees()
+    }
+    /// How `changes.files[file]` differs, as it was when `changes` were read.
+    ///
+    /// # Errors
+    ///
+    /// There is no such file, or its lines cannot be read any more.
+    async fn fork_file(&self, changes: &ForkChanges, file: usize) -> Result<FileDiff> {
+        let _ = (changes, file);
+        no_worktrees()
+    }
+    /// Bring what is new in the fork `session` into the files it was forked from,
+    /// uncommitted. All of it or none.
+    ///
+    /// `seen` is [`ForkChanges::seen`] of what the person was shown.
+    ///
+    /// # Errors
+    ///
+    /// The fork's files changed since, one does not fit, or either session runs a turn. Then
+    /// no file is changed.
+    async fn fork_take(&self, session: &SessionId, seen: &str) -> Result<Taken> {
+        let _ = (session, seen);
+        no_worktrees()
+    }
+    /// Reverse the last [`fork_take`](Self::fork_take) from `session` that still stands. Its
+    /// changes can be taken again. With none from `session` itself, it is
+    /// the last one that came into its files, from any of its forks.
+    ///
+    /// # Errors
+    ///
+    /// None stands, a file changed since, or either session runs a turn. Then no file is
+    /// changed.
+    async fn fork_untake(&self, session: &SessionId) -> Result<Taken> {
+        let _ = session;
+        no_worktrees()
+    }
     /// End a session and stop driving it.
     ///
     /// The handle stays valid for reading, but it sends nothing more. A frontend
-    /// calls this for the session it is replacing, after the replacement is open.
+    /// calls this for the session it is replacing, after the replacement is open, or
+    /// [`leave`](Self::leave) for one that goes on without it.
     /// Closing a handle that was already closed does nothing, so a command may
     /// close the session it leaves before the surface that shows it does.
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+    /// Take the surface away from a session nobody asked to end: its terminal closed, or
+    /// it failed.
+    ///
+    /// A session that can go on without its surface does. One that cannot is closed with
+    /// `reason`, which is the default.
+    async fn leave(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        self.close(session, reason).await
+    }
 }
 
 /// The optional lifecycle hooks a manager may add to a session.
@@ -757,12 +1084,26 @@ pub trait SessionControl: Send + Sync + 'static {
     /// until then the host answers for the directory the process was started in, even
     /// when the session to bring back is stored elsewhere.
     async fn startup(&self) -> Result<StartupStep> {
-        Ok(StartupStep::Ready(StartupAnswer::proceed()))
+        Ok(StartupStep::ready(StartupAnswer::proceed()))
     }
     /// Record the answer to the question [`SessionControl::startup`] asked and reload
     /// whatever the decision changes.
     async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
         Ok(StartupAnswer::proceed())
+    }
+    /// What has to be asked before a session that works in `dir` is opened, which can be
+    /// another project than the one the frontend was started in.
+    ///
+    /// Ask it before every session that the person chose from a list, however often that is.
+    /// A question is answered with [`SessionControl::answer_startup`], and only the last one
+    /// that was asked can be. When the answer says not to go on, open nothing and stay where
+    /// you are: it is about that session and not about the frontend. The answer brings no
+    /// commands or presentation, because those come with the session.
+    ///
+    /// The default has nothing to ask.
+    async fn startup_in(&self, dir: &Path) -> Result<StartupStep> {
+        let _ = dir;
+        Ok(StartupStep::ready(StartupAnswer::proceed()))
     }
     /// Where a session this manager created belongs, asked before its first
     /// prompt is sent.
@@ -785,6 +1126,24 @@ pub trait SessionControl: Send + Sync + 'static {
         let _ = id;
         Ok(None)
     }
+    /// What the sessions that no surface shows have to tell their owner: that one needs
+    /// them, stopped with an error, or has finished, each as a line to put on screen.
+    ///
+    /// Only what has happened since it was last asked, so the first answer is empty. A
+    /// frontend asks every few seconds, beside its loop, and shows each line once. The
+    /// answer of a call that is dropped may be lost. The default is of a manager whose
+    /// sessions all end with their surface, which has nothing to tell.
+    async fn news(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// How many of the sessions that no surface shows wait for their owner now, for a
+    /// permission or an answer.
+    ///
+    /// Unlike [`news`](Self::news) it says how things stand and not what happened. A
+    /// frontend asks as often. The default is of a manager that knows of none.
+    async fn waiting(&self) -> usize {
+        0
+    }
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {
@@ -796,6 +1155,15 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     fn presentation(&self, cwd: &Path) -> Presentation {
         let _ = cwd;
         Presentation::default()
+    }
+    /// What to call each model and provider that the config of the workspace at `cwd`
+    /// can name.
+    ///
+    /// It reads files, so a frontend asks beside its loop. The default knows no names,
+    /// and then every ID is shown as it is.
+    fn model_names(&self, cwd: &Path) -> crate::ModelNames {
+        let _ = cwd;
+        crate::ModelNames::default()
     }
     /// The slash commands of the plugins an open session loaded.
     ///
@@ -833,12 +1201,29 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = session;
         None
     }
+    /// The sources of spoken text of the plugins an open session loaded.
+    ///
+    /// `None` leaves the frontend's as they are.
+    fn dictations(&self, session: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn Dictation>>> {
+        let _ = session;
+        None
+    }
 }
 
 #[async_trait]
 pub trait PluginAdmin: Send + Sync + 'static {
     /// Every plugin this build links, with its state and contributions.
     async fn plugins(&self) -> Result<Vec<PluginListing>>;
+    /// The same list for one session: with the config of the folder it works in, and with
+    /// [`PluginListing::needed`] for each plugin it cannot do without. The default knows of
+    /// no session.
+    async fn plugins_for_session(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<PluginListing>> {
+        let _ = session;
+        self.plugins().await
+    }
     /// Enable or disable one installed plugin for the user config and report the
     /// rebuilt contributions.
     async fn set_plugin_enabled(&self, name: &str, enabled: bool) -> Result<PluginToggle>;
@@ -853,6 +1238,23 @@ pub trait PluginAdmin: Send + Sync + 'static {
     ) -> Result<PluginToggle>;
     /// Change one plugin's settings in the user's config, or in the trusted project's.
     async fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
+    /// Let the project use one entry of a plugin's settings, such as an MCP server, for as
+    /// long as its definition is the one with this digest.
+    ///
+    /// Only a person approves one, after seeing what it is. Refused for a project that is
+    /// not trusted as it is, for a command that the model ran, and by default, for a
+    /// manager that keeps no approvals.
+    async fn approve_entry(
+        &self,
+        plugin: &str,
+        name: &str,
+        definition: &crate::Sha256Hex,
+    ) -> Result<()> {
+        let _ = (plugin, name, definition);
+        Err(crate::Error::Invalid(
+            "this manager keeps no approvals".to_owned(),
+        ))
+    }
 }
 
 #[async_trait]
@@ -868,6 +1270,21 @@ pub trait ThemeAdmin: Send + Sync + 'static {
 pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
     /// Every leaf the user config file holds, sorted by key.
     async fn config_list(&self) -> Result<Vec<ConfigEntry>>;
+    /// Every setting this build reads, sorted by key, with what the user config sets it to
+    /// and what wins over that in the session's folder.
+    ///
+    /// `<plugin>.disabled` is left out unless the file sets it, because
+    /// [`PluginAdmin`] turns plugins on and off. The default refuses, for a host that
+    /// cannot describe its settings.
+    async fn config_settings(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Result<Vec<ConfigSetting>> {
+        let _ = session;
+        Err(Error::Invalid(
+            "this host cannot describe its settings".to_owned(),
+        ))
+    }
     /// The value the user config file holds at `key`, or `None` when it sets
     /// nothing there. A key this build does not read is refused.
     async fn config_get(&self, key: &str) -> Result<Option<serde_json::Value>>;

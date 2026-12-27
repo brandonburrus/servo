@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use ratatui::text::Line;
 
-use super::{Anchor, Block, Rendered, Snapshot, Unit};
+use super::{Anchor, BlocksRef, Rendered, Snapshot, Unit};
+use crate::words::Words;
 
 /// The rows a unit not yet laid out is numbered as: more than any unit takes, so
 /// a page key counting up from below one never stops short of it.
@@ -30,9 +31,11 @@ pub(super) struct Pos {
 /// scrolled away.
 pub(super) struct Sheet<'a> {
     pub(super) rendered: &'a mut Rendered,
-    pub(super) blocks: &'a [Block],
+    pub(super) blocks: BlocksRef<'a>,
     pub(super) layout: &'a [Unit],
     pub(super) kept: Option<&'a Snapshot>,
+    /// Whether the marker above the rows is there even over the first of them.
+    pub(super) marked: bool,
 }
 
 impl Sheet<'_> {
@@ -126,14 +129,20 @@ impl Sheet<'_> {
 
     /// Whether the transcript has rows above `at`.
     pub(super) fn has_above(&mut self, at: Pos) -> bool {
-        self.above(at, 1).is_some()
+        self.reaches(at, 1)
+    }
+
+    /// Whether the transcript has as many as `rows` above `at`.
+    pub(super) fn reaches(&mut self, at: Pos, rows: usize) -> bool {
+        self.above(at, rows).is_some()
     }
 
     /// The first row of a window `height` tall that ends where the transcript
     /// does, giving one row to the marker above it.
     pub(super) fn bottom(&mut self, height: usize) -> Pos {
         let end = self.end();
-        if self.above(end, height).is_none() {
+        let room = height.saturating_sub(usize::from(self.marked));
+        if !self.reaches(end, room) {
             return self.first();
         }
         self.back(end, height.saturating_sub(2))
@@ -174,6 +183,12 @@ impl Sheet<'_> {
         (0..at.unit).map(|unit| self.height(unit)).sum::<usize>() + at.row
     }
 
+    /// The rows from `from` down to `to`.
+    pub(super) fn rows_between(&mut self, from: Pos, to: Pos) -> usize {
+        let above: usize = (from.unit..to.unit).map(|unit| self.measure(unit)).sum();
+        (above + to.row).saturating_sub(from.row)
+    }
+
     /// The row an anchor names, clamped to the rows its unit has now.
     pub(super) fn resolve(&mut self, anchor: Anchor) -> Option<Pos> {
         // The last unit starting at or before the block: the unit itself, or the
@@ -196,6 +211,25 @@ impl Sheet<'_> {
             },
             0,
         ))
+    }
+
+    /// Where a view starts that has the first row of the block `block` with one of `words`
+    /// about `rows` below its top.
+    pub(super) fn around(&mut self, block: usize, words: &Words, rows: usize) -> Pos {
+        let Some(unit) = self.resolve(Anchor { block, row: 0 }) else {
+            return self.end();
+        };
+        let has_one = |line: &Line<'_>| {
+            let text: String = line.spans.iter().map(|span| &*span.content).collect();
+            !words.places(&text).is_empty()
+        };
+        // Words that a line break parts are in no row.
+        let row = self.shown(unit.unit).iter().position(has_one);
+        let at = Pos {
+            row: row.unwrap_or(unit.row),
+            ..unit
+        };
+        self.back(at, rows)
     }
 
     /// The anchor naming the row at `at`, unless it is the trailing blank one.

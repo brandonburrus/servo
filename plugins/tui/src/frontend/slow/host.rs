@@ -2,31 +2,41 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses, BackgroundStatus,
-    BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId, ChildHandle, ChildSpec,
-    CommittedPayload, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, CreateOpts, Delivery,
-    EndReason, Error, EventStream, ForkOpts, Forked, Input, ListFilter, Listing, ModelInfo, Opened,
-    PermissionAnswer, PermissionId, PermissionMode, PermissionReport, Placed, Presentation,
-    QuestionId, QuestionReply, Result, ResumeOpts, SessionControl, SessionDriver, SessionHandle,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
-    SlashCommandEntry, Spawned, StatusContribution, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
-    TurnReason,
+    Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses,
+    BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
+    ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
+    ConfigChange, ConfigEntry, CreateOpts, Deleted, Deletion, Delivery, EndReason, Error, Event,
+    EventStream, ExportRequest, ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing,
+    ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport, Placed, Presentation, Preview, QuestionId, QuestionReply, QueueId, Result,
+    ResumeOpts, Row, RowEntry, RowTemplate, RunningSession, RunningState, SearchStream,
+    SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary, SessionOps,
+    SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry,
+    Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
+    TurnReason, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
 use crate::agents::fake::FakeTree;
+
+/// The only file there is to name.
+pub(super) const NAMED: &str = "src/named.rs";
 
 /// A call the surface makes of the harness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Call {
     Send,
     Steer,
+    /// A message that waits, taken back.
+    Queue,
     Interrupt,
     Shell,
     Approval,
@@ -36,13 +46,16 @@ pub(super) enum Call {
     Permissions,
     PermissionMode,
     StopJobs,
-    /// The work of a command, a skill's included.
+    /// The work of a command.
     Command,
     /// Where a session belongs, asked before its first prompt.
     Place,
     /// Another session, started or brought back.
     Open,
-    Subscribe,
+    /// What a session says at the moment it is put on screen.
+    Watch,
+    /// The part of its log before what is loaded.
+    History,
     /// The presentation settings of a workspace. They are read on the spot, so this call
     /// blocks its thread, and is only for a test that has others.
     Presentation,
@@ -54,6 +67,16 @@ pub(super) enum Call {
     Outcome,
     /// What finishes the arguments of a command.
     Completions,
+    /// What finishes the name of a file.
+    Files,
+    /// The text of a row of a page, which is read when the row is opened.
+    Detail,
+    /// What sessions that are not on screen have to tell.
+    News,
+    /// The lists of the sessions there are.
+    Library,
+    /// The end of a session that is not on screen.
+    StopSession,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -153,9 +176,15 @@ pub(super) struct SlowHost {
     did: Arc<Mutex<Vec<String>>>,
     /// Every session opened so far, the first one first.
     opened: Mutex<Vec<Arc<SlowSession>>>,
-    commands: Vec<Arc<SlashCommandEntry>>,
+    /// Those of the session's plugins, which somebody else can have it load again.
+    pub(super) commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
+    statuses: Vec<Arc<dyn StatusContribution>>,
     /// Whether the first prompt moves its session to a new worktree.
     pub(super) moves: Mutex<bool>,
+    /// What the next session to be opened has behind it.
+    pub(super) log: Mutex<Vec<Event>>,
+    /// What sessions that are not on screen have to tell, until it is told.
+    pub(super) news: Mutex<Vec<String>>,
 }
 
 impl SlowHost {
@@ -164,8 +193,11 @@ impl SlowHost {
             gates,
             did: Arc::default(),
             opened: Mutex::default(),
-            commands,
+            commands: Mutex::new(commands),
+            statuses: vec![Arc::new(Beat::default())],
             moves: Mutex::default(),
+            log: Mutex::default(),
+            news: Mutex::default(),
         }
     }
 
@@ -181,12 +213,17 @@ impl SlowHost {
 
     fn open(&self) -> Opened {
         let mut opened = lock(&self.opened);
+        let tree = FakeTree::of([]);
+        tree.has_logged(std::mem::take(&mut lock(&self.log)));
         let session = Arc::new(SlowSession {
             id: SessionId::new(format!("session-{}", opened.len())),
-            tree: FakeTree::of([]),
+            tree,
             gates: Arc::clone(&self.gates),
             did: Arc::clone(&self.did),
             mode: Mutex::default(),
+            title: Mutex::default(),
+            shown: AtomicBool::default(),
+            ended: Mutex::default(),
         });
         opened.push(Arc::clone(&session));
         Opened::new(session)
@@ -225,6 +262,14 @@ impl Sessions for SlowHost {
         lock(&self.did).push(format!("close {}", session.id()));
         Ok(())
     }
+
+    async fn leave(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
+        let left = self.gates.pass(Call::Close).await;
+        // The one way it goes wrong is that nobody answers.
+        left.map_err(|why| Error::Timeout(why.to_string()))?;
+        lock(&self.did).push(format!("leave {}", session.id()));
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -239,20 +284,101 @@ impl SessionControl for SlowHost {
             false => Placed::Kept { note: None },
         })
     }
+
+    async fn news(&self) -> Vec<String> {
+        let _ = self.gates.pass(Call::News).await;
+        std::mem::take(&mut *lock(&self.news))
+    }
+}
+
+/// One other session, which runs whatever is asked of it.
+#[async_trait]
+impl SessionLibrary for SlowHost {
+    async fn running(&self) -> Result<Vec<RunningSession>> {
+        self.gates.pass(Call::Library).await?;
+        let other = SessionId::new("other");
+        let since = "2026-01-01T00:00:00.000Z";
+        let other = RunningSession::new(other, "/work/api", RunningState::Idle, since);
+        Ok(vec![other.with_title(Some("Rate limiter".to_owned()))])
+    }
+
+    async fn stored(&self) -> Result<StoredList> {
+        self.gates.pass(Call::Library).await?;
+        Ok(StoredList::default())
+    }
+
+    async fn mark_seen(&self, _: &SessionId) -> Result<()> {
+        Ok(())
+    }
+
+    async fn rename(&self, _: &SessionId, name: &str) -> Result<String> {
+        Ok(name.to_owned())
+    }
+
+    async fn export(&self, _: &SessionId, _: ExportRequest) -> Result<PathBuf> {
+        Err(Error::Invalid("nothing here exports one".to_owned()))
+    }
+
+    async fn deletion(&self, _: &SessionId) -> Result<Deletion> {
+        Err(Error::Invalid("nothing here deletes one".to_owned()))
+    }
+
+    async fn delete(&self, _: &Deletion) -> Result<Deleted> {
+        Err(Error::Invalid("nothing here deletes one".to_owned()))
+    }
+
+    async fn archive(&self, _: &SessionId, _: bool) -> Result<bool> {
+        Ok(true)
+    }
+
+    async fn stop(&self, _: &SessionId) -> Result<()> {
+        self.gates.pass(Call::StopSession).await
+    }
+
+    async fn preview(&self, _: &SessionId) -> Result<Preview> {
+        Err(Error::Invalid("nothing is looked at here".to_owned()))
+    }
+
+    async fn search(&self, _: SessionQuery) -> Result<SearchStream> {
+        self.gates.pass(Call::Library).await?;
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    async fn around(&self, _: &SessionId, _: u64) -> Result<HistoryPage> {
+        Err(Error::Invalid("nothing is looked at here".to_owned()))
+    }
+
+    async fn send(&self, _: &SessionId, _: Input) -> Result<()> {
+        Err(Error::Invalid("nothing is sent here".to_owned()))
+    }
+
+    async fn start(&self, _: &Path, _: &str) -> Result<SessionId> {
+        Err(Error::Invalid("nothing is started here".to_owned()))
+    }
+}
+
+/// The lines with the permission mode on them, which is what these tests see change.
+pub(super) fn shows_the_mode() -> Presentation {
+    let mut presentation = Presentation::default();
+    let mode = RowTemplate::parse("{permission_mode}").expect("a template");
+    if let Row::Parts { right, .. } = &mut presentation.rows.statusline {
+        right.insert(0, RowEntry::Template(mode));
+    }
+    presentation
 }
 
 impl SessionSurfaces for SlowHost {
     fn presentation(&self, _: &Path) -> Presentation {
         self.gates.block(Call::Presentation);
-        Presentation::default()
+        shows_the_mode()
     }
 
     fn slash_commands(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<SlashCommandEntry>>> {
-        Some(self.commands.clone())
+        Some(lock(&self.commands).clone())
     }
 
     fn statuses(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn StatusContribution>>> {
-        Some(vec![Arc::new(Beat::default())])
+        Some(self.statuses.clone())
     }
 }
 
@@ -330,9 +456,19 @@ pub(super) struct SlowSession {
     gates: Arc<Gates>,
     did: Arc<Mutex<Vec<String>>>,
     pub(super) mode: Mutex<PermissionMode>,
+    pub(super) title: Mutex<Option<String>>,
+    /// Whether the surface has asked for it to be put on screen.
+    shown: AtomicBool,
+    ended: Mutex<bool>,
 }
 
 impl SlowSession {
+    /// Say no more, as a session does whose host is gone.
+    pub(super) fn ends(&self) {
+        *lock(&self.ended) = true;
+        self.tree.falls_silent();
+    }
+
     fn does(&self, what: impl Into<String>) {
         lock(&self.did).push(what.into());
     }
@@ -344,6 +480,10 @@ impl SessionRef for SlowSession {
         self.id.clone()
     }
 
+    fn title(&self) -> Option<String> {
+        lock(&self.title).clone()
+    }
+
     fn depth(&self) -> u8 {
         0
     }
@@ -351,6 +491,16 @@ impl SessionRef for SlowSession {
     /// One that does not exist: a workspace is what a surface reads settings for.
     fn cwd(&self) -> Option<PathBuf> {
         Some(PathBuf::from("/slow/project"))
+    }
+
+    fn activity(&self) -> Activity {
+        let activity = self.tree.activity();
+        let ended = activity.ended || *lock(&self.ended);
+        activity.with_ended(ended)
+    }
+
+    fn standing(&self) -> Standing {
+        self.tree.standing()
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
@@ -379,6 +529,11 @@ impl SessionOps for SlowSession {
     fn agent_load(&self) -> AgentLoad {
         self.tree.agent_load()
     }
+
+    async fn complete(&self, _typed: &str) -> Result<Completions> {
+        self.gates.pass(Call::Files).await?;
+        Ok(Completions::new(vec![Completion::new(NAMED, "")]))
+    }
 }
 
 #[async_trait]
@@ -403,6 +558,12 @@ impl SessionDriver for SlowSession {
         self.gates.pass(Call::Steer).await?;
         self.does(format!("steer {}", input.text));
         Ok(Delivery::Steered(TurnId::new("turn")))
+    }
+
+    async fn take_queued(&self, id: &QueueId) -> Result<Input> {
+        self.gates.pass(Call::Queue).await?;
+        self.does(format!("take {id}"));
+        self.tree.take_queued(id).await
     }
 
     async fn run_shell(&self, command: &str) -> Result<CallId> {
@@ -436,6 +597,19 @@ impl SessionDriver for SlowSession {
         Ok(())
     }
 
+    async fn resolve_permission_always(
+        &self,
+        id: &PermissionId,
+        patterns: Vec<PermissionPattern>,
+        write: BoxFuture<'static, Result<()>>,
+    ) -> Result<()> {
+        let answer = match write.await {
+            Ok(()) => PermissionAnswer::Always(patterns),
+            Err(_) => PermissionAnswer::Session(patterns),
+        };
+        self.resolve_permission(id, answer).await
+    }
+
     async fn permissions(&self) -> Result<PermissionReport> {
         self.gates.pass(Call::Permissions).await?;
         let mut report = PermissionReport::default();
@@ -453,8 +627,20 @@ impl SessionDriver for SlowSession {
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        self.gates.pass(Call::Subscribe).await?;
         self.tree.subscribe(since).await
+    }
+
+    async fn watch(&self, from: WatchFrom) -> Result<Watched> {
+        // `/new` asks the one on screen what it holds, which puts nothing there.
+        if !self.shown.swap(true, Ordering::Relaxed) {
+            self.gates.pass(Call::Watch).await?;
+        }
+        self.tree.watch(from).await
+    }
+
+    async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
+        self.gates.pass(Call::History).await?;
+        self.tree.history(before, limit).await
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {

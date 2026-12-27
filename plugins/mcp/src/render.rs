@@ -1,5 +1,6 @@
 //! What the command prints: tool listings, tool help, and call results.
 
+use servo_agent_sdk::json::sorted;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
@@ -8,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::args;
 use crate::escape::{escape, escape_json, escape_line};
+use crate::offers::ResourceInfo;
 
 /// The longest description a listing line carries.
 const LISTING_WIDTH: usize = 100;
@@ -73,7 +75,14 @@ pub(crate) fn tool_lines<'a>(
 #[cfg(test)]
 pub(crate) fn tool_list(server: &str, transport: &str, tools: &[Tool], with_usage: bool) -> String {
     let narrow = Narrow::default();
-    tool_list_matching(server, transport, tools, &|_| false, with_usage, narrow)
+    tool_list_matching(
+        server,
+        transport,
+        (tools, 0),
+        &|_| false,
+        with_usage,
+        narrow,
+    )
 }
 
 /// Which tools a listing shows.
@@ -109,11 +118,12 @@ fn close_names<'a>(pattern: &str, tools: &'a [Tool]) -> Vec<&'a str> {
 
 /// The listing, narrowed as `narrow` asks. Unless every tool was asked for, at most
 /// [`LISTING_LIMIT`] are printed, with the remaining count and how to see them after.
+/// With the tools comes how many resources the server has, for a line that says so.
 /// `refused` says which tools this session, a read-only one, cannot call.
 pub(crate) fn tool_list_matching(
     server: &str,
     transport: &str,
-    tools: &[Tool],
+    (tools, resources): (&[Tool], usize),
     refused: &dyn Fn(&Tool) -> bool,
     with_usage: bool,
     narrow: Narrow<'_>,
@@ -194,6 +204,18 @@ pub(crate) fn tool_list_matching(
             let _ = writeln!(out, " Close names: {}", names.join(", "));
         }
     }
+    // Nothing else tells the model that there are any.
+    if resources > 0 && grep.is_none() {
+        let these = if resources == 1 {
+            "1 resource"
+        } else {
+            &format!("{resources} resources")
+        };
+        let _ = writeln!(
+            out,
+            "\nIt has {these} to read; run mcp-{server} --resources to list them"
+        );
+    }
     if with_usage {
         let command = format!("mcp-{server}");
         let _ = write!(
@@ -201,10 +223,75 @@ pub(crate) fn tool_list_matching(
             "\nUsage:\n  \
              {command} --all                         list every tool\n  \
              {command} --grep <pattern>              list tools whose name or description matches\n  \
+             {command} --resources                   list what can be read, with --grep and --all too\n  \
+             {command} --read <address>              read one resource\n  \
              {command} <tool> --help                 show a tool's description and input schema\n  \
              {command} <tool> --json '<object>'      call a tool with a JSON object\n  \
              {command} <tool> --json -               call a tool with a JSON object from stdin\n  \
              {command} <tool> --<property> <value>   call a tool with scalar properties\n"
+        );
+    }
+    out
+}
+
+/// The listing `mcp-<server> --resources` prints: a header, then one line per resource,
+/// with the address that `--read` takes.
+pub(crate) fn resource_list(
+    server: &str,
+    resources: &[ResourceInfo],
+    narrow: Narrow<'_>,
+) -> String {
+    let pattern = narrow.grep.map(str::to_lowercase);
+    let matched: Vec<&ResourceInfo> = resources
+        .iter()
+        .filter(|resource| {
+            let texts = [&resource.uri, resource.label(), &resource.description];
+            pattern.as_ref().is_none_or(|pattern| {
+                texts
+                    .iter()
+                    .any(|text| text.to_lowercase().contains(pattern))
+            })
+        })
+        .collect();
+    let server = escape_line(server);
+    let count = match (narrow.grep, resources.len()) {
+        (Some(_), total) => format!("{} of {total} resources", matched.len()),
+        (None, 1) => "1 resource".to_owned(),
+        (None, total) => format!("{total} resources"),
+    };
+    let mut out = format!("{server}: {count}\n");
+    if matched.is_empty() {
+        return out;
+    }
+    let limit = if narrow.all {
+        usize::MAX
+    } else {
+        LISTING_LIMIT
+    };
+    let lines: Vec<(&str, String)> = matched
+        .iter()
+        .take(limit)
+        .map(|resource| {
+            let said = match resource.description.trim() {
+                "" => resource.label().to_owned(),
+                said => format!("{}: {said}", resource.label()),
+            };
+            (resource.uri.as_str(), said)
+        })
+        .collect();
+    out.push('\n');
+    out.push_str(&tool_lines(
+        lines.iter().map(|(uri, said)| (*uri, Some(said.as_str()))),
+    ));
+    if matched.iter().take(limit).any(|resource| resource.template) {
+        out.push_str("\nPut a value in place of each {name} to read one of those.\n");
+    }
+    if matched.len() > limit {
+        let _ = writeln!(
+            out,
+            "\n... and {} more; run mcp-{server} --resources --grep <pattern> to narrow the \
+             list, or mcp-{server} --resources --all to print every one",
+            matched.len() - limit
         );
     }
     out
@@ -299,12 +386,12 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
                     push_line(
                         &mut body,
                         &escape_json(
-                            &json!({
+                            &sorted(json!({
                                 "type": "resource",
                                 "uri": uri,
                                 "mimeType": mime_type,
                                 "blob": elided(blob),
-                            })
+                            }))
                             .to_string(),
                         ),
                     );
@@ -315,14 +402,14 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
             ContentBlock::Image(image) => push_line(
                 &mut body,
                 &escape_json(
-                    &json!({ "type": "image", "mimeType": image.mime_type, "data": elided(&image.data) })
+                    &sorted(json!({ "type": "image", "mimeType": image.mime_type, "data": elided(&image.data) }))
                         .to_string(),
                 ),
             ),
             ContentBlock::Audio(audio) => push_line(
                 &mut body,
                 &escape_json(
-                    &json!({ "type": "audio", "mimeType": audio.mime_type, "data": elided(&audio.data) })
+                    &sorted(json!({ "type": "audio", "mimeType": audio.mime_type, "data": elided(&audio.data) }))
                         .to_string(),
                 ),
             ),
@@ -330,7 +417,8 @@ pub(crate) fn result(result: &CallToolResult) -> Rendered {
         }
     }
     if !printed_text && let Some(structured) = &result.structured_content {
-        let pretty = serde_json::to_string_pretty(structured).expect("a JSON value serializes");
+        let pretty = serde_json::to_string_pretty(&sorted(structured.clone()))
+            .expect("a JSON value serializes");
         push_line(&mut body, &escape_json(&pretty));
     }
     if result.is_error == Some(true) {
@@ -365,13 +453,26 @@ fn json_of(block: &ContentBlock) -> String {
 
 /// A base64 payload as the note that stands in for it.
 fn elided(base64: &str) -> String {
+    format!("<{} bytes elided>", bytes_of(base64))
+}
+
+/// How many bytes a base64 payload holds.
+pub(crate) fn bytes_of(base64: &str) -> usize {
     let padding = base64
         .bytes()
         .rev()
         .take_while(|byte| *byte == b'=')
         .count();
-    let bytes = (base64.len() / 4 * 3).saturating_sub(padding);
-    format!("<{bytes} bytes elided>")
+    (base64.len() / 4 * 3).saturating_sub(padding)
+}
+
+/// A size as a person reads it, such as `6 KB`.
+pub(crate) fn size_text(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} bytes"),
+        1024..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
 }
 
 #[cfg(test)]

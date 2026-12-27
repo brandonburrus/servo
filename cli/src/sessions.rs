@@ -8,24 +8,36 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError};
+use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError, storage};
 use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
-    METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta, SessionStatus,
-    TurnReason, Warning,
+    ForkFiles, ForkOpts, METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta,
+    SessionStatus, TurnReason, Warning,
 };
 
-use crate::args::Fail;
+use crate::app::Given;
+use crate::args::{Access, Fail};
+use crate::forks;
 use crate::out::Out;
 use crate::table::printable_json;
+use running::{Now, Running};
 
 /// Where sessions live, and the directory this process was started in.
 ///
 /// The second half is what `--resume` with no id and a listing with no `--all`
 /// mean by "here".
 pub(crate) fn store() -> Result<(SessionStore, String), Fail> {
-    let sources = Sources::from_process().map_err(|error| {
+    store_in(&sources()?)
+}
+
+/// The servo home, as [`store`] finds it.
+pub(crate) fn home() -> Result<PathBuf, Fail> {
+    home_in(&sources()?)
+}
+
+fn sources() -> Result<Sources, Fail> {
+    Sources::from_process().map_err(|error| {
         Fail::new(
             format!(
                 "the working directory could not be read: {}",
@@ -33,27 +45,30 @@ pub(crate) fn store() -> Result<(SessionStore, String), Fail> {
             ),
             "run servo from a directory that exists",
         )
-    })?;
-    store_in(&sources)
+    })
 }
 
 /// [`store`] over sources that are already read, so a caller that has settled where
 /// the servo home is can say so.
 pub(crate) fn store_in(sources: &Sources) -> Result<(SessionStore, String), Fail> {
+    let home = home_in(sources)?;
+    let cwd = working_directory(&sources.cwd)?;
+    Ok((SessionStore::new(home), cwd))
+}
+
+fn home_in(sources: &Sources) -> Result<PathBuf, Fail> {
     let home = sources.servo_home().ok_or_else(|| {
         Fail::new(
             "there is no home directory to keep sessions in",
             "set SERVO_HOME to a directory servo may write to",
         )
     })?;
-    let home = absolute_home(&home).map_err(|error| {
+    absolute_home(&home).map_err(|error| {
         Fail::new(
             format!("the home directory could not be resolved: {error}"),
             "set SERVO_HOME to a directory servo may write to",
         )
-    })?;
-    let cwd = working_directory(&sources.cwd)?;
-    Ok((SessionStore::new(home), cwd))
+    })
 }
 
 /// The directory this process was started in, as the string the store keys a
@@ -106,7 +121,7 @@ pub(crate) fn fail(error: StoreError) -> Fail {
 pub(crate) fn hint(error: &StoreError) -> &'static str {
     match error {
         StoreError::SessionLocked { .. } => {
-            "wait for that process to finish, or resume another session"
+            "end it with servo session stop, or wait for that process to finish"
         }
         StoreError::NotFound(_) => "servo session ls shows what is stored",
         StoreError::InvalidId(_) => "session ids come from servo session ls",
@@ -119,7 +134,8 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
             "a child session is never the latest; resume one by its id, which servo session ls lists, while the session that started it is still stored"
         }
         StoreError::NothingToResume { .. } => {
-            "start one without --resume; servo session ls --all shows every session"
+            "start one without --resume; servo session ls --all shows every session, and \
+             --archived those that are archived"
         }
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Unsaved(_) => {
@@ -237,19 +253,46 @@ fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
 
 /// Say on stderr that a listing left a session out.
 fn warn_skipped(skipped: &Skipped) {
-    eprintln!(
-        "{}",
-        crate::style::stderr(format_args!("warning: {}", skipped_message(skipped)))
-    );
+    warn(format_args!("{}", skipped_message(skipped)));
 }
 
-/// Print the stored sessions, newest first.
+fn warn(what: std::fmt::Arguments<'_>) {
+    crate::style::say(crate::style::stderr(format_args!("warning: {what}")));
+}
+
+/// Print the stored sessions, newest first, or those of them that are running or archived.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
-/// listing: the rest of the store is still what the person asked to see.
-pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
+/// listing: the rest of the store is still what the person asked to see. `limit`
+/// keeps that many of the newest.
+pub(crate) fn ls(
+    all: bool,
+    only_running: bool,
+    only_archived: bool,
+    json: bool,
+    limit: Option<usize>,
+    access: Access,
+) -> Result<u8, Fail> {
     let (store, cwd) = store()?;
-    let listed = match all {
+    let mut running = match Running::read(&home()?) {
+        Ok(running) => running,
+        Err(error) if only_running => return Err(running::unread(&error)),
+        // The sessions are there to be listed all the same.
+        Err(error) => {
+            warn(format_args!("{}", running::unread(&error)));
+            Running::default()
+        }
+    };
+    if access == Access::AgentBash {
+        running = running.without_lines();
+    }
+    for (session, error) in &running.unreadable {
+        warn(format_args!(
+            "whether {session} is running is not known: {error}"
+        ));
+    }
+    let all = all || only_running;
+    let mut listed = match all {
         true => store.list(None),
         false => store.list_here(&cwd),
     }
@@ -257,7 +300,23 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     for skipped in &listed.skipped {
         warn_skipped(skipped);
     }
-    let rows = rows(&listed.entries);
+    if only_running {
+        listed.entries.retain(|meta| running.of(&meta.id).is_some());
+    }
+    let archived = storage::marks(&store, &listed.entries).archived;
+    // One that runs is there to be seen, whatever was said of it before.
+    let archived =
+        |meta: &SessionMeta| archived.contains(&meta.id) && running.of(&meta.id).is_none();
+    listed
+        .entries
+        .retain(|meta| archived(meta) == only_archived);
+    let newest = limit.map_or(listed.entries.len(), |limit| {
+        limit.min(listed.entries.len())
+    });
+    let mut rows = rows(&listed.entries[..newest], &running);
+    for row in &mut rows {
+        row.archived = only_archived;
+    }
     let mut out = Out::stdout();
     if json {
         for row in &rows {
@@ -290,19 +349,30 @@ struct Row<'a> {
     meta: &'a SessionMeta,
     #[serde(skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    running: Option<Now<'a>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    archived: bool,
+    /// The word for it, which `--json` says in keys of their own.
+    #[serde(skip)]
+    status: &'static str,
 }
 
-/// The rows for `metas`, each with the branch its directory is on now.
+/// The rows for `metas`, each with the branch its directory is on now, and what it does
+/// when it is one of `running`.
 ///
 /// Read live rather than recorded: the branch is git's state, and a checkout
 /// switched since the session started would otherwise be listed on a branch it
 /// has left. Detection reads files only, so a listing starts no process.
-fn rows(metas: &[SessionMeta]) -> Vec<Row<'_>> {
+fn rows<'a>(metas: &'a [SessionMeta], running: &'a Running) -> Vec<Row<'a>> {
     metas
         .iter()
         .map(|meta| Row {
             meta,
             branch: git::branch_at(Path::new(&meta.cwd)),
+            running: running.now(&meta.id),
+            archived: false,
+            status: running.status(meta),
         })
         .collect()
 }
@@ -313,10 +383,10 @@ fn rows(metas: &[SessionMeta]) -> Vec<Row<'_>> {
 /// The new id goes to stdout with the command that resumes it, because the fork
 /// is what this command produces: a script that forks reads the id from where it
 /// reads any answer.
-pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
+pub(crate) fn fork(opts: &ForkOpts, given: &Given) -> Result<u8, Fail> {
     let (store, _) = store()?;
-    let source = store.resolve(id).map_err(fail)?;
-    let forked = store.fork(&source, at).map_err(fail)?;
+    let source = store.resolve(&opts.source).map_err(fail)?;
+    let forked = forks::Asked::of(&store, &source, opts, given).fork()?;
     let mut out = Out::stdout();
     out.line(crate::style::stdout(format_args!(
         "Forked {source} at turn {}{} into {}.",
@@ -324,11 +394,72 @@ pub(crate) fn fork(id: &str, at: Option<u32>) -> Result<u8, Fail> {
         ended(forked.reason),
         forked.id
     )))?;
+    for (label, fact) in forks::facts(&forked) {
+        out.line(crate::style::stdout(format_args!("{label}: {fact}")))?;
+    }
+    for note in &forked.notes {
+        out.line(crate::style::stdout(note))?;
+    }
     out.line(crate::style::stdout(format_args!(
         "Resume with: servo session resume {}",
         forked.id
     )))?;
     Ok(0)
+}
+
+/// A copy of the session `named` is, or of the newest one of this checkout, for `--fork` to
+/// go on in. The original is read without its lock, so it can be running.
+///
+/// What was copied is said on stderr, since the copy is the session the caller drives.
+pub(crate) fn fork_to_resume(named: Option<&str>, given: &Given) -> Result<SessionId, Fail> {
+    let (store, cwd) = store()?;
+    let source = match named {
+        Some(id) => store.resolve(id).map_err(fail)?,
+        None => {
+            let (id, bypassed) = store.latest_in(&cwd).map_err(fail)?;
+            for skipped in &bypassed {
+                let warning = skipped_warning(skipped);
+                crate::style::say(crate::style::stderr(format_args!(
+                    "warning: {}",
+                    warning.message
+                )));
+            }
+            id
+        }
+    };
+    // The copy ends on the latest finished turn, so its files are those of now.
+    let opts = ForkOpts::new(source.to_string()).with_files(Some(ForkFiles::Now));
+    let forked = forks::Asked::of(&store, &source, &opts, given).fork()?;
+    crate::style::say(crate::style::stderr(format_args!(
+        "servo: forked {source} at turn {}{} into {}",
+        forked.from.turn,
+        ended(forked.reason),
+        forked.id
+    )));
+    if let [(_, worktree), (_, branch), ..] = forks::facts(&forked).as_slice() {
+        crate::style::say(crate::style::stderr(format_args!(
+            "servo: it works in {worktree} on branch {branch}"
+        )));
+    }
+    for note in &forked.notes {
+        crate::style::say(crate::style::stderr(format_args!("servo: {note}")));
+    }
+    Ok(forked.id)
+}
+
+/// Delete the copy `--fork` made for a start that did not come to open it, and the worktree
+/// that was made for it.
+pub(crate) fn drop_fork(id: &SessionId, given: &Given) {
+    let dropped = store().and_then(|(store, _)| {
+        let locked = store.lock_only(id).map_err(fail)?;
+        forks::drop_worktree(&store, id, given);
+        store.remove(locked).map_err(fail)
+    });
+    if dropped.is_err() {
+        crate::style::say(crate::style::stderr(format_args!(
+            "warning: the copy {id} was not opened and could not be deleted"
+        )));
+    }
 }
 
 /// `servo session rename <id> <name>`: put a name on a stored session.
@@ -419,8 +550,14 @@ fn table(rows: &[Row<'_>], all: bool) -> String {
 
     let rows: Vec<Vec<String>> = rows
         .iter()
-        .map(|Row { meta, branch }| {
-            let mut row = vec![stamp(&meta.updated_at), status_text(meta.status).to_owned()];
+        .map(|row| {
+            let Row {
+                meta,
+                branch,
+                status,
+                ..
+            } = row;
+            let mut row = vec![stamp(&meta.updated_at), (*status).to_owned()];
             if all {
                 row.push(meta.cwd.clone());
             }
@@ -454,6 +591,15 @@ fn status_text(status: SessionStatus) -> &'static str {
     }
 }
 
+pub(crate) mod archiving;
+pub(crate) mod exporting;
 pub(crate) mod moving;
+pub(crate) mod removing;
+pub(crate) mod resuming;
+pub(crate) mod running;
+pub(crate) mod searching;
+pub(crate) mod sending;
+pub(crate) mod stopping;
 #[cfg(test)]
 mod tests;
+pub(crate) mod waiting;

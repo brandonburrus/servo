@@ -1,6 +1,7 @@
 //! `servo permissions check`: what this folder's rules would make of a command,
 //! with no session.
 
+use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -8,7 +9,7 @@ use servo_agent_core::{
     ConfigOverride, ExplainedPart, Explanation, PermissionPlace, explain_permissions,
     load_permissions_config, load_sandbox_config,
 };
-use servo_agent_sdk::{PermissionCause, PermissionVerdict, PriceTable};
+use servo_agent_sdk::{PermissionCause, PermissionMode, PermissionVerdict, PriceTable};
 
 use crate::args::{Fail, PermissionsArgs};
 use crate::out::Out;
@@ -54,18 +55,32 @@ pub(crate) fn run(
         .block_on(explain_permissions(&args.line, &config, args.mode, place));
     let mut out = Out::stdout();
     out.text(if args.json {
-        format!("{}\n", as_json(&args.line, &found))
+        format!("{}\n", sorted(as_json(&args.line, &found)))
     } else {
         as_text(&found)
     })?;
     Ok(0)
 }
 
-/// The one word for a line: `allow`, `ask`, `deny`, or `unreadable`.
+/// The one word for a line: `allow`, `review`, `ask`, `deny`, or `unreadable`.
 fn verdict(found: &Explanation) -> &'static str {
     match found.unreadable {
         Some(_) if found.verdict != PermissionVerdict::Deny => "unreadable",
+        _ if found.reviewed => REVIEW,
         _ => found.verdict.as_str(),
+    }
+}
+
+/// What a line comes to when the mode `auto` leaves it to the reviewer.
+const REVIEW: &str = "review";
+
+fn part_verdict(part: &ExplainedPart) -> &'static str {
+    match &part.cause {
+        Some(PermissionCause::Mode {
+            mode: PermissionMode::Auto,
+            ..
+        }) if part.verdict == PermissionVerdict::Ask => REVIEW,
+        _ => part.verdict.as_str(),
     }
 }
 
@@ -104,12 +119,18 @@ fn as_text(found: &Explanation) -> String {
     if let Some(why) = &found.unreadable {
         text.push_str(&format!("Servo cannot read all of the command: {why}\n"));
     }
+    if found.reviewed && found.plain_edit {
+        text.push_str(
+            "It only edits files of the project, so it runs without a review when a checkpoint \
+             can take it back\n",
+        );
+    }
     if !found.parts.is_empty() {
         let headers = ["VERDICT", "ON", "BECAUSE"].map(str::to_owned).to_vec();
         let rows = found
             .parts
             .iter()
-            .map(|part| vec![part.verdict.as_str().to_owned(), about(part), because(part)])
+            .map(|part| vec![part_verdict(part).to_owned(), about(part), because(part)])
             .collect();
         text.push('\n');
         text.push_str(&table::render(headers, rows));
@@ -129,7 +150,7 @@ fn as_json(line: &str, found: &Explanation) -> Value {
             };
             let mut item = json!({
                 "access": part.access.map(|access| access.as_str()),
-                "verdict": part.verdict.as_str(),
+                "verdict": part_verdict(part),
                 "entry": entry,
                 "source": source,
             });

@@ -37,6 +37,16 @@ pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
+/// Locks under the servo home for what is kept somewhere else.
+pub const LOCKS_DIR: &str = "locks";
+
+/// What the name of a lock file directly in the servo home ends with.
+///
+/// A lock is taken on a file that is only open for reading, so whoever can read one
+/// can have Servo wait for it. The sandbox therefore refuses commands every file there
+/// that is named like this, and all of [`LOCKS_DIR`]. A lock file anywhere else in the
+/// servo home has to be below one of [`SERVO_HOME_PROTECTED`].
+pub const LOCK_SUFFIX: &str = ".lock";
 
 /// Sandbox state under a session directory.
 pub const BLOBS_DIR: &str = "blobs";
@@ -59,12 +69,21 @@ pub const META_FILE: &str = "meta.json";
 pub const EVENTS_FILE: &str = "events.jsonl";
 /// Session writer lock.
 pub const LOCK_FILE: &str = "lock";
+/// Held while a session runs a turn, and by whoever changes its files from outside.
+pub const TURN_LOCK_FILE: &str = "turn.lock";
 /// Dropped-log accounting sidecar.
 pub const DROPPED_FILE: &str = "dropped";
 /// Pending reap accounting sidecar.
 pub const REAPED_FILE: &str = "reaped";
 /// Marks a session of a run that is not saved, and names the run's top session.
 pub const UNSAVED_FILE: &str = "unsaved";
+/// How the last work in a session ended, when no surface showed the session.
+pub const ENDED_FILE: &str = "ended.json";
+/// When the owner last saw a session.
+pub const SEEN_FILE: &str = "seen";
+
+/// What was trimmed from a session, and whether the person keeps it.
+pub const STORAGE_FILE: &str = "storage.json";
 
 /// Host-owned entries under the servo home that are protected from sandboxed
 /// reads and writes. The whole servo home is write-denied; this list is the
@@ -80,6 +99,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     HISTORY_DIR,
     LOGS_DIR,
     RUN_DIR,
+    LOCKS_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command
@@ -102,11 +122,15 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     EVENTS_FILE,
     "events.jsonl.tmp",
     LOCK_FILE,
+    TURN_LOCK_FILE,
     DROPPED_FILE,
     "dropped.tmp",
     REAPED_FILE,
     "reaped.tmp",
     UNSAVED_FILE,
+    ENDED_FILE,
+    SEEN_FILE,
+    STORAGE_FILE,
 ];
 
 /// Relative paths under the user's home that hold credentials or shell history
@@ -143,10 +167,55 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.local/share/fish/fish_history",
 ];
 
+/// Relative paths under the user's home that hold keys. The sandbox always refuses
+/// them, and no configuration removes one.
+pub const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains"];
+
+/// The paths that a file a person attaches in a terminal may not be read from: what the
+/// sandbox always protects, then `read_deny`, which is resolved already.
+///
+/// They hold whether or not a sandbox runs. A path is given as it is spelled, so whoever
+/// checks a file against one compares what the two are, not their names.
+#[must_use]
+pub fn attachment_read_denied(
+    home: Option<&std::path::Path>,
+    servo_home: Option<&std::path::Path>,
+    user_config: Option<&std::path::Path>,
+    read_deny: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    // The names of the stored secrets stay in the default home when `SERVO_HOME` names
+    // another.
+    let default_home = home.map(|home| home.join(SERVO_HOME_DIR));
+    let homes = [servo_home, default_home.as_deref()];
+    let mut denied: Vec<std::path::PathBuf> = home
+        .iter()
+        .flat_map(|home| HOME_PROTECTED.iter().map(|name| home.join(name)))
+        .chain(
+            homes
+                .iter()
+                .flatten()
+                .flat_map(|home| SERVO_HOME_PROTECTED.iter().map(|name| home.join(name))),
+        )
+        .chain(user_config.map(std::path::Path::to_path_buf))
+        .chain(read_deny.iter().cloned())
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    denied.retain(|path| seen.insert(path.clone()));
+    denied
+}
+
 /// Path of the host-wide sandbox network denial audit log under `servo_home`.
 #[must_use]
 pub fn network_denials_path(servo_home: &std::path::Path) -> std::path::PathBuf {
     servo_home.join(LOGS_DIR).join(NETWORK_DENIALS_FILE)
+}
+
+/// The lock file for `path` that is beside it.
+#[must_use]
+pub fn lock_beside(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(LOCK_SUFFIX);
+    path.with_file_name(name)
 }
 
 /// `path` with every link in it followed.

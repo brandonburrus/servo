@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # servo rpc
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F157`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 The [session connection](protocols.md#session-connection) lets another process drive one session. An
@@ -43,7 +43,8 @@ owner before it is built. That includes the additions for the [web interface](we
   file path in an answer is then a path on that machine, and hosts get the environment of that
   login. A shell can print something before `servo rpc` starts, so an app skips up to 64 KiB before
   the answer to `hello`.
-- **Refused for the agent** (`SERVO_BASH`), since whoever holds it can approve commands.
+- **Refused for the agent** (`SERVO_BASH`), since whoever holds it can approve commands. That is a
+  guardrail, as a command can unset the variable. What holds a command back is the sandbox.
 
 ## Messages
 
@@ -72,7 +73,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   large ones itself. It reads nothing else in them.
 - **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
 - **An error** has the envelope of the session connection. Its `code` is one of that session's, or
-  `not_open`, `too_many`, `needs_changed`, or `not_found`.
+  `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `busy`, or `exists`.
 - **The types are generated for other languages** from the schema that is checked in today. For that
   the schema gains a name for each event and block, the side that calls each method, and the
   envelope and error shapes.
@@ -119,6 +120,152 @@ with the reply in `answers`:
 | `stop_old` | A host too old to talk to, its version, and what it is doing | `stop_old`: `true` |
 | `locked` | The process that holds the session, when it is not a host | None |
 
+For the [Mac app](mac-app.md):
+
+- **`new` takes `chat: true`** in place of `cwd`, for a session [in a folder of its
+  own](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md). A row of `sessions.list` says
+  `chat`, which `session.created` gains, until the session is moved.
+- **`sessions.make_project`** takes the `id` of a chat, `path`, `name?`, and `git`, and answers `{}`. It makes the
+  folder `path`, copies the chat's files without following a link, runs `git init` there when `git` is `true`, [moves the
+  session](starting-sessions.md#moving-a-session), and then deletes the chat's folder. An app that has it open gets
+  `sessions.moved` with the same `id`.
+  - It is refused with `busy` while a turn or job runs, and with `exists` when there is something at `path`. A path in the
+    Servo home is refused too.
+  - Until the move is in the log nothing has changed for the chat, and a failure removes the folder that was made.
+  - The project is trusted, unless a copied file is one that trust covers. Then the next start asks, as for
+    any project.
+- **`sessions.pin`** takes `id` and `true` or `false`, and a row says `pinned`. It is only for
+  showing: `keep` is what protects a session from [trimming](storage.md). It is kept beside the log, as
+  `keep` is, so pinning does not count as using a session.
+- **`sessions.fork`** takes `id`, `turn?`, `files?` (`turn` or `now`), and `here?`, and answers the new `id`, its `cwd`, `branch`, and
+  which `files` it has. When the files differ and `files` is left out it makes nothing, and answers `changed`: each path with
+  its lines, or why the files of that turn are not known. This is the question of [`/fork`](fork-worktrees.md#which-files-it-starts-with).
+- **`sessions.take`** takes the `id` of a fork. It answers the `files` it would bring, each with its lines and whether it `fits`, the
+  `branch`, and a token when all fit. With that token as `confirm` it brings them, and is refused with `changed` when the files are no longer
+  those. `undo: true` reverses the last one. A row of `sessions.list` says `fork_of`.
+- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out`, a file that does not exist, and answers its
+  size. It writes what `servo session export` does.
+- **A row has `root`**, by which surfaces group: the main checkout of its repository, as in the
+  [sessions screen](sessions-screen.md), or its folder.
+- **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text`, the start
+  of the last answer or message with `from` (`user` or `assistant`), `model`, `effort`, `context` as a percentage, `cost`, `changes` {`files`,
+  `added`, `removed`}, and `jobs`, how many run. What is not known is left out. It reads the log, starts no host, and does not mark the session as seen.
+- **A row has `source`**: `app`, `terminal`, `run`, or `automation`, which `session.created` gains too. It
+  is left out for a session that was made before.
+
+### About workspaces
+
+A workspace is such a `root` with what the owner calls it.
+
+| Method | Params | Answer |
+|---|---|---|
+| `workspaces.list` | none | Each project of a stored session, and each that was named: `root`, `name`, `icon`, `color`, `trusted`, for the main checkout as it is now, and `missing` when the folder is gone. A worktree is still asked about on its own |
+| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. `null` goes back to the default. A hidden one is left out of the list, with its sessions, until a session is started there | `{}` |
+
+- **`workspaces.create`** takes `path`, `name?`, and `git`, and answers `root`. It makes the folder, runs `git init`
+  there when `git` is `true`, without a commit, and trusts it, since it is empty. It refuses what
+  `sessions.make_project` refuses.
+- **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
+  `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
+  the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
+  `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
+- **They are kept in `~/.servo/workspaces.json`**, by root, as `grants.json` is. `icon` and `color` are
+  names from fixed lists. An unknown one is shown as the default and kept as it is.
+- **The file joins the [protected paths](executors.md)**, so that no sandboxed command can give a folder
+  the name of another.
+- **`workspaces.changed`** follows a change to every process that called `workspaces.list`.
+
+### About files
+
+These read a workspace for the owner, also before a session exists. They ask no trust,
+because nothing of the project runs or reaches a model.
+
+| Method | Params | Answer |
+|---|---|---|
+| `folders.open` | `path`, which the owner chose in the app | `root`, good for the calls below in this process |
+| `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is |
+| `files.find` | `root`, `text`, `limit?` (100) | Paths that match, best first, without ignored ones |
+| `files.read` | `root`, `path` | `text`, `lines`, and `sha256`, for UTF-8 text of at most 4 MiB. Otherwise `kind` and `bytes`, with `data` for a picture of at most 32 MiB |
+| `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second |
+
+- **`root` has to be the root of a listed workspace, one of its worktrees, or a folder from
+  `folders.open`.** A worktree counts only when its own `.git` points back at the repository, since a
+  repository can name any folder as its worktree.
+- **Nothing outside `root` is read.** All four open each folder on the way from `root` one at a time and
+  through no link. A link is listed and not followed.
+- **What an attachment [may not name](terminal-attachments.md#which-paths-may-be-read) is `denied`** and
+  cannot be read here either. The opened file is what is checked. Without a session the list is that of
+  the owner's config, with the project's own `sandbox.read_deny` added, which can only deny more.
+- **No `git` runs**, since a repository's config can name a program for it to start. Servo reads the
+  ignore files itself.
+- **It writes nothing.**
+
+### About a session's records
+
+What [`/inspect`](surfaces.md) shows, for a session that runs and for one that is stored.
+It starts no host.
+
+| Method | Params | Answer |
+|---|---|---|
+| `inspect.open` | `id` | `inspect`, a handle, with the `views`, the `rows` with the time and cost of each, and the totals, in the form of a page of type `browser` |
+| `inspect.read` | `inspect`, `row`, `sheet` (`details`, `records`, `request`, `request_body`, `review`, or `review_body`) | `parts`, as from `page.detail` |
+| `inspect.find` | `inspect`, `text` | `rows` |
+| `inspect.close` | `inspect` | `{}` |
+
+It shows what was committed when it was opened. A process has at most 8 open, and closing a session
+closes none.
+
+### Voice
+
+[Voice input](voice.md) for a surface that is not the terminal. It belongs to this process
+and to no session.
+
+| Method | Params | Answer |
+|---|---|---|
+| `voice.status` | none | `ready`, `not_installed` with the files, their sizes, sources, and licenses, `in_use`, or `off` when the plugin is |
+| `voice.install`, `voice.remove` | none | `{}` when done, with `voice.progress` on the way |
+| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level` at most 20 times a second |
+| `voice.stop`, `voice.cancel` | none | `stop` settles the last words first. `cancel` drops them |
+
+`voice.ended` says why a recording ended, the time limit and a refused microphone included. Audio stays
+in the helper, which has to gain the level that `voice.level` reports.
+
+**It is only for an app on the same machine.** `voice.*` is refused with `not_available` unless `hello`
+had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](web.md) never says it and
+refuses these calls from a page, so a phone that is signed in cannot turn on this machine's microphone.
+`voice.start` is for a person's click or key only.
+
+### About GitHub
+
+[Signing in](github.md#signing-in) from an app. Each is refused with `not_available` when the `github` plugin is off.
+
+| Method | Params | Answer |
+|---|---|---|
+| `github.status` | none | `via`: `servo`, `gh`, or `none`; the `login` when there is one; and `choose_url`, where the owner picks repositories |
+| `github.sign_in` | none | `code`, `url`, and `expires_at`. The app shows the code and opens `url`. A second call ends the first |
+| `github.cancel`, `github.sign_out` | none | `{}` |
+
+- **`github.signed_in`** follows a sign-in, with the `login`, or with `failed`: `expired`, `denied`, or `unreachable`.
+- **`url` is always `https://github.com/login/device`.** Servo refuses any other address from the answer.
+- **No token is in an answer, an event, or a log.**
+
+### About agents
+
+The [definitions](subagents.md#definition-files) of the owner and of a project, for a settings page.
+
+| Method | Params | Answer |
+|---|---|---|
+| `agents.list` | `cwd?` | Each definition that would be found there: `name`, `description`, `model`, `read_only`, `worktree`, `limits`, `path`, and whether it is the owner's or the project's |
+| `agents.read` | `path` from the list | The same with its `instructions` and a `hash` |
+| `agents.write` | `name`, the fields above, `instructions`, `scope` as in [`config.set`](#about-servo), and the `hash` read, or none for a new one | Its `path` |
+| `agents.delete` | `path`, `hash` | `{}` |
+
+- **Only files directly in `~/.servo/agents/`, or in the `.servo/agents/` of a trusted project, are written or deleted.** A
+  project's are part of what its trust covers, so a write keeps the trust as `config.set` does, and only when it was in order before.
+- **A field that is not among the params stays in the file** as it is. A `hash` that no longer fits is refused with
+  `changed`, and so is a new one whose name exists there.
+- **No sandboxed command can write the owner's agents**, since the [sandbox](executors.md) denies writes to the whole Servo home.
+
 ### About Servo
 
 Each takes `cwd` or `handle` where the answer depends on the project.
@@ -131,6 +278,18 @@ Each takes `cwd` or `handle` where the answer depends on the project.
 | `usage` | As `servo usage --json` |
 | `storage`, `storage.trim` | As [`servo storage`](storage.md) |
 | `doctor` | As `servo doctor --json` |
+| `changelog` | The releases up to this version, each with its `version`, `date`, and entries: `kind`, `headline`, `text`, and `breaking` |
+
+**`config.set` and `config.unset` take `scope`**, `user` when left out, or `project` for the `.servo.json` at the
+project's root. That one:
+
+- **is refused with `untrusted`** for a project that is not trusted, and with the usual config error for a key that a
+  project may not set or a value that is looser than the owner's. Nothing is written then.
+- **keeps the project trusted.** Servo compares the project's digest with the trusted one just before it writes, and
+  stores the new digest only when its own change is all that differs. Otherwise the next start asks, as after any edit.
+  This is for an owner who edits in an app. A write by a command in a session still ends trust
+  ([ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md)).
+- **approves an MCP server** that it adds or changes, for that exact definition.
 
 ## The conversation as blocks
 
@@ -197,14 +356,14 @@ shows the same conversation.
 
 | Call | Why |
 |---|---|
-| `complete` | Finishes an `@` file, a skill, a slash command, and a command's arguments. Files and skills were planned for `F136` |
 | `output.read` | A command's full output, in ranges. The terminal reads the file itself today |
 | `blob.read` | An attached file or an image, to show it |
 | `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |
 | `send_id?` in `send` and `steer` | An ID the client made, kept in the log. A second message with it is not sent, and gets the answer of the first |
-| `ui.progress` | What a long slash command such as `/compact` is doing. It is dropped today |
+| `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
+| `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
-| `data` for changes, cost, and agents | What `Changes` and `Agents` show. They come with `F125` and `F136`, as [planned](detached-sessions.md#the-connection) |
+| `data` for changes and cost | What `Changes` shows. They come with `F125`, as [planned](detached-sessions.md#the-connection). `Agents` reads the group `state` has |
 | `view.*` | The blocks above |
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
@@ -257,6 +416,11 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 |---|---|
 | Process | `bye`, a closed input, and a kill, each with a turn running; two apps and a terminal on one session; refused for the agent; over a pipe that is slow |
 | Sessions | List, watch, read, open, new, close, stop; a first prompt that moves the session, with calls under way; an answer from a preview leaves `on_ask_detached` running; each `needs` and its reply; a project that changes between the question and the reply; a delete with an old token; an archived session |
+| Forks and exports | Each answer of `sessions.fork`; `sessions.take` shown, confirmed, refused after a change, and undone; an `out` that exists |
+| Workspaces | Named, renamed, and back; two processes; an unknown icon; a folder that is gone; a command that tries to write the file |
+| Files | A folder of 100,000; ignored and denied; a link out, and a file swapped for one while it is read; a root that nobody chose; not UTF-8; watching while Git switches a branch |
+| Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |
+| Voice | Each status; two processes; the helper killed; a closed input while it records |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
 | Types | Swift and TypeScript types generated and compiled; every recorded message decoded in both; an unknown event, block, and field |
@@ -269,6 +433,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | One command, `servo rpc`, for everything an app needs | The owner's choice, in place of one command that opens a session and another that watches them |
 | Standard input and output, not a socket or a port | Nothing to find, guard, or clean up, and it works through SSH |
 | It passes session messages on unread | One contract for a session. A new call needs no change here |
+| Files are read by this process, not by an app | One set of rules for what may be read, on this machine and over SSH |
 | Folding is left to each surface | A group that Servo made would split and change its ID whenever a member failed |
 | A stored session is read without starting it | A click should not start a process or ask about trust |
 | Blocks are made in the host | The rules were in the terminal only, and three more surfaces would each have their own version |

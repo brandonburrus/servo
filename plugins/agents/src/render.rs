@@ -151,7 +151,7 @@ pub(crate) fn one_line(text: &str, redact: Redact<'_>) -> String {
         .join(" ")
 }
 
-fn usd(micros: u64) -> f64 {
+pub(crate) fn usd(micros: u64) -> f64 {
     micros as f64 / 1e6
 }
 

@@ -500,14 +500,37 @@ fn say(terminal: &mut Terminal, line: &str, reply: &str) {
     terminal.wait_for(reply);
 }
 
-#[test]
-fn an_answer_is_read_for_no_files_and_no_skills() {
+/// A line that loads two things when a person types it.
+const NAMING: &str = "read @notes.txt and use /held for it";
+
+/// A workspace with the file and the skill of [`NAMING`].
+fn with_what_can_be_named() -> Workspace {
     let workspace = Workspace::new();
     workspace.write("notes.txt", "the words in the notes\n");
     let skill = "---\nname: held\ndescription: A skill.\n---\n\nThe words of the skill.\n";
     std::fs::create_dir_all(workspace.home.join("skills/held")).expect("a directory");
     std::fs::write(workspace.home.join("skills/held/SKILL.md"), skill).expect("a skill");
-    let line = "read @notes.txt and use /held for it";
+    workspace
+}
+
+/// A script can pass on words that nobody read, so what it runs with is sent as it is.
+#[test]
+fn the_task_of_a_run_is_read_for_no_files_and_no_skills() {
+    let workspace = with_what_can_be_named();
+    let mock = Mock::start(vec![to(NAMING, says("as it is"))]);
+    workspace.succeeds(&mock, &["run", NAMING]);
+
+    let request = mock.requests().pop().expect("a request");
+    assert_eq!(told(&request, "user").pop().expect("it"), NAMING);
+    for loaded in ["the words in the notes", "The words of the skill."] {
+        assert!(!request.to_string().contains(loaded), "{request}");
+    }
+}
+
+#[test]
+fn an_answer_is_read_for_no_files_and_no_skills() {
+    let workspace = with_what_can_be_named();
+    let line = NAMING;
     let mock = Mock::start(vec![
         // Not before the session has asked for the last time in its own turn.
         to("dig here", after(3, says(line))),

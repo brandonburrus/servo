@@ -1,6 +1,6 @@
 use super::*;
 use crate::NoticeKind;
-use crate::protocol::{TurnId, TurnReason};
+use crate::protocol::{ForkedFiles, TurnId, TurnReason};
 
 #[test]
 fn a_folded_tool_result_carries_the_annotations_of_its_record() {
@@ -148,4 +148,169 @@ fn two_moves_are_told_as_one_and_a_move_back_is_not_told() {
     back.apply(&moved("/b", "/a"));
     back.apply(&said("after"));
     assert!(notes(&back).is_empty());
+}
+
+#[test]
+fn a_message_from_elsewhere_is_read_as_one_and_never_as_the_users() {
+    let mut transcript = Transcript::new();
+    let said = |id: &str, text: &str, steered: bool| EventPayload::OutsideMessage {
+        msg_id: MsgId::from(id),
+        content: vec![ContentPart::Text {
+            text: text.to_owned(),
+        }],
+        from: "acme/app#7".to_owned(),
+        steered,
+        queue_id: None,
+    };
+    let change = transcript.apply(&said("msg_1", "it \u{1b}[31mcrashes", false));
+    assert_eq!((change.first_changed, change.appended), (Some(0), 1));
+    transcript.apply(&said("msg_2", "still", true));
+
+    let snapshot = transcript.snapshot();
+    let read = |text: &str| {
+        let text = text.to_owned();
+        Message::outside("acme/app#7", vec![ContentPart::Text { text }])
+    };
+    assert_eq!(snapshot.messages, [read("it crashes"), read("still")]);
+    assert!(!transcript.is_steered(&MsgId::from("msg_1")));
+    assert!(transcript.is_steered(&MsgId::from("msg_2")));
+}
+
+#[test]
+fn a_message_from_elsewhere_comes_after_word_of_a_move() {
+    let mut transcript = Transcript::new();
+    transcript.apply(&moved("/a", "/b"));
+    transcript.apply(&EventPayload::OutsideMessage {
+        msg_id: MsgId::from("msg_1"),
+        content: Vec::new(),
+        from: "mail".to_owned(),
+        steered: false,
+        queue_id: None,
+    });
+    let messages = transcript.snapshot().messages;
+    assert!(messages[0].text().starts_with(FOLDER_MOVED_NOTE));
+    assert_eq!(messages[1], Message::outside("mail", Vec::new()));
+}
+
+/// A shell that saved nothing and one that is new say so where the model reads it.
+#[test]
+fn a_result_of_a_named_shell_says_so_on_its_first_line() {
+    let result = |shell: ShellRecord, new: bool| {
+        let mut transcript = Transcript::new();
+        transcript.apply(&EventPayload::ToolFinished {
+            call_id: "call_1".into(),
+            shell_reset: new,
+            cwd: None,
+            shell,
+            outcome: crate::protocol::ExecOutcome::new(100, "one\ntwo\n".to_owned())
+                .with_exit_code(Some(0)),
+            annotations: Vec::new(),
+        });
+        let message = serde_json::to_value(&transcript.snapshot().messages[0]).unwrap();
+        message["content"][0]["text"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        result(ShellRecord::default(), false),
+        "exit=0 0.1s\none\ntwo\n"
+    );
+    assert_eq!(
+        result(ShellRecord::new("py", "/work"), false),
+        "exit=0 0.1s shell=py cwd=/work\none\ntwo\n"
+    );
+    let every = ShellRecord::new("py", "/a\nexit=1")
+        .with_replaced(Some("old".to_owned()))
+        .with_unsaved(Some("it timed out".to_owned()));
+    let result = result(every, true);
+    let first = result.lines().next().unwrap();
+    assert!(
+        first
+            .starts_with("exit=0 0.1s shell=py (new; replaced old; state not saved: it timed out)"),
+        "{result}"
+    );
+    assert!(
+        first.contains("exit=1"),
+        "a folder keeps to the line: {result}"
+    );
+}
+
+/// A fork with its own worktree hears whose files it has, on its first message and never
+/// again, and still when it is moved before that.
+#[test]
+fn a_fork_is_told_where_it_works_and_what_its_files_are() {
+    let fork = ForkWorkspace::own(
+        "/a/sub",
+        "/w/otter",
+        "agents/otter",
+        "abc",
+        ForkedFiles::Now,
+    );
+    let put = EventPayload::SessionMoved {
+        from: "/a/sub".to_owned(),
+        to: "/w/otter/sub".to_owned(),
+        fork: Some(fork),
+    };
+    let mut transcript = Transcript::new();
+    transcript.apply(&put);
+    transcript.apply(&said("another way"));
+    transcript.apply(&moved("/w/otter/sub", "/x"));
+    transcript.apply(&said("later"));
+    let told = notes(&transcript);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        told[0].starts_with(&format!(
+            "{FOLDER_MOVED_NOTE} from /a/sub to /w/otter/sub. This session is a fork"
+        )),
+        "{told:?}"
+    );
+    assert!(told[0].contains("goes on in /a/sub."), "{told:?}");
+    assert!(told[0].contains("on branch agents/otter"), "{told:?}");
+    assert!(told[0].contains("ignores were not copied"), "{told:?}");
+    assert!(!told[1].contains("fork"), "{told:?}");
+
+    assert!(
+        told[0].contains("as those in /a/sub, as they were when the fork was made"),
+        "{told:?}"
+    );
+
+    let mut moved_on = Transcript::new();
+    moved_on.apply(&put);
+    moved_on.apply(&moved("/w/otter/sub", "/x"));
+    moved_on.apply(&said("another way"));
+    let told = notes(&moved_on);
+    assert!(
+        told[0].contains("from /a/sub to /x. This session is a fork"),
+        "{told:?}"
+    );
+}
+
+/// The files of an earlier turn are the ones the conversation remembers.
+#[test]
+fn a_fork_with_the_files_of_its_turn_is_told_so() {
+    let fork = ForkWorkspace::own("/a", "/w", "agents/otter", "abc", ForkedFiles::Turn);
+    let mut transcript = Transcript::new();
+    transcript.apply(&EventPayload::SessionMoved {
+        from: "/a".to_owned(),
+        to: "/w".to_owned(),
+        fork: Some(fork),
+    });
+    transcript.apply(&said("another way"));
+    let told = notes(&transcript);
+    assert!(
+        told[0].contains("as those in /a, as they were at the end of the conversation above"),
+        "{told:?}"
+    );
+}
+
+/// Names that hold control characters are the project's, and are shown harmless.
+#[test]
+fn what_a_fork_is_told_has_no_control_characters() {
+    let fork = ForkWorkspace::own("/a\u{1b}[31m", "/w", "b\u{1b}[2J", "abc", ForkedFiles::Now);
+    let mut transcript = Transcript::new();
+    transcript.apply(&EventPayload::SessionMoved {
+        from: "/a".to_owned(),
+        to: "/w".to_owned(),
+        fork: Some(fork),
+    });
+    transcript.apply(&said("another way"));
+    assert!(!notes(&transcript)[0].contains('\u{1b}'));
 }

@@ -89,8 +89,8 @@ directory to the session's `PATH`.
 `<SERVO_SESSION_ID>/bin`, wherever it sits on `PATH`. A renamed or symlinked
 install elsewhere still runs the normal CLI.
 
-The shim forwards the invocation to the running Servo process over a local Unix
-socket. The plugin implementation runs inside the host process.
+The shim forwards the invocation to the process that runs the session over a local Unix
+socket. The plugin implementation runs inside that process.
 
 More details follow:
 
@@ -132,9 +132,9 @@ Limits apply per command:
 - Binary output is detected and reported rather than pasted into the transcript.
 
 Timed-out, interrupted, and signalled commands are recorded as failures with the
-outcome named. Every call starts a fresh `bash -c` process, so working directory
-and shell state never carry over to the next call; `shell_reset` is always
-`false`.
+outcome named. Every call starts a fresh `bash -c` process, so the working
+directory and shell state do not carry over to the next call unless both name the
+same shell.
 
 <Callout type="note" label="Sandboxing">
 Sandboxing is the executor's job, so a different sandbox is a different
@@ -151,6 +151,42 @@ seam.
 Every tool block shows the evidence of one command: what the model said it would
 do, what actually ran, and the result. The description is the model's own
 sentence, so its stated intent stays visible next to the command.
+
+### Named shells
+
+A call may pass `shell`, a name of 1 to 32 lower-case letters, digits, `-`, or
+`_`. Calls with the same name share a folder and exported variables, so a virtual
+environment activated in one is active in the next:
+
+```text
+bash { "shell": "py", "command": "cd services/api && source .venv/bin/activate" }
+exit=0 0.1s shell=py (new) cwd=/work/app/services/api
+
+bash { "shell": "py", "command": "pytest -q" }
+exit=0 4.2s shell=py cwd=/work/app/services/api
+```
+
+No process stays alive between the two. When a command ends, it reports its folder
+and exported variables, and the next one starts with them. Functions, aliases,
+unexported variables, and `set` or `shopt` options are not kept.
+
+| Case | Result |
+|---|---|
+| The command fails, calls `exit`, or has a syntax error | The state is kept. |
+| It times out, is interrupted or killed, runs `exec`, or sets its own exit trap | The shell stays as it was, and the first line says `state not saved` and why. |
+| Its changed variables exceed 256 KiB, or one exceeds 128 KiB on Linux | The same. |
+| A ninth shell is named | It replaces the one used longest ago, and the first line names it. |
+| The shell's folder no longer exists | The command does not run. Passing `dir` gets out of it. |
+| The session is resumed or forked, or an agent starts | Every name starts clean. Variables are held in memory and never written to disk. |
+
+Variables that Servo or the sandbox sets, such as `SESSION`, `PAGER`, and `TMPDIR`,
+are set again for every command, and the session's own commands stay first on
+`PATH`. A withheld key stays withheld even when a command exports it. Some
+variables are never kept because they can run code before the command or change how
+it is read: `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_COMPAT`,
+`POSIXLY_CORRECT`, `PS4`, `CDPATH`, `LOCPATH`, and every `LD_*` and `DYLD_*` variable.
+`LC_ALL`, `LC_CTYPE`, and `LANG` are kept only when they are empty, `C`, `POSIX`, or name
+UTF-8, such as `en_US.UTF-8`.
 
 ## What a plugin can change
 
@@ -183,7 +219,7 @@ model's mouth in the transcript.
 
 A `ModelRequest` hook can change `params` or set and clear the canonical
 `reasoning_effort`. The loop validates the post-hook effort before encoding. If
-it names a level the model does not declare or the encoder does not accept, the
+it names a level the model does not support or the encoder does not accept, the
 turn ends with an error and no request is sent.
 
 ## Child sessions

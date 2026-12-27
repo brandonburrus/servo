@@ -440,8 +440,10 @@ async fn a_call_that_will_not_parse_becomes_its_own_result() {
     assert_eq!(provider.attempts(), 2);
 }
 
+/// Nothing of what a person said is recorded, because nobody has read the provider's key
+/// yet and it can be in there. What the harness says is, because nobody would say it again.
 #[tokio::test]
-async fn a_turn_cancelled_before_it_starts_records_no_model_call() {
+async fn a_turn_cancelled_before_it_starts_records_only_what_the_harness_said() {
     let dir = tempdir();
     let sink = RecordingSink::new();
     let provider = ScriptedProvider::new([Script::Deltas(tool_calls_reply(&[(
@@ -459,12 +461,16 @@ async fn a_turn_cancelled_before_it_starts_records_no_model_call() {
     assert_eq!(provider.attempts(), 0);
     assert_eq!(
         sink.types(),
-        [
-            "session.created",
-            "user.message",
-            "turn.started",
-            "turn.finished"
-        ]
+        ["session.created", "turn.started", "turn.finished"]
+    );
+
+    let turn = session.send_developer("a job ended", None, &cancel).await;
+
+    assert_eq!(turn.expect("a turn").reason, TurnReason::Interrupted);
+    assert_eq!(provider.attempts(), 0);
+    assert_eq!(
+        sink.types()[3..],
+        ["developer.message", "turn.started", "turn.finished"]
     );
 }
 

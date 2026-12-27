@@ -1,4 +1,5 @@
 use servo_agent_sdk::TextDelta;
+use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::error::Error as _;
 use std::fs;
@@ -13,7 +14,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::events::{DiscardEvents, Emitter};
 use crate::fold::tool_result_text;
-use crate::provider::ChatCompletions;
+use crate::provider::{ChatCompletions, SUPPORTED_ENCODER_VERSIONS, encode_body_at};
 use crate::retry::RetryPolicy;
 use crate::session::{Session, SessionSettings};
 use crate::store::{BLOBS_DIR, EVENTS_FILE, NewSession};
@@ -52,6 +53,8 @@ struct Recipe {
     /// Store the sent messages in a blob and cite it, the way the loop records
     /// a list a `ModelRequest` hook rewrote.
     messages_blob: bool,
+    /// The blob instead, when it holds only what differs.
+    changes: Option<Vec<u8>>,
     /// Store the sent tools in a blob and cite it.
     tools_blob: bool,
 }
@@ -73,6 +76,7 @@ impl Recipe {
             encoder_version: encoder().encoder_version(),
             prompt_hash: None,
             messages_blob: false,
+            changes: None,
             tools_blob: false,
         }
     }
@@ -146,9 +150,11 @@ impl Seeded {
 
     fn say_parts(&self, msg_id: &str, content: Vec<ContentPart>) {
         self.emitter.commit(CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from(msg_id),
             content,
             steered: false,
+            queue_id: None,
         });
     }
 
@@ -191,6 +197,7 @@ impl Seeded {
         self.emitter.commit(CommittedPayload::ToolFinished {
             call_id: CallId::from(call_id),
             shell_reset: false,
+            shell: servo_agent_sdk::protocol::ShellRecord::default(),
             cwd: None,
             outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, "a.txt".to_owned())
                 .with_exit_code(Some(0))
@@ -228,7 +235,7 @@ impl Seeded {
         // The bytes a session would have held for the attachments it cites.
         let mut media = servo_agent_sdk::Media::default();
         for message in &recipe.messages {
-            let Message::User { content, .. } = message else {
+            let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
                 continue;
             };
             for part in content {
@@ -261,7 +268,11 @@ impl Seeded {
             });
         let messages_blob = recipe
             .messages_blob
-            .then(|| self.put_list(&recipe.messages));
+            .then(|| self.put_list(&recipe.messages))
+            .or_else(|| {
+                let changes = recipe.changes.as_ref()?;
+                Some(BlobRef::new(format!("sha256:{}", self.put_blob(changes))))
+            });
         let tools_blob = recipe.tools_blob.then(|| self.put_list(&recipe.tools));
         let seq = self.emitter.next_seq();
         self.record_at(seq, recipe, messages_blob, tools_blob, &wire.body);
@@ -279,6 +290,10 @@ impl Seeded {
         body: &[u8],
     ) {
         self.emitter.commit(CommittedPayload::ModelRequest {
+            cache_ttl: None,
+            cache_key: None,
+            max_output_tokens: None,
+            thinking_digest: None,
             turn_id: TurnId::from("turn_1"),
             req_id: ReqId::from(format!("req_{seq}")),
             attempt: 1,
@@ -409,7 +424,7 @@ fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
 
     let replayed = seeded.replay(seq).expect("the record replays");
     assert!(replayed.verified());
-    assert_eq!(replayed.encoder_version, 7);
+    assert_eq!(replayed.encoder_version, 8);
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
     assert_eq!(body["reasoning_effort"], "high");
 }
@@ -440,6 +455,49 @@ fn a_request_recorded_with_a_dialect_replays_and_verifies() {
     assert!(replayed.verified());
     let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
     assert_eq!(body["messages"][0]["role"], "developer");
+}
+
+/// The log holds no URL, so the form of a structured answer that the URL decided
+/// has to come from the record. The older form is the one a record leaves out.
+#[test]
+fn both_forms_of_a_structured_answer_replay_from_the_record() {
+    let format = serde_json::json!({"response_format": {
+        "type": "json_schema",
+        "json_schema": {"name": "a", "schema": {"type": "object"}}
+    }});
+    for (newer, field) in [(false, "responseJsonSchema"), (true, "responseFormat")] {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let recipe = Recipe {
+            api: "generate_content".to_owned(),
+            encoder_version: 1,
+            params: format.as_object().cloned().expect("an object"),
+            dialect: servo_agent_sdk::Dialect::default().with_google_response_format(newer),
+            ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
+        };
+        let mut request = ModelRequest::new(
+            recipe.prompt.clone(),
+            recipe.messages.clone(),
+            recipe.tools.clone(),
+            recipe.params.clone(),
+            None,
+            false,
+            servo_agent_sdk::Media::default(),
+        );
+        request.dialect = recipe.dialect;
+        let encoders = crate::provider::frozen_encoders("generate_content").expect("built in");
+        let wire = (encoders.encode_at)(1, MODEL, &Map::new(), &request)
+            .unwrap_or_else(|_| panic!("the request encodes"));
+        let seq = seeded.emitter.next_seq();
+        seeded.record_at(seq, recipe, None, None, &wire.body);
+
+        let log = String::from_utf8(seeded.log_bytes()).expect("text");
+        assert_eq!(log.contains("google_response_format"), newer);
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert!(!body["generationConfig"][field].is_null(), "{body}");
+    }
 }
 
 /// The echo shape is part of the dialect too: a reply's stored
@@ -716,6 +774,84 @@ fn a_second_round_replays_from_the_transcript_it_cited() {
     assert!(seeded.replay(first).is_ok());
 }
 
+/// A person who reads a request is told which of its messages the one before it had, and
+/// has the body when it is the one that was sent.
+#[test]
+fn a_request_to_read_says_what_is_new_in_it_and_has_the_body_it_was_sent_with() {
+    let seeded = Seeded::new();
+    seeded.say("msg_1", "list the tree");
+    let first = seeded.record(Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]));
+    seeded.say("msg_2", "and this");
+    let messages = vec![user("list the tree"), user("and this")];
+    let second = seeded.record(Recipe::new(PROMPT, messages, &["msg_1", "msg_2"]));
+
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let read = |seq| sent(&dir, &events, seq).expect("the request is read");
+    let (one, two) = (read(first), read(second));
+    assert_eq!((one.earlier, one.messages.len()), (0, 1));
+    assert_eq!((two.earlier, two.messages.len()), (1, 2));
+    assert_eq!(two.system_prompt, PROMPT);
+    assert_eq!(two.tools, ToolDefinition::bash());
+    assert_eq!((two.attempt, two.rewritten), (1, false));
+    assert_eq!(two.unverified, None);
+    let replayed = seeded.replay(second).expect("it replays");
+    assert_eq!(
+        two.body.as_deref().map(str::as_bytes),
+        Some(&*replayed.body)
+    );
+}
+
+/// What moved because something before it was replaced is told from what is new.
+#[test]
+fn a_request_after_an_edit_says_what_it_sends_again() {
+    let seeded = Seeded::new();
+    for (id, text) in [("msg_1", "one"), ("msg_2", "two"), ("msg_3", "three")] {
+        seeded.say(id, text);
+    }
+    let messages = vec![user("one"), user("two"), user("three")];
+    seeded.record(Recipe::new(PROMPT, messages, &["msg_1", "msg_2", "msg_3"]));
+    seeded.say("msg_4", "four");
+    let summary = user("[summary of earlier context]\nshort");
+    let messages = vec![user("one"), summary, user("three"), user("four")];
+    let second = seeded.record(Recipe {
+        messages_blob: true,
+        ..Recipe::new(PROMPT, messages, &["msg_1", "msg_3", "msg_4"])
+    });
+
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let sent = sent(&dir, &events, second).expect("the request is read");
+    assert_eq!(sent.messages.len(), 4);
+    assert_eq!((sent.earlier, sent.again), (1, vec![2]));
+}
+
+/// A request whose body cannot be verified is read all the same, and says why there is no
+/// body, because what it was made of is still what the person came to see.
+#[test]
+fn a_request_whose_body_differs_is_read_without_one() {
+    let seeded = Seeded::new();
+    seeded.say("msg_1", "list the tree");
+    let mut recipe = Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"]);
+    recipe.sha = Some(sha256_hex(b"another body"));
+    let seq = seeded.record(recipe);
+    let dir = seeded
+        .store
+        .dir(&seeded.id)
+        .expect("the session's directory");
+    let events = seeded.store.committed(&seeded.id).expect("the log");
+    let sent = sent(&dir, &events, seq).expect("the request is read");
+    assert_eq!(sent.messages.len(), 1);
+    assert_eq!(sent.body, None);
+    assert!(sent.unverified.is_some());
+}
+
 /// `params` is part of the recipe, and it is what the encoder reads: a run
 /// with `--no-stream` sent `stream: false` and no `stream_options`, and the
 /// replay sends the same.
@@ -889,6 +1025,41 @@ fn a_hook_rewritten_message_list_replays_from_the_blob_its_record_cites() {
             "a hook added this message after the transcript was read"
         ]
     );
+}
+
+/// What a session writes now: only the message that a secret was taken out of, however
+/// long the conversation is.
+#[test]
+fn a_request_that_cites_only_its_changes_replays() {
+    let seeded = Seeded::new();
+    let mut ids = Vec::new();
+    let mut logged = Vec::new();
+    for n in 0..50 {
+        ids.push(format!("msg_{n}"));
+        logged.push(format!("message {n}"));
+        seeded.say(&ids[n], &logged[n]);
+    }
+    let logged: Vec<Message> = logged.iter().map(|text| user(text)).collect();
+    let mut sent = logged.clone();
+    sent[20] = user("message ***");
+    let bytes = changed_messages::to_bytes(&logged, &sent).expect("serializes");
+    assert!(bytes.len() < 200, "{}", String::from_utf8_lossy(&bytes));
+
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let seq = seeded.record(Recipe {
+        changes: Some(bytes),
+        ..Recipe::new(PROMPT, sent, &ids)
+    });
+    let replayed = seeded.replay(seq).expect("the record replays");
+    assert!(replayed.verified());
+
+    let past_the_end = br#"{"changes":[{"at":51,"removed":0,"messages":[]}]}"#;
+    let seq = seeded.record(Recipe {
+        changes: Some(past_the_end.to_vec()),
+        ..Recipe::new(PROMPT, logged, &ids)
+    });
+    let error = seeded.replay(seq).expect_err("it does not fit the log");
+    assert!(error.to_string().contains("do not fit"), "{error}");
 }
 
 /// The same for the tool list: a hook that empties it sends a body with no
@@ -1125,7 +1296,7 @@ fn a_request_an_encoder_this_build_lacks_is_refused() {
     let seeded = Seeded::new();
     seeded.say("msg_1", "hi");
     let seq = seeded.record(Recipe {
-        api: "responses".to_owned(),
+        api: "a_plugins_api".to_owned(),
         ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
     });
 
@@ -1133,16 +1304,16 @@ fn a_request_an_encoder_this_build_lacks_is_refused() {
         .replay(seq)
         .expect_err("an unknown encoder is refused");
     assert!(
-        matches!(&error, ReplayError::NoEncoder { api, .. } if api == "responses"),
+        matches!(&error, ReplayError::NoEncoder { api, .. } if api == "a_plugins_api"),
         "{error:?}"
     );
-    assert!(error.to_string().contains("responses"), "{error}");
+    assert!(error.to_string().contains("a_plugins_api"), "{error}");
     // A plugin's provider may well have sent it, so the refusal must not
     // claim the build cannot encode that api.
     assert!(
         error
             .to_string()
-            .contains("replay covers only the built-in chat_completions encoder"),
+            .contains("replay covers only the encoders servo is built with"),
         "{error}"
     );
 }
@@ -1277,7 +1448,7 @@ fn a_record_of_a_request_this_build_would_refuse_to_send_still_verifies() {
         .expect("encodes");
     let mut sent: Value = serde_json::from_slice(&without.body).expect("json");
     sent["n"] = serde_json::json!(2);
-    let sent = serde_json::to_vec(&sent).expect("serializes");
+    let sent = serde_json::to_vec(&sorted(sent)).expect("serializes");
     // Version 4 is what recorded it: the later encoders never sent `n` above 1.
     let recipe = Recipe {
         encoder_version: 4,
@@ -1345,6 +1516,24 @@ fn a_request_that_carried_an_image_replays_to_the_bytes_that_were_sent() {
         .expect("an image part");
     assert!(url.starts_with("data:image/png;base64,"), "{url}");
     assert_eq!(body["messages"][1]["content"][1]["text"], "what is this?");
+}
+
+#[test]
+fn a_request_with_an_image_from_elsewhere_replays_to_the_bytes_that_were_sent() {
+    let seeded = Seeded::new();
+    let content = with_text(vec![stored_image(&seeded, PNG)], "what is this?");
+    let from = "acme/app#7".to_owned();
+    seeded.emitter.commit(CommittedPayload::OutsideMessage {
+        msg_id: "msg_1".into(),
+        content: content.clone(),
+        from: from.clone(),
+        steered: false,
+        queue_id: None,
+    });
+    let sent = vec![Message::outside(from, content)];
+    let seq = seeded.record(Recipe::new(PROMPT, sent, &["msg_1"]));
+    let replayed = seeded.replay(seq).expect("the record replays");
+    assert!(replayed.verified());
 }
 
 #[test]
@@ -1654,9 +1843,10 @@ impl servo_agent_sdk::ModelRequestHook for SteersOnce {
             && let Some(steering) = self.inbox.get()
         {
             steering
-                .offer(crate::steer::Accepted::plain(servo_agent_sdk::Input::new(
-                    "use the v2 api",
-                )))
+                .offer(
+                    crate::steer::Accepted::plain(servo_agent_sdk::Input::new("use the v2 api")),
+                    |_, _| Ok(()),
+                )
                 .expect("the turn is running, so its inbox is open");
         }
         Ok(servo_agent_sdk::ModelRequestAnswer::unchanged())

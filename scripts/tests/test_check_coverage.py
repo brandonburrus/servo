@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "check-coverage.py"
 spec = importlib.util.spec_from_file_location("check_coverage", SCRIPT)
@@ -57,11 +60,32 @@ class CoverageTest(unittest.TestCase):
                 "DA:1,1\n"
                 "end_of_record\n"
             )
-            crates = checker.read_lcov(lcov, owners)
+            crates = checker.read_lcov([lcov], owners)
             self.assertEqual(crates["servo-agent-core"].total, 2)
             self.assertEqual(crates["servo-agent-core"].covered, 1)
             self.assertEqual(crates["nested-crate"].total, 1)
             self.assertEqual(crates["nested-crate"].covered, 0)
+
+    def test_a_line_is_covered_when_one_part_of_the_run_covers_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source = f"SF:{root / 'core' / 'src' / 'lib.rs'}\n"
+            first, second = root / "1.info", root / "2.info"
+            first.write_text(source + "DA:1,3\nDA:2,0\nDA:3,0\nend_of_record\n")
+            second.write_text(source + "DA:1,0\nDA:2,1\nDA:3,0\nend_of_record\n")
+            crates = checker.read_lcov([first, second], {root / "core": "servo-agent-core"})
+            self.assertEqual(crates["servo-agent-core"].total, 3)
+            self.assertEqual(crates["servo-agent-core"].covered, 2)
+
+    def test_a_missing_part_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            there = Path(temporary) / "1.info"
+            there.write_text("")
+            arguments = ["check-coverage.py", str(there), str(Path(temporary) / "2.info")]
+            errors = io.StringIO()
+            with mock.patch.object(sys, "argv", arguments), contextlib.redirect_stderr(errors):
+                self.assertEqual(checker.main(), 1)
+            self.assertIn("2.info does not exist", errors.getvalue())
 
     def test_table_marks_unenforced_crates(self) -> None:
         rendered = checker.table(

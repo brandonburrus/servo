@@ -8,7 +8,12 @@
 mod command_glob;
 mod path_glob;
 
-use crate::protocol::{PermissionAccess, PermissionMode, PermissionPattern, PermissionVerdict};
+use serde::{Deserialize, Serialize};
+
+use crate::protocol::{
+    PermissionAccess, PermissionCause, PermissionMode, PermissionPattern, PermissionVerdict,
+    ReviewAnswer, ReviewContext, ReviewResult,
+};
 
 pub use command_glob::CommandGlob;
 pub use path_glob::{PathGlob, PathMatcher, PathPlaces};
@@ -17,6 +22,27 @@ pub use path_glob::{PathGlob, PathMatcher, PathPlaces};
 /// runs `rm`. A case-sensitive volume is then held to rules a little stricter
 /// than it needs, never looser.
 pub const NAMES_IGNORE_CASE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// `letter` in the form command names are compared in where case is ignored.
+/// The fold is the full one, as a file system that ignores case makes it, so one
+/// letter can come to several.
+fn folded_case(letter: char) -> impl Iterator<Item = char> {
+    letter
+        .to_lowercase()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+}
+
+/// `name` as two names are compared where the file system ignores case, and as
+/// written where it does not.
+#[must_use]
+pub fn folded_name(name: &str) -> String {
+    if NAMES_IGNORE_CASE {
+        name.chars().flat_map(folded_case).collect()
+    } else {
+        name.to_owned()
+    }
+}
 
 /// What one entry says about one kind of access to the files its glob names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,12 +96,17 @@ impl Default for FileAccess {
 }
 
 /// How the owner answered a permission question.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PermissionAnswer {
     /// Do not run it, and tell the model why when there is a reason.
     #[non_exhaustive]
-    Deny { reason: Option<String> },
+    Deny {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Run this line.
     Once,
     /// Run it, and remember these for the session.
@@ -93,7 +124,9 @@ impl PermissionAnswer {
 }
 
 /// Where a session's mode came from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PermissionModeSource {
     /// Nothing set one.
@@ -108,13 +141,15 @@ pub enum PermissionModeSource {
 }
 
 /// One entry in force, and where it was written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PermissionEntry {
     pub pattern: PermissionPattern,
     pub verdict: PermissionVerdict,
     /// The file that holds it, or `-c`. Absent when it is known only to this
     /// session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
 
@@ -133,24 +168,219 @@ impl PermissionEntry {
     }
 }
 
+/// The mode a project asks for, and where.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ProjectMode {
+    pub mode: PermissionMode,
+    /// The project's file that asks for it.
+    pub file: String,
+}
+
+impl ProjectMode {
+    #[must_use]
+    pub fn new(mode: PermissionMode, file: impl Into<String>) -> Self {
+        Self {
+            mode,
+            file: file.into(),
+        }
+    }
+}
+
 /// What decides a session's commands right now.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PermissionReport {
     pub mode: PermissionMode,
     pub mode_source: PermissionModeSource,
-    /// The mode a project file asks for and the file, when the owner chose
-    /// another.
-    pub project_mode: Option<(PermissionMode, String)>,
+    /// The mode a project file asks for, when the owner chose another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_mode: Option<ProjectMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<PermissionEntry>,
     /// What the owner allowed for this session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<PermissionPattern>,
     /// The built-in commands that run without a question in `manual`, with the
     /// options that only read. Empty when the list is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_only_commands: Vec<String>,
     /// Whether the sandbox also holds the file rules while a command runs.
     /// Without it they are checked only where a command names a path.
     pub files_enforced: bool,
+    /// The model that reviews commands in `auto`, whichever mode the session is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<ReviewerReport>,
+}
+
+/// The model that reviews commands, and what it goes by.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReviewerReport {
+    /// As `provider/model`.
+    pub model: String,
+    /// The setting that chose it, such as `model.permissions`.
+    pub chosen_by: String,
+    /// Why it cannot be used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    pub context: ReviewContext,
+    /// The probability from which a decision model's answer counts as a yes, written
+    /// as a number. Absent for an ordinary model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag_above: Option<String>,
+    /// The config sets that number. Otherwise it is an estimate that nobody measured.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flag_above_set: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<PolicyEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flag: Vec<PolicyEntry>,
+    /// The last reviews, newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<ReviewedLine>,
+}
+
+/// One entry of the policy a reviewer goes by, in the owner's words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PolicyEntry {
+    pub text: String,
+    /// The file that holds it, or `-c`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl PolicyEntry {
+    #[must_use]
+    pub fn new(text: impl Into<String>, source: Option<String>) -> Self {
+        Self {
+            text: text.into(),
+            source,
+        }
+    }
+}
+
+/// One review that was made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReviewedLine {
+    pub line: String,
+    pub result: ReviewResult,
+    /// Why it was flagged, or what went wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<ReviewAnswer>,
+    /// When it was made, in milliseconds since 1970. Absent when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_unix_ms: Option<u64>,
+    /// The glob an entry for its command would have. Absent for a line of several
+    /// commands, and for one that no glob names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<String>,
+}
+
+/// The probabilities in it are never NaN.
+impl Eq for ReviewedLine {}
+
+impl ReviewedLine {
+    #[must_use]
+    pub fn new(
+        line: impl Into<String>,
+        result: ReviewResult,
+        reason: Option<String>,
+        answers: Vec<ReviewAnswer>,
+    ) -> Self {
+        Self {
+            line: line.into(),
+            result,
+            reason,
+            answers,
+            at_unix_ms: None,
+            suggested: None,
+        }
+    }
+
+    with_fields!(
+        with_at_unix_ms => at_unix_ms: Option<u64>,
+        with_suggested => suggested: Option<String>,
+    );
+}
+
+/// What a session would make of a line, which it is told without running it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PermissionCheck {
+    /// The strictest of its parts.
+    pub verdict: PermissionVerdict,
+    /// The mode is `auto`, and the reviewer would decide.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviewed: bool,
+    /// Why the line cannot be read, when it would be asked about for that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PermissionCheckPart>,
+}
+
+impl PermissionCheck {
+    #[must_use]
+    pub fn new(verdict: PermissionVerdict, parts: Vec<PermissionCheckPart>) -> Self {
+        Self {
+            verdict,
+            reviewed: false,
+            unreadable: None,
+            parts,
+        }
+    }
+
+    with_fields!(
+        with_reviewed => reviewed: bool,
+        with_unreadable => unreadable: Option<String>,
+    );
+}
+
+/// One command of a line, or one file it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PermissionCheckPart {
+    /// The command's words, with `...` for one known only when it runs. For a file, its
+    /// absolute path.
+    pub text: String,
+    /// How a file is used. Absent for a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<PermissionAccess>,
+    pub verdict: PermissionVerdict,
+    /// What decided it. An entry with no source is something the owner allowed for the
+    /// session. Absent for a command that runs because it only reads, or only touches
+    /// the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<PermissionCause>,
+}
+
+impl PermissionCheckPart {
+    #[must_use]
+    pub fn new(
+        text: impl Into<String>,
+        access: Option<PermissionAccess>,
+        verdict: PermissionVerdict,
+        cause: Option<PermissionCause>,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            access,
+            verdict,
+            cause,
+        }
+    }
 }
 
 #[cfg(test)]

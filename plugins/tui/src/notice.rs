@@ -42,6 +42,16 @@ pub(crate) fn resume(palette: &Palette, id: impl Display) -> String {
     )
 }
 
+/// The parting line for a session that goes on: `words`, how to come back to it, and the
+/// command to type, marked as [`resume`] marks it.
+pub(crate) fn come_back(palette: &Palette, words: &str, id: impl Display) -> String {
+    naming(
+        palette,
+        &format!("{words} Come back with: "),
+        format_args!("servo session resume {id}"),
+    )
+}
+
 /// A line that ends by naming a command to type: the prose stays plain and the
 /// command takes the accent. The shape rather than the sentence, so a second line
 /// that names something to run cannot spell the accent differently.

@@ -14,6 +14,8 @@ use servo_agent_sdk::{
     VERSION,
 };
 
+use crate::review::InheritedReview;
+
 /// The request a nested run sends in place of an invocation.
 pub(crate) const METHOD_INHERIT: &str = "permissions.inherit";
 
@@ -46,8 +48,14 @@ pub struct Inherited {
     pub(crate) entries: Vec<InheritedEntry>,
     pub(crate) answers: Vec<PermissionPattern>,
     pub(crate) read_only_commands: bool,
+    /// Whether the calling session has no write access to its project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) read_only: bool,
     /// The checkout its relative file entries are read against.
     pub(crate) checkout: PathBuf,
+    /// Who reviews its commands in `auto`, and what the reviews go by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review: Option<InheritedReview>,
 }
 
 impl Inherited {
@@ -111,5 +119,12 @@ impl Inherited {
     #[must_use]
     pub fn mode(&self) -> PermissionMode {
         self.mode
+    }
+
+    /// Whether the calling session has no write access to its project, which the run
+    /// then has none to either.
+    #[must_use]
+    pub fn read_only(&self) -> bool {
+        self.read_only
     }
 }

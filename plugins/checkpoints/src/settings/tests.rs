@@ -109,3 +109,23 @@ fn an_unknown_key_is_refused_and_the_message_names_the_key_it_has() {
     assert!(message.contains("history"), "{message}");
     assert!(message.contains("max_history"), "{message}");
 }
+
+#[test]
+fn the_largest_file_is_a_size_over_nothing() {
+    let read_size = |size: serde_json::Value| read(serde_json::json!({ "max_file_size": size }));
+    assert_eq!(Settings::default().max_file_size, 50 << 20);
+    let set = read_size(serde_json::json!("2MiB")).unwrap();
+    assert_eq!(set.max_file_size, 2 << 20);
+    for bad in [
+        serde_json::json!(50),
+        serde_json::json!("50"),
+        serde_json::json!("0MB"),
+        serde_json::json!("none"),
+    ] {
+        let error = read_size(bad.clone()).unwrap_err().to_string();
+        assert!(
+            error.contains("checkpoints.max_file_size"),
+            "{bad}: {error}"
+        );
+    }
+}

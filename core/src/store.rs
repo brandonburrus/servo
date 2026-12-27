@@ -8,9 +8,13 @@
 //!   meta.json              # the index: what `session ls` reads
 //!   events.jsonl           # append-only event log, the source of truth
 //!   lock                   # flock held by the one process that may write
+//!   turn.lock              # flock held while a turn runs, or its files are changed from outside
 //!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
 //!   unsaved                # only in a run that is not saved: the id of its top session
+//!   ended.json             # how the last work ended while no surface showed the session
+//!   seen                   # when the owner last saw the session
+//!   storage.json           # what was trimmed from it, and whether the person keeps it
 //!   blobs/<sha256>         # content-addressed payloads
 //!   outputs/bash-<n>.txt   # full bash output the log truncated
 //! <home>/deleted/<ulid>/   # a session on its way out, which nothing lists
@@ -29,14 +33,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{
     BlobRef, ChildKind, CommittedPayload, EVENT_SCHEMA_VERSION, Event, EventPayload, Forked,
-    ForkedFrom, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta, SessionStatus,
-    TurnReason,
+    ForkedFrom, LogReadError, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta,
+    SessionStatus, TurnReason,
 };
 
 use crate::clock::utc_now;
@@ -54,12 +59,15 @@ pub(crate) use servo_agent_sdk::SESSION_TMP_DIR;
 pub use servo_agent_sdk::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, META_FILE, OUTPUTS_DIR,
 };
-pub(crate) use servo_agent_sdk::{DELETED_DIR, UNSAVED_FILE};
+pub(crate) use servo_agent_sdk::{
+    DELETED_DIR, ENDED_FILE, SEEN_FILE, TURN_LOCK_FILE, UNSAVED_FILE,
+};
 
 mod blobs;
 mod catalog;
 mod codec;
 mod deleting;
+mod ending;
 mod files;
 mod forking;
 mod locking;
@@ -69,29 +77,34 @@ mod sidecars;
 mod unsaved;
 
 pub(crate) use blobs::read_blob_in;
-use blobs::{blob_matches, blob_name};
+use blobs::{blob_matches, blob_name, blob_path_in};
 #[cfg(test)]
 use codec::RawRecords;
 #[cfg(feature = "fuzz")]
 pub(crate) use codec::fuzz_torn_tail;
 #[cfg(test)]
 use codec::parse_log;
-pub(crate) use codec::raw_records;
 use codec::{
-    LogRecord, each_line, gate_log_header, gate_schema_line, last_activity, read_log,
-    read_log_for_fork, spill_file, spill_name, truncate, write_log,
+    LogRecord, each_line, gate_log_header, gate_schema_line, read_log, read_log_for_fork,
+    spill_file, spill_name, truncate, write_log,
 };
+pub(crate) use codec::{last_activity, raw_records};
 use deleting::remove_session;
-pub(crate) use files::create_dir_private;
+pub(crate) use deleting::remove_tree;
 use files::{
-    copy_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
-    has_committed_event, is_initialized, open_bounded, open_private, read_private, same_workspace,
+    copy_private, has_committed_event, is_initialized, open_bounded, open_private, same_workspace,
     sync_dir, validate_id, verify_private_dir, within_limit,
+};
+pub(crate) use files::{
+    create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
+    read_private,
 };
 #[cfg(test)]
 use forking::publish_fork;
+pub use forking::{ForkPlace, ForkPoint};
+pub(crate) use locking::is_at;
 use locking::{Discard, SessionLock, claim, held_by};
-pub use locking::{LockedDir, OpenSession};
+pub use locking::{LockedDir, OpenSession, TurnLock};
 use projection::{activity_ts, apply, read_meta, rebuild_meta, scan, write_meta, write_meta_cache};
 use sidecars::{
     DroppedRecord, clear_dropped, clear_reaped, read_dropped, read_pid, read_reaped, write_dropped,
@@ -175,6 +188,38 @@ pub enum StoreError {
 }
 
 impl StoreError {
+    /// Why the log at `path` was not read. `stopped` says what is wrong with it when it was
+    /// the visitor that ended the reading.
+    pub(crate) fn of_log<E>(
+        path: &Path,
+        error: LogReadError<E>,
+        stopped: impl FnOnce(E) -> String,
+    ) -> Self {
+        let reason = match error {
+            LogReadError::Io(source) => return Self::io(path, source),
+            LogReadError::NewerLog {
+                schema_version,
+                written_by,
+            } => {
+                return Self::NewerLog {
+                    schema_version,
+                    written_by,
+                };
+            }
+            LogReadError::Visitor(error) => stopped(error),
+            LogReadError::Link(_) => "it is a link".to_owned(),
+            LogReadError::UnsupportedSchema { schema_version } => {
+                format!("unsupported event schema version {schema_version}")
+            }
+            LogReadError::Corrupt { line, reason } => format!("line {line}: {reason}"),
+            _ => "it cannot be read".to_owned(),
+        };
+        Self::Corrupt {
+            path: path.to_path_buf(),
+            reason,
+        }
+    }
+
     fn io(path: &Path, source: io::Error) -> Self {
         Self::Io {
             path: path.to_path_buf(),

@@ -18,6 +18,10 @@ commands and files, and against the permission mode. The command runs, waits for
 your answer, or is refused. With no entries and the default mode `all`, nothing
 is held.
 
+In the `auto` mode, a second model judges the commands no entry decides. It can be
+wrong, so it takes the place of answering every question yourself and not of the
+sandbox or a `deny` entry. Neither depends on what it says.
+
 This check reads the line. It finds `git push` inside `cd api && git push`, and
 it cannot see what a script or a `make` target will do. The sandbox knows nothing
 about what a command is for, and it stops any program at the boundary, whoever
@@ -137,7 +141,7 @@ project's `.servo.json` before granting trust. Trusting a project never unlocks
 the user-only keys above, and it never turns off the sandbox.
 
 MCP servers need one more step. Trust alone does not start a project's server:
-you approve each one with `servo mcp approve <name>`, for that exact
+you approve each one in `/mcp` or with `servo mcp approve <name>`, for that exact
 definition. Changing the definition cancels the approval.
 
 Context files such as `AGENTS.md` are the exception. They load without a
@@ -178,7 +182,7 @@ does not trust the project.
 The sandbox confines commands the model starts through `bash` and commands you
 run with `!`. It does not confine:
 
-- Servo's own hosted plugin commands, which run inside the Servo process.
+- Servo's own hosted plugin commands, which run inside the session's own process.
 - MCP servers, which run on your host, either as a local program with your
   rights or by making requests from your host.
 - A command you approve to rerun outside the sandbox, which runs once with the

@@ -1,10 +1,381 @@
 # Log
 
+## 2026-12-27
+
+- A provider's replies and error bodies have [size limits](tech/providers.md), a provider on this machine takes no proxy, and
+  `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the owner's own default model, as the owner approved.
+- `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to
+  make a worktree. An agent works in the folder of its worktree that matches its parent's, and has the run's hooks
+  ([subagents](tech/subagents.md#worktrees)). Committing what an agent left has a time limit of its own.
+- The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
+  An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
+- In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and
+  kept in the keychain, with a settings page. The owner chose a GitHub App that can only read over an OAuth app ([ADR-0110](adr/0110-servo-signs-in-to-github.md), `S882`, `S883`).
+
+## 2026-12-26
+
+- Servo has its own [icon](tech/docs-site.md), a cog with three spokes and nine teeth that the owner chose, in place of the
+  Lucide `cog`. The master SVGs are in `docs/brand/`.
+- The owner chose what the [Mac app](tech/mac-app.md) has in its first release: everything the terminal does with a session, voice
+  and a read-only inspector included, with sessions grouped by workspace, a file tree, search over everything, and a settings
+  window. Proposed for it, and waiting for the owner: `files.*`, `workspaces.*`, `inspect.*`, and `voice.*` in
+  [`servo rpc`](tech/rpc.md), [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and how a chat becomes a
+  project. The owner chose that a chat works in a folder of its own ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
+- The owner decided for the [Mac app's settings](tech/mac-app.md#settings) that providers are global, and that a project has defaults of
+  its own in `.servo.json`, in the first release. After their review of the canvas a session's row has its pull request at the left and its status at
+  the right, Markdown is drawn in full, and color is on icons and states only. Proposed for it: `workspaces.create`,
+  `workspaces.pulls`, `scope` in `config.set`, `model.effort`, and `mermaid` drawn by its own library (`S879`).
+- Proposed for the [Mac app](tech/mac-app.md#outside-the-window), with the canvas: where a notification keeps its answers, the three
+  looks and the menu of the menu bar item, the quick window's list and its shortcut, and the steps of the first start. A
+  project cannot set the backup model, which stays the owner's.
+- The owner reviewed the [Mac app's canvas](tech/mac-app.md) again: each workspace has a settings page of its own below the
+  others, skills and plugins are apart, permission modes say what they do, the context goes from green to red, and sessions can be filtered by
+  pull request. It also takes over the terminal's new prompts, turn summary, `/cost`, `/undo`, and `/btw`. Proposed for it, and
+  waiting for the owner: [`agents.*`](tech/rpc.md#about-agents) with a page that writes `~/.servo/agents/`, and `budget.set`.
+- The owner reviewed the [Mac app's canvas](tech/mac-app.md#the-sidebar) once more: filters take several choices, `Show` adds the
+  repository and the branch to a row, a session's ID can be copied, back and forward go through what the window showed, there is no sidebar before the first
+  session, and a project's agents, skills, and MCP servers are on its workspace's page only. Proposed for it: `scope` in
+  [`agents.write`](tech/rpc.md#about-agents), so that this page can also write the project's agents.
+- The owner asked for [a card about a session](tech/mac-app.md#a-card-about-a-session) under the pointer in the Mac app, with what it does, its
+  branch, pull request, changes, cost, and context. Sessions can also be sorted by the state of their pull request, a message shows its images
+  above its text, and the panel's tabs have icons. Proposed for the card: [`sessions.card`](tech/rpc.md#about-sessions).
+- Proposed for the [Mac app](tech/mac-app.md#forks), with the canvas: dialogs for forking with a choice of files and bringing a
+  fork's changes over, for exporting and deleting a session, archiving with an undo, a [storage](tech/mac-app.md#storage) page, and a
+  window for [what is new](tech/mac-app.md#what-is-new). They need `sessions.fork`, `sessions.take`, `sessions.export`, and `changelog` in
+  [`servo rpc`](tech/rpc.md).
+- A session can be deleted for good (`S283`, [session library](tech/session-library.md#deleting)) with `servo session rm`,
+  `/sessions rm`, and `Delete` in the list of `Ctrl+K`, which completes the session library (`F23`). Decided while building it:
+  what changed since the question is asked about again, and a worktree stays while a `worktree_remove` hook is configured.
+- A session can be exported and archived (`S60`, `S61`, [session library](tech/session-library.md#exporting)), from the shell, with
+  `/sessions export|archive|unarchive`, and from the list of `Ctrl+K` in `/sessions`, which keeps a session's files too. Decided
+  while building it: an export takes secrets out again, so one that was learned after the session ran is not in it.
+- `Ctrl+R` lists the prompts typed before, in any session, to put one in the prompt field (`S580`,
+  [session library](tech/session-library.md#recalling-a-prompt)). In vim's NORMAL mode it stays redo.
+- Searching is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`): `servo session
+  search`, and `/` or `/sessions search` in the [sessions screen](tech/sessions-screen.md), which opens a session at the match. The
+  owner approved a mock of all of the library's screens, with the shapes it adds to `SessionLibrary` and what `--json` prints.
+- `servo session search` is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`).
+  Searching in `/sessions` waits for the owner's review of a mock.
+- [GitHub Copilot](tech/copilot.md) is a provider (`F185`, [ADR-0106](adr/0106-github-copilot-through-its-own-runtime.md)), Copilot
+  Fusion included, through the Copilot CLI that the user installed. `usage.charged_nano_usd` is the cost where a provider
+  states one. Fusion itself has not run yet: `S857` waits for an account with credits left. The owner chose GitHub's Rust
+  SDK over a client written by hand. It makes `serde_json` keep key order in the whole build, so request bodies, settings, and
+  the hashes of MCP approvals are now [sorted explicitly](tech/providers.md).
+- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
+  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
+  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
+- The [system prompt](tech/agent-loop.md#system-prompt) closes with what a reply may be written in, GFM markdown with
+  `mermaid`, in place of asking for a summary. The owner wants structure rather than paragraphs.
+- The main view of the terminal is a [column](DESIGN.md#layout) of at most 120 cells with a margin (`F186`), from a mock that the
+  owner approved over four rounds. The [title line and the status line](tech/title-and-status-rows.md) are templates or a
+  program of the owner's (`F155`, [ADR-0107](adr/0107-lines-are-templates.md)), which replaces the component names approved on
+  2026-12-24 and never built. Models are called by a [display name](tech/config.md#display-names), what needs the person has the
+  [attention line](DESIGN.md#the-attention-line), a running thought takes one row, a turn closes with how long it took, and an
+  empty conversation has a [tip](DESIGN.md#tips). The title line shows the cost, a turn closes with its own and with the
+  lines it changed (`S552`, which completes `F125`), and the `/btw` sidebar stands beside the conversation on a wide
+  terminal. The reply preview and the token counts leave the two lines.
+- `/system-prompt` is removed, which the owner asked for. The prompt is the system prompt's step in
+  [`/inspect`](tech/surfaces.md), and `servo session inspect --system-prompt` still prints the sizes of its parts.
+- Reviewed [automations](tech/automations.md) (`F100`) against what has shipped since. The owner approved that one can use the permission mode
+  `auto` when its file says so ([ADR-0104](adr/0104-an-automation-can-use-auto.md)), and that a fix which fails its checks goes back to its session
+  for two more tries. A run that waits no longer hides the owner's own work, dispatch asks the summarizer, and the spec says where each part lives.
+- The owner approved the [names in the SDK](tech/automations.md#names-in-the-sdk) that automations need: `RunHost`, `ReadScope`, and `RunTerms` with a
+  message. In an automation's file, `on_ask` replaces `when_asked` and `wait_for`, as `servo run --on-ask` and `session.on_ask_detached` name it.
+- Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
+  [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
+  instead. `M19` is now packages and editors.
+- Designed [plugin packages](tech/plugin-packages.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
+  owner: how they are installed, pinned, approved, updated after a delay, and run. After a review the owner also approved that
+  each variable of the environment is granted on its own, and that a package's MCP servers start in its folder and not in the project.
+- Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F184`), which such packages expect. The owner approved
+  the contract: `context` for the model to read, a `pre_turn_end` event that can keep a turn going, and `tool_input` at `tool_after`.
+- The owner approved the contracts of [agent mentions](tech/agent-mentions.md#contracts) (`F178`): a `direct` call, an `agent.directed`
+  record, and one [`NameSource`](tech/plugin-system.md#other-contribution-traits) for `@agent` and `#123`, which replaces the planned
+  `ReferenceSource` of `F95`. A mock of the prompt field is still to be reviewed.
+- Designed [trust that covers whole skills](adr/0105-trust-covers-whole-skills.md) (`F177`), approved by the owner: every file of a skill in a
+  `skills` folder, and not only three named folders of it.
+- Dropped the local model provider plugin (`F98`). [Presets](tech/provider-setup.md#local) for Ollama, LM Studio, and
+  llama.cpp cover it, over the APIs that core already speaks.
+- Alternate providers (`F9`) are delivered. One session goes through all five APIs in a test, and every request comes out of
+  its log again byte for byte ([provider APIs](tech/provider-apis.md#testing), `S25`).
+- Dropped session preferences (`F94`, `S301`, `S302`) and its design, by owner decision: the reworked commands,
+  such as the `/model` picker, cover the need. `M11` no longer requires it.
+- [`/fork take`](tech/fork-worktrees.md#the-pages) shows what is new in a fork, line by line, and takes it with `t`, also
+  from a fork that is open in another process, through `session.take`. `/fork` asks on a page which files a fork starts
+  with. This finishes `S564`. The owner approved the mock and the SDK names. `F8` keeps `S840`, its performance targets.
+- [`servo session take <id>`](tech/fork-worktrees.md#bringing-work-back) brings a closed fork's changes into its source's
+  checkout, uncommitted, and `--undo` reverses it (first part of `S564`). `fork.taken` and `fork.untaken` record it, a
+  session holds `turn.lock` while a turn runs, and the source's model is told with the owner's next message.
+- [A fork can start from the files of an earlier turn](tech/fork-worktrees.md#which-files-it-starts-with) (`S563`):
+  `/fork` asks when they changed, and `--files turn|now` answers. The `worktree` plugin records each turn's files in the
+  session's folder, `worktree.snapshots` of them, and `snapshots` can be [trimmed](tech/storage.md). `SessionCtx::spawn`
+  is new, for a plugin that starts a process in the session's sandbox. The oldest records go when the session reaches
+  its [storage limit](tech/storage.md#while-a-session-is-open).
+- [A fork's worktree that was never used goes when its session closes](tech/fork-worktrees.md#cleanup), and a resume
+  makes a missing one again at the same path (`S22`).
+- [A fork gets a worktree and branch of its own](tech/fork-worktrees.md), with the files as they are now, and its
+  model is told (`S21`). `/fork` and `servo session fork` take `--here`, and a `bash` call can no longer fork a session.
+  `session.moved` has an optional `fork`, so a resume tells the model the same words.
+- [`/cost`](tech/visibility.md#cost) shows what the session and its agents spent, by agent, by message, and by model,
+  with the limits, what the money went on, and what the cache saved (`S74`). The owner approved its mock.
+  Added while building it: a report names its sessions and messages and splits each cost by part,
+  `/inspect cost [id]` opens on `Cost & time`, and `servo plugin list` has the spending sources.
+- [`/diff`](tech/visibility.md#comments) takes comments on lines and puts them in the prompt, opens a file at a line in the
+  editor, and shows the command that changed a file in `/inspect` (`S551`). `ChangeSet` has the folder its files are in, and
+  `/inspect` takes the id of a call.
+- [Backup models](tech/provider-setup.md#backup-models) are delivered (`F127`): a turn goes on with another model when a
+  provider is down, for agents, summaries, and the reviewer of [auto mode](tech/auto-permissions.md) too. Settled while
+  building: the main model is tried first when the backup fails, and `model.changed` has no reason `resume`.
+- `/btw` answers in a [sidebar](DESIGN.md#aside-sidebar) (`F181`): `Esc` closes it without stopping the question,
+  `/btw` with nothing after it opens the last one again, and an answer can be copied or put in the prompt
+  ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The owner approved it as a mock.
+- `/plugin` and `/config` open pages (`S863`, [surfaces](tech/surfaces.md), [settings](tech/config.md#editing-from-a-session)),
+  as the owner approved from a mock. What they change applies at once ([ADR-0101](adr/0101-a-change-made-in-a-session-applies-at-once.md),
+  amending ADR-0023). The binary now holds the generated config schema, because the settings are listed from it.
+- `/undo` shows the files a restore changes and their lines before it asks
+  ([checkpoints](tech/plugin-system.md#checkpoints-plugin)), and `/worktree` is a page of the worktrees
+  ([worktree commands](tech/surfaces.md#worktree-commands)) (`S836`). The owner approved both as mocks, and three
+  additions to a page's parts: line counts on a heading, a changed file, and changed lines ([design](DESIGN.md#a-page-to-look-through)).
+- `/agents` and `/jobs` are pages to look through (`S858`, `S838`, [subagents](tech/subagents.md#the-owners-side),
+  [plugin system](tech/plugin-system.md)). The owner approved the mock: agents are only in `/agents`, one at work has a
+  purple diamond, definitions can be started from the list, and stopping asks with keeping it first.
+- `/mcp` opens a page of servers, what each offers, and what each needs, and adds one in steps. Prompts are slash commands and
+  resources go in a message with `@` ([MCP](tech/mcp.md#prompts-and-resources), `S831` to `S834`). The owner approved the
+  mock, the SDK shapes, and three choices: a change made on the page keeps a project trusted, what servers offer is kept
+  between sessions without its contents, and a resource is sent as a `<resource>` block. `ReferenceSource` is built in a
+  general shape, for `#` references later ([plugin system](tech/plugin-system.md#other-contribution-traits)).
+- Changing config from a screen applies without `/reload` (`S830`): `SessionDriver::apply_config`, `apply` on the
+  [wire](tech/protocols.md), and permissions from the next command even during a turn ([plugin system](tech/plugin-system.md#session-api)).
+- The owner chooses the permission reviewer with `r` on Auto in `/permissions`, or with `servo provider add --reviewer`, and
+  is told who receives the commands first (`F179`, [auto permissions](tech/auto-permissions.md#choosing-the-reviewer)). They approved
+  the mock with Jev 1.16 as the one offered, and the SDK's `ProviderAdmin::reviewers`.
+- A held-back command [names what the reviewer is surest of](tech/auto-permissions.md#when-a-command-is-flagged), not the first
+  kind of harm in the list: a forced push read as losing work at 49% while rewriting history stood at 97%.
+- The `typesafe` preset, Jev's price, and Jev over `systemone` behind OpenRouter and OpenCode are built (`S820` and part of
+  `S819`, [auto permissions](tech/auto-permissions.md#systemone)). TypeSafe calls its versions `jev-1.13.0` and so on, not
+  `jev-1.13`.
+- `/permissions` is a page where the owner changes the mode and their rules and checks a command, and `/sandbox` opens
+  its last part (`S837`, [permissions](tech/permissions.md#modes)). `check_permissions` joins the session API and the
+  [wire](tech/protocols.md), and reviews and reruns say when they were.
+- A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
+  under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
+  [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
+  [editing from /inspect](tech/inspect-editing.md) had planned.
+- A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
+  points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
+  has too, which the checkout may delete.
+- `task test:e2e` builds the workspace twice, not four times: `servo` alone with its published features, then the suite with
+  `servo-fixture` and the MCP fixture ([quality](tech/quality.md#testing-strategy)).
+- `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
+  or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
+  `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.
+- kitty and Ghostty [draw the images](tech/terminal-attachments.md#an-image-in-the-transcript) that a message carried under
+  their rows (`S841`), which the owner asked for. Every other terminal shows the row alone, as before.
+- An image, a PDF, or a recording [attaches from the terminal](tech/terminal-attachments.md) with `Ctrl+V`, a pasted
+  path, or an `@` mention (`S229`), and the queue lists each message with its files. `attachment.release` lets go of an
+  uploaded file, and `queue.changed` says the kind, size, and hash of each. A message of files alone has no text part.
+- A model switch that leaves earlier thinking out commits one `session.warning` with code
+  `thinking_omitted` naming the model switched to, and stays quiet when the new model takes all
+  of it or there is none; a resume on another model says the same (`S554`).
+  [Provider APIs](tech/provider-apis.md) owns the rule.
+- The [temporary folder](tech/storage.md#writing-less) of a session is emptied when the session ends, with those of its agents,
+  and by the daily pass after a crash. The diagnostic log keeps at most 50 MiB, and the record of refused connections 10 MiB
+  (part of `S568`).
+- An open session stays under `session.storage.session_limit`, 1 GiB, and stops writing extras while the disk has under 1 GiB
+  free ([storage](tech/storage.md#while-a-session-is-open), part of `S568`). The owner approved `SessionCtx::storage()`, which
+  a plugin asks before it writes more. Decided while building it: a kept session drops nothing and stops at its limit, job logs
+  go on when the disk is nearly full, a warning says so in place of the status row, and a file that was over
+  `checkpoints.max_file_size` stays out until it is gone. `checkpoints.max_history` and `max_file_size` are user-only.
+- [`/keybinds`](tech/surfaces.md#tui-keymap) opens with the keyboard on its list, searches after `/`, and groups its rows by
+  context, as the owner approved for the sessions screen. `/effort`, `/branch` and `/fork` complete their arguments (`S821`),
+  which the owner chose over pickers, and an [argument list](DESIGN.md#completion-list) opens at the space.
+- `/help` alone opens a [screen](tech/surfaces.md#help-screen) (`F180`): commands by topic, the owner's agents and
+  skills, and a search. The owner approved its mock, `HelpTopic`, and `SlashCommand::help_section`.
+- [`/diff`](tech/visibility.md#diff) shows what the last turn, the session, the branch, and an agent's own worktree
+  changed, and which command changed each file (`S80`). The owner approved a mock that changes the earlier design:
+  files beside their changes, arrows and `Ctrl+R` for keys, and a tint on changed lines, which `tui.diff_tint` turns off.
+  [The Two Fill Rule](DESIGN.md#named-rules) allows that fill. `TurnEnd` has a typed hook, and a checkpoint keeps the
+  prompt of its turn again: the start of the turn used to clear it.
+- `/changelog` is a page of every release with a search through all of them (`S823`, [surfaces](tech/surfaces.md)).
+  The owner approved a bold headline at the start of each new changelog entry, and `PagePart::Markdown` for the pages
+  of any plugin. The build embeds `CHANGELOG.md` itself, so a release no longer writes `cli/changelog/<version>.md`.
+- `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
+  model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
+  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
+  now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
+  `tool.started` records as `allowed`.
+- The owner approved how `/inspect` shows a compaction: one step with the summary, what it replaced, and its cost,
+  and the replaced steps dimmed. `/compact` now logs why it failed, through the new `SessionOps::log_warning`
+  ([surfaces](tech/surfaces.md), [compaction](tech/plugin-system.md)).
+- The owner approved five more things in `/inspect`: turns that ended early, what Servo added to a message, hooks
+  and blocked hosts, what a script called, and dropped messages and thinking ([surfaces](tech/surfaces.md),
+  [page](DESIGN.md#a-page-to-look-through)). They chose not to log `/undo`.
+- The owner approved how the [sessions screen](tech/sessions-screen.md) is built: a lighter layout, a `SessionLibrary` for
+  surfaces, and `ended.json` and `seen` in a session's folder, so that finished work stays listed after its process is gone.
+  The list and switching are built (`S581`, `S582`). `tui.start` moved to the part that starts sessions (`S584`).
+  The list has the keyboard when it opens, and `/` begins a search.
+- `→` in the [sessions screen](tech/sessions-screen.md#preview) shows a session in place of the list (`S583`), and a message or an
+  answer goes to it from there. It connects as soon as it opens, without waiting for the selection to rest.
+- CI builds its tests without debug info, and runs `macOS` in two parts under the same required name, because the job had
+  reached its cap of ten minutes ([CI job durations](tech/quality.md)).
+- The values of five provider headers that never authenticate, such as `x-opencode-session`, are no longer treated as
+  secrets ([redaction](tech/quality.md)). One that matched a folder's name hid it in replies and in the system prompt.
+- Provider management is delivered (`F103`, [provider setup](tech/provider-setup.md)): a guided setup on the first
+  start and with `/provider add`, `servo provider add|ls|show|rm`, `/provider`, and a `/model` picker over every
+  configured provider. The owner approved the picker as a mock, and decided that an entry with a built-in
+  provider's URL and no `api` gets that provider's [defaults](tech/provider-setup.md#defaults-by-provider), which settles
+  the open questions of `S798`.
+- xAI's URL in the approved presets was wrong, and is `https://api.x.ai/v1`. Z.ai's two plans are two choices, and so are OpenCode's
+  (`opencode-go`), which the first try with real providers asked for.
+- The lists of `/model` and of provider setup open with the keyboard on the list, and `/` starts a search
+  ([provider setup](tech/provider-setup.md#choosing-a-model)). The owner asked for it after trying them, as in the sessions list.
+- What `F103` was to do for the reviewer of [auto mode](tech/auto-permissions.md#systemone) is a feature of its own (`F179`).
+  Decision models are left out of `/model`, also where `api_by_model` puts one behind a gateway.
+- [Notifications](tech/visibility.md#notifications) are delivered (`F154`): a terminal that is not in front tells its owner
+  that the session needs them, failed, or is done, with its own notification or the bell. The
+  [system notification](tech/detached-sessions.md#while-nobody-is-attached) follows `on` and `min_work_s` too.
+- A command refused by a first flag of `auto` adds nothing to the terminal's transcript
+  ([auto permissions](tech/auto-permissions.md#when-a-command-is-flagged)). The owner tried the mode with a real
+  model and found the line to be noise. They also approved that `servo permissions check` answers `review`.
+- A second `Ctrl+C` always [leaves the opening](tech/surfaces.md#terminal-opening), and a trust check that failed is
+  handed to the session's process instead of being made again there, which ran into its 10 second limit.
+- Drafted [agent mentions](tech/agent-mentions.md) (`F178`). The owner approved the behavior: a line goes straight to an
+  agent only when it starts with that mention and names no other agent, and the main session handles the rest.
+  Agent mentions are purple and file mentions stay blue. The contracts and a mock are still to be reviewed.
+
 ## 2026-12-25
 
 - Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
   The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
   the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
+- The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
+  [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
+  names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and
+  `servo permissions check` answers `review`. The `typesafe` preset waits for `F103`, and a backup reviewer for
+  `F127`. The event schema is version 9, and the [session protocol](tech/protocols.md#session-connection) is 2, because `auto` is a new
+  value of a field.
+- The first restore point since the owner's latest message is kept beside the `checkpoints.max_history` newest,
+  and only the owner's config may set that number (part of `S561`,
+  [ADR-0064](adr/0064-auto-refuses-first.md)). A project file that sets it is now refused
+  ([checkpoints](tech/plugin-system.md#checkpoints-plugin)).
+- Drafted [GitHub references](tech/github.md) (`F95`, [ADR-0099](adr/0099-github-references-resolve-through-gh.md)). The owner approved a removable
+  `github` plugin, active only in a trusted project, whose references
+  the session resolves when the turn starts, as it reads `@` files, through the owner's `gh` login into a bounded `<github-reference>` block treated as data, with a cached completion list that ranks open issues and PRs
+  first, the project-only `github.repo` and user-only `github.include_body` settings, a `ReferenceSource` SDK contribution,
+  and a `ProjectOnly` narrowing check. `F95` moves ahead of `F59`.
+- Servo reads effort levels and input kinds from the models.dev catalog, reads an endpoint's own model
+  list, and names who says each fact (`F126`, [ADR-0053](adr/0053-discover-models-and-capabilities.md),
+  now accepted). `servo provider test <name> [--probe]` is the first `servo provider` command
+  ([provider setup](tech/provider-setup.md#from-a-script)); setup and the model picker stay in `F103`.
+- Stored sessions stay under a limit by losing old checkpoints, saved output, and job logs
+  ([storage](tech/storage.md#order-of-work), `F135`). The daily pass, the settings, `servo storage`, `/storage`,
+  `servo session keep`, and `/sessions keep` are built. The owner decided that core does it and a plugin only lists its files (`Manifest::with_extras`), that the
+  action words go under `/sessions`, and two changes for [workflows](tech/workflows.md#past-runs): files of finished runs can be
+  trimmed, and an open session's limit counts what its agents save.
+- Planned: built-in providers bring a preferred API, `messages` for Anthropic, and a default prompt
+  caching strategy (`S798`, [provider setup](tech/provider-setup.md#defaults-by-provider)). The strategy is open.
+- A forced `tool_choice` is refused for a Claude model that rejects one (`S797`,
+  [provider APIs](tech/provider-apis.md#request-settings)), checked against Anthropic's documentation.
+- A provider's error states its kind (`S796`), so the log tells `rate_limit`, `overloaded`, `server`,
+  `invalid_key`, and `invalid_request` apart ([provider APIs](tech/provider-apis.md#errors)). The table there
+  no longer has a spend limit or a too-long input for `generate_content`, which Google does not tell apart.
+- The owner kept `agent run`, and the [`agent` command's](tech/subagents.md#the-agent-command) summary and help now prefer
+  `start` over it for most uses. `run` is for piping the answer into another command.
+- The dark `dark` TUI theme moved to a `#17151c` page, `#231f29` band, and `#2f293a`
+  selected fill, and the docs dark surfaces moved with it ([TUI design](DESIGN.md#themes)).
+- `--allow` and `--deny` of a [detached run](tech/detached-sessions.md#servo-run---detach) end with the run, and a run with one
+  of them or `--agent` does not log `--approve always`. A locale with another character set than the
+  [permission check](tech/permissions.md) reads is unreadable there, and no [named shell](tech/named-shells.md) keeps it.
+- [Detached sessions](tech/detached-sessions.md) are delivered: every session of a terminal runs in a process of its own.
+  [ADR-0062](adr/0062-a-session-has-its-own-host.md) is accepted, the spec names the tests of each area, and the
+  [sessions screen](tech/sessions-screen.md) keeps unsent text coming back. Outliving a Linux logout is a new slice of `F160`.
+- [`servo run --detach`](tech/detached-sessions.md#servo-run---detach) leaves a run to a process of its own, and `--name` names
+  the session of any run. The log has the run from `run.started` to `run.ended`, so a crash keeps its terms and `wait` needs
+  nothing else. This is the first command that ships and starts such a process. `--on-ask wait` is still to come.
+- A command that opens another session [leaves the one on screen](tech/detached-sessions.md#leaving-and-coming-back) as
+  `/detach` does when that one has a process of its own, and the new one says what goes on there. `/fork` works during a
+  turn there. A host waits for a slash command that is still at work after its session [ended](tech/detached-sessions.md#when-a-host-ends).
+- A message whose own turn is stopped while it waits for the provider's key, or that a hook refuses, returns to the
+  [prompt](tech/surfaces.md#messages-that-wait) with the ones behind it. The files of an edited message return with
+  its words. The words of one that is on its way to the prompt when the terminal quits go to the input history.
+- [`servo session send`](tech/detached-sessions.md#sending-from-a-script) gives a running or saved session a message, and
+  [`servo session wait`](tech/detached-sessions.md#waiting-from-a-script) waits until one is finished and exits as a run would.
+  `--from NAME`, on `servo run` too, marks text from somewhere else: an `outside.message`, a kind of its own that is never the
+  owner speaking. The owner approved the commands, their output, and the event.
+- A person [leaves a session](tech/detached-sessions.md#leaving-and-coming-back) that has a process of its own with
+  `/detach`, or with the new first row of the `/quit` question, and `session.on_disconnect` says what a lost terminal
+  does. That process [ends by itself](tech/detached-sessions.md#when-a-host-ends) when nobody needs it, and in order at a
+  signal. The program that ships starts no such process yet.
+- The dock of the terminal shows the session's own [messages that wait](tech/surfaces.md#messages-that-wait), those of other
+  terminals and those that were never sent included. `edit_first_queued`, `edit_last_queued`, and `clear_queue` open and drop
+  them, and `send` has [`front`](tech/protocols.md#session-connection) for a client that puts one back. The owner approved the keys and the field.
+- The terminal shows a session [from its newest messages back](tech/surfaces.md#a-long-session), and loads older ones as
+  the person scrolls up to them, so joining one takes as long at 10,000 messages as at 100. `/copy` and `/new` read no more
+  of it than they need.
+- [`servo session ls`](tech/detached-sessions.md#leaving-and-coming-back) says what each running session does, `servo session
+  stop` ends them, and `servo session resume` joins one that runs. A start says in a line what else runs. The program that ships
+  starts no session in a process of its own yet, so these find none there. Whoever connects to a session
+  [makes sure of its process](tech/detached-sessions.md#security) first.
+- A session that gets a worktree with its first message [moves inside its host](tech/detached-sessions.md#finding-and-starting-a-host),
+  and every terminal goes along. [`place`](tech/protocols.md#where-a-session-goes-on) asks for it, and is approved. Moving
+  is a switch to another session that the same process serves, so no connection has to outlive the session it is of. In one
+  process too, the name and the messages that wait now go along.
+- Commands reach the SSH agent and the screen of the [terminal that attached last](tech/detached-sessions.md#the-environment)
+  and is still there. `hello` has an `env` for five variables, which is approved, and only a surface sends it.
+- No command can read or write a [lock file](tech/executors.md#macos-containment) of Servo's, the lock of its own session
+  included. `flock` needs a file that is only open for reading, so a command could hold one and have Servo wait forever. Every
+  wait for a lock now has a [limit](tech/quality.md#failure-modes) and an error that names the lock, and `servo run`,
+  `servo secret`, and `servo mcp` say on stderr that they [wait for the keychain](tech/plugin-system.md).
+- The session reads the [files and skills a message names](tech/sessions.md#names-in-a-message), in place of the
+  terminal, so a surface over a connection sends the same. Whoever sends a message marks where a person typed a
+  name (`Input::expand`, `expand` in `send` and `steer`), and `complete` finishes one. The owner approved both,
+  and that a message which waits is read when its turn starts, by when a file can have changed.
+- A lock on a [copy of the program](tech/detached-sessions.md#versions-and-updates) is on a file in `~/.servo/run/programs/`. A
+  sandboxed command can read the copies, so on them it could take the lock itself and block every later start. A copy has mode
+  `0500`, and every wait for a lock has a limit.
+- A [question from an agent](tech/permissions.md#questions-from-agents) shows its name cut to 40 characters without
+  spaces, since a model chose it, and the folder a link leads to. A reader that falls behind is told the last
+  [`session.attention`](tech/protocols.md) again.
+- What a [host file](tech/detached-sessions.md#finding-and-starting-a-host) says is checked as it is read, since any program of
+  the owner can write one. The spec lists all of its fields, and how long a start waits for an update.
+- A plugin can write spoken text into the prompt field through `Registry::dictation`
+  ([plugin system](tech/plugin-system.md#other-contribution-traits)), the prompt side of voice input
+  (`F128`). `prompt.dictate` is `Ctrl+T`. `parakeet-rs` is out of the runtime trial, because its files are
+  over the download limit ([ADR-0055](adr/0055-local-voice-input.md#the-trial)).
+- The `voice` plugin is built ([voice input](tech/voice.md)), with `/voice` and `servo voice rm`. The owner approved
+  downloading NVIDIA's program beside the model. In the trial (`S533`) it keeps every limit but memory, about 1.6 GB
+  against 1 GB ([numbers](adr/0055-local-voice-input.md#the-trial)). The owner accepted that, and ADR-0055, and
+  tried it with a real microphone, which delivers `F128`. A status says when the model loads.
+- [Named shells](tech/named-shells.md) (`F34`) are delivered, and [ADR-0060](adr/0060-named-shells-are-saved-state.md) is
+  accepted. `BASH_COMPAT` and `POSIXLY_CORRECT` joined the variables that are never kept. The owner decided that a
+  permission question records the names of the variables a shell changed, and that nothing else does.
+- `servo completions <zsh|bash|fish>` completes commands, flags, and stored names (`F171`). The owner approved a script that
+  asks the installed `servo` on each Tab, over one with the commands written into it
+  ([shell completions](tech/surfaces.md#shell-completions)).
+- Drafted [workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)). The owner
+  approved the design. The model may start one only with their yes, until an `allow` entry turns that off. It also has fixed
+  choices, one agent for every round of a loop, past runs, `wake` to look in on a run, and a start from an [automation](tech/automations.md#starting-a-workflow). A second review
+  against the code changed where the start is asked about, what a command of a workflow can write, and when trust is compared.
+- Added `F177`: trust is to cover the scripts, references, and assets of a project's skills, and not only their
+  `SKILL.md` ([roadmap](roadmap/open/e05-plugins.md)).
+- Goals (`F175`) and loops (`F176`) are no longer deferred. The owner wants each as a feature of its own, at a low
+  priority. Neither has a design yet ([roadmap](roadmap/open/e05-plugins.md)).
+- [Further start options](tech/starting-sessions.md#further-options) are built (`F172`). The owner approved the event
+  `session.read_only` for `--read-only`, and `attachments` and `notice` on `FrontendStart` for `--attach` and `--simple`.
+  The placeholder of [terminal attachments](tech/terminal-attachments.md) came with `--attach`; the ways to attach in an open
+  terminal remain (`S229`).
+- The owner decided that `--read-only` starts with a warning, not a refusal, where no sandbox can
+  [enforce it](tech/starting-sessions.md#--read-only), which includes Linux.
+- Placeholder plugin crates hold the crates.io names for ACP, auto-merge, automations, and workflows
+  ([crate map](ARCHITECTURE.md#workspace-and-crates)). They have no functionality, and the owner chose to
+  publish them with the next release.
+- The prompt field has [vim editing](tech/vim-editing.md) with `tui.editing_mode` (`S300`), which completes the
+  keybindings (`F93`). The owner asked for the scroll keys on every screen with it: the transcript's keys for a line, half a
+  page, a page, and the ends now [work in pickers, pages, and lists](tech/surfaces.md#scroll-keys) too.
+- Administration from the shell (`F170`) is delivered, with `servo config ls|get --resolved`, `servo mcp logout`,
+  `servo mcp add-json`, and `servo session ls --limit` ([commands](tech/surfaces.md#cli-surface)). A resolved listing shows
+  permissions, MCP servers, and hooks as they are applied, which is not how the layers merge.
 - An agent's permission question goes to the owner of its top session (`S516`), which completes command
   permissions (`F38`) and `M8`. The owner approved the `agent` field of `permission.requested` and
   `prompt.answer_agent` on `Ctrl+Y`. The box waits for an empty prompt field, one answer settles every
@@ -18,12 +389,79 @@
   in place of 150 ([quality](tech/quality.md#performance-targets)).
   Commands, placing, and opening a session run [beside the loop](tech/surfaces.md#work-beside-the-loop),
   so keys and frames go on, and every box of a command takes an answer only once it has stood.
+- A [message that waits](tech/sessions.md#messages-that-wait) is recorded only once the provider's key has been read, so a
+  key that is still in the keychain cannot reach the log in it. An interrupt ends that wait and gives the message back. What is
+  [still not covered](tech/quality.md#security) is a key that could not be read or that nothing has used yet.
+- The order of [messages that wait](tech/sessions.md#messages-that-wait) is the same in the log as on screen while a turn's last
+  hooks run: its inbox shuts before `turn.finished`, and a message to the front goes ahead of what the turn left unread. A message
+  whose turn is interrupted while the session starts is [not recorded](tech/providers.md), because nobody has read the key yet.
+- `FrontendServices` gains `done()`, with which a command from any plugin says that it did its work, so the
+  [lines held behind it](tech/surfaces.md#held-lines) go out. Every built-in command whose only sign of success is a
+  notice calls it, such as `/branch`, `/worktree rm`, `/jobs kill`, and `/mcp add`, and so does `/undo`.
+- A terminal whose session runs in a [process of its own](tech/detached-sessions.md#what-crosses-the-connection) asks that
+  process for the session's agents, permissions, slash commands, status line, and prompt decorations. The answer to
+  [`slash.run`](tech/protocols.md#session-connection) says whether the command did its work (`done`), and `state.activity` has
+  what [counts as running](tech/detached-sessions.md#what-counts-as-running) (`standing`). The text of a page's row is
+  [read beside the loop](DESIGN.md#page).
+- The reason a plugin's hook gives for a stop is [redacted](tech/plugin-system.md) before it is logged or shown, like the
+  rest of the log. So are its hint, the error of a fault, and what a plugin says with `warn`, `notice`, and `progress`.
+- An [interrupt over a connection](tech/protocols.md#session-connection) reaches every message sent before it, as it does in one
+  process: those that still upload their files, and those that go in pieces, too. It still waits for none of them.
+- What changed in `state` while a client opens a session is [told after the events](tech/protocols.md#session-connection) that
+  led to it, no longer with the answer to `open`. A client that saw a turn end in between showed it without its reply.
+- A session whose log cannot be written says [no more events](tech/protocols.md#session-connection), so a client takes the end of
+  a turn from `state` alone then. It waited forever for a turn that a job had started.
+- Listing the [stored secrets](tech/surfaces.md) waits for nobody. The names are read from a file that is only ever
+  replaced as a whole, so no lock is needed to read it.
+- Servo does not stay for the [keychain](tech/quality.md#failure-modes) when it ends. A read of a secret that still
+  waits, for another Servo or at the system's own prompt, is given up. A change of one, like everything else that is
+  being written, is still seen through, and `servo run` then says so and ends at a second signal.
+- A host that was killed leaves its [sockets](tech/detached-sessions.md#finding-and-starting-a-host), and the next
+  host that starts clears them. All sockets of a process now share the first part of their name.
+- A [client that misbehaves](tech/protocols.md#session-connection) has limits: 256 calls that wait for their answers,
+  and 4 KiB for the reason to refuse a command. When a session ends, whatever a client still waits for shares one
+  deadline of 5 seconds, so it hears of the ending rather than taking its host for lost.
+- The mode a project asks for is an [object with names](tech/protocols.md#session-connection) in what a host tells of
+  its permissions, `{mode, file}` in place of an array of two, which could never gain a field. In the SDK it is
+  `ProjectMode`.
 
 ## 2026-12-24
 
+- Core speaks the OpenAI Responses API (`responses`, `S24`). [Provider APIs](tech/provider-apis.md#responses)
+  now also says which settings it refuses, what `prompt_cache_key` costs on newer models, and that a
+  fork keeps its source's key. `S24` also takes the thinking rule for every API from `S554`, which
+  keeps only the notice.
+- Core speaks Google's Generate Content API (`generate_content`, `S529`).
+  [Provider APIs](tech/provider-apis.md#generate_content) now also gives its URL and key header, the
+  settings it refuses, the form of structured answers, and how the other endings are read. That form
+  follows the host, and `model.request.dialect.google_response_format` records it. Google
+  reports a wrong key as a 400, which Servo shows as a 401.
+- A 402 whose envelope says `insufficient_quota` is an exhausted quota, as a 429 already was
+  ([providers](tech/providers.md)).
+- Core speaks the Google Interactions API (`interactions`, `S553`). It uses the stable `v1` URL and sends
+  no `Api-Revision` header, which replaces the fixed revision. [Provider APIs](tech/provider-apis.md#interactions)
+  now also covers how files, endings, and calls from other providers are sent, checked against
+  Google's documentation, and which settings are refused.
+- On the new APIs what agents answered goes out as plain user text, a compaction summary is asked
+  for with the model's output limit, and `context` counts the thinking they are sent back.
+- A reply from an API other than `chat_completions` records `reasoning_field: "native"`, so its
+  thinking is not sent to a `chat_completions` endpoint that names no shape for it
+  ([providers](tech/providers.md)). A reader of schema 7 cannot parse that value, so the event log
+  moves to schema 8.
+- The owner ruled out `servo session attach`, also as an alias: `servo session resume` will join a session that is running and
+  open one that is saved ([ADR-0062](adr/0062-a-session-has-its-own-host.md), which amends
+  [ADR-0092](adr/0092-a-session-is-found-from-its-checkout.md)). Detached sessions (`F136`) no longer wait for notifications (`F154`).
 - [Start and resume options](tech/starting-sessions.md) (`F169`) are delivered, with `servo worktree ls|rm`, `trust ls` and
   `revoke`, `mcp enable|disable`, `usage --here`, and `permissions check` of [`F170`](tech/surfaces.md#cli-surface). The owner
   approved `FOLDER_MOVED_NOTE` in [the SDK](tech/starting-sessions.md#what-the-sdk-gains).
+- [Messages that wait](tech/sessions.md#messages-that-wait) are in the log from the moment they are queued, and so is what
+  becomes of them (`F136`). What a stop or a crash left waiting is listed as unsent when the session is opened again, and never
+  starts by itself. The [event schema](tech/protocols.md#event-schema) is version 7, so an older Servo refuses such a session instead
+  of leaving the messages out.
+- The [session connection](tech/protocols.md#session-connection) carries agents, permission answers, the permission mode, and
+  the progress line of a slash command. `state` gained `permissions`, `agents`, and `surfaces`, and `hello` counts agents and
+  slash commands. The host writes what "always" allows, once the session has taken that answer: a hook or an interrupt that
+  was first leaves no entry behind. Session limits are not a group of their own: the status line has them.
 - A link in what a model endpoint sends back keeps its site, where the whole link used to read `[redacted]`, and a
   connection failure names the URL it tried ([ADR-0095](adr/0095-a-link-in-an-endpoints-error-keeps-its-site.md)).
   The hint under it no longer prints a password or query key written into `base_url`.
@@ -48,6 +486,13 @@
   is an alias of `resume`, `session rm` leads and `delete` is its alias, and `run --name`, `session wait --progress`,
   `automation test`, and `servo -s --cwd` are new. Shell completions (`F171`) are no longer deferred. The [command table](tech/surfaces.md#cli-surface) lists the planned session
   commands it had left out.
+- Built `S579`: the slash commands that act on a session are the `commands` plugin, linked with or without the terminal, and
+  a command says [which side it is for](tech/detached-sessions.md#slash-commands-move) when it registers.
+- Built the events behind [notifications](tech/visibility.md#notifications) (`F154`): core decides when a session needs its
+  owner, stopped with an error, or has finished, and broadcasts `session.attention`. `Needs you: keychain` joins the fixed
+  lines. `SessionRef::standing()` gives [finished and empty](tech/detached-sessions.md#what-counts-as-running), and `servo run`
+  uses it. The work counts from the owner's last message or the last agent they started, and an agent's own session
+  announces like any other when the owner opens it. The terminal does not show a notification yet.
 - Built `S590`: an `allow` entry that spells out an MCP server and a tool, such as `"mcp-github search_issues"`, opens the
   tool to [read-only agents](tech/subagents.md#read-only-agents) when the server does not tag it. A broader entry does not, by
   owner decision. In `manual`, a tool that a read-only agent may not call is refused
@@ -103,7 +548,7 @@
   fork is trusted as any linked worktree is, trimming spares what `/diff` compares with, and
   `--on-ask wait` needs `--detach`.
 - Five terminal features have a design the owner approved; nothing is built.
-  [Session preferences](tech/session-preferences.md) (`F94`) says where a session's model, effort,
+  Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
   a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
@@ -156,6 +601,13 @@
 
 ## 2026-12-23
 
+- Provider APIs are built into core and not plugins ([ADR-0089](adr/0089-provider-apis-are-built-into-core.md)),
+  which supersedes ADR-0004. It covers `messages`, `responses`, `interactions`, `generate_content`,
+  and `systemone`. `S23` takes the thinking rule for `messages` from `S554`.
+- Nothing in the plan tests against a real provider. `S555` and `task test:live` are gone, and the
+  owner tries each API by hand.
+- Core speaks the Anthropic Messages API (`messages`, `S23`). [Provider APIs](tech/provider-apis.md#messages)
+  now also says how it sends calls that another provider's model made and which settings it refuses.
 - Shipped command permissions (`F38`), all but questions from an agent (`S516`) and allowing an untagged
   MCP tool by name for a read-only agent (`S590`). An agent follows the permissions of the session that
   started it, and what would ask is refused in it. [ADR-0054](adr/0054-command-permissions.md) is

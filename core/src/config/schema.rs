@@ -141,6 +141,9 @@ pub(super) enum Node {
     Any(Form),
     /// An object with exactly these keys.
     Object(&'static [Entry]),
+    /// One of these strings, or a time such as `10m`. The extractor owns the check, as it
+    /// does for `OneOf`.
+    OneOfOrTime(&'static [&'static str]),
     /// One of these strings, or an object with exactly these keys. The extractor
     /// owns the check of the string, as it does for `OneOf`.
     OneOfOrObject(&'static [&'static str], &'static [Entry]),
@@ -160,6 +163,10 @@ pub(super) enum Form {
     SignedInteger,
     /// `"text"`, `"json_object"`, or a `json_schema` object.
     ResponseFormat,
+    /// A number of columns, or `"full"`.
+    Width,
+    /// A list of templates and programs.
+    RowEntries,
 }
 
 /// The `reasoning.echo` tokens, held to the extractor's by a test.
@@ -169,6 +176,9 @@ const ECHOES: &[&str] = &[
     "reasoning_details",
     "none",
 ];
+
+/// What `tui.notifications.on` can name.
+pub(super) const NOTIFIED_OF: &[&str] = &["needs_you", "error", "finished"];
 
 /// The `caching.mode` tokens, held to [`CacheMode`](super::CacheMode) by a test.
 const CACHE_MODES: &[&str] = &["prefix", "markers", "none"];
@@ -208,8 +218,21 @@ const CACHING: Node = Node::Object(&[
         "mode",
         UserOnly,
         Reload,
-        doc(Text("`prefix`"), "How the endpoint's prompt cache is fed."),
+        doc(
+            Text("`markers` for the `messages` API, else `prefix`"),
+            "How the endpoint's prompt cache is fed.",
+        ),
         Node::OneOf(CACHE_MODES),
+    ),
+    entry(
+        "ttl",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`5m`"),
+            "How long the `messages` API keeps a cache entry: `5m` or `1h`.",
+        ),
+        Node::String,
     ),
     entry(
         "read_per_mtok",
@@ -351,6 +374,27 @@ const MODEL_PROFILE: Node = Node::Object(&[
         Node::String,
     ),
     entry(
+        "display_name",
+        UserOnly,
+        Reload,
+        doc(
+            Text("The model's own name, when Servo knows it, else its ID"),
+            "What Servo calls the model where a person reads it, such as the status line.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "backup",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`model.backup`"),
+            "Models to go on with, in order, when this one's provider is down or limits the \
+             rate. An empty list means none.",
+        ),
+        Node::Strings,
+    ),
+    entry(
         "context_window",
         UserOnly,
         Reload,
@@ -374,25 +418,86 @@ const MODEL_PROFILE: Node = Node::Object(&[
         ),
         CACHING,
     ),
+    entry(
+        "flag_above",
+        UserOnly,
+        Reload,
+        doc(
+            Text("`0.22` for Jev and `0.2` for any other decision model"),
+            "For a decision model that reviews commands: the probability from which its \
+             answer counts as a risk, above 0 and at most 0.5. An answer that excuses \
+             something counts from one minus it.",
+        ),
+        Node::Number,
+    ),
 ]);
 
 const PROVIDER: Node = Node::Object(&[
+    entry(
+        "preset",
+        UserOnly,
+        Reload,
+        doc(
+            Text(
+                "The built-in provider at `base_url`, when `api` is unset too and Servo has \
+                 one there",
+            ),
+            "The built-in provider this entry takes its API, address, and caching from. \
+             Any key beside it wins. `servo provider add` lists the names.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "display_name",
+        UserOnly,
+        Reload,
+        doc(
+            Text("The provider's own name, when Servo knows it"),
+            "What Servo calls the provider where a person reads it. Commands, flags, and this \
+             file keep its name here.",
+        ),
+        Node::String,
+    ),
     entry(
         "api",
         UserOnly,
         Reload,
         doc(
-            Json(r#""chat_completions""#),
+            Text("What the built-in provider prefers, else `chat_completions`"),
             "The encoder that speaks this endpoint's dialect.",
         ),
         Node::String,
     ),
     entry(
+        "api_by_model",
+        UserOnly,
+        Reload,
+        doc(
+            Json("{}"),
+            "The API of the models a pattern matches, over `api`. `*` is any run of \
+             characters, `/` included, and the pattern with the most other characters wins.",
+        ),
+        Node::Map(&Node::String),
+    ),
+    entry(
         "base_url",
         UserOnly,
         Reload,
-        doc(Unset, "The endpoint root, including its API prefix."),
+        doc(
+            Text("The built-in provider's, when `preset` names one"),
+            "The endpoint root, including its API prefix.",
+        ),
         Node::String,
+    ),
+    entry(
+        "base_url_by_api",
+        UserOnly,
+        Reload,
+        doc(
+            Json("{}"),
+            "The endpoint root of one API, for a provider that serves each at its own.",
+        ),
+        Node::Map(&Node::String),
     ),
     entry(
         "api_key_env",
@@ -406,7 +511,10 @@ const PROVIDER: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(
-            Text("`provider/<name>` when `api_key_env` is unset too"),
+            Text(
+                "`provider/<name>` when `api_key_env` is unset too, and no key for a \
+                 built-in provider on this machine",
+            ),
             "The secret name holding the key.",
         ),
         Node::String,
@@ -483,6 +591,85 @@ static PLUGIN: Entry = entry(
     ]),
 );
 
+/// The keys of a line: three lists, or the program that prints all of it.
+const fn row_line(left: &'static str, right: &'static str) -> [Entry; 8] {
+    [
+        entry(
+            "left",
+            Project,
+            Reload,
+            doc(
+                Json(left),
+                "Templates at the left edge, such as `\"{model}\"`, or programs.",
+            ),
+            Node::Any(Form::RowEntries),
+        ),
+        entry(
+            "center",
+            Project,
+            Reload,
+            doc(Json("[]"), "Templates in the middle, or programs."),
+            Node::Any(Form::RowEntries),
+        ),
+        entry(
+            "right",
+            Project,
+            Reload,
+            doc(Json(right), "Templates at the right edge, or programs."),
+            Node::Any(Form::RowEntries),
+        ),
+        entry(
+            "command",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "The absolute path of a program that prints the whole line, in place of the \
+                 three lists.",
+            ),
+            Node::String,
+        ),
+        entry(
+            "args",
+            UserOnly,
+            Reload,
+            doc(Unset, "The arguments of that program."),
+            Node::Strings,
+        ),
+        entry(
+            "refresh_s",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "The fewest seconds between two runs, 1 to 3600. 5 when left out.",
+            ),
+            Node::Integer,
+        ),
+        entry(
+            "every_s",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "Run it again after this many seconds though nothing it reads has changed, 1 to \
+                 3600.",
+            ),
+            Node::Integer,
+        ),
+        entry(
+            "timeout_s",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "The seconds after which a run is stopped, 1 to 30. 2 when left out.",
+            ),
+            Node::Integer,
+        ),
+    ]
+}
+
 const TUI: Node = Node::Object(&[
     entry(
         "bash_verbosity",
@@ -523,6 +710,175 @@ const TUI: Node = Node::Object(&[
              session opens.",
         ),
         Node::OneOf(&["steer", "queue"]),
+    ),
+    entry(
+        "editing_mode",
+        UserOnly,
+        NextSession,
+        doc(
+            Json(r#""default""#),
+            "How keys edit the line in the prompt field. `vim` gives it an INSERT and a \
+             NORMAL mode, where plain characters are commands. Read when a session opens.",
+        ),
+        Node::OneOf(&["default", "vim"]),
+    ),
+    entry(
+        "diff_tint",
+        UserOnly,
+        NextSession,
+        doc(
+            Json("true"),
+            "Whether `/diff` fills added and removed lines with a color. It does only where \
+             the terminal has full color. Read when a session opens.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "start",
+        UserOnly,
+        NextSession,
+        doc(
+            Json(r#""new""#),
+            "What `servo` with nothing after it opens: `new` starts a session, and `sessions` \
+             shows the list of sessions, where `Ctrl+N` starts one. It opens a new session \
+             when an option or a prompt comes with it.",
+        ),
+        Node::OneOf(&["new", "sessions"]),
+    ),
+    entry(
+        "thinking_verbosity",
+        Project,
+        Reload,
+        doc(
+            Json(r#""line""#),
+            "How much of a thought shows while the model has it. `line` keeps to one row and \
+             shows the start of the thought's newest line; `block` shows the thought as it \
+             arrives, in at most half the height of the terminal.",
+        ),
+        Node::OneOf(&["line", "block"]),
+    ),
+    entry(
+        "max_width",
+        UserOnly,
+        Reload,
+        doc(
+            Json("120"),
+            "The most columns the conversation takes, 60 or more. In a wider terminal it sits \
+             in the middle. `\"full\"` takes the whole width. A screen that a command opens, \
+             such as `/diff`, always takes the whole width.",
+        ),
+        Node::Any(Form::Width),
+    ),
+    entry(
+        "tips",
+        UserOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether a new session shows a tip above the prompt until the first message.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "max_completions",
+        UserOnly,
+        Reload,
+        doc(
+            Json("8"),
+            "The most options the list over the prompt shows at once while you type a command, \
+             a skill, or a file, up to 32. The rest scroll. `0` turns the list off.",
+        ),
+        Node::Integer,
+    ),
+    entry(
+        "components",
+        Project,
+        Reload,
+        doc(
+            Unset,
+            "What the title line and the status line show. A project may arrange values, and \
+             only user config may name a program.",
+        ),
+        Node::Object(&[
+            entry(
+                "titleline",
+                Project,
+                Reload,
+                doc(Unset, "The first row of the terminal."),
+                Node::Object(&row_line(
+                    r#"["{cwd} {branch}"]"#,
+                    r#"["{context.percent} context", "{cost}"]"#,
+                )),
+            ),
+            entry(
+                "statusline",
+                Project,
+                Reload,
+                doc(Unset, "The last row of the terminal."),
+                Node::Object(&row_line(
+                    r#"["{vim}", "{model}", "{effort}"]"#,
+                    r#"["{hints}"]"#,
+                )),
+            ),
+        ]),
+    ),
+    entry(
+        "notifications",
+        UserOnly,
+        NextSession,
+        doc(
+            Unset,
+            "How you are told that a session wants you while you look elsewhere.",
+        ),
+        Node::Object(&[
+            entry(
+                "method",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#""auto""#),
+                    "How the terminal tells you while it is not in front. `auto` shows a \
+                     notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell \
+                     in any other; `bell` always rings the bell; `off` does nothing.",
+                ),
+                Node::OneOf(&["auto", "bell", "off"]),
+            ),
+            entry(
+                "on",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#"["needs_you", "error", "finished"]"#),
+                    "What you are told of: that something waits for your answer, that a turn \
+                     failed or was stopped, or that the work is done.",
+                ),
+                Node::StringsOf(NOTIFIED_OF),
+            ),
+            entry(
+                "min_work_s",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json("30"),
+                    "Seconds the work has to take for `finished` to tell you. Work in which \
+                     an agent ran always does.",
+                ),
+                Node::Integer,
+            ),
+            entry(
+                "detached",
+                UserOnly,
+                NextSession,
+                doc(
+                    Json(r#""system""#),
+                    "What tells you that a session that no terminal shows needs you, stopped \
+                     with an error, or finished. `system` shows a notification of the \
+                     system, with `osascript` on macOS and `notify-send` on Linux; `off` \
+                     shows none.",
+                ),
+                Node::OneOf(&["system", "off"]),
+            ),
+        ]),
     ),
     entry(
         "disabled",
@@ -566,8 +922,46 @@ const MODEL: Node = Node::Object(&[
         "decision",
         Project,
         Reload,
-        doc(Text("the default model"), "Lightweight decision calls."),
+        doc(
+            Text("the default model"),
+            "Lightweight decision calls. It takes a decision model too, which is one asked \
+             over the `systemone` API.",
+        ),
         Node::String,
+    ),
+    entry(
+        "permissions",
+        UserOnly,
+        Reload,
+        doc(
+            Text("your own `model.decision`, then your default model"),
+            "The model that reviews commands when `permissions.mode` is `auto`. It takes a \
+             decision model too. What a project file sets for the other roles is not used \
+             for this.",
+        ),
+        Node::String,
+    ),
+    entry(
+        "backup",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "Models to go on with, in order, when the provider of the one in use is down or \
+             limits the rate. A model's own `backup` list is used instead of this one.",
+        ),
+        Node::Strings,
+    ),
+    entry(
+        "backup_switch",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""auto""#),
+            "`auto` goes on with a backup model by itself. `ask` asks you first, and does not \
+             switch when nobody can answer.",
+        ),
+        Node::OneOf(&["auto", "ask"]),
     ),
 ]);
 
@@ -814,19 +1208,133 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
-const SESSION: Node = Node::Object(&[entry(
-    "auto_title",
-    Project,
-    NextSession,
-    doc(
-        Json("true"),
-        "Title a new session from its first message. The message is sent once to the \
-         `summarizer` model role (the default model when none is set) for a title of a few \
-         words, which a listing shows instead of the first line of the message. `false` \
-         makes no request.",
+/// What a storage pass does over the limit, held to
+/// [`OverLimit`](super::OverLimit) by a test.
+pub(super) const OVER_LIMIT: &[&str] = &["trim", "warn"];
+
+const SESSION: Node = Node::Object(&[
+    entry(
+        "auto_title",
+        Project,
+        NextSession,
+        doc(
+            Json("true"),
+            "Title a new session from its first message. The message is sent once to the \
+             `summarizer` model role (the default model when none is set) for a title of a few \
+             words, which a listing shows instead of the first line of the message. `false` \
+             makes no request.",
+        ),
+        Node::Bool,
     ),
-    Node::Bool,
-)]);
+    entry(
+        "storage",
+        UserOnly,
+        Restart,
+        doc(
+            Unset,
+            "How much disk space stored sessions may take, and what Servo removes to stay \
+             under it. Conversations are never removed.",
+        ),
+        Node::Object(&[
+            entry(
+                "limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""16GiB""#),
+                    "The most that all stored sessions may take together, or `none`. A size is a \
+                     number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, \
+                     `GiB`, or `TiB` (powers of 1024).",
+                ),
+                Node::String,
+            ),
+            entry(
+                "session_limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""1GiB""#),
+                    "The most that one session and its agents may take of what `trim` can \
+                     name, also while the session is open, or `none`. Over it, the files \
+                     of the oldest turns go first, then the oldest checkpoints, then the \
+                     saved output and job logs of agents that have ended.",
+                ),
+                Node::String,
+            ),
+            entry(
+                "over_limit",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#""trim""#),
+                    "`trim` removes what `trim` lists, first by age and then from the least \
+                     recently used sessions until the total is under `limit`. `warn` removes \
+                     none of it by itself, whatever its age, and says when the total is over.",
+                ),
+                Node::OneOf(OVER_LIMIT),
+            ),
+            entry(
+                "trim",
+                UserOnly,
+                Restart,
+                doc(
+                    Json(r#"["checkpoints", "snapshots", "outputs", "jobs"]"#),
+                    "What may be removed from a stored session, in this order. `checkpoints` is \
+                     what `/undo` goes back to, `snapshots` is the files of each turn for a fork \
+                     that starts there, `outputs` is command output that was too long to \
+                     show the model, and `jobs` is the logs of background jobs. What is not \
+                     listed is never removed by itself.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "trim_after_days",
+                UserOnly,
+                Restart,
+                doc(
+                    Json("30"),
+                    "Remove what `trim` lists from every session unused for this many days, even \
+                     under the limit. `0` turns this off.",
+                ),
+                Node::Integer,
+            ),
+        ]),
+    ),
+    entry(
+        "on_disconnect",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""detach""#),
+            "What a session that runs in a process of its own does when its last terminal is \
+             lost: its window is closed, its connection drops, or it is killed. `detach` goes \
+             on without a terminal. `finish_turn` lets the turn that is running end, refuses \
+             whatever it asks you, then stops the jobs and agents and ends the session. `stop` \
+             ends it at once. The conversation is kept in every case.",
+        ),
+        Node::OneOf(&["detach", "finish_turn", "stop"]),
+    ),
+    entry(
+        "on_ask_detached",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""wait""#),
+            "What becomes of a question for you while no terminal shows its session, which then \
+             runs in a process of its own: permission to run a command, a rerun that the sandbox \
+             refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps \
+             it open until you answer. `refuse` refuses it at once, and also one that is open \
+             when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it \
+             open that long and then refuses it. It counts from when the last terminal went, or \
+             from the question if that came later. A terminal that comes back stops it, and it \
+             starts over when that one goes. The time a computer sleeps does not count, and it \
+             does not run out while you preview the session in `/sessions`. The model is told \
+             that nobody is there to answer, and goes on without it. A script that is connected \
+             is no terminal.",
+        ),
+        Node::OneOfOrTime(&["wait", "refuse"]),
+    ),
+]);
 
 const TRUST: Node = Node::Object(&[entry(
     "deny_behavior",
@@ -854,11 +1362,11 @@ const PERMISSIONS: Node = Node::Object(&[
         Reload,
         doc(
             Json(r#""all""#),
-            "What happens to a command no entry decides. `all` runs it, and `manual` asks \
-             you first. A project can choose `manual`, but not `all` when you chose \
-             `manual`.",
+            "What happens to a command no entry decides. `all` runs it, `auto` \
+             has a model review it, and `manual` asks you first. A project can choose \
+             `manual`, and nothing else.",
         ),
-        Node::OneOf(&["all", "manual"]),
+        Node::OneOf(&["all", "auto", "manual"]),
     ),
     entry(
         "commands",
@@ -912,11 +1420,54 @@ const PERMISSIONS: Node = Node::Object(&[
         Reload,
         doc(
             Json("true"),
-            "Whether `manual` runs a short built-in list of commands that cannot change \
+            "Whether `auto` and `manual` run a short built-in list of commands that cannot change \
              anything, such as `ls` and `git status`, without asking. A project can turn it \
              off, but not back on.",
         ),
         Node::Bool,
+    ),
+    entry(
+        "auto",
+        Project,
+        Reload,
+        doc(Unset, "How commands are reviewed when `mode` is `auto`."),
+        Node::Object(&[
+            entry(
+                "context",
+                UserOnly,
+                Reload,
+                doc(
+                    Json(r#""commands""#),
+                    "What the reviewing model sees. `minimal` is the command, what you typed, \
+                     and facts about the project. `commands` adds the earlier commands of the \
+                     session, and `scripts` adds the text of a script the command runs.",
+                ),
+                Node::OneOf(&["minimal", "commands", "scripts"]),
+            ),
+            entry(
+                "allow",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "What is fine, in plain words, such as `Pushing to feature branches`. It is \
+                     advice the reviewer interprets. At most 50 entries of 500 characters.",
+                ),
+                Node::Strings,
+            ),
+            entry(
+                "flag",
+                Project,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "What to be careful about, in plain words. It wins over `allow`. A project \
+                     can add entries. To stop a command whatever the reviewer says, use `deny` \
+                     in `permissions.commands`. At most 50 entries of 500 characters.",
+                ),
+                Node::Strings,
+            ),
+        ]),
     ),
     entry(
         "approval",
@@ -1210,6 +1761,7 @@ fn locate_in(
         Node::Map(inner) => inner,
         Node::String
         | Node::OneOf(_)
+        | Node::OneOfOrTime(_)
         | Node::Integer
         | Node::Number
         | Node::Bool
@@ -1519,7 +2071,9 @@ fn walk(
 ) -> Result<(), ConfigError> {
     match node {
         Node::Any(_) => Ok(()),
-        Node::String | Node::OneOf(_) => expect(value, path, source, "a string", Value::is_string),
+        Node::String | Node::OneOf(_) | Node::OneOfOrTime(_) => {
+            expect(value, path, source, "a string", Value::is_string)
+        }
         Node::Bool => expect(value, path, source, "true or false", Value::is_boolean),
         Node::Integer => expect(value, path, source, "a whole number", |value| {
             value.as_u64().is_some()
@@ -1678,11 +2232,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
                  ($SERVO_HOME/keybinds.json when set), not in config.json",
             ),
             "commands" => Some("renamed to tui.bash_verbosity; remove the old tui.commands key"),
-            "components" => Some(
-                "components are set in tui.components.titleline and \
-                 tui.components.statusline, each with left, center, and right segment \
-                 arrays; the old title_left/status_left keys are gone",
-            ),
             "title_left" | "status_left" => Some(
                 "this key was replaced by tui.components.titleline / \
                  tui.components.statusline, each with left, center, and right arrays",
@@ -1719,8 +2268,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              \"permissions\": { \"commands\": { \"git push\": \"ask\" } }",
         ),
         "session" => Some(
-            "session.auto_title is the only session setting this build reads; \
-             worktree settings are worktree.root and worktree.auto",
+            "the session settings this build reads are session.auto_title, \
+             session.on_disconnect, session.on_ask_detached, and session.storage; worktree \
+             settings are worktree.root and worktree.auto",
         ),
         "providers" if segments.contains(&"capabilities") && last == "roles" => Some(
             "roles is not a capability: model roles are chosen with model.default, \
@@ -1754,7 +2304,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         }
         "providers" if segments.contains(&"models") => Some(
             "a model profile reads default_reasoning_effort, context_window, \
-             capabilities, pricing, caching.mode, the cache rates \
+             capabilities, pricing, caching.mode, caching.ttl, the cache rates \
              caching.read_per_mtok and caching.write_per_mtok, and request \
              (tool_choice, parallel_tool_calls, response_format, strict_tools, \
              max_completion_tokens, seed)",

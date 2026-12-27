@@ -4,13 +4,15 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::protocol::ErrorKind;
+
 /// A `Result` whose error is the harness-wide [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// What an endpoint's error body says went wrong, as far as it says.
 ///
 /// Every field is optional because endpoints disagree on which they send. The
-/// strings are kept as the endpoint wrote them, so a rule that keys on one
+/// endpoint's strings are kept as the endpoint wrote them, so a rule that keys on one
 /// (`insufficient_quota`, `context_length_exceeded`) matches the endpoint's own
 /// spelling rather than a servo-defined enum that would go stale.
 ///
@@ -24,6 +26,12 @@ pub struct ApiError {
     pub code: Option<String>,
     /// The request parameter the error blames, when it names one.
     pub param: Option<String>,
+    /// The kind of failure this is, in the words the log uses for every API.
+    ///
+    /// The provider states it, because only the provider can read its API's own
+    /// codes. Without it the log records `quota` or `context_length` where the
+    /// strings above say so, and `http_status` otherwise.
+    pub error_kind: Option<ErrorKind>,
 }
 
 /// What an endpoint calls a 429 that waiting does not end.
@@ -161,6 +169,16 @@ impl Error {
         self.api_error()?.param.as_deref()
     }
 
+    /// The kind of failure the provider said this is, when it said.
+    pub fn error_kind(&self) -> Option<&ErrorKind> {
+        self.api_error()?.error_kind.as_ref()
+    }
+
+    fn is_stated(&self, kind: &str) -> bool {
+        self.error_kind()
+            .is_some_and(|stated| stated.as_str() == kind)
+    }
+
     /// The stable wire classification for this error.
     #[must_use]
     pub fn kind(&self) -> ErrorCode {
@@ -198,14 +216,17 @@ impl Error {
 
     /// Whether the endpoint refused for want of quota or credit.
     ///
-    /// Only a 429 can say so: the code lives in the same error body as a plain
-    /// rate limit, and the status is what makes the difference between the two
-    /// worth reading.
+    /// Either the provider stated that kind, or a 429 or a 402 says so in its
+    /// code or type. No other status can: the code lives in the same error body
+    /// as a plain rate limit, and the status is what makes the difference between
+    /// the two worth reading.
     pub fn is_quota(&self) -> bool {
-        self.status() == Some(429)
-            && self.api_error().is_some_and(|api_error| {
-                api_error.code.as_deref() == Some(QUOTA) || api_error.kind.as_deref() == Some(QUOTA)
-            })
+        self.is_stated(ErrorKind::QUOTA)
+            || matches!(self.status(), Some(402 | 429))
+                && self.api_error().is_some_and(|api_error| {
+                    api_error.code.as_deref() == Some(QUOTA)
+                        || api_error.kind.as_deref() == Some(QUOTA)
+                })
     }
 
     /// Whether the endpoint refused the request for being longer than the
@@ -213,7 +234,16 @@ impl Error {
     /// rather than guessing from the status.
     pub fn is_context_length(&self) -> bool {
         const TOO_LONG: &str = "context_length_exceeded";
-        self.code() == Some(TOO_LONG) || self.error_type() == Some(TOO_LONG)
+        self.is_stated(ErrorKind::CONTEXT_LENGTH)
+            || self.code() == Some(TOO_LONG)
+            || self.error_type() == Some(TOO_LONG)
+    }
+
+    /// Whether the endpoint rejected reasoning that was sent back to it, so the
+    /// same request without that reasoning could succeed. A provider whose API
+    /// says this only in words sets the code itself.
+    pub fn is_thinking_rejected(&self) -> bool {
+        self.code() == Some("invalid_thinking")
     }
 
     fn api_error(&self) -> Option<&ApiError> {
@@ -587,8 +617,14 @@ fn api_error(
     code: Option<String>,
     param: Option<String>,
 ) -> Option<Box<ApiError>> {
-    (kind.is_some() || code.is_some() || param.is_some())
-        .then(|| Box::new(ApiError { kind, code, param }))
+    (kind.is_some() || code.is_some() || param.is_some()).then(|| {
+        Box::new(ApiError {
+            kind,
+            code,
+            param,
+            error_kind: None,
+        })
+    })
 }
 
 impl From<ProviderError> for Error {

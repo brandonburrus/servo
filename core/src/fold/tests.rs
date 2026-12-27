@@ -114,11 +114,13 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
 
 fn user(msg_id: &str, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -169,6 +171,7 @@ fn finished(call_id: &str, exit_code: Option<i32>) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(1200, "a.txt".to_owned())
             .with_exit_code(exit_code)
@@ -307,6 +310,7 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
             CommittedPayload::ToolFinished {
                 call_id: CallId::from("call_1"),
                 shell_reset: false,
+                shell: servo_agent_sdk::protocol::ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(3, String::new())
                     .with_exit_code(Some(0))
@@ -872,6 +876,9 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
                 provider: "first".to_owned(),
                 model: "one".to_owned(),
                 api: "chat_completions".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             },
         ),
         committed(
@@ -880,6 +887,9 @@ fn the_last_model_change_is_the_one_a_resume_reaches() {
                 provider: "second".to_owned(),
                 model: "two".to_owned(),
                 api: "chat_completions".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             },
         ),
     ];
@@ -900,6 +910,7 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
             CommittedPayload::ToolFinished {
                 call_id: CallId::from("call_1"),
                 shell_reset: false,
+                shell: servo_agent_sdk::protocol::ShellRecord::default(),
                 cwd: None,
                 outcome: servo_agent_sdk::protocol::ExecOutcome::new(1, output.to_owned())
                     .with_exit_code(Some(0))
@@ -1075,8 +1086,12 @@ fn a_length_is_measured_as_the_text_would_render() {
         content: Vec::new(),
         name: None,
     };
+    let words = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let outside = Message::outside("mail", vec![words("[begins]\n"), words("hello")]);
 
-    for message in [user, assistant, developer, empty] {
+    for message in [user, assistant, developer, empty, outside] {
         assert_eq!(text_len(&message), message.text().len(), "{message:?}");
     }
 }

@@ -1,0 +1,24 @@
+# How many restore points are kept is the owner's to say: a project file that sets
+# it stops the run before the model is asked anything. Which files a checkpoint
+# skips, a trusted project may say.
+reply:
+  - text: "skips data"
+actions:
+  - run: ["trust", "grant"]
+    write:
+      .servo.json: '{"checkpoints": {"max_history": 1}}'
+  - run: ["run", "keep one"]
+  - run: ["trust", "grant"]
+    write:
+      .servo.json: '{"checkpoints": {"exclude": ["data/"]}}'
+  - run: ["run", "skip data"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+    - exit: 2
+      stderr_contains:
+        - "sets checkpoints.max_history, which only user config may set"
+    - exit: 0
+    - exit: 0
+      stdout_contains: ["skips data"]

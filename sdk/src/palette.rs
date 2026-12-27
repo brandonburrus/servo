@@ -12,6 +12,9 @@ pub use crate::theme::{
     Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex,
 };
 
+/// How much of a [tint](Palette::tint) is the role's tone, in percent.
+const TINT: u16 = 15;
+
 /// Whether `NO_COLOR`, as the environment holds it, turns colour off.
 fn asks_for_no_colour(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty())
@@ -136,6 +139,35 @@ impl Palette {
             },
             role => Paint::Foreground(self.tone(role)),
         }
+    }
+
+    /// A quiet fill in the hue of `role`, for a row that has text of any color on it.
+    ///
+    /// It is the page with a little of the role's tone in it, so it follows the theme. Only
+    /// a terminal with exact tones has one: any of the 16 slots would be loud enough to
+    /// drown the text.
+    #[must_use]
+    pub fn tint(&self, role: Role) -> Paint {
+        let tone = match role {
+            Role::Page | Role::Band | Role::Selected => None,
+            role => self.theme.role(role),
+        };
+        let Some(tone) = tone.filter(|_| !self.plain && !self.slots) else {
+            return Paint::Plain;
+        };
+        // Without a page of its own the theme was still made for one of these.
+        let page = self.theme.page().unwrap_or(match self.theme.ground() {
+            Ground::Dark => (0x17, 0x15, 0x1c),
+            Ground::Paper => (0xff, 0xff, 0xff),
+        });
+        let mixed = |page: u8, tone: u8| {
+            ((u16::from(page) * (100 - TINT) + u16::from(tone) * TINT) / 100) as u8
+        };
+        Paint::Background(Tone::Rgb(
+            mixed(page.0, tone.0),
+            mixed(page.1, tone.1),
+            mixed(page.2, tone.2),
+        ))
     }
 
     /// How a token group in a snippet is painted: a foreground, or nothing when

@@ -90,6 +90,9 @@ make room, so you can retry or switch `model.summarizer`.
 A `pre_compaction` hook that blocks the compaction is reported as
 `compaction was blocked by a hook`, with its reason.
 
+Both are kept in the session log as a `session.warning`, so you can look up the
+reason later.
+
 ## `/compact auto`
 
 ```text
@@ -135,6 +138,9 @@ once. A running session's [budget](/docs/use/budgets/) counts them after a resum
 or `/reload`.
 
 ## Inspecting the result
+
+[`/inspect`](/reference/slash-commands/inspect/#compactions) shows each
+compaction with its summary, the steps it replaced, and what it cost.
 
 `context usage` lists the session's messages and the edits in force, including
 each summary `/compact` committed. See the

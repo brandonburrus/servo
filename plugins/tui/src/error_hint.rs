@@ -94,8 +94,14 @@ pub(crate) fn model_error(kind: &ErrorKind, status: Option<u16>) -> &'static str
         (ErrorKind::QUOTA, _) => {
             "add API credit or raise the provider's quota, then retry the turn; /model switches providers"
         }
-        (_, Some(429)) => {
+        (ErrorKind::RATE_LIMIT, _) | (_, Some(429)) => {
             "wait for the provider's limit to reset, or raise it, then retry the turn; /model switches providers"
+        }
+        (ErrorKind::OVERLOADED | ErrorKind::SERVER, _) => {
+            "the provider is having trouble: wait a moment, then retry the turn; /model switches providers"
+        }
+        (ErrorKind::INVALID_KEY, _) => {
+            "check the provider's API key, then retry the turn; /model switches providers"
         }
         _ => {
             "check the provider's credentials, model name, and connection, then retry the turn; /model switches providers"

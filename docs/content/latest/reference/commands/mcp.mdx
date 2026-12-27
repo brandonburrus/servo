@@ -1,6 +1,6 @@
 ---
 title: servo mcp
-description: "List the MCP servers this install is configured with, see their tools, add or remove a server, and log in to a remote one."
+description: "List the MCP servers this install is configured with, see their tools, add or remove a server, and log in to or out of a remote one."
 order: 31
 ---
 
@@ -20,8 +20,10 @@ servo mcp add <name> --type http|sse --url URL [--insecure] [--scope user|projec
               [--description TEXT] [--header NAME=VALUE]... [--header-secret NAME=SECRET]...
               [--oauth-client-id ID] [--oauth-client-secret SECRET]
               [--oauth-scope SCOPE]... [--oauth-callback-port PORT]
+servo mcp add-json [<name>] <json|-> [--scope user|project]
 servo mcp rm <name> [--scope user|project]
 servo mcp login <name>
+servo mcp logout <name>
 servo mcp approve <name>
 servo mcp enable <name> [--scope user|project]
 servo mcp disable <name> [--scope user|project]
@@ -179,6 +181,33 @@ A project entry is not approved by writing it. The command prints where the entr
 and that the server starts with the next session, or after `/reload` in a running one,
 once you run `servo mcp approve <name>` in the project.
 
+## `servo mcp add-json [<name>] <json|->`
+
+Adds a server from the JSON its documentation shows. The JSON is one server's
+object, or an `mcpServers` object that holds one server:
+
+```sh
+servo mcp add-json '{ "mcpServers": { "docs": { "url": "https://docs.example.com/mcp" } } }'
+servo mcp add-json docs '{ "url": "https://docs.example.com/mcp" }'
+servo mcp add-json docs - --scope project < server.json
+```
+
+- `<name>` is needed when the JSON does not name the server, and replaces the
+  name in `mcpServers` when both are given.
+- The JSON is the last word, quoted whole for the shell. `-` reads it from
+  standard input.
+- An object with a `url` and no `type` is an `http` server.
+- `--scope` is `user` by default, as for `add`.
+
+The entry is written as `servo mcp add` would write it, with the same checks.
+The JSON may also hold the keys `add` has no flag for, such as `cwd`, `start`,
+`timeout_s`, and `disabled`. A key Servo does not have is refused by name with
+exit 2, and so is JSON that holds more than one server. Nothing is written then.
+
+A value in the JSON goes into the config as it stands. For a token, store it
+with [`servo secret set`](/reference/commands/secret/) and write
+`{ "secret": "<name>" }` where the value goes.
+
 ## `servo mcp rm <name> [--scope user|project]`
 
 Removes the entry from the given scope, `user` by default. In project scope that
@@ -245,10 +274,22 @@ An unapproved project server gets no `mcp-<name>` command at all. Running
 `servo mcp login` or `servo mcp tools` on it names the terminal-only
 `servo mcp approve <name>` command.
 
+## `servo mcp logout <name>`
+
+Deletes a server's stored OAuth login and keeps its entry. A server that has no
+stored login, such as any stdio server, is reported as such with exit 0. A running session needs no
+`/reload`: its next request to the server is made without the login.
+
+The service may still list the access it gave Servo. Servo cannot revoke that
+grant; the service's own settings can.
+
+It works for a disabled or unapproved server too. A name nothing defines exits 2
+and lists the names that are defined.
+
 ## Agent access
 
-Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `rm`, `login`,
-`approve`, `enable`, and `disable` and their help pages are refused with exit 2 and left out of
+Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`,
+`login`, `logout`, `approve`, `enable`, and `disable` and their help pages are refused with exit 2 and left out of
 `servo mcp --help` and the root help, which offers `mcp` for listing only.
 Adding or approving a server can run a program on the host outside the sandbox,
 and a login is interactive, so only a person does these. `servo mcp ls` and
@@ -259,7 +300,7 @@ and a login is interactive, so only a person does these. `servo mcp ls` and
 | Code | When |
 |---|---|
 | `0` | The command did what it was asked, including a listing with failed rows. |
-| `1` | A server could not be started or reached, or needs a login (`tools`, `login`), or a stored login could not be deleted (`rm`). |
+| `1` | A server could not be started or reached, or needs a login (`tools`, `login`), or a stored login could not be deleted (`rm`, `logout`). |
 | `2` | A usage or configuration error: a bad flag, a name nothing defines or already defined, an invalid entry, an untrusted project. |
 
 Errors print the standard `Error:` and `Hint:` lines on stderr.

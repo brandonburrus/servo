@@ -63,6 +63,14 @@ pub(super) fn narrow_project_permissions(
         .and_then(Value::as_str)
         .and_then(PermissionMode::parse)
         .unwrap_or_default();
+    if project.mode()? == Some(PermissionMode::Auto) {
+        return Err(ConfigError::file(
+            source,
+            "sets permissions.mode to auto, which only user config may choose",
+            "set permissions.mode to manual in this project file, or remove it: auto sends \
+             messages and commands to a model of the user's",
+        ));
+    }
     if let Some(mode) = project.mode()?
         && mode < effective
     {

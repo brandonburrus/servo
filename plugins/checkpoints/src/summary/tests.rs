@@ -5,7 +5,7 @@ fn undone() -> Undone {
         changed_back: vec!["src/a.rs".to_owned(), "b.rs".to_owned()],
         recreated: vec!["c.rs".to_owned()],
         removed: vec!["d.rs".to_owned()],
-        outside: Vec::new(),
+        ..Undone::default()
     }
 }
 
@@ -134,4 +134,23 @@ fn a_note_survives_a_panic_elsewhere_while_the_lock_was_held() {
     let session = Path::new("/s/sess_1/plugins/checkpoints");
     notes.leave(session, "still told".to_owned());
     assert_eq!(notes.take(session).as_deref(), Some("still told"));
+}
+
+#[test]
+fn files_that_are_too_large_are_named_whatever_else_was_done() {
+    let mut undone = undone();
+    undone.too_large = vec!["video.mp4".to_owned()];
+    let left = "too large for a checkpoint (1): video.mp4";
+    assert!(report("Edit main", &undone).contains(left));
+    assert!(note("Edit main", &undone).contains("too large to restore: video.mp4."));
+
+    let only = Undone {
+        too_large: undone.too_large,
+        ..Undone::default()
+    };
+    let text = report("Edit main", &only);
+    assert!(
+        text.starts_with("Nothing was changed.") && text.contains(left),
+        "{text}"
+    );
 }

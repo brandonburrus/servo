@@ -1470,6 +1470,24 @@ fn what_agents_answered_is_redacted_by_the_host_boundary() {
 }
 
 #[test]
+fn text_from_elsewhere_and_its_name_are_redacted_by_the_host_boundary() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let pass = boundary.pass().expect("a redactor is installed");
+    let words = |text: &str| ContentPart::Text {
+        text: text.to_owned(),
+    };
+    let mut message = Message::outside("pattern-secret", vec![words("it is pattern-secret")]);
+    assert!(pass.message(&mut message));
+    assert_eq!(
+        message,
+        Message::outside(
+            "[redacted]",
+            vec![words("it is [redacted]\n[redacted 1 secret(s)]")]
+        )
+    );
+}
+
+#[test]
 fn two_plugins_cannot_install_one_secret_store() {
     let plugins = arced(vec![
         TestPlugin::new("core").with_store(),
@@ -2872,6 +2890,25 @@ fn redacting_an_error_carries_the_api_error_and_scrubs_its_strings() {
     );
 }
 
+/// The kind is an open string a provider plugin writes, and it goes into the log.
+#[test]
+fn a_stated_error_kind_survives_redaction_without_a_secret_in_it() {
+    let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+    let redacted = |kind: &str| {
+        let mut said = api_error(None, None, None);
+        said.error_kind = Some(servo_agent_sdk::ErrorKind::new(kind));
+        let error = boundary.redact_error(Error::Status {
+            status: 503,
+            message: String::new(),
+            retry_after_ms: None,
+            api_error: Some(Box::new(said)),
+        });
+        error.error_kind().expect("a kind").as_str().to_owned()
+    };
+    assert_eq!(redacted("overloaded"), "overloaded");
+    assert!(!redacted("pattern-secret").contains("pattern-secret"));
+}
+
 #[test]
 fn an_error_without_an_api_error_stays_without_one_when_redacted() {
     let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
@@ -3433,17 +3470,9 @@ fn a_config_naming_an_api_or_executor_nothing_implements_is_refused_before_a_ses
         .expect("both are implemented");
 
     let error = set
-        .validate_runtime(&runtime("messages", "vm"))
-        .expect_err("no encoder");
-    assert!(error.problem().contains("api messages"), "{error}");
-    assert!(
-        error.hint().contains("registered apis: served-api"),
-        "{error}"
-    );
-
-    let error = set
         .validate_runtime(&runtime("other", "vm"))
         .expect_err("no provider");
+    assert!(error.problem().contains("api other"), "{error}");
     assert!(
         error.hint().contains("registered apis: served-api"),
         "{error}"

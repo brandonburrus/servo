@@ -108,14 +108,20 @@ pub(crate) struct StreamSink {
 type Lost = Arc<Mutex<Option<String>>>;
 
 impl StreamSink {
-    pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme) -> Self {
+    /// `context` is the endpoint that the hints on its errors are about, if that is known.
+    pub(crate) fn new(
+        mode: Mode,
+        stream: bool,
+        context: impl Into<Option<hint::Context>>,
+        theme: &Theme,
+    ) -> Self {
         let (jobs, queue) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
         let written = Arc::new(AtomicUsize::new(0));
         let reached = Arc::clone(&behind);
         let progressed = Arc::clone(&written);
         let lost = Lost::default();
-        let writer = Writer::new(mode, stream, context, theme, Arc::clone(&lost));
+        let writer = Writer::new(mode, stream, context.into(), theme, Arc::clone(&lost));
         std::thread::Builder::new()
             .name("servo-events".to_owned())
             .spawn(move || writer.run(queue, &reached, &progressed))
@@ -386,7 +392,7 @@ fn is_text(event: &Event) -> bool {
 }
 
 /// Why a turn failed, when `event` is the session's record that one did.
-fn turn_failure(event: &Event) -> Option<&str> {
+pub(crate) fn turn_failure(event: &Event) -> Option<&str> {
     match &event.payload {
         EventPayload::Warning { code, message, .. } if code == "turn.failed" => Some(message),
         _ => None,
@@ -411,7 +417,7 @@ struct Writer<O: Write, E: Write, A: Write> {
     /// `--no-stream`, whose deltas are one whole answer fetched behind the turn
     /// and drawn from the turn's end instead.
     stream: bool,
-    context: hint::Context,
+    context: Option<hint::Context>,
     /// The roles the block on each stream is drawn in. Asked per stream: the
     /// answer and the block can be redirected separately, and one of them being
     /// a pipe says nothing about the other.
@@ -427,6 +433,8 @@ struct Writer<O: Write, E: Write, A: Write> {
     offered: Option<Capabilities>,
     /// Whether the run's result is written, which is the last line of the log.
     closed: bool,
+    /// The model the run began with, once a backup has taken over from it.
+    main: Option<String>,
     lost: Lost,
 }
 
@@ -435,7 +443,13 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
     /// — a failure, a command a dead process left behind — on stderr, so a reader
     /// parsing the log never has to skip a line of prose. A person's view is
     /// stderr entirely, and the answer alone is what reaches stdout.
-    fn new(mode: Mode, stream: bool, context: hint::Context, theme: &Theme, lost: Lost) -> Self {
+    fn new(
+        mode: Mode,
+        stream: bool,
+        context: Option<hint::Context>,
+        theme: &Theme,
+        lost: Lost,
+    ) -> Self {
         let out: Box<dyn Write + Send> = match mode {
             Mode::Jsonl => Box::new(std::io::stdout()),
             Mode::Human { .. } => Box::new(std::io::stderr()),
@@ -455,6 +469,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             open: false,
             offered: None,
             closed: false,
+            main: None,
             lost,
         }
     }
@@ -570,7 +585,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         // being silently joined to the answer that succeeded.
         if matches!(
             &event.payload,
-            EventPayload::ModelRetry { .. } | EventPayload::ModelError { .. }
+            EventPayload::ModelRetry { .. }
+                | EventPayload::ModelChanged { .. }
+                | EventPayload::ModelError { .. }
         ) {
             self.break_line();
         }
@@ -596,6 +613,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             EventPayload::ToolStarted {
                 description,
                 command,
+                shell,
                 ..
             } => {
                 // The block opens here so a long command shows what it is while
@@ -607,8 +625,12 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 let description = servo_agent_sdk::display_safe(description);
                 let _ = writeln!(out, "\n{} {description}", ink.paint(Role::Accent, "$"));
                 if commands != CommandLevel::Description {
+                    let mut lead = shell
+                        .as_ref()
+                        .map_or_else(|| "> ".to_owned(), |name| format!("> [{name}] "));
                     for line in command.lines() {
-                        let _ = writeln!(out, "{}", ink.line(Role::Dim, "> ", line));
+                        let _ = writeln!(out, "{}", ink.line(Role::Dim, &lead, line));
+                        lead.replace_range(.., "> ");
                     }
                 }
             }
@@ -665,6 +687,27 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     let _ = writeln!(out, "{}", ink.paint(Role::Dim, &line));
                 }
             }
+            payload @ (EventPayload::ModelChanged { .. }
+            | EventPayload::ModelBackupSkipped { .. }) => {
+                // Nobody chooses a model during a run, so the first one left is the main one.
+                if let EventPayload::ModelChanged {
+                    from: Some(from), ..
+                } = &payload
+                {
+                    self.main
+                        .get_or_insert_with(|| format!("{}/{}", from.provider, from.model));
+                }
+                if let Some(note) = payload
+                    .backup_note(
+                        self.main.as_deref(),
+                        &servo_agent_sdk::ModelNames::default(),
+                    )
+                    .filter(|_| !quiet)
+                {
+                    let note = servo_agent_sdk::display_safe(&note);
+                    let _ = writeln!(out, "{}", ink.paint(Role::Dim, &note));
+                }
+            }
             EventPayload::ModelError {
                 error_kind,
                 status,
@@ -672,7 +715,10 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 ..
             } => {
                 let _ = writeln!(out, "{}", ink.error(message));
-                if let Some(hint) = hint::model_error(error_kind.as_str(), *status, &self.context) {
+                let context = self.context.as_ref();
+                if let Some(hint) = context
+                    .and_then(|context| hint::model_error(error_kind.as_str(), *status, context))
+                {
                     let _ = writeln!(out, "{}", ink.hint(&hint));
                 }
             }

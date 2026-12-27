@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
-use servo_agent_sdk::resume;
+use servo_agent_sdk::{HistoryPage, resume};
 
 use super::*;
+
+/// The longest a session is waited for while it is trimmed.
+const TRIMMED_WITHIN: Duration = Duration::from_secs(10);
 
 impl SessionStore {
     /// A store at `<home>/sessions`, the layout `SERVO_HOME` names.
@@ -49,6 +53,7 @@ impl SessionStore {
         };
         let mut matches = Vec::new();
         let mut unsaved = None;
+        let going = crate::storage::going(self);
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -61,6 +66,9 @@ impl SessionStore {
                     .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
             {
                 let id = SessionId::from(name.to_owned());
+                if going.contains(&id) {
+                    continue;
+                }
                 if !is_unsaved(&entry.path()) {
                     matches.push(id);
                 } else if unsaved.as_ref().is_none_or(|first| id < *first) {
@@ -86,6 +94,23 @@ impl SessionStore {
     pub fn dir(&self, id: &SessionId) -> Result<PathBuf, StoreError> {
         validate_id(id)?;
         Ok(self.root.join(id.as_str()))
+    }
+
+    /// The folder that session `id` works in, when its index can say so.
+    #[must_use]
+    pub fn cwd_of(&self, id: &SessionId) -> Option<PathBuf> {
+        let meta = read_meta(&self.dir(id).ok()?).ok()?;
+        (meta.id == *id).then(|| PathBuf::from(meta.cwd))
+    }
+
+    /// What the index of session `id` says, without a look at its log.
+    pub(crate) fn index(&self, id: &SessionId) -> Option<SessionMeta> {
+        read_meta(&self.dir(id).ok()?).ok()
+    }
+
+    /// What a listing says of session `id`, which reads its log when it has no index.
+    pub(crate) fn listed(&self, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
+        listed_meta(&self.dir(id)?, id)
     }
 
     /// Make a session directory and take its lock.
@@ -201,23 +226,13 @@ impl SessionStore {
     /// keeps the date it had, because a name is not activity.
     pub fn rename(&self, id: &SessionId, name: &str) -> Result<String, StoreError> {
         let title = chosen_title(name).map_err(StoreError::Name)?;
-        let open = Arc::new(self.open(id)?);
-        let seq = open
-            .events()
-            .last()
-            .and_then(|event| event.seq())
-            .map_or(1, |seq| seq + 1);
-        let event = Event::committed(
-            seq,
-            utc_now(),
+        self.record(
+            self.open(id)?,
             CommittedPayload::SessionRenamed {
                 title: title.clone(),
                 generated: false,
             },
-        );
-        open.append_only()
-            .write(event)
-            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))?;
+        )?;
         Ok(title)
     }
 
@@ -228,23 +243,38 @@ impl SessionStore {
     /// what was left running. The handle is given up, since the events it read no
     /// longer end the log.
     pub fn record_move(&self, open: OpenSession, to: &str) -> Result<String, StoreError> {
-        let open = Arc::new(open);
-        let events = open.events();
-        let from = super::forking::folder_of(events)
+        let from = super::forking::folder_of(open.events())
             .ok_or_else(|| StoreError::NotInitialized(open.meta().id))?;
-        let seq = events.last().and_then(Event::seq).map_or(1, |seq| seq + 1);
-        let event = Event::committed(
-            seq,
-            utc_now(),
+        self.record(
+            open,
             CommittedPayload::SessionMoved {
                 from: from.clone(),
                 to: to.to_owned(),
+                fork: None,
             },
-        );
+        )?;
+        Ok(from)
+    }
+
+    /// Append `payload` to the log of the session `open` holds, and nothing else. The
+    /// handle is given up, since the events it read no longer end the log.
+    pub fn record(&self, open: OpenSession, payload: CommittedPayload) -> Result<(), StoreError> {
+        let open = Arc::new(open);
+        let last = open.events().last().and_then(Event::seq);
+        let event = Event::committed(last.map_or(1, |seq| seq + 1), utc_now(), payload);
         open.append_only()
             .write(event)
-            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))?;
-        Ok(from)
+            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))
+    }
+
+    /// Keep the session `id` from running a turn for as long as the answer is held, or
+    /// `None` while it runs one. A turn that is started meanwhile waits.
+    pub fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnLock>, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        TurnLock::take(&dir).map_err(|error| StoreError::io(&dir.join(TURN_LOCK_FILE), error))
     }
 
     /// A session's committed events, read without its lock.
@@ -261,6 +291,24 @@ impl SessionStore {
     /// answered, not an error: the caller decides what an absent record means.
     pub fn committed(&self, id: &SessionId) -> Result<Vec<Event>, StoreError> {
         Ok(read_log(&self.dir(id)?)?.events)
+    }
+
+    /// The page of about `limit` of the newest events of a session, read as
+    /// [`SessionStore::committed`] reads them.
+    pub fn newest(&self, id: &SessionId, limit: usize) -> Result<HistoryPage, StoreError> {
+        Ok(crate::events::newest_page(self.committed(id)?, limit))
+    }
+
+    /// The page of about `limit` events of a session around the one numbered `seq`, read as
+    /// [`SessionStore::committed`] reads them.
+    pub fn around(
+        &self,
+        id: &SessionId,
+        seq: u64,
+        limit: usize,
+    ) -> Result<HistoryPage, StoreError> {
+        let events = self.committed(id)?;
+        Ok(crate::events::around_page(events, seq, limit))
     }
 
     /// The sessions a session started as children, in the order its log names
@@ -409,6 +457,8 @@ impl SessionStore {
     /// directory holds, [`StoreError::NothingToResume`] says so, because "nothing
     /// stored" would be false.
     ///
+    /// An archived session is passed over too, and is resumed by its id.
+    ///
     /// Newest is decided from the logs, which are also what the listing
     /// sorts by. The index is a cache: a `meta.json` write that did not
     /// land leaves the entry older than the log behind it, and choosing on that
@@ -437,9 +487,11 @@ impl SessionStore {
         let (children, started): (Vec<_>, Vec<_>) = entries
             .into_iter()
             .partition(|meta| meta.parent_id.is_some());
+        let archived = crate::storage::marks(self, &started).archived;
         // The listing is already ordered by activity, and partitioning keeps
         // the relative order of the sessions a person started.
-        if let Some(newest) = started.into_iter().next() {
+        let mut started = started.into_iter();
+        if let Some(newest) = started.find(|meta| !archived.contains(&meta.id)) {
             return Ok((newest.id, skipped));
         }
         match skipped.into_iter().next() {
@@ -447,7 +499,7 @@ impl SessionStore {
             None => Err(StoreError::NothingToResume {
                 cwd: resume::checkout(Path::new(cwd))
                     .map_or_else(|| cwd.to_owned(), |root| root.display().to_string()),
-                only_children: !children.is_empty(),
+                only_children: !children.is_empty() && archived.is_empty(),
             }),
         }
     }
@@ -547,6 +599,7 @@ impl SessionStore {
         };
 
         let mut listed = Listed::default();
+        let going = crate::storage::going(self);
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
             let dir = entry.path();
@@ -554,6 +607,9 @@ impl SessionStore {
                 continue;
             }
             let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
+            if going.contains(&id) {
+                continue;
+            }
             let unsaved = is_unsaved(&dir);
             let meta = match listed_meta(&dir, &id) {
                 Ok(Some(meta)) => meta,
@@ -610,7 +666,47 @@ impl SessionStore {
     /// A lock file is made for a session that has none, never for one that is gone:
     /// [`SessionStore::remove`] takes a directory out of the store whole, so one that
     /// is still here is all of it.
+    ///
+    /// A session that is being trimmed is free again in a moment, so that is waited for.
+    /// One that is being deleted is not there any more, whatever is left of it.
     pub(super) fn lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
+        let give_up = Instant::now() + TRIMMED_WITHIN;
+        loop {
+            match self.try_lock(id, dir) {
+                Err(StoreError::SessionLocked { .. }) if Instant::now() < give_up => {}
+                Ok(_) if crate::storage::going(self).contains(id) => {
+                    return Err(StoreError::NotFound(id.clone()));
+                }
+                answer => return answer,
+            }
+            if !crate::storage::trimming(self, id) {
+                // The trim may have let go of it since the try above.
+                return match self.try_lock(id, dir) {
+                    Ok(_) if crate::storage::going(self).contains(id) => {
+                        Err(StoreError::NotFound(id.clone()))
+                    }
+                    answer => answer,
+                };
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// [`SessionStore::lock_only`], for the pass that trims: it waits for nobody.
+    pub(crate) fn lock_now(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let lock = self.try_lock(id, &dir)?;
+        Ok(LockedDir {
+            id: id.clone(),
+            dir,
+            _lock: lock,
+        })
+    }
+
+    fn try_lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
         let path = dir.join(LOCK_FILE);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);

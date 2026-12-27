@@ -1,19 +1,28 @@
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_sdk::{AgentState, Error, PickItem, SessionOps, Sessions, SwitchTo, Switched};
 
 use super::*;
 use crate::stubs::StubSession;
 
-/// A surface that only remembers what it was asked to print.
+/// A surface that only remembers what it was asked to print, and whether the command
+/// said that it did its work.
 #[derive(Default)]
-struct Surface(Mutex<Vec<String>>);
+struct Surface {
+    said: Mutex<Vec<String>>,
+    done: AtomicBool,
+}
 
 #[async_trait]
 impl FrontendServices for Surface {
     fn print(&self, markdown: &str) {
-        self.0.lock().unwrap().push(markdown.to_owned());
+        self.said.lock().unwrap().push(markdown.to_owned());
+    }
+
+    fn done(&self) {
+        self.done.store(true, Ordering::SeqCst);
     }
 
     async fn ask(&self, _: &str) -> Result<String> {
@@ -41,6 +50,20 @@ impl FrontendServices for Surface {
 
 /// What `/jobs` prints for `args`.
 async fn jobs(session: &Arc<StubSession>, args: &str) -> String {
+    ran(session, args)
+        .await
+        .said
+        .into_inner()
+        .unwrap()
+        .join("\n")
+}
+
+/// Whether `/jobs <args>` says that it did its work.
+async fn did_its_work(session: &Arc<StubSession>, args: &str) -> bool {
+    ran(session, args).await.done.into_inner()
+}
+
+async fn ran(session: &Arc<StubSession>, args: &str) -> Surface {
     let surface = Surface::default();
     JobsSlash
         .run(
@@ -50,7 +73,7 @@ async fn jobs(session: &Arc<StubSession>, args: &str) -> String {
         )
         .await
         .unwrap();
-    surface.0.into_inner().unwrap().join("\n")
+    surface
 }
 
 async fn start(session: &StubSession, cwd: &Path) {
@@ -68,31 +91,20 @@ async fn start(session: &StubSession, cwd: &Path) {
 }
 
 #[tokio::test]
-async fn the_table_holds_commands_and_agents_or_one_kind() {
+async fn the_table_holds_commands_and_no_agents() {
     let temp = tempfile::tempdir().unwrap();
     let (session, fake) = StubSession::new(temp.path());
-    assert_eq!(jobs(&session, "").await, "No background jobs");
-    assert_eq!(jobs(&session, "list --only agents").await, "No agents");
     fake.put_agent("parser", AgentState::Running);
+    assert_eq!(jobs(&session, "list").await, "No background jobs");
     start(&session, temp.path()).await;
 
-    let all = jobs(&session, "").await;
-    let rows: Vec<&str> = all.lines().skip(2).collect();
-    assert_eq!(rows.len(), 2, "{all}");
-    assert!(
-        rows[0].starts_with("| `1` | parser | running | agent |"),
-        "{all}"
-    );
-    assert!(rows[0].ends_with("| - | - |"), "{all}");
-    assert!(
-        rows[1].starts_with("| `2` | web | running | command |"),
-        "{all}"
-    );
-    let commands = jobs(&session, "list --only commands").await;
-    assert!(!commands.contains("parser"), "{commands}");
+    let table = jobs(&session, "list").await;
+    let rows: Vec<&str> = table.lines().skip(2).collect();
+    assert_eq!(rows.len(), 1, "{table}");
+    assert!(rows[0].starts_with("| `2` | web | running | "), "{table}");
     assert_eq!(
-        jobs(&session, "list --only 1").await,
-        "--only takes agents or commands"
+        jobs(&session, "list --only agents").await,
+        "/jobs list takes no arguments; agents are in /agents"
     );
 }
 
@@ -131,6 +143,44 @@ async fn kill_stops_agents_and_commands() {
     );
 }
 
+/// The word that answers is all there is to see of either. One that has ended is as
+/// stopped as it was asked to be.
+#[tokio::test]
+async fn a_job_or_an_agent_that_was_stopped_is_work_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    fake.put_agent("parser", AgentState::Running);
+    start(&session, temp.path()).await;
+    for args in ["kill 1", "kill 2", "kill 2"] {
+        assert!(did_its_work(&session, args).await, "/jobs {args}");
+    }
+}
+
+/// That there are none is the answer to what was asked.
+#[tokio::test]
+async fn saying_that_there_are_no_jobs_is_work_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, _) = StubSession::new(temp.path());
+    assert!(did_its_work(&session, "").await);
+}
+
+#[tokio::test]
+async fn what_jobs_refuses_is_not_work_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    fake.put_agent("parser", AgentState::Running);
+    for args in [
+        "kill",
+        "kill 9",
+        "kill broken",
+        "logs 1",
+        "logs 9",
+        "list --only 1",
+    ] {
+        assert!(!did_its_work(&session, args).await, "/jobs {args}");
+    }
+}
+
 #[test]
 fn slash_metadata_names_only_the_safe_spellings() {
     let slash = JobsSlash;
@@ -138,7 +188,7 @@ fn slash_metadata_names_only_the_safe_spellings() {
     assert!(slash.aliases().is_empty());
     assert!(slash.details().contains("never starts"));
     assert!(slash.usage().contains("logs <id>"));
-    assert!(slash.usage().contains("--only agents|commands"));
+    assert!(!slash.usage().contains("--only"));
     assert!(slash.details().contains("`/agents`"));
 }
 
@@ -151,10 +201,6 @@ fn slash_subcommands_are_the_forms_it_takes() {
         .collect();
     assert_eq!(
         taken,
-        [
-            "/list [--only agents|commands]",
-            "/logs <id> [--tail N | --from BYTE]",
-            "/kill <id>"
-        ]
+        ["/list", "/logs <id> [--tail N | --from BYTE]", "/kill <id>"]
     );
 }

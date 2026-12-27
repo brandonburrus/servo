@@ -18,14 +18,14 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
-use nix::errno::Errno;
-use nix::fcntl::{Flock, FlockArg};
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{EventPayload, HookPoint, SessionId, ToolCall};
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
 use crate::config::LogLevel;
+use crate::durable::lock_exclusive;
 use crate::observation::{FieldValue, Observation};
 use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
@@ -41,8 +41,10 @@ const ACTIVE_LOG: &str = "servo.log";
 const LOCK_FILE: &str = ".servo.log.lock";
 const ARCHIVE_PREFIX: &str = "servo.log.";
 const KEPT_ARCHIVES: usize = 6;
+/// The most that one file may hold, and the most that all archives may hold together:
+/// half of the 50 MiB that the log may take.
+const FILE_LIMIT: u64 = 25 * 1024 * 1024;
 const LOCK_WAIT: Duration = Duration::from_millis(100);
-const LOCK_POLL: Duration = Duration::from_millis(1);
 /// How long the sink waits after a failed write before it tries again, doubled
 /// for each failure in a row up to [`RETRY_MAX`].
 const RETRY_FIRST: Duration = Duration::from_secs(1);
@@ -391,10 +393,11 @@ impl Sink {
             .truncate(false);
         lock_options.mode(0o600);
         let lock_file = lock_options.open(&self.lock)?;
-        let _lock = lock_exclusive(lock_file)?;
+        let _lock = lock_exclusive(lock_file, LOCK_WAIT)?;
 
         let today = local_date(at);
         let mut day = lock(&self.day);
+        let mut full = false;
         let prior = match fs::metadata(&self.active) {
             Ok(meta) if !meta.is_file() => {
                 return Err(std::io::Error::new(
@@ -402,14 +405,17 @@ impl Sink {
                     "local log active path is not a regular file",
                 ));
             }
-            Ok(meta) => match day.as_ref() {
-                Some(cached) if cached.inode == meta.ino() => Some(cached.day.clone()),
-                _ => meta.modified().ok().map(local_date),
-            },
+            Ok(meta) => {
+                full = meta.len() >= FILE_LIMIT;
+                match day.as_ref() {
+                    Some(cached) if cached.inode == meta.ino() => Some(cached.day.clone()),
+                    _ => meta.modified().ok().map(local_date),
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        if prior.as_deref().is_some_and(|old| old != today) {
+        if full || prior.as_deref().is_some_and(|old| old != today) {
             let old = prior.unwrap_or_else(|| today.clone());
             rotate(&self.active, &self.archive_for(&old))?;
         }
@@ -447,12 +453,17 @@ impl Sink {
             if let Some(day) = name.strip_prefix(ARCHIVE_PREFIX)
                 && valid_day(day)
             {
-                archives.push((day.to_owned(), entry.path()));
+                archives.push((day.to_owned(), entry.path(), entry.metadata()?.len()));
             }
         }
         archives.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, path) in archives.into_iter().skip(KEPT_ARCHIVES) {
-            fs::remove_file(path)?;
+        let mut bytes = 0;
+        for (kept, (_, path, len)) in archives.into_iter().enumerate() {
+            bytes += len;
+            // The newest is as large as one file may be, and a line more.
+            if kept >= KEPT_ARCHIVES || (kept > 0 && bytes > FILE_LIMIT) {
+                fs::remove_file(path)?;
+            }
         }
         Ok(())
     }
@@ -525,6 +536,12 @@ impl LocalLogHandle {
             self.include_content,
         );
         self.emit(session, &observed);
+    }
+
+    /// Write that the process of `session` panicked at `at`, a place in the code. What it
+    /// said is left out, since that can quote anything.
+    pub fn panicked(&self, session: &SessionId, at: &str) {
+        self.emit(session, &Observation::panicked(at));
     }
 
     fn emit(&self, session: &SessionId, observed: &Observation<'_>) {
@@ -605,29 +622,15 @@ fn ensure_dir(path: &Path) -> std::io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
-fn lock_exclusive(mut file: File) -> std::io::Result<Flock<File>> {
-    let deadline = Instant::now() + LOCK_WAIT;
-    loop {
-        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(lock) => return Ok(lock),
-            Err((returned, error)) if error == Errno::EWOULDBLOCK => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "timed out waiting for the local log lock",
-                    ));
-                }
-                file = returned;
-                std::thread::sleep(LOCK_POLL.min(remaining));
-            }
-            Err((_, error)) => return Err(std::io::Error::from(error)),
-        }
-    }
-}
-
+/// Move the file at `active` to `archive`, after what is there. When both together are
+/// more than one file may hold, what was there goes.
 fn rotate(active: &Path, archive: &Path) -> std::io::Result<()> {
-    if !archive.exists() {
+    let there = match fs::metadata(archive) {
+        Ok(meta) => meta.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error),
+    };
+    if there == 0 || there + fs::metadata(active)?.len() > FILE_LIMIT {
         let source = File::open(active)?;
         source.set_permissions(fs::Permissions::from_mode(0o600))?;
         drop(source);
@@ -650,9 +653,7 @@ fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Opti
         .map(|call| {
             let arguments_raw = match serde_json::from_str::<serde_json::Value>(&call.arguments_raw)
             {
-                Ok(value) => {
-                    redactions.sanitize(&sanitize_json_value(value, redactions).to_string())
-                }
+                Ok(value) => redactions.sanitize(&redactions.sanitize_json(value).to_string()),
                 Err(_) => "[unparseable]".to_owned(),
             };
             serde_json::json!({
@@ -662,30 +663,7 @@ fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Opti
             })
         })
         .collect();
-    serde_json::to_string(&calls).ok()
-}
-
-fn sanitize_json_value(value: serde_json::Value, redactions: &Redactions) -> serde_json::Value {
-    match value {
-        serde_json::Value::String(text) => serde_json::Value::String(redactions.sanitize(&text)),
-        serde_json::Value::Array(values) => serde_json::Value::Array(
-            values
-                .into_iter()
-                .map(|value| sanitize_json_value(value, redactions))
-                .collect(),
-        ),
-        serde_json::Value::Object(map) => serde_json::Value::Object(
-            map.into_iter()
-                .map(|(key, value)| {
-                    (
-                        redactions.sanitize(&key),
-                        sanitize_json_value(value, redactions),
-                    )
-                })
-                .collect(),
-        ),
-        other => other,
-    }
+    Some(sorted(calls.into()).to_string())
 }
 
 fn valid_day(value: &str) -> bool {

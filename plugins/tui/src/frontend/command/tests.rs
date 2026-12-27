@@ -3,13 +3,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
-use servo_agent_sdk::{NewSession, SlashCommand, SwitchTo, TurnReason};
+use servo_agent_sdk::{Error, NewSession, SlashCommand, SwitchTo, TurnReason};
 
 use super::*;
 use crate::app::{Action, Block};
 use crate::frontend::tests::{
-    Compacts, Dropped, Goes, Quiet, Taking, Unloadable, Where, attended, attended_on, checkout,
-    ends, entry, skill, slash, surface, within,
+    Compacts, Dropped, Goes, Quiet, Taking, Where, attended, attended_on, checkout, ends, entry,
+    slash, surface, within,
 };
 use crate::opening::tests::{Desk, settled, stood, unrun};
 use crate::surface::Signals;
@@ -164,110 +164,6 @@ async fn a_command_that_moved_the_branch_shows_the_new_one() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A skill command that submits its loaded instructions, as `/okf` does.
-struct Loads(&'static str, &'static str);
-
-#[async_trait]
-impl SlashCommand for Loads {
-    fn name(&self) -> &str {
-        self.0
-    }
-
-    fn summary(&self) -> &str {
-        "loads a skill"
-    }
-
-    async fn run(
-        &self,
-        args: &str,
-        services: &dyn FrontendServices,
-        _session: Arc<dyn SessionHandle>,
-    ) -> Result<()> {
-        assert!(
-            args.is_empty(),
-            "an inline skill is loaded without arguments"
-        );
-        services.submit(format!("<skill name=\"{}\">\n{}\n</skill>", self.0, self.1))
-    }
-}
-
-/// Every inline skill is loaded in the order it was typed, each keeping the
-/// instructions its command submitted for the turn built around them.
-#[tokio::test]
-async fn inline_skills_load_every_skill_in_order() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![
-        skill(Loads("okf", "follow the format")),
-        skill(Loads("review", "check it twice")),
-    ]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let turns = skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()])
-        .await
-        .expect("both skills load");
-
-    assert_eq!(
-        turns,
-        [
-            "<skill name=\"okf\">\nfollow the format\n</skill>",
-            "<skill name=\"review\">\ncheck it twice\n</skill>",
-        ]
-    );
-    assert!(shared.take_submitted().is_empty(), "the turns were taken");
-}
-
-/// A skill that fails to load sends nothing, and what an earlier skill had
-/// submitted is dropped rather than sent as half a prompt.
-#[tokio::test]
-async fn an_inline_skill_failure_drops_what_earlier_skills_submitted() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![
-        skill(Loads("okf", "follow the format")),
-        skill(Unloadable("review")),
-    ]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let refused = skills_loaded(&shared, &session, &["okf".to_owned(), "review".to_owned()])
-        .await
-        .expect_err("the prompt sends nothing");
-
-    assert_eq!(refused.problem, "the skill file is missing");
-    assert!(
-        shared.take_submitted().is_empty(),
-        "the first skill's turn is dropped too"
-    );
-}
-
-/// Naming a skill this build does not have is refused where the line was
-/// typed, with no turn sent.
-#[tokio::test]
-async fn an_inline_unknown_skill_sends_nothing() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let refused = skills_loaded(&shared, &session, &["missing".to_owned()])
-        .await
-        .expect_err("the prompt sends nothing");
-
-    assert_eq!(refused.problem, "there is no /missing");
-    assert!(shared.take_submitted().is_empty());
-}
-
-/// A skill command that submits nothing cannot answer the prompt, so it is
-/// reported rather than sending an empty turn.
-#[tokio::test]
-async fn an_inline_skill_that_submits_nothing_is_refused() {
-    let shared = surface(&Arc::new(Where::default()), None);
-    shared.replace_slash_commands(vec![entry(Quiet("empty"))]);
-    let session: Arc<dyn SessionHandle> = Taking::named("s");
-
-    let refused = skills_loaded(&shared, &session, &["empty".to_owned()])
-        .await
-        .expect_err("the prompt sends nothing");
-
-    assert_eq!(refused.problem, "/empty loaded but sent nothing to answer");
-}
-
 /// A command that keeps its line off the screen, as `/btw` does.
 struct Unseen;
 
@@ -305,8 +201,16 @@ fn a_command_line_is_echoed_unless_its_command_keeps_it_off_the_screen() {
 
     echo(&shared, "/unseen what was that");
     assert!(shared.app().blocks.is_empty(), "nothing is shown");
-    echo(&shared, "/seen");
-    echo(&shared, "/nonesuch");
+    for line in ["/seen", "/nonesuch"] {
+        echo(&shared, line);
+        assert!(shared.app().blocks.iter().all(|block| match block {
+            Block::User { text, .. } => text != line,
+            _ => true,
+        }));
+        // A line stands over what its command says, and one that says nothing has none.
+        shared.app().by_command(|_| {});
+        shared.app().said("It said this.");
+    }
 
     let shown: Vec<String> = shared
         .app()
@@ -366,20 +270,32 @@ async fn stalled(attended: &mut Attended<'_>) {
     .await;
 }
 
-/// Leaving cancels it as a key would, and nobody will see the session it opened.
+/// Leaving cancels it as a key would, and nobody will see the session it opened. That one
+/// goes the way of the one on screen: only a person who quits ends either.
 #[tokio::test]
-async fn leaving_while_a_command_can_be_cancelled_closes_the_session_it_opened() {
-    let manager = Arc::new(Where::default());
-    let shared = surface(&manager, None);
-    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
-    let mut attended = attended_on(shared, &manager, &mut session, Signals::raised());
-    stalled(&mut attended).await;
-    let left = Arc::clone(&attended.shared);
+async fn leaving_while_a_command_can_be_cancelled_gives_back_the_session_it_opened() {
+    for (signals, quit, code, ended, given_back) in [
+        (Signals::raised(), false, 3, 0, 2),
+        (Signals::none(), true, 0, 2, 0),
+    ] {
+        let manager = Arc::new(Where::default());
+        let shared = surface(&manager, None);
+        let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+        let mut attended = attended_on(shared, &manager, &mut session, signals);
+        stalled(&mut attended).await;
+        attended.shared.app().quit = quit;
+        let left = Arc::clone(&attended.shared);
 
-    assert_eq!(within(attended.leave(None)).await, Ok(3));
+        assert_eq!(within(attended.leave(None)).await, Ok(code));
 
-    assert_eq!(manager.closed().len(), 2, "that one and the one on screen");
-    assert!(left.take_switch().is_none());
+        assert_eq!(
+            manager.closed().len(),
+            ended,
+            "that one and the one on screen"
+        );
+        assert_eq!(manager.left().len(), given_back);
+        assert!(left.take_switch().is_none());
+    }
 }
 
 /// A session that is already open may hold a new worktree, which closing it
@@ -789,7 +705,7 @@ async fn a_list_takes_no_row_for_the_rest_of_a_line_being_written() {
     milliseconds(100).await;
     desk.writes(" it");
     settled().await;
-    assert_eq!(texts(&desk.shared), ["/does"], "nothing was chosen");
+    assert!(texts(&desk.shared).is_empty(), "nothing was chosen");
     // The command waits for an answer, and the runtime for the command.
     desk.signals.raise();
     let _ = within(desk.ends()).await;
@@ -882,7 +798,6 @@ async fn a_command_that_lands_as_a_turn_settles_is_not_run_over() {
     let mut session: Arc<dyn SessionHandle> = Taking::named("s");
     let mut attended = attended(&mut session, Signals::none());
     let go = Arc::new(Notify::new());
-    go.notify_one();
     attended.shared.replace_slash_commands(vec![
         entry(Quiet("next")),
         entry(Does(Arc::clone(&go), vec![Step::Fail])),
@@ -890,19 +805,28 @@ async fn a_command_that_lands_as_a_turn_settles_is_not_run_over() {
     attended.run_slash("/does".to_owned());
     // One pass of the loop, up to where it waits.
     attended.finish().expect("goes on");
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    tokio::task::yield_now().await;
-    attended.monitor.settling = Some(crate::frontend::Settling {
-        outcome: None,
-        patience: crate::frontend::Patience {
-            quiet: Instant::now(),
-            until: Instant::now(),
-        },
-    });
-    assert!(
-        attended.catch_up().await.expect("goes on"),
-        "what the command came to goes before a key"
-    );
+    // Not before, or it can be over by the time that `finish` looks. It is on a thread of
+    // its own, which a busy machine can be slow to run.
+    go.notify_one();
+    let patience = Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        attended.monitor.settling = Some(crate::frontend::Settling {
+            outcome: None,
+            patience: crate::frontend::Patience {
+                quiet: Instant::now(),
+                until: Instant::now(),
+            },
+        });
+        if attended.catch_up().await.expect("goes on") {
+            break;
+        }
+        assert!(
+            Instant::now() < patience,
+            "what the command came to goes before a key"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        tokio::task::yield_now().await;
+    }
     attended.finish().expect("goes on");
     // The key that is there by now.
     for c in "/next".chars() {
@@ -987,6 +911,58 @@ async fn keybinds_opened_by_a_queued_line_does_not_take_the_enter_of_the_next() 
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.shows("Press the new key").await;
     assert_eq!(desk.shared.app().input.text(), "paged in");
+}
+
+fn helping(desk: &Desk) -> bool {
+    let app = desk.shared.app();
+    matches!(app.shown(), Some(crate::app::modal::Shown::Help { .. }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn help_writes_the_chosen_command_in_the_prompt_and_runs_nothing() {
+    let desk = ready().await;
+    desk.shared
+        .replace_slash_commands(vec![entry(Quiet("help"))]);
+    desk.sends("/help");
+    desk.until("the screen", helping).await;
+    stood().await;
+    for ch in "/help".chars() {
+        desk.press(KeyCode::Char(ch), KeyModifiers::NONE);
+    }
+    desk.shows("Help › Other › /help").await;
+    // Its help first, where there is no room for that beside the list.
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("closed", |desk| !helping(desk)).await;
+    desk.draft_is("/help").await;
+    desk.until("over", |desk| !desk.shared.app().running).await;
+    // Nothing has opened it again.
+    milliseconds(100).await;
+    assert!(!helping(&desk));
+}
+
+#[tokio::test(start_paused = true)]
+async fn help_opened_by_a_queued_line_leaves_what_is_written_alone() {
+    let (desk, go) = doing(&[Step::Print], false).await;
+    desk.sends("/help");
+    desk.until("queued", |desk| desk.waiting() == 1).await;
+    go.notify_one();
+    desk.until("the screen", helping).await;
+    stood().await;
+    desk.sends("page");
+    desk.draft_is("page").await;
+    desk.shared.app().paste("d in");
+    milliseconds(100).await;
+    assert!(helping(&desk), "{}", desk.screen());
+    assert_eq!(desk.shared.app().input.text(), "paged in");
+    // An arrow turns to it, and the sign it writes joins the line.
+    desk.press(KeyCode::Down, KeyModifiers::NONE);
+    desk.press(KeyCode::Char('/'), KeyModifiers::NONE);
+    desk.press(KeyCode::Char('!'), KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.press(KeyCode::Enter, KeyModifiers::NONE);
+    desk.until("closed", |desk| !helping(desk)).await;
+    assert_eq!(desk.shared.app().input.text(), "!paged in");
 }
 
 /// Enter goes by its name there, whatever is held beside it, and Ctrl+R writes a file.
@@ -1083,11 +1059,10 @@ async fn a_commands_turns_stop_at_the_one_that_is_refused() {
         turns: vec!["one".to_owned(), "two".to_owned()],
         line: "/both".to_owned(),
     });
-    let refused = texts(&attended.shared)
-        .iter()
-        .filter(|text| text.contains("no"))
-        .count();
-    assert_eq!(refused, 1, "{:?}", texts(&attended.shared));
+    let said = texts(&attended.shared);
+    let refused = said.iter().filter(|text| *text == "Invalid: no").count();
+    assert_eq!(refused, 1, "{said:?}");
+    assert_eq!(attended.shared.app().input.text(), "/both");
 }
 
 /// Nobody answers, so the command hears so and the surface ends.
@@ -1100,4 +1075,30 @@ async fn leaving_ends_a_command_that_waits_for_an_answer() {
         desk.signals.raise();
         assert_eq!(within(desk.ends()).await, Ok(3));
     }
+}
+
+/// `/diff` shows the command that changed a file in `/inspect`: the person typed no line for
+/// that, so there is none in the conversation or to recall, and what went wrong is said on
+/// the screen that has the keys.
+#[tokio::test]
+async fn a_command_shown_from_the_diff_screen_leaves_no_line() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    {
+        let app = &mut *attended.shared.app();
+        app.diff = Some(crate::diff::Screen::new(app, None));
+    }
+    attended
+        .act(Action::Inspect("call_1".to_owned()))
+        .await
+        .expect("asked");
+    assert_eq!(
+        texts(&attended.shared),
+        ["there is no /inspect"],
+        "this build has no such command"
+    );
+    let app = &mut *attended.shared.app();
+    assert!(app.history.entries().is_empty(), "nothing to recall");
+    let screen = app.diff.as_ref().expect("the screen is still up");
+    assert!(screen.said().contains("there is no /inspect"));
 }

@@ -192,6 +192,67 @@ impl AddRequest {
     }
 }
 
+/// The definition of the one server in `text`, for `servo mcp add-json`.
+///
+/// `text` is one server's object, or the `mcpServers` object a server's documentation
+/// shows, whose name is used when `name` gives none. The entry is checked as config is,
+/// so a field Servo does not have is refused rather than dropped.
+pub fn server_from_json(name: Option<&str>, text: &str) -> Result<ServerDef, McpError> {
+    const FORM: &str = "pass an object such as { \"command\": \"npx\", \"args\": [\"-y\", \"some-server\"] }, \
+         quoted whole for the shell, or - to read it from standard input";
+    let not_an_object = || McpError::usage("the server's JSON is not an object", FORM);
+    let value: Value = serde_json::from_str(text).map_err(|error| {
+        McpError::usage(format!("the server's JSON cannot be read: {error}"), FORM)
+    })?;
+    let Value::Object(mut object) = value else {
+        return Err(not_an_object());
+    };
+    let mut written = None;
+    if let Some(servers) = object.remove("mcpServers") {
+        if let Some(key) = object.keys().next() {
+            return Err(McpError::usage(
+                format!(
+                    "{} stands beside mcpServers, and Servo does not have it",
+                    escape_line(key)
+                ),
+                "pass the mcpServers object alone",
+            ));
+        }
+        let Value::Object(servers) = servers else {
+            return Err(McpError::usage(
+                "mcpServers is not an object of servers by name",
+                "write \"mcpServers\": { \"name\": { ... } }",
+            ));
+        };
+        let names: Vec<String> = servers.keys().map(|name| escape_line(name)).collect();
+        if names.len() > 1 {
+            return Err(McpError::usage(
+                format!("the JSON has {} servers: {}", names.len(), names.join(", ")),
+                "add one at a time, each from an mcpServers object that holds it alone",
+            ));
+        }
+        let Some((key, server)) = servers.into_iter().next() else {
+            return Err(McpError::usage("mcpServers holds no server", FORM));
+        };
+        let Value::Object(server) = server else {
+            return Err(not_an_object());
+        };
+        written = Some(key);
+        object = server;
+    }
+    let Some(name) = name.or(written.as_deref()) else {
+        return Err(McpError::usage(
+            "the JSON does not name the server",
+            "put a name before it, as in servo mcp add-json github '{ ... }'",
+        ));
+    };
+    // As `add --url` does, because much documentation gives a URL alone.
+    if object.contains_key("url") && !object.contains_key("type") {
+        object.insert("type".into(), Value::String("http".into()));
+    }
+    parse_server(name, &Value::Object(object), "")
+}
+
 pub(crate) fn unknown_flag(shown: &str, form: &str, flags: &str) -> McpError {
     McpError::usage(
         format!("{shown} is not a flag {form} takes"),
@@ -291,6 +352,19 @@ pub fn login_report(name: &str, scopes: &[String]) -> String {
         text.push_str(&format!("\n\nGranted scopes: {}", scopes.join(", ")));
     }
     text
+}
+
+/// What a finished logout says; `was` is whether there was a login to delete.
+pub fn logout_report(name: &str, was: bool) -> String {
+    let name = escape_line(name);
+    if !was {
+        return format!("{name} has no stored login");
+    }
+    format!(
+        "Logged out of {name}: its stored login is deleted, and its entry is kept\n\n\
+         The service may still list the access it gave Servo. Only the service can revoke \
+         that, in its own settings"
+    )
 }
 
 /// The widest a status reason or a tool description gets in a listing, in characters.

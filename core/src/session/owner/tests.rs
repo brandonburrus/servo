@@ -1,8 +1,13 @@
 use std::sync::Mutex as StdMutex;
 
-use servo_agent_sdk::{ApprovalDecision, ApprovalId, CallId, Event, QuestionId, QuestionReply};
+use servo_agent_sdk::{
+    ApprovalDecision, ApprovalId, CallId, Event, OnAsk, PermissionAccess, PermissionAnswer,
+    PermissionCause, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
+    PermissionVerdict, QuestionId, QuestionReply, RunTerms,
+};
+use tokio::sync::oneshot;
 
-use super::OwnerRequests;
+use super::{Answer, Given, Nobody, OwnerRequests};
 use crate::events::DiscardEvents;
 use crate::events::{Emitter, EventSink};
 
@@ -55,6 +60,30 @@ fn an_approval_id_cannot_resolve_a_question() {
 }
 
 #[test]
+fn a_question_during_a_run_is_refused_and_does_not_wait() {
+    let requests = std::sync::Arc::new(OwnerRequests::default());
+    let ask = |id: &str| {
+        requests.begin_question(
+            QuestionId::from(id),
+            CallId::from("call_1"),
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            None,
+        )
+    };
+    for run in [OnAsk::Refuse, OnAsk::Fail] {
+        requests.hold_to(&RunTerms::default().with_on_ask(Some(run)));
+        let refused = ask("q_1").err().expect("refused").to_string();
+        assert!(refused.contains("nobody is there to answer"), "{refused}");
+        assert_eq!(requests.pending_questions(), 0);
+    }
+    for run in [Some(OnAsk::Wait), None] {
+        requests.hold_to(&RunTerms::default().with_on_ask(run));
+        let _asked = ask("q_1").expect("asked");
+        assert_eq!(requests.pending_questions(), 1);
+    }
+}
+
+#[test]
 fn an_answer_resolves_once_and_an_unknown_one_is_refused() {
     let requests = std::sync::Arc::new(OwnerRequests::default());
     let recorded = Recorded::default();
@@ -70,7 +99,10 @@ fn an_answer_resolves_once_and_an_unknown_one_is_refused() {
     requests
         .resolve_question(&QuestionId::from("q_1"), QuestionReply::Declined)
         .expect("pending");
-    assert_eq!(receiver.blocking_recv().unwrap(), QuestionReply::Declined);
+    assert_eq!(
+        receiver.blocking_recv().unwrap(),
+        Ok(QuestionReply::Declined)
+    );
     assert!(
         requests
             .resolve_question(&QuestionId::from("q_1"), QuestionReply::Declined)
@@ -188,7 +220,7 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
     requests
         .resolve_question(&QuestionId::from("q_1"), reply.clone())
         .expect("one offered choice with context");
-    assert_eq!(receiver.blocking_recv().unwrap(), reply);
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(reply));
     drop(guard);
 
     let (receiver, guard) = requests
@@ -209,7 +241,7 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
     requests
         .resolve_question(&QuestionId::from("q_2"), reply.clone())
         .expect("both choices");
-    assert_eq!(receiver.blocking_recv().unwrap(), reply);
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(reply));
     drop(guard);
 }
 
@@ -254,7 +286,7 @@ fn a_multi_choice_question_requires_a_unique_nonempty_selection() {
     requests
         .resolve_question(&QuestionId::from("q_1"), reply.clone())
         .expect("one choice is valid for multi-select");
-    assert_eq!(receiver.blocking_recv().unwrap(), reply);
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(reply));
     drop(guard);
 }
 
@@ -293,7 +325,7 @@ fn a_duplicate_pending_question_id_is_refused_without_losing_the_first() {
         .expect("original waiter remains pending");
     assert_eq!(
         first_receiver.blocking_recv().unwrap(),
-        QuestionReply::Answered("first".to_owned())
+        Ok(QuestionReply::Answered("first".to_owned()))
     );
     drop(first_guard);
     assert_eq!(requests.pending_questions(), 0);
@@ -463,6 +495,170 @@ fn a_choice_answered_as_a_surface_shows_it_is_the_one_that_was_offered() {
         .resolve_question(&QuestionId::from("q_1"), answer(&["Tests"]))
         .expect("the choice as it is drawn");
 
-    assert_eq!(receiver.blocking_recv().unwrap(), answer(&[&offered]));
+    assert_eq!(receiver.blocking_recv().unwrap(), Ok(answer(&[&offered])));
     drop(guard);
+}
+
+/// A question about running `touch` and about writing `said`, which `readable` says
+/// could be read whole.
+fn asked(
+    requests: &OwnerRequests,
+    readable: bool,
+) -> (PermissionId, oneshot::Receiver<Answer<Given>>) {
+    let id = PermissionId::from("perm_1");
+    let ask = PermissionVerdict::Ask;
+    let by = || PermissionCause::mode(PermissionMode::Manual, None);
+    let touch = PermissionItem::command(vec![Some("touch".to_owned())], ask, by());
+    let said = PermissionItem::file("said", PermissionAccess::Write, ask, by());
+    let items = vec![touch.suggesting("touch"), said.suggesting("said")];
+    let answer = requests.wait_for_permission(id.clone(), items, readable);
+    (id, answer)
+}
+
+#[test]
+fn only_what_a_permission_question_asks_can_be_remembered() {
+    let requests = OwnerRequests::default();
+    let (id, mut answer) = asked(&requests, true);
+    let touch = || PermissionPattern::command("touch");
+    let said = |access| PermissionPattern::file("said", access);
+    let write = PermissionAccess::Write;
+    for (patterns, why) in [
+        (vec![], "only be refused or allowed once"),
+        (vec![PermissionPattern::command("a\nb")], "one line"),
+        (vec![touch(), said(PermissionAccess::Read)], "file glob"),
+        (vec![touch(), said(write), touch()], "more globs"),
+    ] {
+        let given = PermissionAnswer::Session(patterns);
+        let refused = requests.resolve_permission(&id, given).unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
+    // An entry would not settle a file, whoever writes it.
+    let (_written, entries) = oneshot::channel();
+    let always = requests.resolve_permission_always(&id, vec![touch()], entries);
+    let refused = always.unwrap_err().to_string();
+    assert!(refused.contains("would not settle"), "{refused}");
+    assert!(answer.try_recv().is_err(), "it still waits");
+
+    let given = PermissionAnswer::Session(vec![touch(), said(write)]);
+    requests.resolve_permission(&id, given.clone()).unwrap();
+    assert_eq!(answer.try_recv().unwrap().unwrap().answer, given);
+}
+
+#[test]
+fn a_line_that_was_not_read_whole_is_answered_once_or_not_at_all() {
+    let requests = OwnerRequests::default();
+    let (id, mut answer) = asked(&requests, false);
+    let kept = PermissionAnswer::Session(vec![PermissionPattern::command("touch")]);
+    let refused = requests.resolve_permission(&id, kept).unwrap_err();
+    assert!(refused.to_string().contains("allowed once"), "{refused}");
+    requests
+        .resolve_permission(&id, PermissionAnswer::Once)
+        .unwrap();
+    assert_eq!(
+        answer.try_recv().unwrap().unwrap().answer,
+        PermissionAnswer::Once
+    );
+}
+
+/// A question goes to one answer, and to none when nobody waits for one any more.
+#[test]
+fn a_permission_question_that_is_settled_takes_no_answer() {
+    let requests = OwnerRequests::default();
+    let once = |id: &PermissionId| requests.resolve_permission(id, PermissionAnswer::Once);
+    let (id, answer) = asked(&requests, true);
+    once(&id).unwrap();
+    assert!(once(&id).is_err(), "it was answered");
+    drop(answer);
+
+    let (id, _answer) = asked(&requests, true);
+    requests.forget_permission(&id);
+    assert!(once(&id).is_err(), "it was closed");
+
+    let (id, answer) = asked(&requests, true);
+    drop(answer);
+    assert!(once(&id).is_err(), "whoever asked is gone");
+}
+
+/// Ask for one of each, and say how they are settled, which is nothing for as long as they
+/// wait.
+struct OneOfEach {
+    approval: oneshot::Receiver<Answer<ApprovalDecision>>,
+    permission: oneshot::Receiver<Answer<Given>>,
+    question: oneshot::Receiver<Answer<QuestionReply>>,
+    attempt: Option<super::QuestionAttempt>,
+    recorded: Recorded,
+}
+
+impl OneOfEach {
+    fn of(requests: &std::sync::Arc<OwnerRequests>, n: u8) -> Self {
+        let recorded = Recorded::default();
+        let (question, mut attempt) = requests
+            .begin_question(
+                QuestionId::new(format!("q_{n}")),
+                CallId::from("call_1"),
+                Emitter::new(std::sync::Arc::new(recorded.clone())),
+                None,
+            )
+            .expect("question registers");
+        attempt.mark_requested();
+        Self {
+            approval: requests.wait_for(ApprovalId::new(format!("apr_{n}")), true, true),
+            permission: asked(requests, true).1,
+            question,
+            attempt: Some(attempt),
+            recorded,
+        }
+    }
+
+    fn wait(&mut self) -> bool {
+        self.approval.try_recv().is_err()
+            && self.permission.try_recv().is_err()
+            && self.question.try_recv().is_err()
+    }
+
+    fn are_refused(&mut self) {
+        assert_eq!(self.approval.try_recv(), Ok(Err(Nobody)));
+        let permission = self.permission.try_recv().expect("it is settled");
+        assert_eq!(permission.unwrap_err(), Nobody);
+        assert_eq!(self.question.try_recv(), Ok(Err(Nobody)));
+        // The waiter can go before it reads that, and the log still says so.
+        drop(self.attempt.take());
+        let recorded = self.recorded.0.lock().expect("recorded");
+        let said = format!("{recorded:?}");
+        assert!(said.contains("Declined"), "{said}");
+    }
+}
+
+#[test]
+fn nothing_waits_for_an_owner_who_is_gone() {
+    let requests = std::sync::Arc::new(OwnerRequests::default());
+    let mut before = OneOfEach::of(&requests, 1);
+    assert!(before.wait());
+    requests.nobody_answers(true);
+    before.are_refused();
+    let mut meanwhile = OneOfEach::of(&requests, 2);
+    meanwhile.are_refused();
+    let late = requests.resolve_approval(&ApprovalId::from("apr_2"), ApprovalDecision::AllowOnce);
+    assert!(late.is_err(), "it was refused");
+
+    requests.nobody_answers(false);
+    let mut after = OneOfEach::of(&requests, 3);
+    assert!(after.wait(), "the owner is back");
+    let given = requests.resolve_approval(&ApprovalId::from("apr_3"), ApprovalDecision::AllowOnce);
+    assert!(given.is_ok());
+}
+
+/// Whichever comes first, a request is refused: one that was put down as the owner went
+/// would hold up its turn for good.
+#[test]
+fn a_request_made_as_the_owner_goes_does_not_wait() {
+    for _ in 0..500 {
+        let requests = std::sync::Arc::new(OwnerRequests::default());
+        let asking = {
+            let requests = std::sync::Arc::clone(&requests);
+            std::thread::spawn(move || OneOfEach::of(&requests, 1))
+        };
+        requests.nobody_answers(true);
+        asking.join().expect("it asks").are_refused();
+    }
 }

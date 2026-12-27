@@ -69,5 +69,28 @@ fn permissions(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, permissions);
+/// What the mode `auto` adds to a command, without the model and the checkpoints. The
+/// targets are in `spec/tech/auto-permissions.md`.
+fn auto(c: &mut Criterion) {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (commands, files) = entries(20);
+    let check = LineCheck::new(&commands, &files, false, here).in_auto();
+    let mut group = c.benchmark_group("auto");
+
+    let edit = "mkdir -p src/new && cat > src/new/a.rs <<'EOF'\nfn main() {}\nEOF\n\
+                cp Cargo.toml src/new/ && sed -i 's/a/b/g' src/new/a.rs && rm src/new/a.rs";
+    assert!(check.edits(edit), "it is a plain edit");
+    group.bench_function("plain_edit", |b| {
+        b.iter(|| std::hint::black_box(check.edits(edit)));
+    });
+
+    let line = line(1024);
+    assert!(check.gathers(&line, 200) > 0);
+    group.bench_function("review_of_1kb_after_200_commands", |b| {
+        b.iter(|| std::hint::black_box(check.gathers(&line, 200)));
+    });
+    group.finish();
+}
+
+criterion_group!(benches, permissions, auto);
 criterion_main!(benches);

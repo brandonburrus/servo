@@ -1,0 +1,46 @@
+[package]
+name = "servo-agent-plugin-voice"
+description = "Servo agent harness voice input built-in plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+license = "FSL-1.1-MIT"
+
+[features]
+# The JSON Schema of this plugin's settings, for the generator of the published
+# config schema. Off in a release build, so `schemars` stays out of the binary.
+schema = ["dep:schemars", "servo-agent-sdk/schema"]
+
+[dependencies]
+async-trait.workspace = true
+flate2.workspace = true
+futures = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+nix = { workspace = true, features = ["fs", "signal"] }
+reqwest.workspace = true
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+servo-agent-sdk.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-tungstenite.workspace = true
+
+# Core Audio, through a safe interface. Linux records through its sound system's own
+# program instead: ALSA's library would end the static build.
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal.workspace = true
+
+[dev-dependencies]
+axum = { workspace = true, features = ["ws"] }
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host", "testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

@@ -11,6 +11,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
+use super::owner::{Nobody, Waiting};
 use super::permission::{Asked, Settled, Subject, file_access};
 use crate::permissions::{Examined, Refused, sort_refused};
 use crate::shell::{CallClock, Outcome, OutputTap, Shell, ShellCall, ShellError};
@@ -145,6 +146,8 @@ pub(super) struct Watch<'a> {
     pub(super) cancel: &'a CancellationToken,
     pub(super) live: &'a dyn OutputTap,
     pub(super) clock: Option<&'a CallClock>,
+    /// The name of the shell it runs in, when it has one.
+    pub(super) named: Option<&'a str>,
 }
 
 /// What became of a refused command.
@@ -170,7 +173,7 @@ impl Session {
         mut outcome: Outcome,
         watch: Watch<'_>,
     ) -> Option<Escalated> {
-        let around = self.surroundings(call.dir);
+        let around = self.surroundings(call.dir, watch.named.zip(call.named));
         let call_id = CallId::from(call.call_id);
         let mut approved = approved.to_vec();
         let mut said: Vec<String> = Vec::new();
@@ -306,11 +309,10 @@ impl Session {
         let offer = watch.shell.grant_for(denials);
         let detail = Escalation::new(outcome.status.code, outcome.denials.clone(), offer.clone())
             .with_guarded(guarded);
-        let (decision, by) = self.decide(call.call_id, detail, watch.cancel).await;
+        let (decision, refusal) = self.decide(call.call_id, detail, watch.cancel).await;
 
         let denied = named(&outcome.denials);
         let grant = granted(decision, offer);
-        let refusal = refused_by(by);
         // Nothing runs on an approval the log does not hold.
         let Some(grant) =
             grant.filter(|_| !watch.cancel.is_cancelled() && self.emitter.failure().is_none())
@@ -346,13 +348,13 @@ impl Session {
     }
 
     /// Put one request about the call `call_id` to whoever decides, and record
-    /// the request and the answer.
+    /// the request and the answer. Also gives who said no, as a result tells it.
     pub(super) async fn decide(
         &self,
         call_id: &str,
         detail: Escalation,
         cancel: &CancellationToken,
-    ) -> (ApprovalDecision, ApprovalBy) {
+    ) -> (ApprovalDecision, &'static str) {
         let offer = detail.grant.clone();
         let guarded = detail.guarded;
         let approval_id = ApprovalId::new(self.mint("apr"));
@@ -385,7 +387,7 @@ impl Session {
         let read_only = self.place().read_only;
         // With no offer, all that is left to allow is running unsandboxed, which a
         // read-only session never does.
-        let can_ask = report.asks && !(read_only && offer.is_none());
+        let can_ask = self.approvals.asks_about_sandbox() && !(read_only && offer.is_none());
         // Registered before the request is recorded: whoever reads the record
         // can answer it at once. A hook decision is already made, so there is
         // no owner question to register.
@@ -401,17 +403,26 @@ impl Session {
         // A request the log could not take is never shown, so nobody will
         // answer it: waiting would hold the turn for good.
         let unrecorded = self.emitter.failure().is_some();
+        let mut nobody = false;
         let (decision, by) = if let Some(decided) = decided_by_hook {
             decided
         } else {
             match answer.filter(|_| !unrecorded) {
-                Some(answer) => {
+                Some(mut answer) => {
+                    let request = Waiting::Approval(&approval_id);
                     let decision = tokio::select! {
                         biased;
                         () = cancel.cancelled() => None,
-                        decision = answer => decision.ok(),
+                        decision = self.approvals.wait(request, &mut answer) => decision.ok(),
                     };
-                    (decision.unwrap_or(ApprovalDecision::Deny), ApprovalBy::User)
+                    nobody = decision == Some(Err(Nobody));
+                    match decision {
+                        Some(Ok(decision)) => (decision, ApprovalBy::User),
+                        // What the owner wants done when they are not there, and not a no of
+                        // theirs.
+                        Some(Err(Nobody)) => (ApprovalDecision::Deny, ApprovalBy::Policy),
+                        None => (ApprovalDecision::Deny, ApprovalBy::User),
+                    }
                 }
                 None => {
                     let allowed = offer
@@ -441,7 +452,8 @@ impl Session {
             decision,
             by,
         });
-        (decision, by)
+        let refusal = if nobody { UNATTENDED } else { refused_by(by) };
+        (decision, refusal)
     }
 
     /// The copy of `detail` the log keeps.
@@ -475,8 +487,11 @@ fn granted(decision: ApprovalDecision, offer: Option<Capabilities>) -> Option<Gr
     }
 }
 
+/// Why there was a no with nobody there, as a result tells it. It ends in [`Nobody::WHY`].
+const UNATTENDED: &str = "refused, because nobody is there to answer";
+
 /// Who said no, as a result tells it.
-pub(super) fn refused_by(by: ApprovalBy) -> &'static str {
+fn refused_by(by: ApprovalBy) -> &'static str {
     match by {
         ApprovalBy::User => "refused by the user",
         ApprovalBy::Policy => "refused by policy",

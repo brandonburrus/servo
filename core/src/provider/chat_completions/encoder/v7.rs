@@ -2,6 +2,7 @@
 //! answer must not carry the authority of the harness or of the system prompt.
 
 use servo_agent_sdk::ReasoningBlock;
+use servo_agent_sdk::json::sorted;
 use std::collections::BTreeSet;
 
 use base64::Engine as _;
@@ -13,6 +14,7 @@ use servo_agent_sdk::{
 };
 
 use super::strict::make_strict;
+use crate::provider::run_together;
 
 pub(crate) const MAX_CACHE_MARKERS: usize = 4;
 
@@ -82,7 +84,7 @@ pub(super) fn encode_body(
             .collect::<Result<Vec<_>>>()?;
         body.insert("tools".to_owned(), Value::Array(tools));
     }
-    let body = serde_json::to_vec(&Value::Object(body))
+    let body = serde_json::to_vec(&sorted(Value::Object(body)))
         .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
     Ok(WireRequest::new(body).with_stream(stream))
 }
@@ -152,25 +154,10 @@ fn wire_message(
     dialect: Dialect,
 ) -> Result<Value> {
     let mut wire = match message {
-        Message::User { content, .. } => match (content.as_slice(), marking) {
-            ([ContentPart::Text { text }], None) => json!({ "role": "user", "content": text }),
-            (parts, marking) => {
-                let mut parts = parts
-                    .iter()
-                    .map(|part| wire_part(part, media))
-                    .collect::<Result<Vec<_>>>()?;
-                if marking == Some(true)
-                    && let Some(Value::Object(last)) = parts.last_mut()
-                    && last
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .is_some_and(|text| !text.is_empty())
-                {
-                    last.insert("cache_control".to_owned(), cache_control());
-                }
-                json!({ "role": "user", "content": parts })
-            }
-        },
+        Message::User { content, .. } => user_message(content, marking, media)?,
+        // The lines Servo puts around the words are one text with them, as the words of an
+        // agent are.
+        Message::Outside { content, .. } => user_message(&run_together(content), marking, media)?,
         Message::Developer { content } => json!({
             "role": "developer",
             "content": match marking {
@@ -287,6 +274,29 @@ fn wire_message(
         object.insert("name".to_owned(), json!(name));
     }
     Ok(wire)
+}
+
+fn user_message(content: &[ContentPart], marking: Option<bool>, media: &Media) -> Result<Value> {
+    let (parts, marking) = match (content, marking) {
+        ([ContentPart::Text { text }], None) => {
+            return Ok(json!({ "role": "user", "content": text }));
+        }
+        content_and_marking => content_and_marking,
+    };
+    let mut parts = parts
+        .iter()
+        .map(|part| wire_part(part, media))
+        .collect::<Result<Vec<_>>>()?;
+    if marking == Some(true)
+        && let Some(Value::Object(last)) = parts.last_mut()
+        && last
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty())
+    {
+        last.insert("cache_control".to_owned(), cache_control());
+    }
+    Ok(json!({ "role": "user", "content": parts }))
 }
 
 fn wire_part(part: &ContentPart, media: &Media) -> Result<Value> {

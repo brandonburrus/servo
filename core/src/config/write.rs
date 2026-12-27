@@ -30,6 +30,30 @@ pub(super) fn read(path: &Path) -> Result<(Option<String>, Value), ConfigError> 
     Ok((text, value))
 }
 
+/// Make every one of `edits` in one write, each a key and the value it is set to, or
+/// `None` to remove it, when `check` accepts the settings before and after.
+pub(super) fn edit_keys_if<E: From<ConfigError>>(
+    path: &Path,
+    edits: &[(Vec<String>, Option<Value>)],
+    check: impl FnOnce(&Value, &Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    let target = target(path)?;
+    let _lock = files::lock_config(&target, None)?;
+    let (text, before) = read(path)?;
+    let mut text = text.unwrap_or_else(|| super::NEW_CONFIG_FILE.to_owned());
+    for (key, value) in edits {
+        text = edit_text(&text, key, value.as_ref())
+            .map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
+    }
+    let after = parse(path, &text)?;
+    check(&before, &after)?;
+    files::write_atomic(&target, &text)?;
+    Ok(ConfigEdit {
+        path: path.to_path_buf(),
+        changed: before != after,
+    })
+}
+
 /// Set `key` to `value` (`Some`) or remove it (`None`) in the user file at
 /// `path`, writing only when `check` accepts the settings the edit produces.
 ///

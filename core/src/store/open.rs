@@ -166,6 +166,13 @@ impl OpenSession {
         read_blob_in(&self.dir, blob)
     }
 
+    /// How large a stored payload is, without reading it.
+    pub(crate) fn blob_size(&self, blob: &BlobRef) -> Result<u64, StoreError> {
+        let path = blob_path_in(&self.dir, blob)?;
+        let found = fs::symlink_metadata(&path).map_err(|error| StoreError::io(&path, error))?;
+        Ok(found.len())
+    }
+
     /// Where full command output goes: `outputs/bash-<n>.txt`.
     #[must_use]
     pub fn outputs_dir(&self) -> PathBuf {

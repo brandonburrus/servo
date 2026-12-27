@@ -194,6 +194,13 @@ impl CredentialStore for SecretCredentialStore {
 /// How long to wait between attempts to take a refresh lock held by another process.
 const REFRESH_LOCK_RETRY: Duration = Duration::from_millis(10);
 
+/// How long to wait for a refresh lock held by another process.
+///
+/// It is held for one exchange of a token, which takes a second or so. This is well below
+/// what one handshake may take, so that a connection fails with the reason and not for its
+/// length, and with its retries a connection still outlasts a slow exchange.
+const REFRESH_LOCK_PATIENCE: Duration = Duration::from_secs(10);
+
 impl SecretCredentialStore {
     /// The cross-process lock for this server's stored credentials, when a lock
     /// directory is configured.
@@ -213,6 +220,7 @@ impl SecretCredentialStore {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let path = dir.join(format!("{key}.lock"));
+        let opened = path.clone();
         let file = tokio::task::spawn_blocking(move || -> std::io::Result<File> {
             fs::create_dir_all(&dir)?;
             OpenOptions::new()
@@ -220,16 +228,24 @@ impl SecretCredentialStore {
                 .write(true)
                 .create(true)
                 .truncate(false)
-                .open(&path)
+                .open(opened)
         })
         .await
         .map_err(|_| AuthError::CredentialStoreError("the refresh lock call was cancelled".into()))?
         .map_err(|error| {
             AuthError::CredentialStoreError(format!("could not open the refresh lock: {error}"))
         })?;
+        let deadline = tokio::time::Instant::now() + REFRESH_LOCK_PATIENCE;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(Some(file)),
+                Err(TryLockError::WouldBlock) if tokio::time::Instant::now() >= deadline => {
+                    return Err(AuthError::CredentialStoreError(format!(
+                        "could not take the refresh lock {}: another process does not let go of \
+                         it; end the process that lsof shows for the lock, and try again",
+                        path.display()
+                    )));
+                }
                 Err(TryLockError::WouldBlock) => tokio::time::sleep(REFRESH_LOCK_RETRY).await,
                 Err(TryLockError::Error(error)) => {
                     return Err(AuthError::CredentialStoreError(format!(

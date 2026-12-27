@@ -1,0 +1,80 @@
+---
+title: servo completions
+description: "Complete servo's commands, flags, and stored names with Tab in zsh, bash, or fish."
+order: 45
+---
+
+`servo completions` prints a script for your shell. With it loaded, Tab completes
+commands, aliases, flags, and names that are stored on this machine, such as
+session ids with their titles.
+
+## Synopsis
+
+```text
+servo completions <zsh|bash|fish>
+servo completions <zsh|bash|fish> -- <word>...
+```
+
+## Setup
+
+Add the line for your shell to its config file, then open a new terminal:
+
+| Shell | File | Line |
+|---|---|---|
+| zsh | `~/.zshrc` | `eval "$(servo completions zsh)"` |
+| bash | `~/.bashrc` | `eval "$(servo completions bash)"` |
+| fish | `~/.config/fish/config.fish` | `servo completions fish \| source` |
+
+The script asks the installed `servo` each time you press Tab. Updating Servo
+updates the completions too, with nothing to print again.
+
+## What completes
+
+| Where | Offered |
+|---|---|
+| A command | Commands and subcommands. An alias, such as `remove`, is offered when no command's own name fits. |
+| A flag | Every flag of the command. A flag with fixed choices, such as `--approve`, completes those as well. |
+| A session | The sessions of this checkout, newest first. Once you type the start of an id that is not among them, every folder's. |
+| `--model` | The models your config names. |
+| `--effort` | The levels your config declares for the model given with `--model`, or for the default one. |
+| `--agent`, `skill load` | The agent definitions and skills a session here could load. |
+| `mcp` subcommands | The configured MCP servers. None is connected to. |
+| `plugin enable`, `plugin disable` | The plugins of this build that can be turned off. |
+| `worktree rm` | The worktrees Servo created for this repository. |
+| `secret set`, `secret get`, `secret rm` | The names of stored secrets. |
+| `config get`, `config set`, `config unset` | The keys your config file sets. |
+| `trust revoke` | The projects you trust. |
+| `docs` | The pages of the manual. |
+| A file or folder | Paths, completed by your shell. |
+
+zsh and fish show a short description beside each. A `--cwd` or `-c` earlier on
+the line counts, so `servo --cwd ../api session resume` completes the sessions of
+that folder.
+
+Completing never uses the network, opens the keychain, or prints a secret's
+value. Nothing is offered from the config of a project you have not trusted. When
+something cannot be read, such as a config with a mistake in it, Tab offers
+nothing for it.
+
+## `servo completions <shell> -- <word>...`
+
+What the scripts run. It prints what can complete the last word, given the words
+typed after `servo`. The output is made for the script of the same version and can
+change between versions.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Printed, also when nothing completes the word |
+| `2` | A usage error, such as another shell |
+
+## Agent access
+
+A command the model runs through its `bash` tool cannot use `servo completions`,
+which would list commands that are kept from it.
+
+## Related
+
+- [Commands](/reference/commands/)
+- [Installation](/docs/install/)

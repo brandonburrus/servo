@@ -204,7 +204,7 @@ fn the_slots_are_asked_for_by_role_and_the_fills_degrade() {
     let exact = Palette::new(Theme::dark(), true, false);
     assert_eq!(
         exact.paint(Role::Band),
-        Paint::Background(Tone::Rgb(0x26, 0x22, 0x2d))
+        Paint::Background(Tone::Rgb(0x23, 0x1f, 0x29))
     );
 }
 
@@ -214,7 +214,7 @@ fn the_slots_are_asked_for_by_role_and_the_fills_degrade() {
 #[test]
 fn the_page_is_painted_only_where_there_is_a_page_and_a_tone_to_paint_it() {
     for (name, page) in [
-        ("dark", Tone::Rgb(0x20, 0x1d, 0x26)),
+        ("dark", Tone::Rgb(0x17, 0x15, 0x1c)),
         ("light", Tone::Rgb(0xfd, 0xf6, 0xe3)),
         ("dark-high-contrast", Tone::Rgb(0, 0, 0)),
         ("light-high-contrast", Tone::Rgb(0xff, 0xff, 0xff)),
@@ -493,4 +493,54 @@ fn a_set_no_color_turns_colour_off() {
 #[test]
 fn an_empty_no_color_leaves_colour_on() {
     assert!(!asks_for_no_colour(Some(OsStr::new(""))));
+}
+
+/// A changed line has code of any color on its tint, so the fill may cost little of what
+/// makes the text readable, and has to be seen beside the page.
+#[test]
+fn a_tint_is_the_page_with_a_little_of_the_role_in_it() {
+    for name in Theme::BUILTIN {
+        let theme = theme(name);
+        let palette = Palette::new(theme.clone(), true, false);
+        for role in [Role::User, Role::Alert] {
+            let Paint::Background(Tone::Rgb(r, g, b)) = palette.tint(role) else {
+                assert_eq!(name, "ansi", "only the terminal's own colors have no fill");
+                continue;
+            };
+            let tint = (r, g, b);
+            let page = theme.page().unwrap_or(match theme.ground() {
+                Ground::Dark => (0x17, 0x15, 0x1c),
+                Ground::Paper => (0xff, 0xff, 0xff),
+            });
+            assert_ne!(tint, page, "{}: {role:?}", theme.name());
+            assert!(
+                contrast(tint, page) < 1.5,
+                "{}: {role:?} is loud",
+                theme.name()
+            );
+            let prose = theme.role(Role::Prose).unwrap_or(match theme.ground() {
+                Ground::Dark => (0xff, 0xff, 0xff),
+                Ground::Paper => (0, 0, 0),
+            });
+            let held = contrast(prose, tint);
+            assert!(held >= 7.0, "{}: {role:?} holds {held:.2}", theme.name());
+        }
+    }
+}
+
+#[test]
+fn a_tint_needs_exact_tones_and_a_role_that_has_a_hue() {
+    let dark = Theme::dark();
+    assert_eq!(
+        Palette::new(dark.clone(), false, false).tint(Role::User),
+        Paint::Plain
+    );
+    assert_eq!(
+        Palette::new(dark.clone(), true, true).tint(Role::User),
+        Paint::Plain
+    );
+    let exact = Palette::new(dark, true, false);
+    for fill in [Role::Page, Role::Band, Role::Selected] {
+        assert_eq!(exact.tint(fill), Paint::Plain, "{fill:?} is a fill already");
+    }
 }

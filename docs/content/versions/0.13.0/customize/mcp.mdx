@@ -1,0 +1,199 @@
+---
+title: MCP Servers
+description: "Connect MCP servers to Servo so their tools become commands the model can use."
+order: 22
+---
+
+The Model Context Protocol (MCP) lets a program offer tools to an AI agent. You
+list a server in config, and Servo adds one command for it, `mcp-<name>`, that
+the model can run. The server's tools are that command's subcommands.
+
+## One command per server
+
+Each server adds one line to the commands the model sees:
+
+```text
+- mcp-github: GitHub issues, pull requests, and code search.
+```
+
+That line is the server's `description`, or a default naming the server when you
+give none. The model sees no tool details until it needs them, then reads the
+tool list and calls a tool. It can pass the result through the same shell tools
+it uses for everything else.
+
+A server you do not use in a turn costs one line instead of putting every tool
+of every server into every request.
+
+## What trusting a server means
+
+A server runs because a person put it in config. A stdio server is a program on
+your machine that Servo starts with your user's rights, your environment, and no
+sandbox. A remote server is reached from your host directly, not through the
+sandbox's network proxy.
+
+Servers in your user config are your own choice. A server in a project's
+`.servo.json` needs two decisions from you: a
+[project trust grant](/docs/customize/configuration-and-trust/#trust-a-project)
+for the project's current content, and an approval for that exact server
+definition:
+
+```sh
+servo mcp approve <name>
+```
+
+Trust alone does not start the server, and any change to its definition cancels
+the approval. Approving lets that program run on your machine outside the
+sandbox, so read the definition before you trust or approve it.
+
+The model cannot add or approve a server. `servo mcp add`, `add-json`, `rm`,
+`login`, `logout`, and `approve` are refused inside commands the model runs.
+
+On macOS the sandbox also write-protects `.servo.json`, so a confined command
+cannot plant a server. That protection has a known gap: a command can build a
+folder outside the workspace and move it into place. A new or changed definition
+still needs your approval. The
+[MCP plugin reference](/reference/built-in-plugins/mcp/#containment) has the
+full list of boundaries.
+
+## Ask before a tool runs
+
+Trusting a server lets its tools run. To be asked about some of them, add
+[permission entries](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+for the server's command, or for one tool:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "mcp-linear": "ask",
+      "mcp-github delete_repo": "deny"
+    }
+  }
+}
+```
+
+In the `manual` permission mode, Servo asks about every tool call no entry
+allows, with one exception. A tool that its server tags as read-only, and not as
+destructive, runs without a question, and so does listing tools or reading their
+help. The tag is the server's word, so add an `ask` entry for a tool you want to
+see each time.
+
+## Add a stdio server
+
+Store the token a stdio server needs, then add it. The config then holds only
+the secret's name, never its value:
+
+```sh
+servo secret set github-pat
+servo mcp add github \
+  --env-secret GITHUB_PERSONAL_ACCESS_TOKEN=github-pat \
+  --description "GitHub issues, pull requests, and code search." \
+  -- github-mcp-server stdio
+```
+
+A stdio server from your user config starts in your Servo home, `~/.servo` by
+default, and not in your project. Give it absolute paths in its arguments, or
+set `cwd` on its entry. A project's server starts in the session's folder.
+
+## Add a server from its documentation
+
+Many servers document their setup as a block of JSON with an `mcpServers` key.
+Paste it whole, in single quotes, in place of writing out the flags:
+
+```sh
+servo mcp add-json '{ "mcpServers": { "docs": { "url": "https://docs.example.com/mcp" } } }'
+```
+
+If the block has a token in it, store the token with `servo secret set` first and
+write `{ "secret": "<name>" }` in its place. A field Servo does not have is
+refused by name, so remove it and run the command again.
+
+## Add a remote server
+
+Add a remote server by its URL. It is `http` (Streamable HTTP) unless you pass
+`--type sse` for a legacy server. A plain `http://` URL, such as a server on
+your own machine, is refused unless you also pass `--insecure`:
+
+```sh
+servo mcp add linear --url https://mcp.linear.app/mcp
+servo mcp ls
+```
+
+```text
+NAME    TYPE   SCOPE  STATUS       TOOLS  SOURCE
+github  stdio  user   ready        12     /home/me/.servo/config.json
+linear  http   user   needs login  -      /home/me/.servo/config.json
+```
+
+A remote server that asks for authorization shows `needs login`. Run
+`servo mcp login linear` in a terminal. Servo prints an authorization URL, opens
+it in your browser, waits for the redirect on `127.0.0.1`, and stores the
+credentials in the secret store as `mcp/linear`.
+
+To use another account, run `servo mcp logout linear` and log in again. Logging
+out deletes the login from your computer. To end the access itself, revoke it in
+the service's own settings.
+
+Add `--scope project` to `servo mcp add` to write a trusted project's
+`.servo.json` instead of your user config. That changes the file, so trust the
+project again and then approve the server:
+
+```sh
+servo trust grant
+servo mcp approve <name>
+```
+
+Until you approve it, `servo mcp ls` shows the server as `needs approval`.
+
+A new server reaches a running session after `/reload`, and a new session picks
+it up at start. From then on you can ask for work that needs it:
+
+<Prompt>
+  Find the open bugs on GitHub and tell me which to fix first
+</Prompt>
+
+The model picks the server's tools, and each call and its result appear in the
+transcript. If a call fails, the model reads the error and a hint, and can
+adjust.
+
+Inside a session, `/mcp` lists your servers and their status. `/mcp add`, `rm`,
+`login`, `logout`, and `tools` work like their `servo mcp` forms. See the
+[`/mcp` reference](/reference/slash-commands/mcp/).
+
+## Give a slow tool more time
+
+A tool call is cut off after 120 seconds. For a slow server, raise `timeout_s`
+on its entry. Every command also has its own limit, 120 seconds by default, so
+raise `bash.default_timeout_s` to match.
+
+## Answering a server question
+
+Servo lets an MCP server ask for input instead of failing. A form request asks
+for strings, numbers, booleans, or choices within bounds, with labels and
+descriptions. A URL request asks you to accept or decline and never opens a
+browser.
+
+When a server asks, a [hook](/docs/customize/hooks/) can decline the request
+first. Otherwise Servo asks you. When no one can answer, the request is
+declined, and Servo never accepts one automatically. Accepted answers are not
+written to session logs, only their field names.
+
+A pending request is cancelled when its connection drops or the session ends.
+
+## Recap
+
+- Each MCP server adds one command, `mcp-<name>`, with its tools as
+  subcommands.
+- Add stdio servers with `servo mcp add` and keep tokens in the secret store.
+- Remote servers may need `servo mcp login` before they show `ready`.
+- Server programs run outside the sandbox. A project's server needs trust and
+  its own approval.
+- Permission entries such as `"mcp-linear": "ask"` decide which tool calls ask
+  you first.
+- Use `/reload` to pick up a new server in a running session.
+
+## Next
+
+- [MCP plugin reference](/reference/built-in-plugins/mcp/)
+- [`servo mcp`](/reference/commands/mcp/)
+- [Secrets](/docs/customize/secrets/)

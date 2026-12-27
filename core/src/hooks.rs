@@ -27,8 +27,8 @@ use servo_agent_sdk::{
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
     ModelResponseInput, NoticeKind, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer,
-    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TransientPayload, TurnStartAnswer,
-    TurnStartInput, UserMessageAnswer, UserMessageInput, Warning,
+    ToolAfterInput, ToolBeforeAnswer, ToolBeforeInput, TransientPayload, TurnEndAnswer,
+    TurnEndInput, TurnStartAnswer, TurnStartInput, UserMessageAnswer, UserMessageInput, Warning,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -402,6 +402,13 @@ impl HookChain {
         self.inner.state.set_spending(spending);
     }
 
+    /// Have `room` answer what every plugin may store.
+    pub(crate) fn set_room(&self, room: Arc<crate::storage::Room>) {
+        self.inner
+            .state
+            .set_storage(Arc::new(move |plugin| room.answer(plugin)));
+    }
+
     /// Publish the session facts every plugin's context reads.
     pub fn set_view(&self, view: servo_agent_sdk::SessionView) {
         self.inner.state.set_view(view);
@@ -411,6 +418,12 @@ impl HookChain {
     /// can name the directory it keeps state in.
     pub fn set_session_dir(&self, dir: Option<PathBuf>) {
         self.inner.state.set_session_dir(dir);
+    }
+
+    /// Have the processes plugins start run as the session's commands do.
+    pub(crate) fn set_confinement(&self, shell: &crate::Shell) {
+        let (executor, env) = shell.confinement();
+        self.inner.state.set_confinement(executor, env);
     }
 
     /// Install the session's elicitation handler.
@@ -549,7 +562,7 @@ impl HookChain {
                 message
             };
             let outcome = match answer {
-                Ok(Ok(Ok(outcome))) => outcome,
+                Ok(Ok(Ok(outcome))) => scrubbed(outcome, &ctx),
                 Ok(Ok(Err(error))) => {
                     let message = failed("error", format!("the hook raised: {error}"));
                     hook_span.finish("fault", true, Some(&message));
@@ -757,6 +770,27 @@ impl HookChain {
             |_, answer| match answer {
                 TurnStartAnswer::Continue => Step::Continue,
                 TurnStartAnswer::Stop { reason, kind, hint } => Step::Stop { reason, kind, hint },
+                _ => Step::Continue,
+            },
+        )
+        .await
+        .1
+    }
+
+    /// Tell every hook at [`HookPoint::TurnEnd`], in order.
+    pub async fn run_turn_end(&self, input: TurnEndInput) -> Verdict {
+        self.drive(
+            HookPoint::TurnEnd,
+            input,
+            None,
+            |hook, input, ctx| {
+                let hook = hook
+                    .turn_end_hook()
+                    .expect("a TurnEnd entry holds a TurnEnd hook");
+                Box::pin(async move { hook.call(input, &ctx).await })
+            },
+            |_, answer| match answer {
+                TurnEndAnswer::Continue => Step::Continue,
                 _ => Step::Continue,
             },
         )
@@ -1019,6 +1053,8 @@ impl HookChain {
             match decide(&mut input, answer) {
                 Step::Continue => hook_span.finish("continue", false, None),
                 Step::Stop { reason, kind, hint } => {
+                    let reason = self.inner.state.redact(&reason);
+                    let hint = hint.map(|hint| self.inner.state.redact(&hint));
                     hook_span.finish("stop", false, Some(&reason));
                     return (
                         input,
@@ -1031,6 +1067,7 @@ impl HookChain {
                     );
                 }
                 Step::Deny(reason) => {
+                    let reason = self.inner.state.redact(&reason);
                     hook_span.finish("deny", false, Some(&reason));
                     return (
                         input,
@@ -1052,6 +1089,8 @@ impl HookChain {
     /// verdict to stop it, so the hook stays active and the scratch copy is
     /// dropped. A fail-open hook is turned off and the point goes on.
     fn fault(&self, entry: &Entry, point: HookPoint, message: String) -> Option<Verdict> {
+        // The error a hook raised can quote what it was working on.
+        let message = self.inner.state.redact(&message);
         let fail_open = entry.policy == FaultPolicy::FailOpen;
         if self.faults().note_fault(&entry.key, fail_open) {
             self.inner.emitter.commit(CommittedPayload::PluginError {
@@ -1090,6 +1129,20 @@ impl std::fmt::Debug for HookChain {
             .field("off", &self.faults().count())
             .finish_non_exhaustive()
     }
+}
+
+/// `outcome` with its reason as anybody may be told it. A verdict's reason is logged, shown,
+/// sent to other processes, and read by the model, so it is scrubbed before it is one.
+fn scrubbed(mut outcome: HookOutcome, ctx: &SessionCtx) -> HookOutcome {
+    if let HookOutcome::Stop { reason }
+    | HookOutcome::Deny { reason }
+    | HookOutcome::Allow { reason }
+    | HookOutcome::Ask { reason }
+    | HookOutcome::Block { reason } = &mut outcome
+    {
+        *reason = ctx.redact(reason);
+    }
+    outcome
 }
 
 /// The chain's maps are only swapped whole, so a panic elsewhere cannot leave
@@ -1209,7 +1262,7 @@ async fn cancelled(cancel: Option<&CancellationToken>) {
     }
 }
 
-fn panic_message(panic: &(dyn Any + Send)) -> String {
+pub(crate) fn panic_message(panic: &(dyn Any + Send)) -> String {
     if let Some(text) = panic.downcast_ref::<&str>() {
         (*text).to_owned()
     } else if let Some(text) = panic.downcast_ref::<String>() {

@@ -47,8 +47,7 @@ impl Setting {
         Self {
             dir: around.dir.clone(),
             home: around
-                .home
-                .as_ref()
+                .tilde()
                 .and_then(|home| home.to_str())
                 .map(str::to_owned),
             hosted: Arc::clone(&around.hosted),

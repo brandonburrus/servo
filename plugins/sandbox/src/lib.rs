@@ -68,7 +68,7 @@ impl Plugin for Sandbox {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Host-process sandbox executors (macOS sandbox-exec)",
+            "Limits what commands can touch on macOS.",
         )
     }
 
@@ -491,9 +491,17 @@ impl Executor for MacosExecutor {
                     .map(|path| path.to_string_lossy().into_owned())
                     .unwrap_or_else(|_| value.clone())
             });
-        let mut profile = self
-            .profile
-            .render(socket.as_deref(), &tag, capabilities.as_ref());
+        let own_state = spec.own_state.take();
+        let own_state = own_state
+            .as_deref()
+            .map(|own| self.profile.layout.plugin_state(own))
+            .transpose()?;
+        let mut profile = self.profile.render(
+            socket.as_deref(),
+            &tag,
+            capabilities.as_ref(),
+            own_state.as_deref(),
+        );
         // Last, because a later rule wins and two of the rules before it are
         // allows. These only deny, so being last cannot loosen anything.
         profile.push_str(&file_denies);

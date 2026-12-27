@@ -8,8 +8,10 @@ use std::time::Duration;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
-    CommandSpec, ConfigScope, HostContext, PluginConfig, SettingsLayer, Sha256Hex,
+    CACHE_DIR, CommandSpec, ConfigScope, HostContext, LOCKS_DIR, PluginConfig, SettingsLayer,
+    Sha256Hex,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -259,7 +261,8 @@ impl ServerDef {
         if let Some(seconds) = self.timeout_s {
             entry.insert("timeout_s".into(), json!(seconds));
         }
-        Value::Object(entry)
+        // In key order, because the hash of an approval covers it.
+        sorted(Value::Object(entry))
     }
 }
 
@@ -995,6 +998,8 @@ pub struct Resolved {
     pub lock_dir: Option<PathBuf>,
     /// Where stdio-server process records are kept for reaping by a later start.
     pub pid_dir: Option<PathBuf>,
+    /// Where the names of what each server offers are kept between sessions.
+    pub cache_dir: Option<PathBuf>,
 }
 
 /// Read each file's `mcp` block on its own and apply the precedence: the file
@@ -1030,8 +1035,13 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
     });
     let mut resolved = Resolved {
         project_root: host.project_root().map(PathBuf::from),
-        lock_dir: host.servo_home().map(|home| home.join("locks").join("mcp")),
+        lock_dir: host
+            .servo_home()
+            .map(|home| home.join(LOCKS_DIR).join("mcp")),
         pid_dir: host.servo_home().map(|home| home.join("mcp").join("pids")),
+        cache_dir: host
+            .servo_home()
+            .map(|home| home.join(CACHE_DIR).join("mcp")),
         ..Resolved::default()
     };
     for layer in layers {
@@ -1119,7 +1129,8 @@ fn approved_in_checkout(host: &HostContext, name: &str, written: &ServerDef, fil
     })
 }
 
-fn anchor_paths(def: &mut ServerDef, file: &Path) {
+/// Read the relative paths of `def` from where `file` is, which defines it.
+pub(crate) fn anchor_paths(def: &mut ServerDef, file: &Path) {
     let base = file
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());

@@ -7,7 +7,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::DiscardEvents;
-use servo_agent_sdk::CommittedPayload;
+use servo_agent_sdk::{CommittedPayload, ReasoningField};
 
 fn committed(seq: u64, payload: CommittedPayload) -> Event {
     Event::committed(seq, "2026-12-09T10:00:00.000Z", payload)
@@ -15,11 +15,13 @@ fn committed(seq: u64, payload: CommittedPayload) -> Event {
 
 fn user(msg_id: &str, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
         }],
         steered: false,
+        queue_id: None,
     }
 }
 
@@ -63,6 +65,7 @@ fn started(call_id: &str, command: &str) -> CommittedPayload {
         command: command.to_owned(),
         timeout_s: 30,
         shell: None,
+        allowed: None,
     }
 }
 
@@ -70,6 +73,7 @@ fn finished(call_id: &str) -> CommittedPayload {
     CommittedPayload::ToolFinished {
         call_id: CallId::from(call_id),
         shell_reset: false,
+        shell: servo_agent_sdk::protocol::ShellRecord::default(),
         cwd: None,
         outcome: servo_agent_sdk::protocol::ExecOutcome::new(12, "a.txt".to_owned())
             .with_exit_code(Some(0))
@@ -196,6 +200,7 @@ fn a_permission_belongs_to_the_message_that_made_the_call() {
         unreadable: None,
         rerun: false,
         agent: None,
+        shell: None,
     };
     let answered = |id: &str| CommittedPayload::PermissionResolved {
         permission_id: PermissionId::from(id),
@@ -392,6 +397,7 @@ fn a_messages_size_is_the_size_context_reports() {
             .iter()
             .enumerate()
             .map(|(at, message)| (snapshot.ids[at].as_ref(), message)),
+        "chat_completions",
         ReasoningEcho::default(),
     );
     let inspection = inspect(&events);
@@ -410,19 +416,25 @@ fn a_messages_size_is_the_size_context_reports() {
 /// request says: a session that moved to an endpoint that takes none stops paying it.
 #[test]
 fn reasoning_is_counted_as_the_last_request_sent_it() {
-    let thinking = |msg_id: &str| {
+    let thinking = |msg_id: &str, arrived| {
         let mut reply = response(msg_id, "done", Vec::new(), false);
-        if let CommittedPayload::ModelResponse { blocks, .. } = &mut reply {
+        if let CommittedPayload::ModelResponse {
+            blocks,
+            reasoning_field,
+            ..
+        } = &mut reply
+        {
             blocks.insert(0, AssistantBlock::reasoning("look first", None));
+            *reasoning_field = arrived;
         }
         reply
     };
-    let asking = |echo| CommittedPayload::ModelRequest {
+    let asking = |api: &str, echo| CommittedPayload::ModelRequest {
         turn_id: TurnId::from("turn_1"),
         req_id: ReqId::from("req_1"),
         attempt: 1,
         provider: "test".to_owned(),
-        api: "chat_completions".to_owned(),
+        api: api.to_owned(),
         encoder_version: 6,
         model: "test".to_owned(),
         message_ids: Vec::new(),
@@ -439,16 +451,37 @@ fn reasoning_is_counted_as_the_last_request_sent_it() {
         body_len: 0,
         cache_markers: false,
         dialect: Dialect::default().with_reasoning_echo(echo),
+        max_output_tokens: None,
+        cache_ttl: None,
+        cache_key: None,
+        thinking_digest: None,
     };
     let mut events = vec![
         committed(1, user("msg_1", "go")),
-        committed(2, asking(ReasoningEcho::ReasoningContent)),
-        committed(3, thinking("msg_2")),
+        committed(
+            2,
+            asking("chat_completions", ReasoningEcho::ReasoningContent),
+        ),
+        committed(3, thinking("msg_2", None)),
     ];
     let size = |events: &[Event]| inspect(events).messages[1].bytes;
 
     assert_eq!(size(&events), "look first".len() + "done".len());
-    events.push(committed(4, asking(ReasoningEcho::None)));
+    events.push(committed(
+        4,
+        asking("chat_completions", ReasoningEcho::None),
+    ));
+    assert_eq!(size(&events), "done".len());
+
+    // An API with thinking of its own sends back that, and no other endpoint's.
+    events.push(committed(5, asking("messages", ReasoningEcho::Undeclared)));
+    assert_eq!(size(&events), "done".len());
+    events[2] = committed(3, thinking("msg_2", Some(ReasoningField::Native)));
+    assert_eq!(size(&events), "look first".len() + "done".len());
+    events.push(committed(
+        6,
+        asking("chat_completions", ReasoningEcho::Undeclared),
+    ));
     assert_eq!(size(&events), "done".len());
 }
 
@@ -626,11 +659,13 @@ fn damage_names_the_first_few_lines_and_counts_the_rest() {
 #[test]
 fn a_steered_message_is_listed_where_the_log_put_it() {
     let steered = CommittedPayload::UserMessage {
+        typed: None,
         msg_id: MsgId::from("msg_3"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),
         }],
         steered: true,
+        queue_id: None,
     };
     let events = vec![
         committed(1, user("msg_1", "start the build")),
@@ -717,6 +752,42 @@ async fn records_from_one_long_context_edit_share_its_line() {
     }
 }
 
+/// The id, the role, and the record of each message.
+fn listed(inspection: &servo_agent_sdk::Inspection) -> Vec<(&str, &str, &str)> {
+    let messages = inspection.messages.iter();
+    messages
+        .map(|message| {
+            (
+                message.id.as_str(),
+                message.role.as_str(),
+                message.kind.as_str(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_message_from_elsewhere_is_listed_as_one() {
+    let inspection = inspect(&[committed(
+        1,
+        CommittedPayload::OutsideMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![ContentPart::Text {
+                text: "it crashes".to_owned(),
+            }],
+            from: "acme/app#7".to_owned(),
+            steered: false,
+            queue_id: None,
+        },
+    )]);
+    assert_eq!(
+        listed(&inspection),
+        [("msg_1", "outside", "outside.message")]
+    );
+    assert_eq!(inspection.messages[0].bytes, "it crashes".len());
+    assert_eq!(inspection.messages[0].records[0].seq, 1);
+}
+
 /// Developer messages and finished shell commands are folded messages too, so
 /// they are listed with their records and the command the shell message became.
 #[test]
@@ -750,19 +821,8 @@ fn developer_and_shell_messages_are_listed_with_their_records() {
         ),
     ];
     let inspection = inspect(&events);
-    let listed: Vec<(&str, &str, &str)> = inspection
-        .messages
-        .iter()
-        .map(|message| {
-            (
-                message.id.as_str(),
-                message.role.as_str(),
-                message.kind.as_str(),
-            )
-        })
-        .collect();
     assert_eq!(
-        listed,
+        listed(&inspection),
         [
             ("dev_1", "developer", "developer.message"),
             ("sh_msg_1", "user", "shell.finished")

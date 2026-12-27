@@ -200,10 +200,22 @@ pub(super) fn price_table(
     providers: &BTreeMap<String, ProviderConfig>,
     catalog: PriceCatalog,
 ) -> PriceTable {
-    let mut table = PriceTable::new().with_catalog(catalog);
+    let mut table = PriceTable::new().with_catalog(catalog.clone());
     for (name, provider) in providers {
+        table = table.with_catalog_name(name, provider.catalog_name(name));
         if let Some(pricing) = &provider.pricing {
             table = table.with_provider(name, pricing.clone());
+        } else {
+            // By its address, because the price is of whoever is there.
+            let jev = provider.url_for(SYSTEMONE_API).and_then(Preset::at);
+            for id in jev.map_or(&[][..], |preset| preset.jev) {
+                let (input, output) = super::presets::JEV_PRICE;
+                if catalog.get(provider.catalog_name(name), id).is_none()
+                    && let Ok(pricing) = Pricing::per_mtok(input, output)
+                {
+                    table = table.with_model(name, *id, pricing);
+                }
+            }
         }
         if !provider.cache_rates.is_empty() {
             table = table.with_provider_cache(name, provider.cache_rates);
@@ -237,6 +249,12 @@ pub fn load_tui_config(sources: &Sources) -> Result<TuiConfig, ConfigError> {
     Ok(LoadedConfig::read(sources)?.tui())
 }
 
+/// Read the settings of a session after validating the rest of the config, without
+/// resolving a model or endpoint.
+pub fn load_session_config(sources: &Sources) -> Result<SessionConfig, ConfigError> {
+    Ok(LoadedConfig::read(sources)?.session())
+}
+
 #[derive(Clone)]
 pub(super) struct Layers {
     pub(super) value: Value,
@@ -245,6 +263,37 @@ pub(super) struct Layers {
     /// one file said apart from the others.
     pub(super) sources: Vec<files::LayerSource>,
     pub(super) skipped: Vec<ProjectTrustGate>,
+    /// Each value that was skipped, in the order its file would have been merged.
+    pub(super) waiting: Vec<Waiting>,
+}
+
+/// One value of a project file that is left out until the project is trusted.
+#[derive(Clone)]
+pub(super) struct Waiting {
+    pub(super) path: PathBuf,
+    pub(super) key: files::KeyPath,
+    pub(super) value: Value,
+}
+
+/// Leave the gated keys of `layer` out, and return what they held.
+fn hold_gated(layer: &mut files::ProjectLayer) -> Vec<Waiting> {
+    let leaves = |value: &Value| {
+        let mut leaves = Vec::new();
+        edit::collect_leaves(value, &mut Vec::new(), &mut leaves);
+        leaves
+    };
+    let whole = leaves(&layer.value);
+    files::strip_gated(layer);
+    let kept = leaves(&layer.value);
+    whole
+        .into_iter()
+        .filter(|leaf| !kept.contains(leaf))
+        .map(|(key, value)| Waiting {
+            path: layer.path.clone(),
+            key,
+            value,
+        })
+        .collect()
 }
 
 pub(super) fn trust_error(error: TrustError) -> ConfigError {
@@ -313,6 +362,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
     }
 
     let mut skipped = Vec::new();
+    let mut waiting = Vec::new();
     let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
     if !project_layers.is_empty() && (ignore_all || !gated_keys.is_empty()) {
         sources.hold_review();
@@ -328,7 +378,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
             skipped.push(ProjectTrustGate::from_paths(root, keys).because(trust.why()));
         } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
             for layer in &mut project_layers {
-                files::strip_gated(layer);
+                waiting.extend(hold_gated(layer));
             }
             skipped.push(ProjectTrustGate::from_paths(root, gated_keys).because(trust.why()));
         } else {
@@ -342,6 +392,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
         narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
         narrow_project_bash(&mut layer.value, &merged, &layer.path)?;
         narrow_project_permissions(&layer.value, &merged, &layer.path)?;
+        narrow_project_rows(&mut layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
             path: layer.path.clone(),
@@ -352,7 +403,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
 
     // `-c` is the person's own command line, above every file: it is not
     // narrowed as a project is, and it may set user-only keys.
-    if !sources.overrides.is_empty() {
+    if sources.overrides.iter().any(|item| !item.key.is_empty()) {
         let (layer, layer_origins) = override_layer(&sources.overrides)?;
         // Nearest of all, so a plugin that applies its own precedence between files
         // sees what the command line said as the last word.
@@ -368,5 +419,6 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
         origins,
         sources: merged_from,
         skipped,
+        waiting,
     })
 }

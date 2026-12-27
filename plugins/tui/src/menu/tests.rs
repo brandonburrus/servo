@@ -51,18 +51,19 @@ fn every_row_is_the_boxes_own_width() {
     }
 }
 
-fn workspace() -> Index {
-    Index::new(
-        [
-            ("README.md", false),
-            ("my notes", true),
-            ("my notes/a b.txt", false),
-            ("src", true),
-            ("src/main.rs", false),
-            ("src/menu.rs", false),
-        ]
-        .map(|(path, dir)| (path.to_owned(), dir)),
-    )
+fn workspace() -> Files {
+    let paths = [
+        "README.md",
+        "my notes/",
+        "src/",
+        "my notes/a b.txt",
+        "src/main.rs",
+        "src/menu.rs",
+    ];
+    let rows = paths.map(|path| servo_agent_sdk::Completion::new(path, ""));
+    let mut files = Files::default();
+    files.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    files
 }
 
 fn command(name: &str) -> Candidate {
@@ -454,11 +455,10 @@ fn a_commands_answer_is_listed_under_the_line_that_asked_and_taken_in_place_of_i
 }
 
 #[test]
-fn there_is_no_list_without_something_typed_and_something_left_to_choose() {
+fn there_is_no_list_without_a_space_after_the_name_and_something_left_to_choose() {
     let offered = offered("help", &["jobs", "jobs logs"]);
     for line in [
         "/help",
-        "/help ",
         "/help jobs",
         "/other jobs l",
         "/help jobs\nmore",
@@ -467,12 +467,15 @@ fn there_is_no_list_without_something_typed_and_something_left_to_choose() {
         assert_eq!(Menu::arguments(&offered, line), None, "{line:?}");
     }
     assert_eq!(Menu::arguments(&Offered::default(), "/help j"), None);
+    let all = Menu::arguments(&offered, "/help ").expect("a list");
+    assert_eq!(all.rows.len(), 2, "all of it before anything is typed");
 }
 
 #[test]
 fn a_line_past_its_commands_name_gives_the_name_and_what_follows() {
     assert_eq!(arguments_of("/resume  fix it"), Some(("resume", "fix it")));
-    for line in ["/resume", "/resume   ", "resume fix", "/a b\nc"] {
+    assert_eq!(arguments_of("/resume   "), Some(("resume", "")));
+    for line in ["/resume", "resume fix", "/a b\nc"] {
         assert_eq!(arguments_of(line), None, "{line:?}");
     }
 }

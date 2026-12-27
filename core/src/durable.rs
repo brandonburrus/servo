@@ -1,5 +1,5 @@
 //! Durable file primitives shared by the session store, shell spills, and the
-//! trust store.
+//! trust store, and the wait for the lock on a file.
 //!
 //! A rename makes a complete file visible under its final name, and syncing
 //! the parent directory makes that name survive a crash. On macOS the standard
@@ -9,8 +9,25 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use nix::errno::Errno;
+use nix::fcntl::{Flock, FlockArg};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// How long a change to the config or the trust store waits for the lock on it.
+///
+/// One holds it while it reads, checks, and replaces a small file. That takes milliseconds,
+/// and longer only when the check loads a large project's config again, so this leaves room
+/// for several in a row. What holds it for longer has stopped, or never meant to let go.
+pub(crate) const LOCK_PATIENCE: Duration = Duration::from_secs(10);
+/// What to do about a lock that [`lock_exclusive`] gave up on.
+pub(crate) const LOCK_HELD_HINT: &str =
+    "end the process that lsof shows for the lock, and try again";
+/// How long a wait for a lock sleeps before it looks again.
+const LOCK_POLL: Duration = Duration::from_millis(1);
 
 /// Open a new owner-only file without following a symlink in its place.
 pub(crate) fn open_new(path: &Path) -> io::Result<File> {
@@ -39,6 +56,32 @@ pub(crate) fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result
             .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits());
     }
     options.open(path)
+}
+
+/// Lock `file` for this caller alone, blocking the thread for no longer than `limit`.
+///
+/// Whoever holds it can be stopped, or hold it on purpose, so a longer wait fails as
+/// [`io::ErrorKind::TimedOut`]. The lock is never broken: the system frees the one of a
+/// process that ends, and taking it from one that lives would let two write at once.
+pub(crate) fn lock_exclusive(mut file: File, limit: Duration) -> io::Result<Flock<File>> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(lock) => return Ok(lock),
+            Err((returned, Errno::EWOULDBLOCK | Errno::EINTR)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "another process does not let go of it",
+                    ));
+                }
+                file = returned;
+                thread::sleep(LOCK_POLL.min(remaining));
+            }
+            Err((_, error)) => return Err(error.into()),
+        }
+    }
 }
 
 /// Make a directory's entries durable.
@@ -96,4 +139,4 @@ pub(crate) fn atomic_write_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()>
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

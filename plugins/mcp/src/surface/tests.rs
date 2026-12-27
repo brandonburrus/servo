@@ -382,3 +382,64 @@ fn a_description_over_a_hundred_characters_is_cut_with_an_ellipsis() {
 fn no_tools_list_as_nothing() {
     assert_eq!(tool_listing(&[]), "");
 }
+
+#[test]
+fn json_for_one_server_is_the_entry_that_add_would_write() {
+    let flags = [("env", "MODE=ro")];
+    let (added, _) = built("demo", &flags, &["npx", "-y", "some-server"]).expect("a server");
+    let entry = r#"{ "command": "npx", "args": ["-y", "some-server"], "env": { "MODE": "ro" } }"#;
+    let wrapped = format!(r#"{{ "mcpServers": {{ "demo": {entry} }} }}"#);
+    for (name, text) in [(Some("demo"), entry), (None, wrapped.as_str())] {
+        let def = server_from_json(name, text).expect("a server");
+        assert_eq!(def.name, "demo");
+        assert_eq!(def.to_json(), added.to_json(), "{text}");
+    }
+    let renamed = server_from_json(Some("mine"), &wrapped).expect("a server");
+    assert_eq!(renamed.name, "mine", "a name that is given wins");
+}
+
+#[test]
+fn json_with_a_url_alone_is_an_http_server() {
+    let text = r#"{ "url": "https://mcp.example.com/mcp" }"#;
+    let def = server_from_json(Some("remote"), text).expect("a server");
+    assert_eq!(def.to_json()["type"], "http");
+    let sse = r#"{ "type": "sse", "url": "https://mcp.example.com/sse" }"#;
+    let def = server_from_json(Some("remote"), sse).expect("a server");
+    assert_eq!(def.to_json()["type"], "sse");
+}
+
+#[test]
+fn json_that_is_not_one_server_servo_can_run_is_refused_naming_what_is_wrong() {
+    for (name, text, problem) in [
+        (Some("a"), "{ not json", "cannot be read"),
+        (Some("a"), "[]", "not an object"),
+        (None, r#"{ "command": "x" }"#, "does not name the server"),
+        (
+            Some("a"),
+            r#"{ "command": "x", "autoApprove": [] }"#,
+            "autoApprove",
+        ),
+        (None, r#"{ "mcpServers": {} }"#, "holds no server"),
+        (None, r#"{ "mcpServers": [] }"#, "not an object of servers"),
+        (None, r#"{ "mcpServers": { "a": 1 } }"#, "not an object"),
+        (
+            None,
+            r#"{ "mcpServers": { "a": { "command": "x" }, "b": { "command": "y" } } }"#,
+            "2 servers: a, b",
+        ),
+        (
+            None,
+            r#"{ "mcpServers": { "a": { "command": "x" } }, "inputs": [] }"#,
+            "inputs",
+        ),
+        (
+            None,
+            r#"{ "mcpServers": { "Bad Name": { "command": "x" } } }"#,
+            "Bad Name",
+        ),
+    ] {
+        let error = server_from_json(name, text).expect_err(text);
+        assert!(error.to_string().contains(problem), "{text}: {error}");
+        assert!(!error.hint().is_empty(), "{text}");
+    }
+}

@@ -7,18 +7,20 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use servo_agent_sdk::{
-    ApprovalBy, AskingAgent, COMMAND_PERMISSION_KIND, CallId, CommandEffect, CommittedPayload,
-    Denial, FileAccess, FileRule, HookPayload, HookPoint, PathGlob, PermissionAccess,
-    PermissionAnswer, PermissionCause, PermissionDecision, PermissionId, PermissionItem,
-    PermissionKind, PermissionVerdict,
+    Allowance, AllowedBy, ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId,
+    CommandEffect, CommittedPayload, Denial, FileAccess, FileRule, HookPayload, HookPoint,
+    PathGlob, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
+    PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionVerdict,
 };
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::Ids;
-use super::owner::OwnerRequests;
+use super::owner::{Answer, Given, Nobody, OwnerRequests, Waiting};
+use super::review::{Reviewed, Reviews};
 use crate::background::JobPass;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
@@ -31,18 +33,23 @@ use crate::shell::CallClocks;
 use crate::tree::Seat;
 
 /// Says to a nested `servo run` that the session it was started from has
-/// permissions to hand on, so that one which cannot be reached is a refusal and
+/// permissions to hand on, or no write access to its project, so that one which cannot be reached is a refusal and
 /// not a run without any.
 const PERMISSIONS_ENV: &str = "SERVO_PERMISSIONS";
+
+/// How long an interrupted turn waits for the config entries behind an answer it was
+/// given. Writing them takes milliseconds, unless another process holds the config.
+const ENTRIES_GRACE: Duration = Duration::from_millis(500);
 
 /// What a command's environment adds for the permissions it runs under: `pass` is
 /// what names it to the session.
 pub(crate) fn command_env(
     permissions: &Permissions,
+    read_only: bool,
     pass: &[(String, String)],
 ) -> Vec<(String, String)> {
     let mut env = pass.to_vec();
-    if permissions.in_use() {
+    if read_only || permissions.in_use() {
         env.push((PERMISSIONS_ENV.to_owned(), "1".to_owned()));
     }
     env
@@ -87,7 +94,7 @@ pub(crate) struct Desk {
 impl Desk {
     /// Whether somebody is there to answer.
     pub(crate) fn attended(&self) -> bool {
-        self.owner.report().asks
+        self.owner.asks_now()
     }
 
     fn next_id(&self) -> PermissionId {
@@ -136,6 +143,8 @@ pub(crate) struct Permitted {
     /// It was let through because its `git` runs with settings that keep it from
     /// starting anything else.
     pub(crate) hardened_git: bool,
+    /// Why it may run, for the record of its start.
+    pub(crate) allowed: Option<Allowance>,
 }
 
 /// Why a line does not run.
@@ -152,6 +161,8 @@ pub(crate) struct Refusal {
 /// How a wait for the owner ended.
 enum Answered {
     With(PermissionAnswer),
+    /// Nobody was there, for as long as the owner wants that waited for.
+    Unattended,
     /// What they allowed elsewhere covers it.
     Already,
     /// Whoever asked went away.
@@ -173,6 +184,7 @@ pub(crate) struct Gate {
     pub(crate) hooks: HookChain,
     /// Whether the session has no write access to its project.
     pub(crate) read_only: bool,
+    pub(crate) reviews: Reviews,
 }
 
 impl Gate {
@@ -215,6 +227,7 @@ impl Gate {
         if !policy.in_use() {
             return None;
         }
+        let read_only = policy.allowance(AllowedBy::ReadOnly);
         let hosted = Arc::clone(&around.hosted);
         let read = tokio::task::spawn_blocking(move || look(&policy, &around)).await;
         let mut examined = match read {
@@ -225,7 +238,9 @@ impl Gate {
                 ..Examined::clear()
             },
         };
-        settle_hosted(&mut examined, &hosted, self.read_only, cancel).await;
+        if settle_hosted(&mut examined, &hosted, self.read_only, cancel).await {
+            examined.allow(read_only);
+        }
         Some(examined)
     }
 
@@ -233,10 +248,18 @@ impl Gate {
     pub(crate) async fn settle(&self, mut asked: Asked<'_>, cancel: &CancellationToken) -> Settled {
         match asked.examined.verdict() {
             PermissionVerdict::Allow => {
+                let policy = self.permissions.policy();
+                // A line with no command on it, such as an assignment, has none.
+                let nothing = match policy.mode {
+                    PermissionMode::All => AllowedBy::Mode,
+                    _ => AllowedBy::ReadOnly,
+                };
+                let allowed = asked.examined.allowed;
                 return Settled::Runs(Permitted {
                     approved: Vec::new(),
                     commands: asked.examined.commands,
                     hardened_git: asked.examined.hardened_git,
+                    allowed: allowed.or_else(|| Some(policy.allowance(nothing))),
                 });
             }
             PermissionVerdict::Deny => {
@@ -260,6 +283,27 @@ impl Gate {
             }
             _ => {}
         }
+        if asked.examined.needs_review()
+            && let Some(what) = asked.examined.review.take()
+        {
+            match self.review(&asked, &what, cancel).await {
+                Reviewed::Runs(by) => {
+                    return Settled::Runs(Permitted {
+                        approved: approved(&asked.examined.items),
+                        commands: asked.examined.commands,
+                        hardened_git: asked.examined.hardened_git,
+                        allowed: Some(self.permissions.policy().allowance(by)),
+                    });
+                }
+                Reviewed::Refused(refusal) => return Settled::Refused(refusal),
+                Reviewed::Cancelled => return Settled::Cancelled,
+                Reviewed::Ask(cause) => {
+                    for item in &mut asked.examined.items {
+                        item.cause = cause.clone();
+                    }
+                }
+            }
+        }
 
         let mut desk = self.desk.clone();
         let mut permission_id = desk.next_id();
@@ -279,26 +323,18 @@ impl Gate {
             requested = self.requested(&permission_id, &asked, Some(&above.redaction));
             desk = above;
         }
-        let memorable = asked.examined.unreadable.is_none()
-            && asked
-                .examined
-                .items
-                .iter()
-                .all(|item| item.suggested.is_some());
         // Registered before the question is recorded: whoever reads the record
         // can answer it at once.
-        let waiting = (by_hook.is_none() && desk.attended()).then(|| {
-            desk.owner.wait_for_permission(
+        let waiting = match &requested {
+            CommittedPayload::PermissionRequested {
+                items, unreadable, ..
+            } if by_hook.is_none() && desk.attended() => Some(desk.owner.wait_for_permission(
                 permission_id.clone(),
-                memorable,
-                memorable
-                    && asked
-                        .examined
-                        .items
-                        .iter()
-                        .all(PermissionItem::can_be_always),
-            )
-        });
+                items.clone(),
+                unreadable.is_none(),
+            )),
+            _ => None,
+        };
         desk.emitter.commit(requested);
 
         let (answered, by) = match (by_hook, waiting) {
@@ -322,6 +358,12 @@ impl Gate {
             ),
         };
         desk.owner.forget_permission(&permission_id);
+        let by = match &answered {
+            // What the owner wants done when they are not there, and not a no of theirs. So a
+            // job may ask again, because somebody can be there by then.
+            Answered::Unattended => ApprovalBy::Policy,
+            _ => by,
+        };
         let answer = match answered {
             Answered::With(answer) => {
                 let reason = match &answer {
@@ -329,6 +371,11 @@ impl Gate {
                     _ => None,
                 };
                 desk.record(&permission_id, &answer, by, reason);
+                answer
+            }
+            Answered::Unattended => {
+                let answer = PermissionAnswer::deny(Some(Nobody::WHY.to_owned()));
+                desk.record(&permission_id, &answer, by, Some(Nobody::WHY));
                 answer
             }
             Answered::Already => {
@@ -348,6 +395,9 @@ impl Gate {
         };
         // Nothing runs on an answer the log does not hold.
         let kept = self.keep(&answer) && desk.emitter.failure().is_none();
+        if cancel.is_cancelled() {
+            return Settled::Cancelled;
+        }
         match answer {
             PermissionAnswer::Deny { reason, .. } => {
                 Settled::Refused(self.refused(&asked, by, reason.as_deref()))
@@ -357,6 +407,9 @@ impl Gate {
                 approved: approved(&asked.examined.items),
                 commands: asked.examined.commands,
                 hardened_git: asked.examined.hardened_git,
+                // The record of the answer says which plugin's it was.
+                allowed: (by == ApprovalBy::User)
+                    .then(|| self.permissions.policy().allowance(AllowedBy::Owner)),
             }),
         }
     }
@@ -367,26 +420,36 @@ impl Gate {
         &self,
         desk: &Desk,
         permission_id: &PermissionId,
-        mut waiting: oneshot::Receiver<PermissionAnswer>,
+        mut waiting: oneshot::Receiver<Answer<Given>>,
         asked: &mut Asked<'_>,
         cancel: &CancellationToken,
     ) -> Answered {
-        let refused = || PermissionAnswer::deny(None);
-        loop {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Answered::Never,
-                answer = &mut waiting => {
-                    return Answered::With(answer.unwrap_or_else(|_| refused()));
+        let otherwise = {
+            let request = Waiting::Permission(permission_id);
+            let mut answer = std::pin::pin!(desk.owner.wait(request, &mut waiting));
+            loop {
+                tokio::select! {
+                    biased;
+                    given = &mut answer => {
+                        return match given {
+                            Ok(given) => as_given(given, cancel).await,
+                            Err(_) => Answered::With(PermissionAnswer::deny(None)),
+                        };
+                    }
+                    () = cancel.cancelled() => break Answered::Never,
+                    Ok(()) = asked.answers.changed() => {}
                 }
-                Ok(()) = asked.answers.changed() => {}
+                if self.now_allowed(asked, cancel).await {
+                    break Answered::Already;
+                }
             }
-            if !self.now_allowed(asked, cancel).await {
-                continue;
-            }
-            desk.owner.forget_permission(permission_id);
-            // The owner may have answered this one while it was looked at again.
-            return waiting.try_recv().map_or(Answered::Already, Answered::With);
+        };
+        // Nobody can answer from here on. Whoever did before that was told that it
+        // counts, so it does, whatever else would have settled the question by now.
+        desk.owner.forget_permission(permission_id);
+        match waiting.try_recv() {
+            Ok(given) => as_given(given, cancel).await,
+            Err(_) => otherwise,
         }
     }
 
@@ -423,11 +486,20 @@ impl Gate {
         let mut line = asked.line.to_owned();
         let mut items = asked.examined.items.clone();
         let mut unreadable = asked.examined.unreadable.clone();
+        // Where a link leads, since whoever made it also chose its name.
+        let dir = &asked.around.dir;
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        let dir = dir.display().to_string();
         let mut agent = self
             .agent
             .clone()
             .filter(|_| above.is_some())
-            .map(|agent| agent.in_dir(asked.around.dir.display().to_string()));
+            .map(|agent| agent.in_dir(dir.clone()));
+        let mut shell = asked
+            .around
+            .shell
+            .as_ref()
+            .map(|shell| AskingShell::new(&shell.name, dir, shell.changed.clone()));
         for redaction in std::iter::once(&self.desk.redaction).chain(above) {
             let scrub = |text: &mut String| *text = redaction.redact_text(text);
             let shown = redaction.redact_text(&line);
@@ -441,6 +513,10 @@ impl Gate {
                 scrub(&mut agent.label);
                 agent.dir.iter_mut().for_each(scrub);
             }
+            if let Some(shell) = &mut shell {
+                scrub(&mut shell.dir);
+                shell.changed.iter_mut().for_each(scrub);
+            }
         }
         CommittedPayload::PermissionRequested {
             permission_id: permission_id.clone(),
@@ -451,6 +527,7 @@ impl Gate {
             unreadable,
             rerun: asked.rerun,
             agent,
+            shell,
         }
     }
 
@@ -516,10 +593,12 @@ impl Gate {
                     .first()
                     .map(|item| format!(" ({})", because(&item.cause)))
                     .unwrap_or_default();
-                format!(
-                    "{what} needs the owner's permission{cause}, and nobody can give it in this \
-                     session"
-                )
+                // Somebody could have come for one that waited, which has a reason.
+                let nobody = match reason {
+                    Some(_) => "nobody is there to give it",
+                    None => "nobody can give it in this session",
+                };
+                format!("{what} needs the owner's permission{cause}, and {nobody}")
             }
         };
         Refusal {
@@ -530,6 +609,40 @@ impl Gate {
             unanswered: by == ApprovalBy::Policy,
             by_owner: by == ApprovalBy::User,
         }
+    }
+}
+
+async fn as_given(given: Answer<Given>, cancel: &CancellationToken) -> Answered {
+    match given {
+        Ok(given) => Answered::With(as_written(given, cancel).await),
+        Err(Nobody) => Answered::Unattended,
+    }
+}
+
+/// `given` as it is recorded: "always" only once its entries are in the config, and for
+/// the session when they cannot be, or when the turn is cancelled and they take long.
+async fn as_written(given: Given, cancel: &CancellationToken) -> PermissionAnswer {
+    match given {
+        Given {
+            answer: PermissionAnswer::Always(patterns),
+            entries: Some(entries),
+        } => {
+            let too_long = async {
+                cancel.cancelled().await;
+                tokio::time::sleep(ENTRIES_GRACE).await;
+            };
+            let written = tokio::select! {
+                biased;
+                written = entries => written.is_ok(),
+                () = too_long => false,
+            };
+            if written {
+                PermissionAnswer::Always(patterns)
+            } else {
+                PermissionAnswer::Session(patterns)
+            }
+        }
+        given => given.answer,
     }
 }
 
@@ -663,6 +776,8 @@ impl Checkpoint {
 /// guarded files its call was allowed to touch.
 pub(crate) struct JobPasses {
     pub(crate) permissions: Arc<Permissions>,
+    /// Whether the session has no write access to its project.
+    pub(crate) read_only: bool,
     pub(crate) dispatcher: Weak<Dispatcher>,
 }
 
@@ -704,6 +819,7 @@ impl crate::background::Passes for JobPasses {
         } else {
             command_env(
                 &self.permissions,
+                self.read_only,
                 pass.as_ref().map_or(&[], |pass| &pass.env),
             )
         };
@@ -766,7 +882,7 @@ pub(crate) async fn settle_hosted(
     hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_sdk::Command>>,
     read_only: bool,
     cancel: &CancellationToken,
-) {
+) -> bool {
     let mut harmless = Vec::new();
     let git_reads = std::mem::take(&mut examined.git_reads);
     let mut only_session = true;
@@ -777,7 +893,7 @@ pub(crate) async fn settle_hosted(
         };
         let effect = tokio::select! {
             biased;
-            () = cancel.cancelled() => return,
+            () = cancel.cancelled() => return false,
             effect = command.effect(&unsettled.argv) => effect,
         };
         match effect {
@@ -798,6 +914,7 @@ pub(crate) async fn settle_hosted(
         index += 1;
         !harmless.contains(&(index - 1))
     });
+    !harmless.is_empty()
 }
 
 /// The root of the checkout that holds `dir`, or `workspace` outside one.
@@ -806,6 +923,14 @@ pub(crate) fn checkout_of(dir: &Path, workspace: &Path) -> PathBuf {
         .find(|folder| folder.join(".git").exists())
         .unwrap_or(workspace)
         .to_path_buf()
+}
+
+/// One part of a line, as a reviewer reads it.
+pub(super) fn item_as_text(item: &PermissionItem) -> String {
+    match item.kind {
+        PermissionKind::File => named(item),
+        _ => spelled(&item.words),
+    }
 }
 
 /// An item as a sentence names it.
@@ -841,6 +966,14 @@ fn because(cause: &PermissionCause) -> String {
         },
         PermissionCause::Mode { mode, .. } => format!("permission mode {}", mode.as_str()),
         PermissionCause::Guard { reason, .. } => reason.clone(),
+        PermissionCause::Reviewer {
+            reason,
+            failed: true,
+            ..
+        } => format!("the permission reviewer could not check it: {reason}"),
+        PermissionCause::Reviewer { reason, .. } => {
+            format!("the permission reviewer flagged it: {reason}")
+        }
         _ => "a permission rule".to_owned(),
     }
 }
@@ -854,4 +987,4 @@ fn with_outcome(reason: String, rerun: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

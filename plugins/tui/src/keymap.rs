@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use servo_agent_sdk::PageKey;
 
 /// The cap the surface draws for the Alt key: a Mac keyboard calls it Option, and a
 /// hint that names a key the reader cannot find on theirs teaches nothing.
@@ -56,6 +57,12 @@ pub(crate) enum Context {
     ForceStop,
     /// The list of agents `/agents` opens.
     Agents,
+    /// The changed files `/diff` opens.
+    Diff,
+    /// What was spent, which `/cost` opens.
+    Cost,
+    /// The list of sessions `/sessions` opens, with a line to search in.
+    Sessions,
 }
 
 impl Context {
@@ -71,6 +78,27 @@ impl Context {
             Self::Question => "question",
             Self::ForceStop => "force_stop",
             Self::Agents => "agents",
+            Self::Diff => "diff",
+            Self::Cost => "cost",
+            Self::Sessions => "sessions",
+        }
+    }
+
+    /// The heading `/keybinds` lists its actions under.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Prompt => "Prompt",
+            Self::Transcript => "Transcript",
+            Self::Completion => "Completion list",
+            Self::Picker => "Picker",
+            Self::Approval => "Approval question",
+            Self::Aside => "Answer sidebar",
+            Self::Question => "Owner question",
+            Self::ForceStop => "Force-stop question",
+            Self::Agents => "Agents",
+            Self::Diff => "Diff",
+            Self::Cost => "Cost",
+            Self::Sessions => "Sessions",
         }
     }
 
@@ -85,6 +113,9 @@ impl Context {
             Self::Question,
             Self::ForceStop,
             Self::Agents,
+            Self::Diff,
+            Self::Cost,
+            Self::Sessions,
         ]
         .into_iter()
         .find(|context| context.id() == id)
@@ -107,11 +138,17 @@ impl Context {
 
     /// Whether a plain character can be bound here. Everywhere the person types or
     /// answers a line, a letter is text: only a box with nothing to type into can
-    /// give one a meaning.
+    /// give one a meaning, and the list of sessions while nothing is searched in it.
     pub(crate) fn binds_characters(self) -> bool {
         matches!(
             self,
-            Self::Picker | Self::Aside | Self::ForceStop | Self::Agents
+            Self::Picker
+                | Self::Aside
+                | Self::ForceStop
+                | Self::Agents
+                | Self::Diff
+                | Self::Cost
+                | Self::Sessions
         )
     }
 }
@@ -170,10 +207,17 @@ actions! {
     DeleteForward, Prompt, "delete_forward", "Delete forward", ["delete"], false;
     DeleteWord, Prompt, "delete_word", "Delete word", ["ctrl+w"], false;
     Edit, Prompt, "edit", "Edit in editor", ["ctrl+e"], false;
+    AttachClipboard, Prompt, "attach_clipboard", "Attach clipboard image", ["ctrl+v"], false;
     CyclePermissions, Prompt, "cycle_permissions", "Next permission mode", ["ctrl+p"], false;
+    Dictate, Prompt, "dictate", "Dictate", ["ctrl+t"], false;
+    Sessions, Prompt, "sessions", "Sessions", ["ctrl+g"], false;
+    SearchPrompts, Prompt, "search_prompts", "Earlier prompts", ["ctrl+r"], false;
     AnswerAgent, Prompt, "answer_agent", "Answer an agent", ["ctrl+y"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
+    EditFirstQueued, Prompt, "edit_first_queued", "Edit next waiting message", ["alt+up"], false;
+    EditLastQueued, Prompt, "edit_last_queued", "Edit newest waiting message", ["alt+down"], false;
+    ClearQueue, Prompt, "clear_queue", "Drop waiting messages", ["ctrl+x"], false;
     ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;
     ScrollHalfPageUp, Transcript, "scroll_half_page_up", "Scroll half page up", ["shift+up", "ctrl+u"], false;
     ScrollHalfPageDown, Transcript, "scroll_half_page_down", "Scroll half page down", ["shift+down", "ctrl+d"], false;
@@ -197,12 +241,16 @@ actions! {
     ApprovalPageDown, Approval, "page_down", "Page down", ["pagedown"], false;
     ApprovalChoose, Approval, "choose", "Choose", ["enter"], true;
     ApprovalDeny, Approval, "deny", "Deny", ["esc"], true;
-    AsideCancel, Aside, "cancel", "Close", ["esc", "ctrl+c"], true;
-    AsideClose, Aside, "close", "Alternate close", ["enter", "space"], false;
+    AsideCancel, Aside, "cancel", "Close", ["esc"], true;
+    AsideStop, Aside, "stop", "Stop the question, or close an answer", ["ctrl+c"], true;
+    AsideClose, Aside, "close", "Alternate close", [], false;
+    AsideCopy, Aside, "copy", "Copy the answer", ["c"], false;
+    AsideInsert, Aside, "insert", "Put the answer in the prompt", ["p"], false;
+    AsideRetry, Aside, "retry", "Ask again after a failure", ["r"], false;
     AsideScrollUp, Aside, "scroll_up", "Scroll up", ["up", "k"], false;
     AsideScrollDown, Aside, "scroll_down", "Scroll down", ["down", "j"], false;
     AsidePageUp, Aside, "page_up", "Page up", ["pageup"], false;
-    AsidePageDown, Aside, "page_down", "Page down", ["pagedown"], false;
+    AsidePageDown, Aside, "page_down", "Page down", ["pagedown", "space"], false;
     AsideTop, Aside, "top", "Jump to top", ["home"], false;
     AsideBottom, Aside, "bottom", "Jump to bottom", ["end"], false;
     QuestionSubmit, Question, "submit", "Submit answer", ["enter"], true;
@@ -215,6 +263,44 @@ actions! {
     AgentsOpen, Agents, "open", "Open agent", ["enter"], true;
     AgentsStop, Agents, "stop", "Stop agent", ["x"], false;
     AgentsClose, Agents, "close", "Close", ["esc", "ctrl+c"], true;
+    DiffPrevious, Diff, "previous", "Previous row or line", ["up", "k"], false;
+    DiffNext, Diff, "next", "Next row or line", ["down", "j"], false;
+    DiffOpen, Diff, "open", "Open file", ["enter"], true;
+    DiffNextView, Diff, "next_view", "Next view", ["tab"], false;
+    DiffPreviousView, Diff, "previous_view", "Previous view", ["shift+tab"], false;
+    DiffPreviousFile, Diff, "previous_file", "Previous file", ["left"], false;
+    DiffNextFile, Diff, "next_file", "Next file", ["right"], false;
+    DiffPreviousChange, Diff, "previous_change", "Previous change", ["["], false;
+    DiffNextChange, Diff, "next_change", "Next change", ["]"], false;
+    DiffFind, Diff, "find", "Find", ["/"], false;
+    DiffSelect, Diff, "select", "Start or end a selection of lines", ["space"], false;
+    DiffComment, Diff, "comment", "Comment on the line or selection", ["c"], false;
+    DiffSend, Diff, "send", "Put the comments in the prompt", ["s"], false;
+    DiffEdit, Diff, "edit", "Open the file in your editor", ["e"], false;
+    DiffInspect, Diff, "inspect", "Show the command that changed the file", ["i"], false;
+    DiffRefresh, Diff, "refresh", "Show the files as they are now", ["ctrl+r"], false;
+    DiffClose, Diff, "close", "Close", ["esc", "ctrl+c"], true;
+
+    CostPrevious, Cost, "previous", "Previous row", ["up", "k"], false;
+    CostNext, Cost, "next", "Next row", ["down", "j"], false;
+    CostOpen, Cost, "open", "Show details, then the steps in /inspect", ["enter"], true;
+    CostNextView, Cost, "next_view", "Next view", ["tab"], false;
+    CostPreviousView, Cost, "previous_view", "Previous view", ["shift+tab"], false;
+    CostClose, Cost, "close", "Close", ["esc", "ctrl+c"], true;
+    SessionsPrevious, Sessions, "previous", "Previous session", ["up", "k"], false;
+    SessionsNext, Sessions, "next", "Next session", ["down", "j"], false;
+    SessionsOpen, Sessions, "open", "Open session", ["enter"], true;
+    SessionsSearch, Sessions, "search", "Search", ["/"], false;
+    SessionsPreview, Sessions, "preview", "Preview session", ["right"], false;
+    SessionsNew, Sessions, "new", "New session", ["ctrl+n"], false;
+    SessionsScope, Sessions, "scope", "This project or all, or folder", ["tab"], false;
+    SessionsStop, Sessions, "stop", "Stop session", ["ctrl+x"], false;
+    SessionsKeep, Sessions, "keep", "Keep its files, or stop that", [], false;
+    SessionsExport, Sessions, "export", "Export as Markdown", [], false;
+    SessionsArchive, Sessions, "archive", "Archive, or unarchive", [], false;
+    SessionsDelete, Sessions, "delete", "Delete session", [], false;
+    SessionsMore, Sessions, "more", "More actions", ["ctrl+k"], false;
+    SessionsClose, Sessions, "close", "Close", ["esc", "ctrl+c"], true;
 }
 
 impl KeyAction {
@@ -350,6 +436,15 @@ impl Key {
             && !self
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    }
+
+    /// The key as an action of a page has it, when it can be one of those.
+    pub(crate) fn page_key(self) -> Option<PageKey> {
+        match (self.code, self.modifiers) {
+            (KeyCode::Char(ch), KeyModifiers::NONE) => Some(PageKey::Letter(ch)),
+            (KeyCode::Char(ch), KeyModifiers::CONTROL) => Some(PageKey::Ctrl(ch)),
+            _ => None,
+        }
     }
 
     /// The same key with nothing held.
@@ -534,6 +629,33 @@ impl fmt::Display for Key {
     }
 }
 
+/// How far a key scrolls whatever is in front, and which way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Scroll {
+    pub(crate) up: bool,
+    pub(crate) by: By,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    Line,
+    HalfPage,
+    Page,
+    End,
+}
+
+impl Scroll {
+    /// The rows that is in a box that shows `page` of them.
+    pub(crate) fn rows(self, page: usize) -> usize {
+        match self.by {
+            By::Line => 1,
+            By::HalfPage => (page / 2).max(1),
+            By::Page => page.max(1),
+            By::End => usize::MAX,
+        }
+    }
+}
+
 /// Which action each key runs, in each place that takes keys.
 #[derive(Clone, Debug)]
 pub(crate) struct Keymap {
@@ -628,6 +750,29 @@ impl Keymap {
         )
     }
 
+    /// How a key that scrolls the transcript scrolls what is in front of it, so that one
+    /// set of keys, as the person has them, scrolls everywhere.
+    ///
+    /// Exactly the key, and not one that is bound in `own`, the keys of what is in front.
+    pub(crate) fn scroll(&self, event: &KeyEvent, own: Context) -> Option<Scroll> {
+        let key = Key::of(event);
+        if own != Context::Transcript && self.find(&[own], key).is_some() {
+            return None;
+        }
+        let (up, by) = match self.find(&[Context::Transcript], key)? {
+            KeyAction::ScrollLineUp => (true, By::Line),
+            KeyAction::ScrollLineDown => (false, By::Line),
+            KeyAction::ScrollHalfPageUp => (true, By::HalfPage),
+            KeyAction::ScrollHalfPageDown => (false, By::HalfPage),
+            KeyAction::PageUp => (true, By::Page),
+            KeyAction::PageDown => (false, By::Page),
+            KeyAction::Top => (true, By::End),
+            KeyAction::Follow => (false, By::End),
+            _ => return None,
+        };
+        Some(Scroll { up, by })
+    }
+
     /// What a key does to the list of commands: exactly the key, because a list
     /// that took `Shift+Up` would take it from the transcript. `Esc` closes it and
     /// `Tab` takes a row however they are held.
@@ -710,6 +855,23 @@ impl Keymap {
     /// either.
     pub(crate) fn agents(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Agents], Key::of(event), false)
+    }
+
+    /// What a key does to the changed files, which have nothing to type into except
+    /// what is looked for, and that is read before this.
+    pub(crate) fn diff(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::Diff], Key::of(event), false)
+    }
+
+    /// What a key does to what was spent, which has nothing to type into.
+    pub(crate) fn cost(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.find_weaker(&[Context::Cost], Key::of(event), false)
+    }
+
+    /// What a key does to the list of sessions: exactly the key, since what is held
+    /// with a letter or an arrow makes it another one. `Esc` goes back however it is held.
+    pub(crate) fn sessions(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.exact_or_bare(Context::Sessions, event, &[KeyCode::Esc])
     }
 
     /// The key a hint names for closing the floated answer: the first of the keys

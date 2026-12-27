@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -15,13 +15,18 @@ use tokio_util::sync::CancellationToken;
 
 use super::Queue;
 use super::{
-    Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, reached_itself,
-    serve_while_running,
+    Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, enqueue_next,
+    reached_itself, serve_while_running,
 };
+use crate::accounts::SpendingSources;
 use crate::aside::AsideSeed;
-use crate::events::{DiscardEvents, Emitter};
+use crate::attention::Watch;
+use crate::changes::ChangeSources;
+use crate::events::DiscardEvents;
 use crate::session::Ids;
 use crate::steer::{Accepted, Steering};
+
+mod provider_key;
 
 /// A command that waits on the session it runs inside waits forever, so the
 /// call is refused rather than left to hang.
@@ -51,15 +56,20 @@ async fn a_command_may_still_wait_for_another_session() {
 async fn a_driven_session_says_what_the_owner_allowed_by_name() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(SessionId::from("01J0000000000000000000000A"))),
         calls,
         fanout: None,
         idle: Arc::default(),
+        watch: Watch::default(),
     };
 
     assert!(driven.allowed_by_name(&["mcp-hub", "search"].map(str::to_owned)));
@@ -75,11 +85,15 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -89,6 +103,7 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
             Vec::new(),
         )),
         idle: Arc::clone(&idle),
+        watch: Watch::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted.clone(), async {
@@ -272,9 +287,12 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
     let hosted = SessionId::from("01J0000000000000000000000A");
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -285,7 +303,9 @@ async fn a_command_cannot_run_a_shell_command_in_the_session_it_runs_inside() {
         )),
         idle: Arc::new(Idle::default()),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
+        watch: Watch::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.run_shell("ls").await })
@@ -301,9 +321,12 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
     let hosted = SessionId::from("01J0000000000000000000000A");
     let (calls, mut mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted)),
         calls,
         fanout: Some(Fanout::new(
@@ -314,7 +337,9 @@ async fn a_command_with_nothing_in_it_is_refused_before_the_session_is_asked() {
         )),
         idle: Arc::new(Idle::default()),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
+        watch: Watch::default(),
     };
     for empty in ["", "  \n\t "] {
         let refused = driven.run_shell(empty).await;
@@ -333,6 +358,7 @@ fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
     let held = serve_while_running(
         Call::Shell {
             command: "ls".to_owned(),
+            first: false,
             reply,
         },
         &CancellationToken::new(),
@@ -429,6 +455,7 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
     let (second_reply, mut second) = oneshot::channel();
     deferred.push_back(Call::Shell {
         command: "echo second".to_owned(),
+        first: false,
         reply: second_reply,
     });
     let mut mailbox = Mailbox {
@@ -436,11 +463,12 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
         calls: &mut inbox,
     };
     let (first_reply, mut first) = oneshot::channel();
-    let idle = Idle::default();
+    let idle = Arc::new(Idle::default());
 
     let served = super::serve_idle(
         Call::Shell {
             command: "echo first".to_owned(),
+            first: false,
             reply: first_reply,
         },
         &mut session,
@@ -561,6 +589,8 @@ async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
     let closer = Closer {
         calls: calls.downgrade(),
         idle: Arc::default(),
+        attached: crate::AttachedEnv::default(),
+        owner: Weak::new(),
     };
     drop(calls);
     assert!(
@@ -569,6 +599,28 @@ async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
     );
     let refused = closer.close(EndReason::Completed).await;
     assert!(refused.is_err(), "there is no session left to close");
+}
+
+/// The ending itself can fall over, and what an owner has to do before the session lets go
+/// is done all the same.
+#[test]
+fn the_last_words_tell_the_owner_once() {
+    let told = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let idle = Arc::new(Idle::default());
+    let count = Arc::clone(&told);
+    idle.before_release(Box::new(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    let last = || LastWords {
+        queue: Queue::default(),
+        idle: Arc::clone(&idle),
+        fanout: None,
+        background: None,
+        mail: Default::default(),
+    };
+    drop(last());
+    drop(last());
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 /// A driver that unwinds never reaches its own ending, so the guard it holds
@@ -655,6 +707,8 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
     let faults = crate::HookFaults::default();
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         hosted: crate::child::CurrentSession::handle(
             crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work")
@@ -673,8 +727,11 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
+        watch: Watch::default(),
     };
     assert!(driven.hooks_active("checkpoints"));
 
@@ -690,6 +747,8 @@ async fn a_frontend_handle_reports_the_hooks_the_session_turned_off() {
 async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = |hosting: crate::child::Hosting| Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         hosted: crate::child::CurrentSession::handle(
             hosting,
@@ -707,8 +766,11 @@ async fn a_frontend_handle_names_the_directory_of_the_session_it_drives() {
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
+        watch: Watch::default(),
     };
     let id = || SessionId::from("01J0000000000000000000000A");
 
@@ -742,8 +804,11 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
     );
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         hosted,
         calls,
@@ -756,6 +821,8 @@ async fn a_frontend_reads_and_edits_the_context_of_the_session_it_drives() {
         idle: Arc::new(Idle::default()),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
+        watch: Watch::default(),
     };
 
     assert!(
@@ -798,8 +865,11 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
     );
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: shared.clone(),
         hosted,
         calls,
@@ -817,6 +887,8 @@ async fn a_frontend_reads_the_prompt_the_session_published() {
         }),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
+        watch: Watch::default(),
     };
 
     let refused = driven.system_prompt().await.expect_err("nothing published");
@@ -837,19 +909,24 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         1,
         "2026-12-09T10:00:00.000Z",
         servo_agent_sdk::CommittedPayload::UserMessage {
+            typed: None,
             msg_id: MsgId::from("msg_1"),
             content: vec![ContentPart::Text {
                 text: "go".to_owned(),
             }],
             steered: false,
+            queue_id: None,
         },
     )];
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let idle = Idle::default();
     idle.begin();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         hosted: crate::child::CurrentSession::handle(
             crate::child::Hosting::new(SessionId::from("01J0000000000000000000000A"), 0, "/work"),
@@ -867,6 +944,8 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         idle: Arc::new(idle),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
+        watch: Watch::default(),
     };
 
     let inspection = driven
@@ -905,8 +984,11 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
     let idle = Arc::new(Idle::default());
     idle.begin();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         hosted,
         calls,
@@ -919,6 +1001,8 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
         idle,
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
+        watch: Watch::default(),
     };
 
     driven.rename("  a name ").await.expect("a rename");
@@ -929,6 +1013,17 @@ async fn a_session_is_named_while_a_turn_runs_without_going_through_the_mailbox(
             title: "a name".to_owned(),
             generated: false,
         }]
+    );
+    // What became of the changes of a fork is written the same way: whoever takes them keeps
+    // every turn from starting, and waiting for one would be waiting for ever.
+    let snapshot = "abc".to_owned();
+    let back = servo_agent_sdk::ForkTake::Untaken {
+        snapshot: snapshot.clone(),
+    };
+    driven.record_take(back).await.expect("a record");
+    assert_eq!(
+        keep.0.lock().expect("the record").last(),
+        Some(&servo_agent_sdk::EventPayload::ForkUntaken { snapshot })
     );
     assert!(mailbox.try_recv().is_err(), "the turn was not asked");
 }
@@ -941,11 +1036,15 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -955,6 +1054,7 @@ async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
             Vec::new(),
         )),
         idle,
+        watch: Watch::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.interrupt().await })
@@ -970,11 +1070,15 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -984,6 +1088,7 @@ async fn a_command_cannot_ask_the_session_it_runs_inside() {
             Vec::new(),
         )),
         idle,
+        watch: Watch::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.ask("hello").await })
@@ -999,11 +1104,15 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -1013,6 +1122,7 @@ async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
             Vec::new(),
         )),
         idle,
+        watch: Watch::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.set_reasoning(Some("high")).await })
@@ -1028,11 +1138,15 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -1042,6 +1156,7 @@ async fn a_command_cannot_steer_the_session_it_runs_inside() {
             Vec::new(),
         )),
         idle: Arc::clone(&idle),
+        watch: Watch::default(),
     };
     let refused = crate::child::EXECUTING
         .scope(hosted, async { driven.steer(Input::new("hello")).await })
@@ -1138,7 +1253,6 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
 #[test]
 fn a_message_can_be_taken_back_while_it_moves() {
     let ids = Ids::new();
-    let emitter = Emitter::new(Arc::new(DiscardEvents));
     let turn = servo_agent_sdk::TurnId::from("turn_1");
     for _ in 0..2_000 {
         let queue = Queue::default();
@@ -1148,14 +1262,36 @@ fn a_message_can_be_taken_back_while_it_moves() {
         let id = servo_agent_sdk::QueueId::new("queue_1");
         let idle = Idle::default();
         let taken = std::thread::scope(|threads| {
-            let taking = threads.spawn(|| queue.take(&id, &idle));
-            queue.requeue_unread(&turn, &ids, &emitter, &idle);
+            let taking =
+                threads.spawn(|| queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken, &idle));
+            queue.requeue_unread(&ids, &idle);
             taking.join().expect("it does not panic")
         });
         assert_eq!(taken, Some(Input::new("mine")));
         assert!(queue.is_empty() && queue.steering.close().is_empty());
         assert_eq!(idle.busy(), 0, "nothing is left to wait for");
     }
+}
+
+/// A message that starts at once is on its way when its sender is told of it, so it has
+/// a name in the log and is not there to be taken back.
+#[test]
+fn a_message_that_starts_at_once_cannot_be_taken_back() {
+    let queue = Queue::default();
+    let idle = Idle::default();
+    idle.begin();
+    let message = Accepted {
+        remote: true,
+        ..said("go")
+    };
+    let (reply, _answer) = oneshot::channel();
+    enqueue_next(message, &Ids::new(), &queue, &idle, reply);
+    let id = servo_agent_sdk::QueueId::new("queue_1");
+    let taken = queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken, &idle);
+    assert_eq!(taken, None);
+    let next = queue.next().expect("it is still there to run");
+    assert_eq!(next.message.queue_id, Some(id));
+    assert_eq!(idle.busy(), 1);
 }
 
 /// Outside a turn nothing is executing, so every wait is allowed.
@@ -1202,7 +1338,7 @@ mod through_a_driver {
 
     use std::collections::VecDeque;
     use std::io;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -1227,6 +1363,8 @@ mod through_a_driver {
         Emitter, EventSink, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell,
         ShellSettings,
     };
+
+    mod queue_order;
 
     /// What one attempt does.
     enum Reply {
@@ -1419,6 +1557,42 @@ mod through_a_driver {
         .await
         .expect("the driver closes")
         .expect("nothing failed on the way out");
+    }
+
+    /// What an owner keeps for as long as the session holds its lock goes before the
+    /// session lets go of anything, however it came to its end.
+    #[tokio::test]
+    async fn an_owner_is_told_once_before_the_session_lets_go() {
+        let told = |driven: &Driven| {
+            let ended = Arc::new(Mutex::new(Vec::new()));
+            let (said, session) = (Arc::clone(&ended), Arc::downgrade(&driven.session));
+            driven.closer.before_release(move || {
+                let session = session.upgrade();
+                let over = session.map(|session| session.activity().ended);
+                said.lock().expect("one at a time").push(over);
+            });
+            ended
+        };
+        let nothing = || driven(Scripted::new([]), Arc::new(Ended::default()));
+
+        let closed = nothing();
+        let ended = told(&closed);
+        closed
+            .closer
+            .close(EndReason::Completed)
+            .await
+            .expect("nothing failed on the way out");
+        assert_eq!(*ended.lock().expect("it was told"), [Some(false)]);
+        assert!(closed.session.activity().ended);
+        assert_eq!(*told(&closed).lock().expect("it is over"), [Some(true)]);
+
+        // Nobody holds it any more, so there is nobody to say how it ended.
+        let let_go = nothing();
+        let ended = told(&let_go);
+        let mut stream = let_go.stream;
+        drop(let_go.session);
+        while stream.next().await.is_some() {}
+        assert_eq!(*ended.lock().expect("it was told"), [None]);
     }
 
     /// A turn that said something and then failed is a failed turn. The
@@ -1621,6 +1795,7 @@ mod through_a_driver {
             hooks,
             session_dir,
             None,
+            None,
         )
     }
 
@@ -1633,6 +1808,7 @@ mod through_a_driver {
         hooks: Vec<servo_agent_sdk::RegisteredHook>,
         session_dir: Option<std::path::PathBuf>,
         providers: Option<Arc<dyn crate::session::Providers>>,
+        refresher: Option<Arc<dyn crate::session::SessionRefresher>>,
     ) -> Driven {
         let cwd = match &session_dir {
             Some(dir) => {
@@ -1674,6 +1850,9 @@ mod through_a_driver {
             Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
         );
         session.share_reasoning(&selector);
+        if let Some(refresher) = refresher {
+            session.set_refresher(refresher);
+        }
         let background = session
             .background()
             .map(|bg| bg as Arc<dyn BackgroundProcesses>);
@@ -2125,6 +2304,7 @@ mod through_a_driver {
             )],
             None,
             Some(Arc::new(AnyModel { provider })),
+            None,
         );
         driven
             .session
@@ -2263,6 +2443,150 @@ mod through_a_driver {
             .expect("a turn ended");
         assert_eq!(finished.reason, TurnReason::Completed);
         assert_eq!(finished.stopped_by, None);
+    }
+
+    /// Counts how often it was asked, and never builds anything.
+    #[derive(Default)]
+    struct Unbuildable {
+        refreshes: AtomicUsize,
+        permissions: AtomicUsize,
+    }
+
+    impl crate::session::SessionRefresher for Unbuildable {
+        fn refresh(
+            &self,
+            _: &SessionSettings,
+        ) -> servo_agent_sdk::Result<crate::session::SessionRefresh> {
+            self.refreshes.fetch_add(1, Ordering::SeqCst);
+            Err(servo_agent_sdk::Error::Invalid("no such plugin".to_owned()))
+        }
+
+        fn permissions(
+            &self,
+            _: &str,
+        ) -> servo_agent_sdk::Result<Option<crate::session::RefreshedPermissions>> {
+            use servo_agent_sdk::{CommandGlob, Contributions, PermissionVerdict};
+
+            self.permissions.fetch_add(1, Ordering::SeqCst);
+            let dir = tempfile::tempdir().expect("a config directory");
+            let sources = crate::config::Sources::new(dir.path())
+                .with_env("SERVO_BASE_URL", "https://main.test/v1");
+            let config = crate::config::load(&sources, Some("main/big")).expect("a config");
+            let providers =
+                crate::provider::ConfiguredProviders::new(config, Default::default(), None);
+            Ok(Some(crate::session::RefreshedPermissions {
+                rules: crate::config::PermissionsConfig {
+                    commands: vec![crate::config::CommandRule {
+                        glob: CommandGlob::parse("git push").expect("a glob"),
+                        verdict: PermissionVerdict::Ask,
+                        source: None,
+                    }],
+                    ..Default::default()
+                },
+                review: crate::review::ReviewSource::new(
+                    providers,
+                    &Contributions::default(),
+                    false,
+                ),
+            }))
+        }
+    }
+
+    /// Whoever asks an idle session is told that the config does not load. Whoever asks
+    /// during a turn is not there any more when it turns out, so the log says it, and says
+    /// it once for all that was changed meanwhile. The permissions do not wait.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_config_that_cannot_be_applied_is_refused_or_warned_of_and_changes_nothing() {
+        let gate = Arc::new(Notify::new());
+        let provider = Scripted::new([Reply::Gated(Arc::clone(&gate))]);
+        let entered = provider.entered();
+        let refresher = Arc::new(Unbuildable::default());
+        let driven = driven_with_providers(
+            Arc::clone(&provider),
+            Arc::new(Ended::default()),
+            Some(Arc::new(crate::DiscardEvents)),
+            crate::config::ReasoningProfile::default(),
+            Vec::new(),
+            None,
+            None,
+            Some(Arc::clone(&refresher) as Arc<dyn crate::session::SessionRefresher>),
+        );
+        let entries = async || {
+            let report = driven.session.permissions().await.expect("a report");
+            report.entries.len()
+        };
+        let warnings = || {
+            let warned = |event: &Event| match &event.payload {
+                EventPayload::Warning { code, message, .. } if code == "config_not_applied" => {
+                    Some(message.clone())
+                }
+                _ => None,
+            };
+            let events = driven.keeps.events();
+            events.iter().filter_map(warned).collect::<Vec<_>>()
+        };
+
+        let refused = driven.session.apply_config().await;
+        assert!(
+            matches!(&refused, Err(servo_agent_sdk::Error::Invalid(why)) if why == "no such plugin"),
+            "{refused:?}"
+        );
+        assert_eq!(refresher.permissions.load(Ordering::SeqCst), 0);
+        assert_eq!(entries().await, 0);
+
+        driven.session.send("hello".into()).await.expect("a turn");
+        entered.notified().await;
+        for _ in 0..2 {
+            let applied = driven.session.apply_config().await;
+            assert!(
+                matches!(applied, Ok(servo_agent_sdk::ConfigApplied::AfterTurn)),
+                "{applied:?}"
+            );
+        }
+        assert_eq!(
+            entries().await,
+            1,
+            "the running turn has the new permissions"
+        );
+        assert_eq!(refresher.refreshes.load(Ordering::SeqCst), 1);
+        assert!(warnings().is_empty());
+
+        gate.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while warnings().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the log says that it was not applied");
+        // Answered after everything that was left for the end of the turn.
+        let _ = driven.session.set_reasoning(None).await;
+        assert_eq!(
+            warnings(),
+            ["the changed config was not applied: no such plugin"]
+        );
+        assert_eq!(refresher.refreshes.load(Ordering::SeqCst), 2);
+    }
+
+    /// What reads the config again holds the session's files, and whoever still has a
+    /// handle on a session that ended keeps none of them.
+    #[tokio::test]
+    async fn a_session_that_ended_lets_go_of_what_reads_its_config() {
+        let refresher = Arc::new(Unbuildable::default());
+        let driven = driven_with_providers(
+            Scripted::new([]),
+            Arc::new(Ended::default()),
+            None,
+            crate::config::ReasoningProfile::default(),
+            Vec::new(),
+            None,
+            None,
+            Some(Arc::clone(&refresher) as Arc<dyn crate::session::SessionRefresher>),
+        );
+        let still_there = Arc::clone(&driven.session);
+        assert!(driven.closer.close(EndReason::Completed).await.is_ok());
+        assert_eq!(Arc::strong_count(&refresher), 1);
+        assert!(still_there.apply_config().await.is_err());
     }
 
     /// A provider that unwinds ends the session through the driver: the turn
@@ -2808,11 +3132,15 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     let idle = Arc::new(Idle::default());
     let (calls, _mailbox) = mpsc::unbounded_channel();
     let driven = Driven {
+        changes: ChangeSources::default(),
+        accounts: SpendingSources::default(),
         queue: Queue::default(),
         aside: AsideSeed::default(),
+        names: crate::names::Lookup::default(),
         published: Default::default(),
         approvals: Arc::default(),
         permissions: Arc::default(),
+        refresher: None,
         hosted: Arc::new(Hosted(hosted.clone())),
         calls,
         fanout: Some(Fanout::new(
@@ -2822,6 +3150,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
             Vec::new(),
         )),
         idle: Arc::clone(&idle),
+        watch: Watch::default(),
     };
     idle.begin();
     let refused = driven

@@ -132,7 +132,8 @@ main checkout is, so its worktrees are trusted on their own.
 
 Headless runs (`servo run`) never prompt: an untrusted project whose config sets
 gated keys exits 2 with an error naming the root and keys and a hint to run
-`servo trust grant`.
+`servo trust grant`. [`servo run --trust`](/reference/commands/run/#trust-a-project-for-one-run)
+trusts it for that run and writes nothing to the store.
 
 Bare `servo` and `servo session resume` ask inside the TUI, which is on screen
 before the check starts and opens no session until you answer. They ask for any

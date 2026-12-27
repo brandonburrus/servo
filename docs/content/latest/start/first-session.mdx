@@ -39,26 +39,18 @@ part of the project is organized.
 <TuiMock
   cwd="~/projects/todo-api"
   branch="main"
-  usage="2.4k in · 340 out"
-  prompt="Find where todo titles are validated, then run the todo tests."
-  model="openai/gpt-6.2-sol"
+  context="3% context"
+  cost="$0.02"
+  model="GPT-6.2 Sol"
+  took="9s"
+  placeholder="What's next?"
   label="A completed turn that finds validation and runs the tests"
-  caption="The transcript shows each command above the model's reply."
+  caption="One line above the reply says how long the model thought and how many commands it ran."
 >
   <TuiTurn>
     Find where todo titles are validated, then run the todo tests.
   </TuiTurn>
-  <TuiCommand
-    description="Search for title validation and tests"
-    command='rg -n "validateTitle" src tests'
-    result="38ms"
-  />
-  <TuiCommand
-    description="Run the todo test suite"
-    command="npm test -- todo"
-    result="0.9s"
-  />
-  <TuiReply>
+  <TuiReply summary="Thought for 3.1s and ran 2 commands">
     Title validation lives in `src/todos.ts`, and `tests/todo.test.ts` covers it.
     The todo suite passes with 12 tests.
   </TuiReply>
@@ -66,9 +58,9 @@ part of the project is organized.
 
 ## Follow the turn
 
-As Servo works, each command and its output appears in the transcript, followed
-by the model's reply. The current action stays visible above the prompt while
-the turn runs.
+As Servo works, you see the thought or the command it is on now. Finished ones
+fold into one line above the model's reply, and `Ctrl+O` opens it. The turn closes
+with how long it took, and what it cost if Servo knows the model's price.
 
 If the model needs input, it asks in a question box where the prompt was. Choose
 an answer and press `Enter`, or type a reply to a free-form question. See
@@ -77,9 +69,9 @@ control.
 
 ## Review the result
 
-When the turn ends, read the commands Servo ran and the files it changed. If the
-result is close but needs a correction, send a follow-up in the same prompt. The
-conversation so far stays in context.
+When the turn ends, press `Ctrl+O` to read the commands Servo ran, and look at the
+files it changed. If the result is close but needs a correction, send a follow-up in
+the same prompt. The conversation so far stays in context.
 
 To undo file changes from a git checkout, run `/undo`. See
 [Checkpoints](/docs/use/checkpoints/) for what it saves.
@@ -87,15 +79,16 @@ To undo file changes from a git checkout, run `/undo`. See
 ## Exit and come back
 
 Leave the terminal interface with `/quit` or `Ctrl+C`. Servo saves the session
-as it goes. If something is still running, Servo asks whether to stop it first.
+as it goes. If it is still working, Servo asks whether to stop it or let it go on
+without you. Closing the window [lets it go on](/docs/use/detach/) too.
 
-From any folder of the same project, reopen the most recent session:
+From any folder of the same project, go back to the session:
 
 ```sh
 servo -r
 ```
 
-Servo loads the conversation and continues from your next message. List your
+You see the conversation where it stands now and continue from there. List your
 sessions in this project with `servo session ls`.
 
 ## Next
