@@ -242,7 +242,7 @@ pub use inspection::{
 pub use library::{
     Deleted, Deletion, Ended, ExportFormat, ExportRequest, FoundKind, FoundLine, FoundSession,
     Preview, RunningSession, RunningState, SearchItem, SearchStream, SessionLibrary, SessionQuery,
-    Skipped, Stays, StoredList,
+    Skipped, Stays, StoredList, UsageNews, UsageQuery, UsageReport, UsageRow, UsageStream,
 };
 #[cfg(feature = "plugin")]
 pub use manager::{

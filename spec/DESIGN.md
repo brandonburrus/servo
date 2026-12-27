@@ -1327,6 +1327,21 @@ the line already ran once and was stopped at a guarded file.
 - **The status line teaches** `Enter Steps in /inspect`, `Tab View`, `Esc Close`. In a narrow terminal it is
   `Enter Details` first, and `Esc Back to list` over the details.
 
+### The usage screen
+
+- **The frame of the cost screen**, `╭ Usage · $27.90 ─╮`, with the scopes in place of the views. The amount is `WARN` when
+  a price is missing, as `Unknown` or `At least $27.90`. Under the scopes a `DIM` row says what is counted, and at its right
+  the period or the number of messages. Inside a model or a day the breadcrumbs name it and the scopes are gone.
+- **The table** has the width of the screen. The names of its columns are `FAINT`, figures `DIM`, and the cost `PROSE`, or
+  `WARN` with `Unknown` or a `+`. `≡ Total` is first in `ACCENT`, set apart by a blank row. Under 62 columns the
+  tokens and the share from the cache are left out, and under 96 `From cache` is `Cached`.
+- **A day** reads `Sun Dec 27`, with its year when that is not this one, then a bar of at most 40 cells in `ACCENT` against
+  the most expensive day, its requests, and its cost.
+- **Notes** follow the table: a price or a log that is missing in `WARN`, and the rest in `DIM`. The last row
+  brings them into view.
+- **The status line teaches** what `Enter` does to the row, `← → Period`, `Tab Scope`, and `Esc Close`, which is `Esc Back`
+  inside a row and `Esc Stop` while logs are read.
+
 ### Page
 
 A page is what a command shows when the conversation has no room for it: a prompt

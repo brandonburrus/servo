@@ -12,7 +12,7 @@ const ESC: &str = "\u{1b}";
 const TAB: &str = "\t";
 
 /// A workspace whose model costs ten dollars for a million tokens, with `more` in its config.
-fn priced(more: &Value) -> Workspace {
+pub(super) fn priced(more: &Value) -> Workspace {
     let workspace = Workspace::new();
     let mut config = json!({
         "sandbox": {"mode": "none"},
@@ -27,7 +27,7 @@ fn priced(more: &Value) -> Workspace {
 }
 
 /// `reply`, for which `tokens` went in.
-fn uses(tokens: u64, reply: Reply) -> Reply {
+pub(super) fn uses(tokens: u64, reply: Reply) -> Reply {
     Reply {
         usage: Some(json!({"prompt_tokens": tokens, "completion_tokens": 0})),
         ..reply

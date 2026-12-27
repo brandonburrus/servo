@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+- The owner dropped editing what the model sees from `/inspect` (`S332`, `S333`), and with it the same in the Mac app's
+  inspector (`S875`). `/inspect` stays read-only. The model's own [`context` command](tech/plugin-system.md#context-command) and compaction
+  are unchanged.
+- Delivered [`/usage`](tech/visibility.md#usage) (`S330`), which completes `F26`. The owner approved a mock that goes further than the design of
+  2026-12-24: agents count in this session, and there are a project, days, and periods. Over many sessions a missing price
+  gives `At least`, where `/cost` gives `Unknown`.
 - The last performance targets are measured, which completes `F64`: a bash call, a hosted command, and a streamed reply are
   [inside them](tech/quality.md#commands-and-streamed-replies) on macOS. The base prompt is held to its budget for the published binary, and
   counts from four tokenizers show that the estimate needs no correction for it. An idle terminal with its session is 1MB over its target.
@@ -185,7 +191,7 @@
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
-  [editing from /inspect](tech/inspect-editing.md) had planned.
+  editing from /inspect had planned.
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.
@@ -226,7 +232,7 @@
   of any plugin. The build embeds `CHANGELOG.md` itself, so a release no longer writes `cli/changelog/<version>.md`.
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
   model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
-  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  The owner kept the text of Servo's own requests out of the log. Editing from it keeps its keys
   and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
   now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
   `tool.started` records as `allowed`.
@@ -573,7 +579,7 @@
   Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
-  a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
+  a pasted path, or an `@` mention. Editing context from /inspect
   (`S332`, `S333`) drops, summarizes, and pins messages from the page.
   [Vim-style editing](tech/vim-editing.md) (`S300`) adds modes to the prompt field.
   [Title and status rows](tech/title-and-status-rows.md) (`F155`, new, with `S706` to `S710`) gives

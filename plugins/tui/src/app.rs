@@ -1121,6 +1121,7 @@ pub(crate) enum Front {
     Modal,
     Diff,
     Cost,
+    Usage,
     Approval,
     Leaving,
     Permission,
@@ -1723,6 +1724,8 @@ pub(crate) struct App {
     pub(crate) agents: Option<crate::agents::Screen>,
     /// The `/cost` screen, while it is over the surface.
     pub(crate) cost: Option<crate::cost::Screen>,
+    /// The `/usage` screen, while it is over the surface.
+    pub(crate) used: Option<crate::usage::Screen>,
     /// The `/diff` screen, while it is over the surface.
     pub(crate) diff: Option<crate::diff::Screen>,
     /// The comments on changed files that were not sent. The screen has them while it is up.
@@ -1910,6 +1913,7 @@ impl App {
             leaving: None,
             agents: None,
             cost: None,
+            used: None,
             diff: None,
             comments: crate::diff::Comments::default(),
             diff_tint: true,
@@ -2385,6 +2389,7 @@ impl App {
             // It holds every key, so nothing typed at it answers a question that comes up.
             () if self.diff.is_some() && self.leaving.is_none() => Front::Diff,
             () if self.cost.is_some() && self.leaving.is_none() => Front::Cost,
+            () if self.used.is_some() && self.leaving.is_none() => Front::Usage,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
             () if !self.permissions.is_empty() => Front::Permission,
@@ -2450,6 +2455,7 @@ impl App {
             && self.sessions.is_none()
             && self.diff.is_none()
             && self.cost.is_none()
+            && self.used.is_none()
             && !self.force_stop
             && self.aside.is_none()
     }
@@ -2584,6 +2590,11 @@ impl App {
         }
         if self.front() == Front::Cost
             && let Some(screen) = &mut self.cost
+        {
+            return screen.wheel(event);
+        }
+        if self.front() == Front::Usage
+            && let Some(screen) = &mut self.used
         {
             return screen.wheel(event);
         }
@@ -2760,7 +2771,7 @@ impl App {
             screen.paste(text);
             return;
         }
-        if self.front() == Front::Cost {
+        if matches!(self.front(), Front::Cost | Front::Usage) {
             return;
         }
         if self.approval.is_some() || self.leaving.is_some() {
@@ -3326,6 +3337,7 @@ impl App {
             || self.agents.is_some()
             || self.diff.is_some()
             || self.cost.is_some()
+            || self.used.is_some()
             || self.sessions.is_some()
             || self.aside.is_some()
             || self.recall.is_some()
@@ -3638,6 +3650,20 @@ impl App {
                 }
                 Outcome::Inspect(what) => Action::Inspect(what),
             };
+        }
+        if self.front() == Front::Usage
+            && let Some(screen) = &mut self.used
+        {
+            use crate::usage::Outcome;
+            match screen.key(&keymap, &key) {
+                Outcome::Stay => {}
+                Outcome::Close => self.used = None,
+                Outcome::Split(model) => {
+                    self.used = None;
+                    self.cost = Some(crate::cost::Screen::on(self.names.clone(), model));
+                }
+            }
+            return Action::None;
         }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
         // what it does not take is dropped rather than passed to the view behind it.
@@ -4417,6 +4443,14 @@ impl App {
             | KeyAction::CostNextView
             | KeyAction::CostPreviousView
             | KeyAction::CostClose
+            | KeyAction::UsagePrevious
+            | KeyAction::UsageNext
+            | KeyAction::UsageOpen
+            | KeyAction::UsageNextScope
+            | KeyAction::UsagePreviousScope
+            | KeyAction::UsageShorter
+            | KeyAction::UsageLonger
+            | KeyAction::UsageClose
             | KeyAction::SessionsPrevious
             | KeyAction::SessionsNext
             | KeyAction::SessionsOpen
