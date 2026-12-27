@@ -19,17 +19,17 @@ use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, Complete, Data, DeliveryKind,
     DropQueued, History, Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges,
-    ReadData, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals, Reload, RunShell,
-    SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
+    ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals,
+    Reload, RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
-    Completions, ConfigApplied, Delivery, Error, Event, EventPayload, EventStream, FileDiff,
-    ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck,
-    PermissionId, PermissionMode, PermissionPattern, PermissionReport, PromptAdornment,
-    PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport, Result,
-    SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
+    Completions, ConfigApplied, ContextUse, Delivery, Error, Event, EventPayload, EventStream,
+    FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
+    PermissionCheck, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
+    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
+    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
     SlashCommandEntry, Spawned, SpendingReport, SpendingTotals, Standing, StatusContribution,
     StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome,
     TurnReason, WarnParams, WatchFrom, Watched,
@@ -1026,6 +1026,10 @@ impl SessionDriver for RemoteSession {
 
     async fn spending_totals(&self) -> Result<Option<SpendingTotals>> {
         Ok(self.call(ReadSpendingTotals::default()).await?.totals)
+    }
+
+    async fn context_use(&self) -> Result<ContextUse> {
+        self.call(ReadContextUse::default()).await
     }
 
     async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
