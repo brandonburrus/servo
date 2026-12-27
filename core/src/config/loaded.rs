@@ -15,8 +15,8 @@ use super::{
     Backups, Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
     PermissionsConfig, ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel,
     RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig, Sources, StorageConfig,
-    TuiConfig, catalog_cache, env_model, model, overridden_keys, price_table, read_catalog,
-    read_layers, resolve_file_role, role_error,
+    TuiConfig, catalog_cache, env_model, from_override, model, overridden_keys, price_table,
+    read_catalog, read_layers, resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -27,6 +27,41 @@ fn env_provides(env: &BTreeMap<String, String>) -> bool {
     DEFAULT_ENDPOINT_OVERRIDES
         .iter()
         .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+}
+
+/// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe: that of the
+/// model the owner's own settings start on, which is `$SERVO_MODEL`, else
+/// `model.default` from a `-c` override or the user config. A project's choice of
+/// model never moves them to another provider.
+///
+/// An owner who names no model and defines no provider has only the environment to
+/// define one with, so they describe the one `selected` is served by.
+pub(super) fn env_provider(
+    env: &BTreeMap<String, String>,
+    merged: &Value,
+    origins: &Origins,
+    (owners, _): &(Value, Origins),
+    providers: &BTreeMap<String, ProviderConfig>,
+    selected: &str,
+) -> Option<String> {
+    let owned = if from_override(origins, &["model", "default"]) {
+        merged.pointer("/model/default")
+    } else {
+        owners.pointer("/model/default")
+    };
+    let spec = env_model(env, origins)
+        .map(String::as_str)
+        .or_else(|| owned.and_then(Value::as_str));
+    match spec {
+        Some(spec) => model::resolve(spec, providers, env_provides(env), "model.default")
+            .ok()
+            .map(|model| model.provider),
+        None => owners
+            .get("providers")
+            .and_then(Value::as_object)
+            .is_none_or(serde_json::Map::is_empty)
+            .then(|| selected.to_owned()),
+    }
 }
 
 /// The `extra_body` of each provider in `owners`.
@@ -345,6 +380,15 @@ impl LoadedConfig {
             refuse_decision_model(name, model, &providers, origins)?;
         }
         let owners = owners(&self.layers.sources);
+        let env_provider = env_provider(
+            &sources.env,
+            merged,
+            origins,
+            &owners,
+            &providers,
+            &default.provider,
+        );
+        let described = |provider: &str| env_provider.as_deref() == Some(provider);
         let reviewer = reviewer(sources, &owners, origins, &settings.providers, true)?;
         if reviewer.is_none() && settings.permissions.mode == PermissionMode::Auto {
             return Err(no_reviewer());
@@ -359,7 +403,7 @@ impl LoadedConfig {
             (&default.provider, Some(&default.id)),
             &mut providers,
             &sources.env,
-            true,
+            described(&default.provider),
             &overridden,
         )?;
         // After the default's endpoint, which may be one that only the environment defines.
@@ -381,7 +425,7 @@ impl LoadedConfig {
                     (&role.provider, Some(&role.id)),
                     &mut providers,
                     &sources.env,
-                    false,
+                    described(&role.provider),
                     &overridden,
                 )
                 .map_err(|error| role_error(error, role_name, origin.map(PathBuf::as_path)))?;
@@ -394,7 +438,7 @@ impl LoadedConfig {
         extract::check_request_against_facts(
             &providers,
             |provider, model| {
-                let session_provider = provider == default.provider;
+                let session_provider = described(provider);
                 let endpoint = extract::endpoint_for(
                     (provider, Some(model)),
                     &mut providers.clone(),
@@ -417,6 +461,7 @@ impl LoadedConfig {
         )?;
 
         Ok(Config {
+            env_provider,
             model: default,
             model_roles: roles,
             backups,
@@ -446,7 +491,7 @@ impl LoadedConfig {
     }
 
     /// The configured providers, with what the catalog knows of a gateway's models.
-    fn providers(&self) -> std::collections::BTreeMap<String, super::ProviderConfig> {
+    pub(super) fn providers(&self) -> std::collections::BTreeMap<String, super::ProviderConfig> {
         let configured = self.settings.providers.iter();
         configured
             .map(|(name, provider)| {
@@ -502,12 +547,24 @@ impl LoadedConfig {
             })
             .collect();
         let backups = Backups::named(merged, &settings.providers);
+        let providers = self.providers();
+        let env_provider = default_model.as_ref().and_then(|model| {
+            env_provider(
+                env,
+                merged,
+                &self.layers.origins,
+                &owners(&self.layers.sources),
+                &providers,
+                &model.provider,
+            )
+        });
         let env_key = env
             .get("SERVO_API_KEY_ENV")
             .is_some_and(|value| !value.is_empty());
         let pricing = price_table(&settings.providers, self.catalog().price_catalog());
         let runtime = RuntimeSelection {
-            providers: self.providers(),
+            providers,
+            env_provider,
             default_provider: default_model.as_ref().map(|model| model.provider.clone()),
             role_providers: role_models
                 .iter()

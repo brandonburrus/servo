@@ -268,3 +268,19 @@ fn a_provider_is_added_with_the_model_that_reviews() {
     let named = work.succeeds(&mock, &["config", "get", "model.permissions"]);
     assert!(stdout(&named).contains("typesafe/jev-1.16.0"), "{named:?}");
 }
+
+#[test]
+fn showing_a_provider_names_where_the_environment_sends_it() {
+    let mock = Mock::start(Vec::new());
+    let work = Workspace::new();
+    work.configure(&serde_json::json!({
+        "providers": {"mock": {"base_url": "https://configured.test/v1", "api_key_env": "OTHER_KEY"}},
+    }));
+
+    let shown = work.succeeds(&mock, &["provider", "show", "mock"]);
+
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.contains("from $SERVO_BASE_URL"), "{shown}");
+    assert!(shown.contains("from $SERVO_API_KEY_ENV"), "{shown}");
+    assert!(!shown.contains("configured.test"), "{shown}");
+}

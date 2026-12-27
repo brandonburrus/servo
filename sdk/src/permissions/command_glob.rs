@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::NAMES_IGNORE_CASE;
+use super::{NAMES_IGNORE_CASE, folded_case};
 use crate::{Error, Result};
 
 /// Stands between two words. A pattern's space matches only this.
@@ -55,7 +55,7 @@ impl CommandGlob {
                 match character {
                     '*' if tokens.last() == Some(&Token::Any) => {}
                     '*' => tokens.push(Token::Any),
-                    other if index == 0 => tokens.push(Token::Char(fold(other))),
+                    other if index == 0 => tokens.extend(fold(other).map(Token::Char)),
                     other => tokens.push(Token::Char(other)),
                 }
             }
@@ -130,14 +130,16 @@ impl CommandGlob {
             } else {
                 word
             };
-            line.extend(shown.chars().map(|character| {
-                Token::Char(match character {
-                    space if space.is_whitespace() => inner_space,
-                    marker if is_marker(marker) => char::REPLACEMENT_CHARACTER,
-                    other if index == 0 => fold(other),
-                    other => other,
-                })
-            }));
+            for character in shown.chars() {
+                match character {
+                    space if space.is_whitespace() => line.push(Token::Char(inner_space)),
+                    marker if is_marker(marker) => {
+                        line.push(Token::Char(char::REPLACEMENT_CHARACTER));
+                    }
+                    other if index == 0 => line.extend(fold(other).map(Token::Char)),
+                    other => line.push(Token::Char(other)),
+                }
+            }
         }
         line
     }
@@ -176,12 +178,14 @@ fn is_marker(character: char) -> bool {
     matches!(character, BREAK | INNER_SPACE | UNKNOWN)
 }
 
-fn fold(character: char) -> char {
-    if NAMES_IGNORE_CASE {
-        character.to_lowercase().next().unwrap_or(character)
+/// A character of a command's name, as names are compared.
+fn fold(character: char) -> impl Iterator<Item = char> {
+    let (folded, kept) = if NAMES_IGNORE_CASE {
+        (Some(folded_case(character)), None)
     } else {
-        character
-    }
+        (None, Some(character))
+    };
+    folded.into_iter().flatten().chain(kept)
 }
 
 /// The last part of a command's name, or all of it when there is none.

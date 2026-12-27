@@ -31,8 +31,12 @@ pub use settings::{ID, Settings};
 /// last turn, and for those of older ones to go. Each is given up sooner than half of that.
 const HOOK_TIMEOUT_S: u64 = 25;
 
-/// How much is kept on the owner's disk is not a repository's to say.
-const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only("snapshots")];
+/// How much is kept on the owner's disk is not a repository's to say, and neither is where
+/// on it Servo makes checkouts, outside the sandbox.
+const NARROW_RULES: &[NarrowRule] = &[
+    NarrowRule::user_only("root"),
+    NarrowRule::user_only("snapshots"),
+];
 
 /// The plugin handle for the composition root.
 #[must_use]

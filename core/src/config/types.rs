@@ -1444,6 +1444,9 @@ pub struct Config {
     /// source made the endpoint ignore it: it still holds a key, and commands
     /// must not see it.
     pub key_env_named: Option<String>,
+    /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe, which is the
+    /// owner's own default whatever the session runs on.
+    pub(super) env_provider: Option<String>,
 }
 
 impl Config {
@@ -1588,19 +1591,23 @@ impl Config {
             (&model.provider, Some(&model.id)),
             &mut providers,
             env,
-            true,
+            self.env_describes(&model.provider),
             &self.overridden,
         )?;
         Ok((model, endpoint))
     }
 
+    /// Whether `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe `provider`.
+    fn env_describes(&self, provider: &str) -> bool {
+        self.env_provider.as_deref() == Some(provider)
+    }
+
     /// The model a role resolved to and the endpoint it is served from.
     ///
-    /// A role that lands on the provider the session's own model uses is served
-    /// from the same endpoint, overrides included. One on another provider keeps
-    /// its provider's endpoint and key source: `SERVO_BASE_URL` and
-    /// `SERVO_API_KEY_ENV` describe the default role, and sending another
-    /// provider's request to that address with that key would be a leak.
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply to a role on the provider
+    /// of the owner's own default model. One on another provider keeps its
+    /// provider's endpoint and key source: sending another provider's request to
+    /// that address with that key would be a leak.
     pub fn resolve_role(
         &self,
         role: servo_agent_sdk::ModelRole,
@@ -1612,7 +1619,7 @@ impl Config {
             _ => &self.model_roles.default,
         }
         .clone();
-        let overrides = model.provider == self.model.provider;
+        let overrides = self.env_describes(&model.provider);
         let mut providers = self.providers.clone();
         let endpoint = extract::endpoint_for(
             (&model.provider, Some(&model.id)),
@@ -1627,13 +1634,13 @@ impl Config {
     /// The endpoint `model` is served from.
     ///
     /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the
-    /// session's own model, as they do for a role.
+    /// owner's own default model, as they do for a role.
     pub fn model_endpoint(
         &self,
         model: &ResolvedModel,
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
-        let overrides = model.provider == self.model.provider;
+        let overrides = self.env_describes(&model.provider);
         let mut providers = self.providers.clone();
         extract::endpoint_for(
             (&model.provider, Some(&model.id)),
@@ -1648,13 +1655,13 @@ impl Config {
     /// about the provider and not about a model.
     ///
     /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the
-    /// session's own model, as they do for a role.
+    /// owner's own default model, as they do for a role.
     pub fn provider_endpoint(
         &self,
         provider: &str,
         env: &BTreeMap<String, String>,
     ) -> Result<Endpoint, ConfigError> {
-        let overrides = provider == self.model.provider;
+        let overrides = self.env_describes(provider);
         let mut providers = self.providers.clone();
         extract::endpoint_for(
             (provider, None),
@@ -1684,8 +1691,8 @@ impl Config {
 
     /// The reviewer and the endpoint it is served from.
     ///
-    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the default model, so they
-    /// apply only to a reviewer on the same provider.
+    /// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the owner's default model,
+    /// so they apply only to a reviewer on the same provider.
     pub fn resolve_reviewer(
         &self,
         reviewer: &ReviewerModel,
@@ -1704,7 +1711,7 @@ impl Config {
             (&reviewer.model.provider, Some(&reviewer.model.id)),
             &mut providers,
             env,
-            reviewer.model.provider == self.model.provider,
+            self.env_describes(&reviewer.model.provider),
             &self.overridden,
         )
     }
@@ -2354,12 +2361,14 @@ pub struct StoredKey {
 pub struct RuntimeSelection {
     pub(super) providers: BTreeMap<String, ProviderConfig>,
     pub(super) default_provider: Option<String>,
+    /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe.
+    pub(super) env_provider: Option<String>,
     /// The model a session starts on, when the config or environment names one.
     pub(super) default_model: Option<ResolvedModel>,
     /// The models the other roles and `model.backup` name.
     pub(super) role_models: Vec<ResolvedModel>,
     pub(super) env_provides: bool,
-    /// Whether `SERVO_API_KEY_ENV` names the default provider's key.
+    /// Whether `SERVO_API_KEY_ENV` is set, to name the key of `env_provider`.
     pub(super) env_key: bool,
     /// The providers the summarizer and decision roles name.
     pub(super) role_providers: Vec<String>,
@@ -2423,6 +2432,12 @@ impl RuntimeSelection {
         self.providers.get(name)
     }
 
+    /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe.
+    #[must_use]
+    pub fn env_provider(&self) -> Option<&str> {
+        self.env_provider.as_deref()
+    }
+
     /// The model a session starts on, when the config or environment names one.
     #[must_use]
     pub fn default_model(&self) -> Option<&ResolvedModel> {
@@ -2467,14 +2482,15 @@ impl RuntimeSelection {
     ///
     /// In use means the one `model` selects, the configured default, and the
     /// summarizer and decision roles, whose keys are all resolved by a run.
-    /// `SERVO_API_KEY_ENV` reaches the first two and never a separate role.
+    /// `SERVO_API_KEY_ENV` stands in for the key of the one provider it describes.
     #[must_use]
     pub fn stored_key(&self, model: Option<&str>) -> Option<StoredKey> {
         let selected = self.provider_name(model);
+        let named_by_env = |name: &String| self.env_key && self.env_provider.as_ref() == Some(name);
         let overridable = selected
             .iter()
             .chain(&self.default_provider)
-            .filter(|_| !self.env_key);
+            .filter(|name| !named_by_env(name));
         // A role on the default provider is covered by the check above only
         // while that provider is the selected one.
         let default_selected = selected == self.default_provider;

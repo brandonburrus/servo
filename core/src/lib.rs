@@ -150,7 +150,8 @@ pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
     InteractionsFactory, KeyVerdict, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome,
     ProbeReport, ProbeSubject, ProviderCheck, ResponsesFactory, SystemOneFactory, check_provider,
-    create_provider, keep_listing, model_list_is_public, resolve_key, running_locally,
+    create_provider, is_loopback_url, keep_listing, model_list_is_public, resolve_key,
+    running_locally,
 };
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,
