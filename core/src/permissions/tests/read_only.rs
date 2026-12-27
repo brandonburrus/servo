@@ -237,7 +237,15 @@ const ENTRIES: [(&str, &[&str], &[&str]); 36] = [
     (
         "uniq",
         &["uniq", "uniq -c a", "uniq -f 1 a", "uniq -- \"$X\""],
-        &["uniq a b", "uniq -c a b", "uniq src/*.txt", "uniq -- $X"],
+        &[
+            "uniq a b",
+            "uniq -c a b",
+            "uniq src/*.txt",
+            "uniq -- $X",
+            "uniq a -c",
+            "uniq a --count",
+            "uniq -c a -d",
+        ],
     ),
     ("cut", &["cut -d: -f1 a", "cut -c 1-3"], &["cut --what a"]),
     ("tr", &["tr a-z A-Z", "tr -d '\\n'"], &["tr --what a b"]),

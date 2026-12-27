@@ -22,7 +22,7 @@ fn url_of<'a>(
     provider: &str,
     model: &str,
 ) -> Option<&'a str> {
-    let starts_on = runtime.default_model().map(|model| &*model.provider);
+    let starts_on = runtime.env_provider();
     let named = env
         .get("SERVO_BASE_URL")
         .filter(|url| !url.is_empty() && starts_on == Some(provider));

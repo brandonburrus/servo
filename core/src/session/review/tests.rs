@@ -119,6 +119,11 @@ fn reviewing(reviewer: &Scripted, can_undo: &'static [bool]) -> Reviewing {
     }
 }
 
+fn patterns() -> crate::plugins::RedactionBoundary {
+    let redactor = servo_agent_sdk::redaction::PatternRedactor::new();
+    crate::plugins::RedactionBoundary::new(Some(Arc::new(redactor)), None)
+}
+
 /// A session in `auto` whose model wants `lines` and whose reviewer says `says`.
 fn auto(lines: &[&str], says: Vec<Says>, asks: bool, log: &Log) -> (Session, Scripted) {
     let reviewer = Scripted::default();
@@ -413,8 +418,8 @@ async fn an_edit_runs_unreviewed_only_when_every_check_can_undo_it() {
             assert_eq!(
                 request.facts,
                 [
-                    "No checkpoint is known to hold servo-review-test-file, so a change there may \
-                  not be undone."
+                    "No checkpoint is known to hold these files, so a change there may not be \
+                  undone. Their names, as the agent wrote them: \"servo-review-test-file\"."
                 ]
             );
         }
@@ -461,4 +466,62 @@ fn a_host_is_held_against_the_sandboxs_list() {
     ] {
         assert_eq!(reachable(&network, host), expected, "{host}");
     }
+}
+
+#[tokio::test]
+async fn a_line_that_redaction_would_cut_short_goes_to_the_owner_unreviewed() {
+    // Put together here, so that no scanner takes this file to hold a key.
+    let header = ["-----BEGIN ", "PRIVATE ", "KEY-----"].concat();
+    let line = format!("echo '{header}'; sleep 0");
+    let log = Log::default();
+    let (mut session, reviewer) = auto(&[&line], vec![], true, &log);
+    session.set_redaction(patterns());
+    answered(&mut session, &log, vec![PermissionAnswer::Once]).await;
+
+    assert!(reviewer.saw.lock().unwrap().is_empty());
+    assert_eq!(results(&log), [ReviewResult::Failed]);
+    assert_eq!(log.questions().len(), 1);
+}
+
+#[tokio::test]
+async fn a_line_with_a_secret_in_one_word_is_still_reviewed() {
+    let token = ["ghp_", "0123456789abcdefghij"].concat();
+    let line = format!("sleep 0 # x\necho {token}; sleep 0");
+    let log = Log::default();
+    let (mut session, reviewer) = auto(&[&line], vec![Says::Fine], true, &log);
+    session.set_redaction(patterns());
+    run(&mut session).await;
+
+    let saw = reviewer.saw.lock().unwrap();
+    assert!(!saw[0].line.contains(&token), "{}", saw[0].line);
+    assert!(saw[0].line.contains("sleep 0"), "{}", saw[0].line);
+    assert!(log.questions().is_empty());
+}
+
+#[test]
+fn a_repository_nested_in_the_owners_files_is_not_an_agents_own_checkout() {
+    let around = |workspace: &str, checkout: &str| Surroundings {
+        workspace: workspace.into(),
+        checkout: checkout.into(),
+        owners: Some("/work/app".into()),
+        ..Surroundings::default()
+    };
+    // Sharing the owner's checkout, whatever repository a call's directory is in.
+    assert!(!in_its_own_checkout(&around(
+        "/work/app",
+        "/work/app/vendor"
+    )));
+    assert!(!in_its_own_checkout(&around(
+        "/work/app/sub",
+        "/work/app/sub"
+    )));
+    assert!(in_its_own_checkout(&around("/trees/agent", "/trees/agent")));
+}
+
+#[test]
+fn a_script_cut_by_redaction_is_told_from_one_with_a_word_hidden() {
+    let cut = "echo '[redacted]\n[redacted 1 secret(s)]";
+    assert!(takes_more_than_a_word("echo 'a\nrm x'\n", cut));
+    let word = "key [redacted]\n[redacted 1 secret(s)]";
+    assert!(!takes_more_than_a_word("key abc", word));
 }
