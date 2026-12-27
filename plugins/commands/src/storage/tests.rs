@@ -368,3 +368,30 @@ async fn whole_sessions_are_named_and_agreed_to() {
     }
     assert_eq!(surface.asked().last(), Some(&format!("delete {OLD}")));
 }
+
+#[tokio::test]
+async fn sessions_that_fail_alike_share_a_warning() {
+    let id = |id: &str| SessionId::from(id.to_owned());
+    let mut some = host();
+    some.trimmed = some
+        .trimmed
+        .with_failed(vec![
+            (id("01A"), "it is read-only".to_owned()),
+            (id("01B"), "it is gone".to_owned()),
+            (id("01C"), "it is read-only".to_owned()),
+        ])
+        .with_holding(vec![
+            (id("01D"), "its worktree".to_owned()),
+            (id("01E"), "a branch".to_owned()),
+        ]);
+    let surface = Surface::picking(some, [1]);
+    surface.run("storage trim").await.expect("done");
+    let said = surface.said();
+    for words in [
+        "sessions 01A and 01C could not be trimmed: it is read-only",
+        "session 01B could not be trimmed: it is gone",
+        "2 sessions were not deleted because they hold work: 01D: its worktree; 01E: a branch",
+    ] {
+        assert!(said.contains(words), "{words}:\n{said}");
+    }
+}
