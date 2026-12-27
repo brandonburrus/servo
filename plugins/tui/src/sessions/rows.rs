@@ -3,7 +3,9 @@
 use std::cmp::Reverse;
 use std::path::PathBuf;
 
-use servo_agent_sdk::{AttentionKind, Ended, RunningState, SessionId};
+use servo_agent_sdk::{
+    AttentionKind, Ended, FoundKind, FoundLine, FoundSession, RunningState, SessionId, SessionMeta,
+};
 
 use super::{Saved, Screen};
 use crate::app::{plain, shorten};
@@ -16,6 +18,10 @@ pub(super) enum Group {
     Running,
     Finished,
     Saved,
+    /// What a search finds by its title.
+    Titles,
+    /// What it finds by what was said.
+    Said,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +48,23 @@ pub(super) struct Row {
     since: String,
     /// Whether it has a process.
     pub(super) runs: bool,
+    /// Whether it is of this project.
+    here: bool,
+    /// Whether nothing is removed from it by itself.
+    pub(super) kept: bool,
+    /// Whether it is archived. Only a search lists such a session.
+    pub(super) archived: bool,
+    /// The newest line that a search found in it, and how many more there are.
+    pub(super) said: Option<Said>,
+}
+
+/// Something that was said, as it is listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Said {
+    pub(super) session: SessionId,
+    pub(super) seq: u64,
+    pub(super) text: String,
+    pub(super) more: usize,
 }
 
 /// What a session that nobody named is called.
@@ -51,6 +74,16 @@ impl Row {
     /// Whether its mark turns.
     pub(super) fn turns(&self) -> bool {
         self.mark == Mark::Works
+    }
+
+    /// What is to be known of it ahead of its time.
+    pub(super) fn tail(&self) -> &'static str {
+        match () {
+            () if self.archived => "Archived",
+            // A search says what it found, and little else.
+            () if self.kept && !matches!(self.group, Group::Titles | Group::Said) => "Kept",
+            () => "",
+        }
     }
 
     fn since(&self) -> i64 {
@@ -67,20 +100,100 @@ impl Row {
             0 => "now".to_owned(),
             1..60 => format!("{minutes}m"),
             60..1_440 => format!("{}h", minutes / 60),
-            _ if self.group == Group::Saved => when(&self.since),
+            _ if !self.runs && self.mark == Mark::None => when(&self.since),
             _ => format!("{}d", minutes / 1_440),
         }
-    }
-
-    /// Whether each of `words` is in its title or its folder.
-    fn has(&self, words: &[String]) -> bool {
-        let text = format!("{} {}", self.title, self.place).to_lowercase();
-        words.iter().all(|word| text.contains(word))
     }
 }
 
 /// The rows of `screen`, in their order.
 pub(super) fn of(screen: &Screen) -> Vec<Row> {
+    let words = screen.words();
+    let mut rows = every(screen, !words.is_empty());
+    if words.is_empty() {
+        // What waits or works longest is first, and of the rest the latest.
+        rows.sort_by_cached_key(|row| {
+            let since = row.since();
+            let (rests, first) = match row.mark {
+                Mark::Asks | Mark::Works => (false, since),
+                Mark::Done | Mark::Failed | Mark::None => (true, -since),
+            };
+            (row.group, rests, first, Reverse(row.id.clone()))
+        });
+        return rows;
+    }
+    let found = &screen.found.sessions;
+    for session in found {
+        if !rows.iter().any(|row| row.id == session.meta.id) {
+            let mut row = saved(&session.meta, false, None);
+            row.archived = session.archived;
+            rows.push(row);
+        }
+    }
+    rows.retain_mut(|row| {
+        let found = found.iter().find(|session| session.meta.id == row.id);
+        let title = |line: &FoundLine| line.kind == FoundKind::Title;
+        // The host knows of letters that are alike what is not known here.
+        let by_title =
+            words.are_in(&row.title) || found.is_some_and(|found| found.matches.iter().any(title));
+        row.said = found.filter(|_| !by_title).and_then(said);
+        row.group = match by_title {
+            true => Group::Titles,
+            false => Group::Said,
+        };
+        if !screen.is_current(&row.id) {
+            row.line = match row.here {
+                true => String::new(),
+                false => row.place.clone(),
+            };
+        }
+        by_title || row.said.is_some()
+    });
+    // As the host finds them, so that a row that comes later does not come between.
+    rows.sort_by_cached_key(|row| (row.group, !row.here, -row.since(), Reverse(row.id.clone())));
+    rows
+}
+
+/// The newest line that was found in a session.
+fn said(found: &FoundSession) -> Option<Said> {
+    let line = found.matches.first()?;
+    let mark = match line.kind {
+        FoundKind::Command => "$ ",
+        _ => "",
+    };
+    Some(Said {
+        session: line.session.clone(),
+        seq: line.seq,
+        text: format!("{mark}{}", plain(&line.text)),
+        more: found.matches.len() - 1 + found.more,
+    })
+}
+
+/// The row of a session that does not run.
+fn saved(meta: &SessionMeta, here: bool, ended: Option<&Ended>) -> Row {
+    let cwd = PathBuf::from(&meta.cwd);
+    Row {
+        id: meta.id.clone(),
+        group: match ended {
+            Some(_) => Group::Finished,
+            None => Group::Saved,
+        },
+        mark: ended.map_or(Mark::None, came_to),
+        title: plain(&pick_label(meta)),
+        line: ended.map_or_else(String::new, |ended| plain(&ended.line)),
+        place: shorten(&cwd),
+        cwd,
+        since: ended.map_or_else(|| meta.updated_at.clone(), |ended| ended.at.clone()),
+        runs: false,
+        here,
+        kept: false,
+        archived: false,
+        said: None,
+    }
+}
+
+/// Every session that is listed without a search, or that one looks through.
+fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
     let running = screen.running.as_deref().unwrap_or_default();
     let mut rows: Vec<Row> = Vec::new();
     for session in running {
@@ -99,6 +212,11 @@ pub(super) fn of(screen: &Screen) -> Vec<Row> {
             (false, _) => plain(session.line.as_deref().unwrap_or_default()),
         };
         let title = plain(session.title.as_deref().unwrap_or(UNTITLED));
+        let saved = as_saved(screen, &session.id);
+        let of_project = saved.is_some_and(|saved| saved.here);
+        if seeks && screen.only && !of_project {
+            continue;
+        }
         rows.push(Row {
             id: session.id.clone(),
             group,
@@ -112,59 +230,44 @@ pub(super) fn of(screen: &Screen) -> Vec<Row> {
                 _ => session.since.clone(),
             },
             runs: true,
+            here: of_project,
+            kept: saved.is_some_and(|saved| saved.kept),
+            archived: false,
+            said: None,
         });
     }
     if let Some(stored) = &screen.stored {
         let runs = |id: &SessionId| running.iter().any(|session| session.id == *id);
-        for Saved { meta, here } in &stored.sessions {
+        for session in &stored.sessions {
+            let Saved { meta, here, .. } = session;
             if runs(&meta.id) || screen.is_current(&meta.id) {
                 continue;
             }
             let ended = stored.ended.iter().find(|(id, _)| *id == meta.id);
             let ended = ended.map(|(_, ended)| ended);
-            if ended.is_none() && !here && !screen.everywhere {
+            let shown = match seeks {
+                true => *here || !screen.only,
+                false if session.archived => false,
+                false => *here || screen.everywhere || ended.is_some(),
+            };
+            if !shown {
                 continue;
             }
-            let cwd = PathBuf::from(&meta.cwd);
-            let place = shorten(&cwd);
-            rows.push(Row {
-                id: meta.id.clone(),
-                group: match ended {
-                    Some(_) => Group::Finished,
-                    None => Group::Saved,
-                },
-                mark: ended.map_or(Mark::None, came_to),
-                title: plain(&pick_label(meta)),
-                line: match ended {
-                    Some(ended) => plain(&ended.line),
-                    None if screen.everywhere => place.clone(),
-                    None => String::new(),
-                },
-                place,
-                cwd,
-                since: ended.map_or_else(|| meta.updated_at.clone(), |ended| ended.at.clone()),
-                runs: false,
-            });
+            let mut row = saved(meta, *here, ended);
+            (row.kept, row.archived) = (session.kept, session.archived);
+            if ended.is_none() && screen.everywhere {
+                row.line.clone_from(&row.place);
+            }
+            rows.push(row);
         }
     }
-    let words: Vec<String> = screen
-        .search
-        .text()
-        .to_lowercase()
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    rows.retain(|row| row.has(&words));
-    // What waits or works longest is first, and of the rest the latest.
-    rows.sort_by_cached_key(|row| {
-        let since = row.since();
-        let (rests, first) = match row.mark {
-            Mark::Asks | Mark::Works => (false, since),
-            Mark::Done | Mark::Failed | Mark::None => (true, -since),
-        };
-        (row.group, rests, first, Reverse(row.id.clone()))
-    });
     rows
+}
+
+/// What is stored of the session `id`, which can be running.
+fn as_saved<'a>(screen: &'a Screen, id: &SessionId) -> Option<&'a Saved> {
+    let mut stored = screen.stored.iter().flat_map(|stored| &stored.sessions);
+    stored.find(|saved| saved.meta.id == *id)
 }
 
 fn came_to(ended: &Ended) -> Mark {

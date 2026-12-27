@@ -1,14 +1,16 @@
 //! A library of sessions that a test has written down.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AttentionKind, CreateOpts, EndReason, Ended, Error, Event, ForkOpts, Forked, HistoryPage,
-    Input, ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
-    SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionStatus, Sessions, StoredList,
+    AttentionKind, CreateOpts, Deleted, Deletion, EndReason, Ended, Error, Event, ExportFormat,
+    ExportRequest, ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input,
+    ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
+    SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
+    SessionStatus, Sessions, StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest,
     Warning,
 };
 
@@ -21,9 +23,16 @@ pub(crate) struct FakeLibrary {
     pub(crate) stored: Mutex<Vec<SessionMeta>>,
     pub(crate) ended: Mutex<Vec<(SessionId, Ended)>>,
     pub(crate) unread: Mutex<usize>,
+    pub(crate) archived: Mutex<Vec<SessionId>>,
+    pub(crate) kept: Mutex<Vec<SessionId>>,
+    /// What is said to go with a session, and what is left of it once it is deleted.
+    pub(crate) goes: Mutex<Option<Deletion>>,
+    pub(crate) left: Mutex<Vec<String>>,
     /// The ones that run and can be looked at, and the logs of the ones that do not.
     pub(crate) trees: Mutex<HashMap<SessionId, Arc<FakeTree>>>,
     pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,
+    /// What each search finds in turn, and the log around it.
+    pub(crate) finds: Mutex<Vec<FoundSession>>,
     pub(crate) did: Mutex<Vec<String>>,
     /// Why the next thing that is asked for is refused, when it is.
     pub(crate) refusal: Mutex<Option<String>>,
@@ -78,7 +87,12 @@ impl SessionLibrary for FakeLibrary {
                 .push(Warning::new("a log could not be read", ""));
         }
         let ended = self.ended.lock().expect("not poisoned").clone();
-        Ok(StoredList::new(listing).with_ended(ended))
+        let archived = self.archived.lock().expect("not poisoned").clone();
+        let kept = self.kept.lock().expect("not poisoned").clone();
+        Ok(StoredList::new(listing)
+            .with_ended(ended)
+            .with_archived(archived)
+            .with_kept(kept))
     }
 
     async fn mark_seen(&self, id: &SessionId) -> Result<()> {
@@ -95,6 +109,36 @@ impl SessionLibrary for FakeLibrary {
             meta.title = Some(name.to_owned());
         }
         Ok(name.to_owned())
+    }
+
+    async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool> {
+        self.does(format!("archived {id} {archived}"))?;
+        Ok(marked(&self.archived, id, archived))
+    }
+
+    async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf> {
+        let kind = match request.format {
+            ExportFormat::Json => "log",
+            _ => "page",
+        };
+        let thinking = if request.thinking { " thinking" } else { "" };
+        self.does(format!("exported {id} {kind}{thinking}"))?;
+        let file = request.file.unwrap_or_else(|| "a-title.md".into());
+        Ok(PathBuf::from("/exports").join(file))
+    }
+
+    async fn deletion(&self, id: &SessionId) -> Result<Deletion> {
+        self.does(format!("looked what goes with {id}"))?;
+        let goes = self.goes.lock().expect("not poisoned").clone();
+        Ok(goes.unwrap_or_else(|| Deletion::new(id.clone(), "2026-12-26T09:00:00.000Z")))
+    }
+
+    async fn delete(&self, deletion: &Deletion) -> Result<Deleted> {
+        self.does(format!("deleted {}", deletion.id))?;
+        let mut stored = self.stored.lock().expect("not poisoned");
+        stored.retain(|meta| meta.id != deletion.id);
+        let left = self.left.lock().expect("not poisoned").clone();
+        Ok(Deleted::new(left))
     }
 
     async fn stop(&self, id: &SessionId) -> Result<()> {
@@ -130,8 +174,49 @@ impl SessionLibrary for FakeLibrary {
         }
     }
 
+    async fn search(&self, query: SessionQuery) -> Result<SearchStream> {
+        let only = if query.project.is_some() { " here" } else { "" };
+        self.does(format!("searched {}{only}", query.text))?;
+        let found = self.finds.lock().expect("not poisoned").clone();
+        let items = found.into_iter().map(|found| Ok(SearchItem::Found(found)));
+        Ok(Box::pin(futures::stream::iter(items)))
+    }
+
+    async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage> {
+        self.does(format!("looked at {id} {seq}"))?;
+        match self.logs.lock().expect("not poisoned").get(id) {
+            Some(log) => Ok(HistoryPage::new(log.clone(), true)),
+            None => Err(Error::Invalid("the session is gone".to_owned())),
+        }
+    }
+
     async fn send(&self, id: &SessionId, input: Input) -> Result<()> {
         self.does(format!("sent {id} {}", input.text))
+    }
+}
+
+/// Put `id` among `marked`, or take it out. Whether that changed anything.
+fn marked(marked: &Mutex<Vec<SessionId>>, id: &SessionId, is: bool) -> bool {
+    let mut marked = marked.lock().expect("not poisoned");
+    let was = marked.contains(id);
+    marked.retain(|other| other != id);
+    marked.extend(is.then(|| id.clone()));
+    was != is
+}
+
+#[async_trait]
+impl StorageAdmin for FakeLibrary {
+    async fn storage(&self) -> Result<StorageReport> {
+        Err(Error::Invalid("nothing is measured here".to_owned()))
+    }
+
+    async fn trim(&self, _: TrimRequest) -> Result<TrimReport> {
+        Err(Error::Invalid("nothing is trimmed here".to_owned()))
+    }
+
+    async fn keep(&self, id: &SessionId, kept: bool) -> Result<bool> {
+        self.does(format!("kept {id} {kept}"))?;
+        Ok(marked(&self.kept, id, kept))
     }
 }
 
@@ -147,7 +232,9 @@ impl Sessions for FakeLibrary {
     }
 
     async fn list(&self, _: ListFilter) -> Result<Listing> {
-        Ok(Listing::default())
+        let mut listing = Listing::default();
+        listing.entries = self.stored.lock().expect("not poisoned").clone();
+        Ok(listing)
     }
 
     fn models(&self) -> Vec<String> {
@@ -202,4 +289,16 @@ pub(crate) fn finished(at: &str, line: &str) -> Ended {
 
 pub(crate) fn failed(at: &str, line: &str) -> Ended {
     Ended::new(at, AttentionKind::Error, line)
+}
+
+/// That `text` was found in `meta`, as its event `seq`, with `more` lines besides.
+pub(crate) fn found(
+    meta: SessionMeta,
+    seq: u64,
+    kind: FoundKind,
+    text: &str,
+    more: usize,
+) -> FoundSession {
+    let line = FoundLine::new(meta.id.clone(), seq, meta.updated_at.clone(), kind, text);
+    FoundSession::new(meta, vec![line], more)
 }

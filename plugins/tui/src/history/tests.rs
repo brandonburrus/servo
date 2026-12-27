@@ -647,3 +647,24 @@ fn a_cap_passed_across_two_sessions_drops_only_the_oldest_prompt() {
     assert_eq!(recalled, old.len() - 1, "only the oldest prompt is dropped");
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn the_prompts_of_a_deleted_session_leave_the_file() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let path = home.path().join("history");
+    assert!(forget(home.path(), &["one".to_owned()]).is_ok());
+    assert!(!path.exists());
+
+    let mut history = History::at(Some(path.clone()));
+    for prompt in ["one", "two\nlines", "three"] {
+        history.push(prompt).expect("stored");
+    }
+    let gone = ["two\nlines".to_owned(), "one".to_owned()];
+    forget(home.path(), &gone).expect("forgotten");
+    assert_eq!(History::at(Some(path.clone())).entries(), ["three"]);
+
+    let locked = Lock::take(&path).expect("a lock").expect("it is free");
+    let waited = forget(home.path(), &["three".to_owned()]).expect_err("it is being written");
+    assert_eq!(waited.kind(), std::io::ErrorKind::WouldBlock);
+    drop(locked);
+}

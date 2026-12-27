@@ -30,6 +30,9 @@ The slash commands that act on a session, such as `/model`, `/config`, and
   <Block title="servo-agent-plugin-secrets" mono>
 Keychain-backed secret store, redactor, and redaction hooks.
   </Block>
+  <Block title="servo-agent-plugin-copilot" mono>
+GitHub Copilot as a provider, Copilot Fusion included, through the Copilot CLI.
+  </Block>
   <Block title="servo-agent-plugin-sandbox" mono>
 Base sandbox plugin: the `macos` executor, Seatbelt profile generation, loopback
 egress broker, and denial audit.
@@ -108,7 +111,7 @@ else is FSL-1.1-MIT. The fixture plugin, testkit, and E2E crates stay
 `servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
 contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
 fails a plugin that reaches into core or another crate. The CLI links core, the
-secrets, context, compaction, worktree, checkpoints, jobs, agents, btw, voice,
+secrets, copilot, context, compaction, worktree, checkpoints, jobs, agents, btw, voice,
 commands, sandbox, context-files, skills, mcp, budgeting, and hooks plugins, and
 the TUI frontend, plus any plugin its caller adds, which is why it is the
 composition root.
@@ -130,7 +133,7 @@ surface, OTLP trace export, and voice input; `servo run` and the session command
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `secrets`, `context`, `compaction`, `worktree`,
+load order: `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`,
 `checkpoints`, `jobs`, `agents`, `btw`, `voice` and `tui` when their features are on,
 `commands`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, then
 `hooks`. Registration happens in that order. An error registering one plugin

@@ -71,6 +71,7 @@ mod hooks;
 pub mod host;
 #[cfg(feature = "plugin")]
 mod inspection;
+pub mod json;
 #[cfg(feature = "plugin")]
 mod library;
 #[cfg(feature = "plugin")]
@@ -237,7 +238,11 @@ pub use inspection::{
     InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };
 #[cfg(feature = "plugin")]
-pub use library::{Ended, Preview, RunningSession, RunningState, SessionLibrary, StoredList};
+pub use library::{
+    Deleted, Deletion, Ended, ExportFormat, ExportRequest, FoundKind, FoundLine, FoundSession,
+    Preview, RunningSession, RunningState, SearchItem, SearchStream, SessionLibrary, SessionQuery,
+    Skipped, Stays, StoredList,
+};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
@@ -294,7 +299,9 @@ pub use plugin::{
     Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
-pub use pricing::{CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier};
+pub use pricing::{
+    CacheRates, PriceCatalog, PriceTable, Pricing, PricingError, Rates, Tier, cost_of_reply,
+};
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]

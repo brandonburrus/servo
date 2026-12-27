@@ -29,7 +29,7 @@ list, see the [Servo Events](/reference/servo-events/) and
 | `dropped` | Byte count and offset of a torn log tail until a resume records it. |
 | `reaped` | Stop verdicts reached by resume until `command.reaped` records them. A child session has its own. |
 | `unsaved` | Marks a session of `servo run --no-session` and holds the id of the run's first session. Agents' sessions have it too. |
-| `storage.json` | What was [trimmed](/reference/commands/storage/) from the session, and whether you keep it. |
+| `storage.json` | What was [trimmed](/reference/commands/storage/) from the session, whether you keep it, and when it was [archived](/reference/commands/session/#servo-session-archive-id). |
 | `bin/` | Command shims rebuilt at each process start. |
 | `tmp/` | Private scratch directory exported as `TMPDIR` to `bash` commands; mode `0700`. [Emptied](/reference/commands/storage/#temporary-folders) when the session ends, unless you keep it. |
 

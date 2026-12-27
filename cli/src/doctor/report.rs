@@ -209,6 +209,7 @@ fn bound_object(map: Map<String, Value>, depth: usize) -> Value {
             );
         }
     }
+    bounded.sort_keys();
     Value::Object(bounded)
 }
 

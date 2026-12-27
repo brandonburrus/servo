@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{Error, Result};
 
@@ -25,6 +26,9 @@ const LIMIT: usize = 1000;
 /// make every later send rewrite an unbounded file.
 const BYTES: usize = 256 * 1024;
 
+/// How long [`forget`] waits for another session, whose write is short.
+const PATIENCE: Duration = Duration::from_secs(2);
+
 /// The prompts typed before, and where they live.
 #[derive(Debug)]
 pub(crate) struct History {
@@ -32,6 +36,8 @@ pub(crate) struct History {
     entries: Vec<String>,
     /// Where a walk through the history has reached, when one is under way.
     cursor: Option<usize>,
+    /// Whether the prompt it is on was picked from a list, so that the draft is next to it.
+    jumped: bool,
     /// What was being typed when the walk started, so walking back to it
     /// restores it rather than leaving the oldest prompt in the line.
     draft: String,
@@ -74,6 +80,7 @@ impl History {
             path,
             entries,
             cursor: None,
+            jumped: false,
             draft: String::new(),
             unsaved: Vec::new(),
             last_sent: None,
@@ -229,6 +236,37 @@ impl History {
     /// own, so dropping the cursor is the whole of it.
     pub(crate) fn reset(&mut self) {
         self.cursor = None;
+        self.jumped = false;
+    }
+
+    /// Take in what other sessions have saved since.
+    pub(crate) fn reload(&mut self) {
+        let Some(stored) = self.path.as_deref().and_then(|path| read(path).ok()) else {
+            return;
+        };
+        let selected = self.recalled().map(str::to_owned);
+        self.entries = stored;
+        for entry in &self.unsaved {
+            remember(&mut self.entries, entry);
+        }
+        self.reseat(selected);
+    }
+
+    /// Keep `draft` to come back to from the prompt that is about to be recalled.
+    pub(crate) fn keep_draft(&mut self, draft: &str) {
+        draft.clone_into(&mut self.draft);
+    }
+
+    /// Go straight to `prompt`. The one after it is the draft, and the one before it is the
+    /// one that was typed before.
+    pub(crate) fn jump_to(&mut self, prompt: &str) {
+        self.cursor = self.entries.iter().rposition(|kept| kept == prompt);
+        self.jumped = self.cursor.is_some();
+    }
+
+    /// Whether the prompt that is recalled was picked from a list.
+    pub(crate) fn jumped(&self) -> bool {
+        self.jumped
     }
 
     /// Put the walk back on the prompt it had recalled, after a merge reordered it.
@@ -282,13 +320,14 @@ impl History {
             Some(at) => at - 1,
         };
         self.cursor = Some(at);
+        self.jumped = false;
         self.entries.get(at).cloned()
     }
 
     /// The prompt after the one being typed, or the draft once past the newest.
     pub(crate) fn next(&mut self) -> Option<String> {
         let at = self.cursor?;
-        if at + 1 >= self.entries.len() {
+        if std::mem::take(&mut self.jumped) || at + 1 >= self.entries.len() {
             self.cursor = None;
             return Some(std::mem::take(&mut self.draft));
         }
@@ -299,6 +338,34 @@ impl History {
     /// Every prompt kept, oldest first.
     pub(crate) fn entries(&self) -> &[String] {
         &self.entries
+    }
+}
+
+/// Take `prompts` out of the history in the servo home `home`, for a session that is
+/// deleted. It waits a moment for another session that is writing there.
+///
+/// # Errors
+///
+/// The history cannot be read or written, or is being written all along.
+pub fn forget(home: &Path, prompts: &[String]) -> std::io::Result<()> {
+    let path = home.join("history");
+    if prompts.is_empty() || !path.exists() {
+        return Ok(());
+    }
+    let give_up = Instant::now() + PATIENCE;
+    let _locked = loop {
+        match Lock::take(&path)? {
+            Some(locked) => break locked,
+            None if Instant::now() < give_up => std::thread::sleep(Duration::from_millis(20)),
+            None => return Err(std::io::ErrorKind::WouldBlock.into()),
+        }
+    };
+    let mut entries = read(&path)?;
+    let before = entries.len();
+    entries.retain(|entry| !prompts.contains(entry));
+    match entries.len() == before {
+        true => Ok(()),
+        false => write(&path, &entries),
     }
 }
 

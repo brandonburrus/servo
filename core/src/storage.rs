@@ -7,6 +7,8 @@
 //! Nothing here touches a session that is open, that the person keeps, or that a crash
 //! left with commands that may still run. See `spec/tech/storage.md`.
 
+mod archiving;
+mod deleting;
 mod index;
 mod kinds;
 mod record;
@@ -24,6 +26,9 @@ use crate::clock::{millis_of, rfc3339_millis};
 use crate::config::{OverLimit, StorageConfig};
 use crate::store::{LockedDir, SessionStore, StoreError, last_activity};
 
+pub use archiving::{Marks, archive, marks};
+pub(crate) use deleting::going;
+pub use deleting::{Contents, Deleting, Going, GoingBranch, GoingRef, GoingWorktree, contents};
 use index::Index;
 pub use index::Sizes;
 pub(crate) use index::trimming;
@@ -379,13 +384,13 @@ fn survey_with(
 }
 
 /// Which session started which.
-struct Family {
+pub(crate) struct Family {
     /// Every stored session, with the one that started it.
     parents: HashMap<SessionId, Option<SessionId>>,
 }
 
 impl Family {
-    fn of(stored: &[SessionMeta]) -> Self {
+    pub(crate) fn of(stored: &[SessionMeta]) -> Self {
         let parents = stored
             .iter()
             .map(|meta| (meta.id.clone(), meta.parent_id.clone()))
@@ -395,7 +400,7 @@ impl Family {
 
     /// The session at the top of the one `id` is in. An agent whose parent is gone is a
     /// unit of its own.
-    fn top(&self, id: &SessionId) -> SessionId {
+    pub(crate) fn top(&self, id: &SessionId) -> SessionId {
         let mut top = id;
         let mut seen = HashSet::from([id]);
         while let Some(Some(parent)) = self.parents.get(top) {
@@ -812,17 +817,8 @@ impl Held<'_> {
 ///
 /// There is no such session, it is an agent's, or the record cannot be written.
 pub fn keep(store: &SessionStore, id: &SessionId, kept: bool) -> Result<bool, TrimRefusal> {
+    whole(store, id)?;
     let dir = store.dir(id)?;
-    if !dir.is_dir() {
-        return Err(StoreError::NotFound(id.clone()).into());
-    }
-    let top = Family::of(&store.list(None)?.entries).top(id);
-    if top != *id {
-        return Err(TrimRefusal::Agent {
-            id: id.clone(),
-            top,
-        });
-    }
     let mut changed = false;
     Record::update(&dir, |record| {
         changed = record.kept != kept;
@@ -830,6 +826,26 @@ pub fn keep(store: &SessionStore, id: &SessionId, kept: bool) -> Result<bool, Tr
     })
     .map_err(|source| StoreError::Io { path: dir, source })?;
     Ok(changed)
+}
+
+/// The session `id` with its agents, itself first. An agent is refused: it goes with the
+/// session that started it.
+fn whole(store: &SessionStore, id: &SessionId) -> Result<Vec<SessionId>, TrimRefusal> {
+    if !store.dir(id)?.is_dir() {
+        return Err(StoreError::NotFound(id.clone()).into());
+    }
+    let listed = store.list(None)?.entries;
+    let family = Family::of(&listed);
+    let top = family.top(id);
+    if top != *id {
+        return Err(TrimRefusal::Agent {
+            id: id.clone(),
+            top,
+        });
+    }
+    let agents = listed.into_iter().map(|meta| meta.id);
+    let agents = agents.filter(|other| other != id && family.top(other) == *id);
+    Ok(std::iter::once(id.clone()).chain(agents).collect())
 }
 
 /// Empty the temporary folders of the session `id` and its agents, which has just ended.

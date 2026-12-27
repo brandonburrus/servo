@@ -1689,12 +1689,12 @@ impl Session {
     ) -> Result<SwitchHooks> {
         let started = self.identity.written();
         let from = serde_json::json!({
-            "provider": self.settings.provider,
             "model": self.settings.model,
+            "provider": self.settings.provider,
         });
         let to = serde_json::json!({
-            "provider": prepared.choice.provider,
             "model": prepared.choice.model,
+            "provider": prepared.choice.provider,
         });
         let reasoning_changed = prepared.effort_changed || prepared.withdrawn;
         let mut payload = HookPayload::new(HookPoint::PreModelSwitch);

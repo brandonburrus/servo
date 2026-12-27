@@ -34,9 +34,10 @@ use ratatui::widgets::{Clear, Paragraph};
 use crate::ansi;
 use crate::app::editing::Open;
 use crate::app::modal::Shown;
+use crate::app::recall::Recall;
 use crate::app::{
-    Above, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind, Question,
-    Status, Summary, Tool, ToolState, TurnEnd, Unit, carried_thought, group_normal_start,
+    Above, Aimed, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind,
+    Question, Status, Summary, Tool, ToolState, TurnEnd, Unit, carried_thought, group_normal_start,
     group_summary_stats, plain, unit_expandable, units,
 };
 use crate::aside::Aside;
@@ -93,6 +94,10 @@ pub(crate) struct View<'a> {
     pub(crate) prompt: &'a str,
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
+    /// The list of earlier prompts, whose search has the place of the prompt.
+    pub(crate) recall: Option<&'a Recall>,
+    /// How to come back to what was typed before a prompt was picked there.
+    pub(crate) way_back: Option<String>,
     /// Stretches of the prompt drawn in a role of their own: spoken words that may
     /// still change, pasted text, typed mentions, and a typed slash command, in that order of precedence.
     pub(crate) marks: Vec<(Range<usize>, Role)>,
@@ -154,6 +159,8 @@ pub(crate) struct View<'a> {
     pub(crate) past_end: bool,
     /// What there is above the first of `blocks`.
     pub(crate) above: Above,
+    /// What the view goes to on its own, and marks.
+    pub(crate) aimed: Option<Aimed<'a>>,
     /// The turns sent that have not started, oldest first, and the lines after them that
     /// could not be sent yet.
     pub(crate) queued: Vec<Docked<'a>>,
@@ -375,6 +382,10 @@ impl<'a> From<&'a App> for View<'a> {
             blocks: app.blocks.all(),
             prompt,
             cursor: app.input.cursor(),
+            recall: app
+                .recalling()
+                .filter(|_| front == Front::Prompt && writing),
+            way_back: app.way_back(),
             marks: app
                 .input
                 .unsettled()
@@ -413,6 +424,7 @@ impl<'a> From<&'a App> for View<'a> {
             follow: app.follow,
             past_end: app.past_end,
             above: app.above(),
+            aimed: app.aimed(),
             queued: app
                 .queue
                 .queued()
@@ -540,6 +552,8 @@ pub(crate) struct Settled {
     pub(crate) command: Option<usize>,
     /// Whether the view is close to the first row loaded, with older ones to load.
     pub(crate) near_first: bool,
+    /// Whether the view went to what it was to go to on its own.
+    pub(crate) reached: bool,
     /// The transcript to keep frozen while the reader is scrolled away.
     pub(crate) frozen: Option<Snapshot>,
     /// Rows that have arrived below the frozen view since it froze.
@@ -570,6 +584,7 @@ impl Default for Settled {
             height: 0,
             command: None,
             near_first: false,
+            reached: false,
             frozen: None,
             unseen: 0,
             high: 0,
@@ -681,6 +696,14 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let over = view.picker.filter(|open| open.typing && !modal);
     let floor = if listing > 0 { 1 } else { TRANSCRIPT_FLOOR };
     let listing = over.map_or(listing, |open| open.shown(LISTED).len() + 2);
+    // The earlier prompts take the list's rows, and their search the field's.
+    let listing = match view.recall {
+        Some(recall) => {
+            let most = (area.height as usize).saturating_sub(chrome(1, dock, 1) + 1);
+            recall.height(area.width as usize, most) + 1
+        }
+        None => listing,
+    };
     // A startup, permission, or owner question is the only thing to answer, so it may
     // take the room the transcript would keep: a short terminal still has to show the
     // question and its choices or the answer being typed.
@@ -697,7 +720,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         permission::rows(view, ask, area.width as usize, most)
     } else if questioning {
         question_rows(view, area.width as usize, most)
-    } else if view.force_stop {
+    } else if view.recall.is_some() || view.force_stop {
         1
     } else if let Some(open) = listed {
         open.shown(LISTED.min(most)).len()
@@ -756,6 +779,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         permission::draw(frame, layout[5], view, ask, rows, !view.on_a_screen());
     } else if questioning {
         draw_question(frame, layout[5], view, rows, !view.on_a_screen());
+    } else if let Some(recall) = view.recall {
+        recall.draw(frame, layout[4], view.palette);
+        let caret = recall.draw_search(frame, layout[5], view.palette);
+        frame.set_cursor_position(caret);
     } else if view.force_stop {
         settled.force_stop_shown = draw_force_stop(frame, layout[5], view);
     } else if let Some(open) = listed {
@@ -1086,6 +1113,15 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
                 line.left
                     .push(Item::Said(vec![Word::new(editing, Role::Dim)]));
             }
+        }
+        // While an earlier prompt is looked for, or can be left again, that is what the
+        // line says.
+        if let Some(said) = view.recall.map(Recall::count).or(view.way_back.clone()) {
+            line = Filled {
+                left: vec![Item::Said(vec![Word::new(said, Role::Dim)])],
+                right: vec![Item::Hints],
+                ..Filled::default()
+            };
         }
         boxed = view.boxed();
         let taught = Which::BOTH
@@ -1591,7 +1627,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .collect();
     }
     if let Some(screen) = view.sessions {
-        use crate::sessions::Mode;
+        use crate::sessions::{Hit, Mode};
         return match screen.mode() {
             Mode::List { any } => vec![
                 hint(KeyAction::SessionsNew, "New"),
@@ -1599,9 +1635,19 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
                 hint(KeyAction::SessionsMore, "More"),
             ],
-            Mode::Search { any } => vec![
-                hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
-                hint(KeyAction::SessionsClose, "Back"),
+            Mode::Search(hit) => vec![
+                hint(
+                    KeyAction::SessionsOpen,
+                    match hit {
+                        Hit::Said => "Open at match",
+                        _ => "Open",
+                    },
+                )
+                .filter(|_| hit != Hit::Nothing),
+                hint(KeyAction::SessionsPreview, "Preview").filter(|_| hit != Hit::Nothing),
+                hint(KeyAction::SessionsScope, screen.other_scope()),
+                hint(KeyAction::SessionsMore, "More"),
+                hint(KeyAction::SessionsClose, "Clear"),
             ],
             Mode::Confirm => vec![
                 hint(KeyAction::SessionsOpen, "Stop"),
@@ -1722,6 +1768,17 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             moving(keys, previous, next, !open.typing),
             hint(choose, "Choose"),
             hint(KeyAction::PickerCancel, "Close"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(recall) = view.recall {
+        let any = recall.any();
+        return [
+            hint(KeyAction::SearchPrompts, "Older").filter(|_| any),
+            hint(KeyAction::Submit, "Put in prompt").filter(|_| any),
+            hint(KeyAction::Cancel, "Close"),
         ]
         .into_iter()
         .flatten()
@@ -1962,6 +2019,12 @@ fn place<'a>(
             // live one in the same frame rather than a frame later.
             (live_bottom, live_bottom, true, None)
         }
+    } else if let Some(aimed) = view.aimed.filter(|aimed| aimed.go) {
+        let at = live.around(aimed.block, aimed.words, height / 3);
+        let live_bottom = live.bottom(height);
+        freeze = at < live_bottom;
+        high = live_arrived;
+        (live_bottom, at.min(live_bottom), !freeze, None)
     } else if view.follow {
         // Following keeps the highest row the transcript has reached, so a live
         // block that grows and then folds leaves the rows above it where they
@@ -2080,7 +2143,17 @@ fn window_rows(
         }
         let from = skip.min(block.len());
         let to = block.len().min(skip + content - used);
+        let shown = visible.len();
         visible.extend(block[from..to].iter().cloned());
+        if let Some(aimed) = view.aimed
+            && sheet.start(index).is_some_and(|start| start <= aimed.block)
+            && sheet.start(index + 1).is_none_or(|next| aimed.block < next)
+        {
+            for line in &mut visible[shown..] {
+                let spans = std::mem::take(&mut line.spans);
+                line.spans = aimed.words.marked(spans, view.palette.match_style());
+            }
+        }
         used += to - from;
         skip = 0;
         index += 1;
@@ -2261,6 +2334,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         height: content,
         command,
         near_first,
+        reached: view.aimed.is_some_and(|aimed| aimed.go),
         frozen: freeze,
         unseen,
         high,
