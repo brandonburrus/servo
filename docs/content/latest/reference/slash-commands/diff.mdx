@@ -1,12 +1,12 @@
 ---
 title: /diff
-description: "Show the files that changed in the last turn, since the last commit, in the session, or on the branch."
+description: "Show the files that changed in the last turn, since the last commit, in the session, or on the branch, and comment on their lines."
 order: 34
 ---
 
 `/diff` opens a screen with the files that changed and how each one changed. It
 opens on what the last turn did. Nothing in it changes a file, and nothing in it is
-sent to the model.
+sent to the model until you send a comment yourself.
 
 ```text
 /diff [uncommitted | session | branch]
@@ -44,6 +44,11 @@ move line by line.
 | `Left` / `Right` | Show the previous or next file. |
 | `[` / `]` | Go to the previous or next change in the file. |
 | `/` | Look for text in file names and changed lines. |
+| `Space` | Start or end a selection of lines. |
+| `c` | Comment on the line or the selected lines. |
+| `s` | Put your comments in the prompt. |
+| `e` | Open the file in your editor. |
+| `i` | Show the command that last changed the file in [`/inspect`](/reference/slash-commands/inspect/). |
 | `Ctrl+R` | Show the files as they are now. |
 | `Esc` | Go back one step, then close the screen. |
 
@@ -62,6 +67,46 @@ Some files have no lines to show:
 - A file that a git filter handles, such as one in Git LFS, says so. Servo does not
   run the filter.
 - A file over 1 MiB, or with more than 20,000 changed lines, shows only its counts.
+
+## Comments
+
+In an open file, press `c`, write what you want changed, and press `Enter`. To
+comment on several lines, press `Space` on the first one, move to the last, and press
+`c`. The comment shows under the last line.
+
+Press `c` on that line again to edit the comment. To delete it, save it with no text.
+
+`s` closes the screen and puts all your comments in the prompt. Servo sends nothing
+until you press `Enter` there, so you can add to them or take some out first. Each one
+starts with the file and line and quotes up to 20 lines:
+
+```text
+src/parser.rs:90
+> +    let t = lex(input).expect("lex");
+Return the error instead of panicking.
+```
+
+Names and code in a comment are plain text. An `@` in them attaches no file, and a
+`/` or `!` runs nothing.
+
+Comments you have not sent stay with the session until you quit Servo. The list shows
+how many each file has. If the lines moved, the comment gets their new line number. If
+they changed, it keeps the text you commented on and says that it may be out of date.
+
+## Opening a file in your editor
+
+`e` opens the file in `$VISUAL`, or in `$EDITOR` when `VISUAL` is empty. In an open
+file it goes to the line under the cursor, and in the list to the first change. The
+editor opens between turns only.
+
+| Editor | How Servo gives it the line |
+|---|---|
+| `vi`, `vim`, `nvim`, `nano`, `emacs` | `+<line> <file>` |
+| `hx`, `zed` | `<file>:<line>` |
+| `code`, `cursor` | `--goto <file>:<line>` |
+| Any other | It gets the file alone |
+
+You cannot open a deleted file, or a file of an agent whose worktree is gone.
 
 ## While a turn runs
 
@@ -112,5 +157,6 @@ written.
 ## Related
 
 - [`/undo`](/reference/slash-commands/undo/)
+- [`/inspect`](/reference/slash-commands/inspect/)
 - [Checkpoints](/docs/use/checkpoints/)
 - [Slash commands](/reference/slash-commands/)

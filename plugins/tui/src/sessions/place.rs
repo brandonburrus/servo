@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use servo_agent_sdk::SessionId;
+use servo_agent_sdk::{HelpEntry, SessionId};
 
 use crate::app::App;
 use crate::words::Words;
@@ -18,11 +18,11 @@ pub(crate) struct Place {
 
 impl Place {
     /// Go there in `app`, which shows the session.
-    pub(crate) fn go(self, app: &mut App) {
+    pub(crate) fn go(self, app: &mut App, starts: Vec<HelpEntry>) {
         match self.agent {
             None => app.aim_at(self.seq, self.words),
             Some(agent) => {
-                let screen = crate::agents::Screen::at(app, agent, self.seq, self.words);
+                let screen = crate::agents::Screen::at(app, starts, agent, self.seq, self.words);
                 app.agents = Some(screen);
             }
         }

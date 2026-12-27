@@ -600,13 +600,15 @@ fn a_path_pasted_into_an_answer_is_the_answer() {
     desk.writes("elsewhere/shot.png", &png("shot"));
     let mut surface = desk.open();
     surface.type_at("ask me\r");
-    surface.wait_for("Which picture?");
+    // The question is in the command's row too, before its box is up.
+    surface.wait_for("Type an answer.");
     surface.settle(Duration::from_millis(700));
     let shot = desk.path("elsewhere/shot.png");
     paste(&mut surface, &shot);
     surface.wait_for("shot.png");
     surface.press_until_gone(ENTER, "Which picture?\u{20}");
     surface.wait_for("Noted.");
+    finished(&mut surface);
     let requests = desk.mock.requests();
     let (role, text) = last_message(&requests[1]);
     assert_eq!(role, "tool");
@@ -858,8 +860,12 @@ fn a_message_to_an_agent_takes_no_file() {
     surface.type_at("/agents start --name reader read the parser\r");
     surface.wait_for("Started agent 1 (reader)");
     surface.type_at("/agents\r");
+    surface.wait_for("\u{25c6} reader");
+    // This narrow, a row opens on its details first, and the conversation from there.
+    surface.type_at(ENTER);
     surface.wait_for("work with an agent");
-    surface.take_the_row("Agent 1 (reader)");
+    surface.type_at(ENTER);
+    surface.wait_for("Agents \u{203a} reader  running");
     surface.type_at(CTRL_V);
     wait_for_words(&mut surface, "A message to an agent cannot carry a file");
     assert_eq!(desk.asked(), 0);

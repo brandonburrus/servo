@@ -206,6 +206,9 @@ pub struct ApprovalRecord {
     pub detail: Escalation,
     /// Absent while the request is pending.
     pub resolution: Option<(ApprovalDecision, ApprovalBy)>,
+    /// When it was asked for, in milliseconds since 1970. Absent when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_unix_ms: Option<u64>,
 }
 
 impl ApprovalRecord {
@@ -221,6 +224,7 @@ impl ApprovalRecord {
             call_id,
             detail,
             resolution,
+            at_unix_ms: None,
         }
     }
 }

@@ -7,7 +7,7 @@ order: 40
 The terminal interface uses different keys depending on what has focus: the
 prompt, the transcript, the command completion list, a picker, a page, the
 approval question, the permission question, the trust question, the owner
-question, the answer box, the force-stop question, the list of agents, the changed
+question, the answer sidebar, the force-stop question, the list of agents, the changed
 files, or the list of sessions. This page lists every built-in binding. To change one, run
 [`/keybinds`](#change-keys-from-inside-servo) or see
 [Customize keybinds](#customize-keybinds). The keys of a [page](#page) are
@@ -154,7 +154,7 @@ action to it, and it does that in both.
 ### Scrolling everywhere
 
 The keys in this table that scroll also work in everything else that scrolls:
-pickers, pages, answer boxes, the `/agents` and `/sessions` lists, the `/diff` and
+pickers, pages, the answer sidebar, the `/agents` and `/sessions` lists, the `/diff` and
 `/help` screens, and the `/keybinds` list. They move by a line, half a page, or a
 page of what is in front, or jump to either
 end. In a list they move the selection and stop at the ends.
@@ -376,29 +376,30 @@ discarding the draft, chosen options, or context. The turn and total duration
 timers are hidden while the question box is visible. Replay never reopens a
 resolved or cancelled question.
 
-## Answer box
+## Answer sidebar
 
 A command that shows an answer apart from the conversation, such as `/btw`,
-floats a box over the transcript. The box takes the keyboard while it is up:
-what you type is dropped, a paste is dropped, and the conversation behind it
-keeps running. Nothing the box shows is added to the transcript.
+opens a sidebar over the right of the transcript. The sidebar takes the keyboard
+while it is up: what you type is dropped, a paste is dropped, and the
+conversation behind it keeps running. Nothing it shows is added to the
+transcript.
 
 | Key | Action |
 |---|---|
-| `Esc` / `Ctrl+C` | Close the box. `Ctrl+C` closes only the box, and does not interrupt the turn running behind it. |
-| `Enter` / `Space` | Close the box. |
+| `Esc` | Close the sidebar. A [`/btw`](/reference/slash-commands/btw/) question goes on without it; another command's work stops. |
+| `Ctrl+C` | Stop the work while there is no answer yet, and close the sidebar otherwise. It does not interrupt the turn running behind it. |
+| `c` | Copy the answer as markdown. |
+| `p` | Add the answer to the text in your prompt and close the sidebar. Nothing is sent. |
+| `r` | Ask again after an error. |
 | `Up` / `k` | Scroll up one row. |
 | `Down` / `j` | Scroll down one row. |
-| `PageUp` / `PageDown` | Scroll by a page. |
+| `PageUp`, `PageDown` / `Space` | Scroll by a page. |
 | `Home` / `End` | Jump to the top or the bottom of the answer. |
 | [Scrolling keys](#scrolling-everywhere) | Scroll the answer by a row, half a page, or a page, or to either end. |
 
-The box's top edge names the key that closes it and, once the answer is longer
-than the box, the keys that scroll it, so it reads `Esc close` and then
-`Esc close · ↑↓ scroll`. Closing the box before the answer arrives stops the
-work that was producing it. A key held with `Shift`, `Ctrl`, or `Alt` does what
-the key it holds does when that key is bound, as in a picker, and every other
-key does nothing.
+The status row names the keys that work at the moment. A key held with `Shift`,
+`Ctrl`, or `Alt` does what the key it holds does when that key is bound, as in a
+picker, and every other key does nothing.
 
 ## Force-stop question
 
@@ -450,16 +451,19 @@ the session then goes on or ends as
 
 ## Agents
 
-The list that `/agents` opens has its own keys. With nothing to type into, a
-plain letter can be a key there.
+The list that `/agents` opens has its own keys. A plain letter can be a key there,
+except while you type a search or a task.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between agents, wrapping at the ends. |
-| `Enter` | Open the agent's conversation. |
-| `x` | Stop the agent and everything it started. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it working. |
-| `Esc` / `Ctrl+C` | Close the list. |
-| [Scrolling keys](#scrolling-everywhere) | Move the selection by a row, half a page, or a page, or to either end. |
+| `Enter` | Open the agent's conversation, or start an agent from the definition you are on. Below 110 columns, the first press opens the details. |
+| `x` | Stop the agent and everything it started. Servo asks first, and the question starts on keeping it running. |
+| `/` | Search the agents, their tasks, and the definitions. |
+| `Left` / `Right` | With the details open, go to the agent before or after. |
+| `Esc` | Go back from the details or a search, or close the list. |
+| `Ctrl+C` | Close the list. |
+| [Scrolling keys](#scrolling-everywhere) | Scroll what stands beside the list, or move the selection when nothing does. |
 
 In a conversation, the [prompt](#prompt) and transcript keys work on that agent:
 `Enter` sends it your message, `Ctrl+O` expands, and the scrolling keys scroll.
@@ -479,9 +483,26 @@ The screen that [`/diff`](/reference/slash-commands/diff/) opens has its own key
 | `Left` / `Right` | Show the previous or next file, in the list and in an open file. |
 | `[` / `]` | Go to the previous or next change in the file. |
 | `/` | Look for text in file names and changed lines. `Enter` keeps what is found, and `Esc` clears it. |
+| `Space` | Start or end a selection of lines in an open file. |
+| `c` | Comment on the line or the selected lines. `Enter` saves the comment, and `Esc` cancels. |
+| `s` | Put the comments in the prompt. |
+| `e` | Open the file in your editor (`$VISUAL`, else `$EDITOR`), between turns. |
+| `i` | Show the command that last changed the file in `/inspect`. |
 | `Ctrl+R` | Show the files as they are now. |
-| `Esc` / `Ctrl+C` | Go back one step, then close the screen. |
+| `Esc` / `Ctrl+C` | End a selection, go back one step, then close the screen. |
 | [Scrolling keys](#scrolling-everywhere) | Move by a row, half a page, or a page, or to either end. |
+
+## Cost
+
+The screen that [`/cost`](/reference/slash-commands/cost/) opens has its own keys.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between rows, wrapping at the ends. |
+| `Enter` | Show the steps of the agent or message in `/inspect`. In a narrow terminal it shows the details first. |
+| `Tab` / `Shift+Tab` | Show the next or previous view. |
+| `Esc` / `Ctrl+C` | Go back to the list, or close the screen. |
+| [Scrolling keys](#scrolling-everywhere) | Scroll the details, or move through the list when it is alone on the screen. |
 
 ## Sessions
 
@@ -494,7 +515,8 @@ plain letter can be a key there, as in the list of agents.
 | `Enter` | Go to the session. |
 | `Right` | [Preview](/reference/slash-commands/sessions/#preview-a-session) the session. In a search, this works at the end of the text. |
 | `/` | Search by title and folder. |
-| `Tab` | List the saved sessions of every project, or only of this one. |
+| `Ctrl+N` | [Start a session](/reference/slash-commands/sessions/#start-a-session). |
+| `Tab` | List the saved sessions of every project, or only of this one. For a new session, choose its folder. |
 | `Ctrl+X` | Stop the session. Servo asks first: `Enter` stops, and `Esc` or `Ctrl+C` keeps it running. |
 | `Ctrl+K` | List the other things you can do with the session, in a [picker](#picker). |
 | `Esc` / `Ctrl+C` | Close the list. |
@@ -504,7 +526,8 @@ In a search, a plain character is text, and the other keys work as in the list. 
 selected session, and `Esc` or `Ctrl+C` ends the search.
 
 The new name you give a session is edited like the [prompt](#prompt). `Enter` saves it, and `Esc`
-keeps the old one.
+keeps the old one. The task of a new session is edited like the prompt too: `Enter` starts the
+session, and `Ctrl+Enter` or `Alt+Enter` also goes to it.
 
 ## Customize keybinds
 
@@ -665,8 +688,8 @@ each action is a key or a list of keys:
     "previous": ["up", "k", "p"],
   },
   "aside": {
-    // The answer box has nothing to type into either. Close it with `q` as well.
-    "close": ["enter", "space", "q"],
+    // The answer sidebar has nothing to type into either. Close it with `q` as well.
+    "close": "q",
   },
 }
 ```
@@ -676,11 +699,11 @@ each action is a key or a list of keys:
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
 - The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`,
-  `question`, `aside`, `force_stop`, `agents`, `diff`, and `sessions`. The tables below
+  `question`, `aside`, `force_stop`, `agents`, `diff`, `cost`, and `sessions`. The tables below
   list every action in each.
 
 The status row's hints and the key lines on the top edge of a picker, of the
-answer box, and of the force-stop question show your keys: each names the first
+answer sidebar, and of the force-stop question show your keys: each names the first
 key of its action, and a hint for an action with no key is left out.
 
 ### Key syntax
@@ -795,18 +818,22 @@ editing actions.
 
 #### `aside`
 
-The answer box. `esc` and `ctrl+c` are one fixed action, so the box can always
-be closed and `Ctrl+C` never reaches the turn behind it. `close` is a second
-action that holds the other keys that close it, and it can be moved.
+The answer sidebar. `esc` and `ctrl+c` are fixed, so it can always be closed and
+`Ctrl+C` never reaches the turn behind it. `close` has no key until you give it
+one, and closes the sidebar as `esc` does.
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
-| `cancel` | `esc`, `ctrl+c` | Fixed | Close the box. |
-| `close` | `enter`, `space` | | Close the box. |
+| `cancel` | `esc` | Fixed | Close the sidebar. |
+| `stop` | `ctrl+c` | Fixed | Stop the question, or close an answer. |
+| `close` | none | | Close the sidebar. |
+| `copy` | `c` | | Copy the answer. |
+| `insert` | `p` | | Put the answer in the prompt. |
+| `retry` | `r` | | Ask again after an error. |
 | `scroll_up` | `up`, `k` | | Scroll up one row. |
 | `scroll_down` | `down`, `j` | | Scroll down one row. |
 | `page_up` | `pageup` | | Scroll up by a page. |
-| `page_down` | `pagedown` | | Scroll down by a page. |
+| `page_down` | `pagedown`, `space` | | Scroll down by a page. |
 | `top` | `home` | | Jump to the top of the answer. |
 | `bottom` | `end` | | Jump to the bottom of the answer. |
 
@@ -829,9 +856,9 @@ The list `/agents` opens. A conversation opened from it uses the `prompt` and
 |---|---|---|---|
 | `previous` | `up`, `k` | | Move to the agent above. |
 | `next` | `down`, `j` | | Move to the agent below. |
-| `open` | `enter` | Fixed | Open the agent, or confirm stopping it. |
+| `open` | `enter` | Fixed | Open the agent, start one, or answer the question. |
 | `stop` | `x` | | Ask whether to stop the agent. |
-| `close` | `esc`, `ctrl+c` | Fixed | Close the list, or keep the agent working. |
+| `close` | `esc`, `ctrl+c` | Fixed | Close the list or the question. |
 
 #### `diff`
 
@@ -849,8 +876,26 @@ The screen `/diff` opens.
 | `previous_change` | `[` | | Go to the previous change in the file. |
 | `next_change` | `]` | | Go to the next change in the file. |
 | `find` | `/` | | Look for text in the names and the changed lines. |
+| `select` | `space` | | Start or end a selection of lines in an open file. |
+| `comment` | `c` | | Comment on the line or the selected lines. |
+| `send` | `s` | | Put the comments in the prompt. |
+| `edit` | `e` | | Open the file in your editor. |
+| `inspect` | `i` | | Show the command that last changed the file. |
 | `refresh` | `ctrl+r` | | Show the files as they are now. |
 | `close` | `esc`, `ctrl+c` | Fixed | Go back one step, or close the screen. |
+
+#### `cost`
+
+The screen `/cost` opens.
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up`, `k` | | Move to the row above. |
+| `next` | `down`, `j` | | Move to the row below. |
+| `open` | `enter` | Fixed | Show the details, then the steps in `/inspect`. |
+| `next_view` | `tab` | | Show the next view. |
+| `previous_view` | `shift+tab` | | Show the previous view. |
+| `close` | `esc`, `ctrl+c` | Fixed | Go back to the list, or close the screen. |
 
 #### `sessions`
 
@@ -878,13 +923,13 @@ The list `/sessions` opens.
   only `shift`) types text wherever you write or answer a line, so you cannot
   bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`.
   Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
-  `aside`, `force_stop`, `agents`, and `diff`, where nothing is typed, and in `sessions`,
+  `aside`, `force_stop`, `agents`, `diff`, and `cost`, where nothing is typed, and in `sessions`,
   where they are text during a search.
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the
-  approval question, the answer box, the owner question, the force-stop
+  approval question, the answer sidebar, the owner question, the force-stop
   question, the list of agents, the changed files, and the list of sessions each have their own keys.
-  The lists, the questions, the box, and the force-stop question take over the keyboard while they are open, which is by
+  The lists, the questions, the sidebar, and the force-stop question take over the keyboard while they are open, which is by
   design and never a conflict.
 - **How a key is matched.** A key is looked up exactly as pressed. When nothing
   is bound to it, the nearest binding it holds is used: first without Super,
@@ -899,7 +944,7 @@ The list `/sessions` opens.
 
   While the completion list or the approval question is open, only the exact
   keys listed for it act on it, apart from `Esc` (and `Tab` on the list), so
-  `Shift+Up` still scrolls the transcript. A picker, the answer box, and the
+  `Shift+Up` still scrolls the transcript. A picker, the answer sidebar, and the
   force-stop question ignore held modifiers when the key itself is bound, so
   `Ctrl+J` moves down like `j`.
 

@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0104](0104-an-automation-can-use-auto.md)
 **Builds on**: [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
 
 ## Context

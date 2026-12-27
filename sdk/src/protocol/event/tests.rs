@@ -805,6 +805,9 @@ fn a_model_change_round_trips() {
         provider: "local".to_owned(),
         model: "gpt-5".to_owned(),
         api: "chat_completions".to_owned(),
+        reason: crate::ModelChangeReason::Owner,
+        from: None,
+        error_kind: None,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(json["type"], "model.changed");
@@ -1438,4 +1441,36 @@ fn the_list_of_what_waits_names_unsent_messages_only_when_there_are_some() {
     );
     let read: EventPayload = serde_json::from_value(line).expect("it is read");
     assert_eq!(read, changed(vec![unsent]));
+}
+
+/// A log written before backups reads as the owner's choice, and one of theirs is written
+/// as it was then.
+#[test]
+fn a_model_change_says_why_only_when_it_was_not_the_owner() {
+    let owners = serde_json::json!({
+        "type": "model.changed", "provider": "a", "model": "m", "api": "messages",
+    });
+    let read: CommittedPayload = serde_json::from_value(owners.clone()).expect("an older log");
+    let CommittedPayload::ModelChanged { reason, .. } = &read else {
+        panic!("{read:?}");
+    };
+    assert!(reason.is_owner());
+    assert_eq!(serde_json::to_value(&read).expect("json"), owners);
+    assert_eq!(EventPayload::from(read).backup_note(None), None);
+
+    let backup = serde_json::json!({
+        "type": "model.changed", "provider": "b", "model": "n", "api": "messages",
+        "reason": "backup", "from": {"provider": "a", "model": "m"}, "error_kind": "overloaded",
+    });
+    let read: CommittedPayload = serde_json::from_value(backup.clone()).expect("it reads");
+    assert_eq!(serde_json::to_value(&read).expect("json"), backup);
+    let read = EventPayload::from(read);
+    assert_eq!(
+        read.backup_note(Some("a/m")).as_deref(),
+        Some("a/m is not answering, using b/n as your backup for now")
+    );
+    assert_eq!(
+        read.backup_note(Some("b/n")).as_deref(),
+        Some("a/m is not answering, back on b/n")
+    );
 }

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 
+use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
 use servo_agent_sdk::{CallId, ContentPart, MsgId, TransientPayload};
 
 use super::*;
@@ -3111,6 +3112,9 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
                 api: "chat_completions".to_owned(),
                 provider: "other".to_owned(),
                 model: "other/model".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Owner,
+                from: None,
+                error_kind: None,
             },
         ))
         .expect("write");
@@ -3120,6 +3124,26 @@ fn every_turn_outcome_and_model_switch_reaches_the_index() {
         "the list shows the model the session is on, not the one it started on"
     );
     assert_eq!(open.meta().provider, "other");
+
+    events
+        .write(Event::committed(
+            11,
+            "2026-12-09T10:00:04.000Z",
+            CommittedPayload::ModelChanged {
+                api: "messages".to_owned(),
+                provider: "backup".to_owned(),
+                model: "backup/model".to_owned(),
+                reason: servo_agent_sdk::ModelChangeReason::Backup,
+                from: Some(servo_agent_sdk::ModelRef::new("other", "other/model")),
+                error_kind: Some(servo_agent_sdk::ErrorKind::new("overloaded")),
+            },
+        ))
+        .expect("write");
+    assert_eq!(
+        open.meta().model,
+        "other/model",
+        "a resume starts on the model the owner chose, not on the backup it ended on"
+    );
 }
 
 #[test]
@@ -3275,6 +3299,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
     (
         "0.15.0",
         include_bytes!("../../tests/fixtures/logs/0.15.0.jsonl"),
+    ),
+    (
+        "0.16.0",
+        include_bytes!("../../tests/fixtures/logs/0.16.0.jsonl"),
     ),
 ];
 
@@ -3556,6 +3584,9 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
             api: "api3".to_owned(),
             provider: "p3".to_owned(),
             model: "m3".to_owned(),
+            reason: servo_agent_sdk::ModelChangeReason::Owner,
+            from: None,
+            error_kind: None,
         },
     ))
     .expect("write");
@@ -5086,6 +5117,39 @@ fn a_moved_session_is_listed_in_its_new_folder_and_dated_as_before() {
     assert_eq!(again, "/elsewhere");
 }
 
+/// What was taken from a fork is a record like a move: it ends the log and dates nothing.
+#[test]
+fn a_take_does_not_date_a_session() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let open = store.open(&id).expect("open");
+    let before = open.meta();
+    let taken = CommittedPayload::ForkTaken {
+        snapshot: "abc".to_owned(),
+        to: "/work".to_owned(),
+        files: vec!["a".to_owned()],
+    };
+    store.record(open, taken).expect("recorded");
+    let open = store.open(&id).expect("open");
+    assert_eq!(open.meta().updated_at, before.updated_at);
+    let last = open.events().last().expect("a record");
+    assert!(matches!(last.payload, EventPayload::ForkTaken { .. }));
+}
+
+#[test]
+fn turns_are_held_by_one_at_a_time() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let held = store.hold_turns(&id).expect("a session");
+    assert!(held.is_some());
+    assert!(store.hold_turns(&id).expect("a session").is_none());
+    assert!(store.open(&id).is_ok(), "the session itself is free");
+    drop(held);
+    assert!(store.hold_turns(&id).expect("a session").is_some());
+    let gone = store.hold_turns(&SessionId::from("20261218-100000-ffff"));
+    assert!(matches!(gone, Err(StoreError::NotFound(_))));
+}
+
 #[test]
 fn a_fork_works_in_the_folder_its_source_has_now() {
     let (_home, store) = store();
@@ -5101,6 +5165,103 @@ fn a_fork_works_in_the_folder_its_source_has_now() {
         "/elsewhere"
     );
     assert_eq!(store.open(&unmoved.id).expect("open").meta().cwd, "/work");
+}
+
+/// What is recorded about where a fork was put is what it is told by, and its model hears
+/// of the folder only when that is another.
+#[test]
+fn a_fork_is_put_where_its_caller_says() {
+    let (_home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let own = ForkWorkspace::own("/work", "/trees/otter", "otter", "abc", ForkedFiles::Now);
+    let mut given = None;
+    let forked = store
+        .fork_placed::<StoreError>(&id, Some(1), |fork, point| {
+            given = Some((fork.clone(), point.clone()));
+            Ok(Some(ForkPlace {
+                cwd: "/trees/otter/sub".to_owned(),
+                workspace: own.clone(),
+            }))
+        })
+        .expect("a fork");
+    let point = store.fork_point(&id, Some(1)).expect("a point");
+    assert_eq!(given, Some((forked.id.clone(), point)));
+    assert_eq!(forked.from.workspace.as_ref(), Some(&own));
+    let open = store.open(&forked.id).expect("open the fork");
+    assert_eq!(open.meta().cwd, "/trees/otter/sub");
+    assert_eq!(open.meta().forked_from.as_ref(), Some(&forked.from));
+    let moves = |id: &SessionId| {
+        let events = store.committed(id).expect("a log");
+        let moves = events.into_iter().filter_map(|event| match event.payload {
+            EventPayload::SessionMoved { fork, .. } => Some(fork),
+            _ => None,
+        });
+        moves.collect::<Vec<_>>()
+    };
+    assert_eq!(moves(&forked.id), [Some(own)]);
+
+    let here = store
+        .fork_placed::<StoreError>(&id, None, |_, point| {
+            Ok(Some(ForkPlace {
+                cwd: point.cwd.clone(),
+                workspace: ForkWorkspace::here(point.cwd.as_str()),
+            }))
+        })
+        .expect("a fork");
+    assert_eq!(here.from.workspace, Some(ForkWorkspace::here("/work")));
+    assert!(moves(&here.id).is_empty());
+}
+
+/// The point says which turns come along and whether the session went on after them, also
+/// with a turn that is not finished.
+#[test]
+fn a_fork_point_says_what_the_session_did_since() {
+    let (_home, store) = store();
+    let (id, dir) = forkable(&store);
+    let (first, second) = (TurnId::from("turn_2"), TurnId::new("turn_4"));
+    let point = |turn, turns: &[&TurnId], went_on| ForkPoint {
+        cwd: "/work".to_owned(),
+        turn,
+        turns: turns.iter().copied().cloned().collect(),
+        went_on,
+    };
+    let early = store.fork_point(&id, Some(1)).expect("a point");
+    assert_eq!(early, point(1, &[&first], true));
+    let latest = store.fork_point(&id, None).expect("a point");
+    assert_eq!(latest, point(2, &[&first, &second], false));
+
+    let running = Event::committed(
+        11,
+        "2026-12-18T10:01:00.000Z".to_owned(),
+        CommittedPayload::TurnStarted {
+            turn_id: TurnId::from("turn_10"),
+        },
+    );
+    append(&dir, &jsonl(&[running]));
+    let latest = store.fork_point(&id, None).expect("a point");
+    assert_eq!(latest, point(2, &[&first, &second], true));
+    assert!(store.fork_point(&id, Some(3)).is_err());
+}
+
+/// Nothing of the session stays when there is no place for it, and no place is asked for
+/// when the source cannot be forked.
+#[test]
+fn a_fork_with_no_place_is_not_made() {
+    let (home, store) = store();
+    let (id, _dir) = forkable(&store);
+    let count = || {
+        fs::read_dir(home.path().join("sessions"))
+            .expect("sessions")
+            .count()
+    };
+    let before = count();
+    store
+        .fork_placed::<StoreError>(&id, None, |_, _| Err(StoreError::NotFound(id.clone())))
+        .expect_err("no place");
+    assert_eq!(count(), before);
+    store
+        .fork_placed::<StoreError>(&id, Some(99), |_, _| panic!("asked for a place"))
+        .expect_err("no such turn");
 }
 
 /// The message is the session's wherever it is. A fork from before the move takes the

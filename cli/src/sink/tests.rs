@@ -36,6 +36,7 @@ fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
         open: false,
         offered: None,
         closed: false,
+        main: None,
         lost: Lost::default(),
     }
 }
@@ -248,6 +249,7 @@ fn an_answer_is_drawn_after_the_output_queued_before_it() {
         open: false,
         offered: None,
         closed: false,
+        main: None,
         lost: Lost::default(),
     };
     let (jobs, queue) = channel();
@@ -1447,6 +1449,7 @@ fn a_line_of_the_log_that_was_not_written_is_remembered() {
             open: false,
             offered: None,
             closed: false,
+            main: None,
             lost: Arc::clone(&lost),
         };
         writer.event(&piece("hello"));

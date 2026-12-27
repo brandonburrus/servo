@@ -7,6 +7,156 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-26
+
+### Added
+
+- See and switch between your sessions in one list. `/sessions` (`/resume` is a
+  second name), `Ctrl+G` from the prompt, and `servo -s` from the shell open
+  it: the running sessions of every project, with the ones that need you
+  first, then the ones that run, then work that ended while no terminal showed
+  it, and this project's saved sessions below. Move with the arrows or `j` and
+  `k` and press `Enter` to go; the session you leave keeps running. `/` finds a
+  session by its title or folder, `Tab` lists the saved sessions of every
+  project or only of this one, `Ctrl+X` stops one after a question, and
+  `Ctrl+K` offers the other actions: stop, mark as seen, rename, and show all
+  projects. Words after `/sessions` open a session by its title or ID at once.
+  `Finished` sessions stay listed with their last words until you open them or
+  mark them as seen, for at most 7 days, and what you wrote without sending
+  stays with its session in this terminal. Opening a session of a project you
+  have not trusted asks about it first. `servo -s` takes only `--cwd` and `-c`.
+- Preview a session from the list with `→`: its conversation takes the place
+  of the list while you stay in the session you came from. Send it a message,
+  or answer its question or permission request with the same choices as in the
+  session, and it goes on without you switching to it. `Enter` with nothing
+  written opens the session, and `Esc` or `Ctrl+C` goes back to the list,
+  leaving a question open. `PgUp` and `PgDn` scroll, and `Ctrl+Y` brings up a
+  question that waits behind what you are writing. `@` names a file as in the
+  prompt and files in an unsent message go with it; a line that starts with
+  `/` or `!` needs the session open, where a second `Enter` takes it, and a
+  command too long to show in full can only be approved there. A saved session
+  shows its last messages and starts again for your message, asking about
+  trust first when needed. Previewing does not count as a terminal showing the
+  session, and a time in `session.on_ask_detached` does not run out while you
+  look.
+- Look through everything a session did with `/inspect`. Every step is listed
+  in order under the message it answers, with the selected step's details
+  beside the list, and `Enter` gives it the whole page. `Tab` and `Shift+Tab`
+  move between Everything, Commands, Problems, Permissions, and Cost & time,
+  and `/` finds text in messages, commands, output, reasoning, and the system
+  prompt. A step shows a command's line, how it ended, its output, what let it
+  run or why it was refused, blocked hosts, the hooks that ran, and its time
+  and cost; a turn that ended early says what ended it and how to go on, and a
+  message shows what Servo added to what you typed. Compactions and dropped
+  messages stay in the list dimmed and link to the steps they replaced, and a
+  compaction that failed is listed under Problems with its reason. Press
+  `Enter` on an agent to see its own steps, `g` to go to the agent a step
+  belongs to, and `o` to sort Cost & time by the slowest or most expensive
+  step. When something is wrong with the log on disk, the page says so.
+- See what the model and the reviewer were sent from `/inspect`. Press `m` on
+  a step for the system prompt, tools, and messages of the request that made
+  it, with what is new since the request before marked `New`, and `e` to open
+  every part. `r` shows the exact body of the request rebuilt from the log and
+  checked against the hash recorded when it was sent, and on a reviewed
+  command `m` again shows the reviewer's instructions, the command it saw, and
+  its questions, with `r` for the file Servo kept of the review. `r` on a step
+  shows the log records it was made from, laid out by field and again as the
+  exact lines, and `c` copies them. A reviewed command in the `auto` mode also
+  shows what the reviewer decided and why and what the review cost. Sessions
+  from older versions of Servo open with the parts they did not record marked
+  as missing, and `/compact` now keeps why it failed in the log.
+- See the files that changed and how each one changed with `/diff`, which
+  changes no file and sends nothing to the model. It opens on what the last
+  turn did, and `Tab`/`Shift+Tab` or `/diff uncommitted`, `/diff session`, and
+  `/diff branch` compare since the last commit, since before the session's
+  first turn, or since the branch left the default branch. The selected file's
+  changes are beside the list, each file names the command that last changed
+  it, `Enter` opens a file at full width, `[` and `]` go to the previous or
+  next change, `/` looks for text in names and changed lines, and `Ctrl+R`
+  shows the files as they are now. Files git ignores are left out; a binary
+  file shows its size before and after, a file git filters shows that, and a
+  file over 1 MiB or with more than 20,000 changed lines shows only its counts.
+  An agent that changed files in a worktree of its own is listed apart. The
+  last turn and session views need the checkpoints plugin, and the uncommitted
+  and branch views need the worktree plugin; the branch view also needs a
+  default branch. `tui.diff_tint: false` turns off the colored backgrounds on
+  added and removed lines, keeping the `+` and `-` marks. Servo runs nothing
+  that the repository configures.
+- `/help` with no argument opens a screen of every command by topic, with your
+  agents and skills after them. `Enter` or `Right` opens a topic, `/` searches
+  names, aliases, subcommands, help text, agents, and skills, and `Enter` on a
+  command, skill, or agent closes the screen and writes it in the prompt,
+  ready to send; an agent writes `/agents start --agent <name>`. In a terminal
+  under 110 columns wide it shows one list at a time.
+- `/keybinds` opens with the keyboard on its list, groups the bindings by
+  where they work, and searches after `/` or for the text after the command.
+  After a space, the completion list now offers arguments for `/effort` (the
+  levels the model supports), `/branch` (branches with what you type in their
+  name, newest first), and `/fork` (finished turns, newest first), as well as
+  `/sessions`, `/diff`, and `/help`.
+- Attach an image, a PDF, or a recording to a message. Press `Ctrl+V` for an
+  image on the clipboard, paste or drag full paths (up to 10 files at once),
+  or name the file with `@path`, outside the project too as in
+  `@~/Desktop/shot.png`. Images can be PNG, JPEG, GIF, or WebP, and recordings
+  WAV or MP3, each at most 32 MiB and 128 MiB together in one message. A
+  clipboard, dragged, or pasted-path file shows as a placeholder such as
+  `[Image: pasted-1.png]` that `Backspace` or `Delete` removes with the file,
+  and a message may hold files alone. Servo never attaches a protected file
+  such as one in `~/.ssh`, or one in `sandbox.read_deny`. On macOS `Ctrl+V`
+  reads the clipboard with `osascript`, and on Linux with `wl-paste` on Wayland
+  or `xclip` on X11; over SSH it is refused, so copy the file over and name it
+  with `@`. If the model does not take that kind of file, the message comes
+  back to the prompt with its files. A `/` or `!` command, a line that loads a
+  skill, and a message to an agent cannot carry a file. The history keeps your
+  text and not its files, and `Ctrl+E` shows each placeholder as its label.
+- Ghostty and kitty draw an image you sent in the conversation under its file
+  name, up to 60 columns wide and 16 rows high and never more than half the
+  window's rows. A resumed session shows its images too, and an animated GIF
+  shows its first frame. Other terminals, tmux, screen, Zellij, `NO_COLOR`,
+  and an image over 64 million pixels show the file name alone.
+
+### Changed
+
+- **Breaking:** plugins and applications built against `servo-agent-sdk` 0.15
+  need to depend on 0.16 and be rebuilt to work with this release.
+- `/sessions` is now the command that lists and switches sessions, and
+  `/resume` stays as an alias. `/sessions keep [off]` is its subcommand, and
+  the line at startup that names other running sessions says `/sessions`
+  instead of `servo session ls --running`. `servo session` with no subcommand
+  opens the list in a terminal, and in a pipe or a `bash` call prints the list
+  as before. `/help` with no argument opens the screen instead of printing the
+  list in the conversation, `/inspect` opens the step view instead of the
+  message table, and `/keybinds` opens on its grouped list.
+- An open session and its agents stay under `session.storage.session_limit`, 1
+  GiB by default. Over it, the oldest restore points go first and their space
+  is freed, then saved output and job logs of agents that have ended; points
+  made since your latest message stay, and a kept session drops nothing and
+  stops at its limit. Servo warns once when no more room can be made, and what
+  changed meanwhile becomes one restore point, `Changes since the last
+  checkpoint`, once there is room again. While the disk has under 1 GiB free,
+  new restore points and saved full command output stop with a warning, while
+  job logs continue. A session's temporary folder, which commands use as
+  `TMPDIR`, is emptied when the session ends, with those of its agents, and by
+  the daily cleanup after a crash.
+- Restore points leave out a file larger than `checkpoints.max_file_size`,
+  50 MiB by default, and warn once naming it; `/undo` leaves such a file as it
+  is and restores the rest. Both `checkpoints.max_history` and `max_file_size`
+  are user-only and refused in a project `.servo.json`.
+- The diagnostic log begins a new file each day and at 25 MiB, keeps up to six
+  earlier days as `servo.log.<date>`, and holds at most 50 MiB in all, dropping
+  the oldest lines first. The sandbox's log of refused connections keeps at
+  most 10 MiB in two files.
+- Switching to a model that cannot read earlier thinking now says so once per
+  switch, naming the model switched to. The thinking stays in the conversation
+  and is sent again if you switch back. On Google's Interactions API a thought
+  goes back to any model of the same provider entry, while on Generate Content
+  it goes back only to the model that wrote it.
+- A file attached to a message you edit or recall returns as placeholders at
+  the start of the line, and deleting one sends the message without that file.
+  A message with files returns only to the terminal that sent them. In a line
+  recalled from the input history or edited with `Ctrl+E`, `@` attaches only a
+  file inside the project folder.
+
 ## [0.15.0] - 2026-12-26
 
 ### Added
@@ -1421,7 +1571,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/brandonburrus/servo/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/brandonburrus/servo/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/brandonburrus/servo/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/brandonburrus/servo/compare/v0.12.0...v0.13.0

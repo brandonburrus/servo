@@ -8,6 +8,8 @@
 
 pub mod git;
 
+use std::path::PathBuf;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -182,6 +184,10 @@ pub struct ChangeSet {
     pub view: ChangeView,
     /// What is compared, in one sentence for the person.
     pub about: String,
+    /// The folder that the paths of the files start from, where the newer side of each can
+    /// be opened. Absent when there is none, as for an agent whose worktree is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<PathBuf>,
     /// In the order of their paths.
     pub files: Vec<ChangedFile>,
     /// What else the person has to know to read them, such as a turn whose end was not
@@ -196,9 +202,17 @@ impl ChangeSet {
         Self {
             view,
             about: about.into(),
+            root: None,
             files,
             notes: Vec::new(),
         }
+    }
+
+    /// The same set, with the folder that its files are in.
+    #[must_use]
+    pub fn with_root(mut self, root: Option<PathBuf>) -> Self {
+        self.root = root;
+        self
     }
 
     /// The same set, with one more thing to know about it.

@@ -7,6 +7,8 @@
 
 pub mod agent;
 pub(crate) mod compared;
+pub mod take;
+pub mod turns;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -347,7 +349,7 @@ pub fn validate_name(name: &str) -> Result<(), Refusal> {
         byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
     };
     if !name.bytes().all(allowed) {
-        return refuse("it has a character outside the allowed set");
+        return refuse("it can only have lowercase letters, digits, ., _, and -");
     }
     // The rules of `git check-ref-format` the allowed set does not already rule out.
     if name.contains("..") || name.ends_with('.') || name.ends_with(".lock") {
@@ -486,6 +488,8 @@ struct With<'a> {
     env: &'a [(&'a str, &'a str)],
     /// How many bytes of standard output to keep.
     stdout_limit: Option<usize>,
+    /// What it reads.
+    stdin: &'a [u8],
 }
 
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
@@ -518,7 +522,7 @@ fn run_git_with(
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(with.env.iter().copied());
-    finished(&mut command, args, with.stdout_limit, b"")
+    finished(&mut command, args, with.stdout_limit, with.stdin)
 }
 
 /// Run `command`, a git with `args` that reads `stdin`: see [`run_git_with`].
@@ -784,7 +788,7 @@ pub fn is_servo_branch(dir: &Path, branch: &str) -> Result<bool, Refusal> {
         .is_ok_and(|value| value.trim_end_matches('\n') == branch))
 }
 
-fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
+pub(crate) fn branch_exists(dir: &Path, branch: &str) -> Result<bool, Refusal> {
     git_ok(
         dir,
         &[
@@ -1028,7 +1032,8 @@ pub fn upstream(dir: &Path) -> Result<Option<String>, Refusal> {
     upstream_of(dir, "")
 }
 
-fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
+/// What `branch` tracks, or what the branch of `dir` does when it is empty.
+pub(crate) fn upstream_of(dir: &Path, branch: &str) -> Result<Option<String>, Refusal> {
     Ok(run_git(
         dir,
         &[

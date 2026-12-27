@@ -12,26 +12,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e01-core.md](../delivered/e01-core.md)
 
 - [ ] **F8 — Forked workspace isolation** (M12) (P2) (after `F7`, `F101`) ([ADR-0059](../../adr/0059-forks-get-a-worktree.md), [spec](../../tech/fork-worktrees.md))
-  - [ ] **S21** — Give a fork its own worktree and branch by default, with `--here` to share the source's folder, and tell its model which folder and files it has.
-  - [ ] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out, written in the sandbox to a store only that spawn may write (after `F125`).
-  - [ ] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`.
-  - [ ] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume.
+  - [x] **S21** — Give a fork its own worktree and branch by default, with `--here` to share the source's folder, and tell its model which folder and files it has. ([forks.rs](../../../cli/src/forks.rs), [end-to-end](../../../testing/e2e/tests/fork_worktrees.rs))
+  - [x] **S563** — Start a fork from the files of the forked turn or the current ones, asking when they differ, from a snapshot taken at the end of each turn with the commit that was checked out, written in the sandbox to a store only that spawn may write (after `F125`). ([turns.rs](../../../plugins/worktree/src/git/turns.rs), [end-to-end](../../../testing/e2e/tests/fork_worktrees.rs))
+  - [x] **S564** — Bring a fork's changes back with `/fork take` and `servo session take`, uncommitted and all or none, taking only what is new the next time, and reverse it with `--undo`. ([take.rs](../../../cli/src/forks/take.rs), [page](../../../plugins/commands/src/fork/take.rs), [end-to-end](../../../testing/e2e/tests/hosts/switching.rs))
+  - [ ] **S840** — Meet the [performance targets](../../tech/fork-worktrees.md#performance-targets) of a fork, a turn snapshot, and a take in a repository of 10,000 files, measured in a release build.
+  - [x] **S22** — Leave the source's checkout, index, and stash unchanged by a fork, remove only a worktree that was never used, and make it again on resume. ([forks.rs](../../../cli/src/forks.rs), [end-to-end](../../../testing/e2e/tests/fork_worktrees.rs))
 - [ ] **F137 — Attach over SSH (proposed)** (M15) (P3) (after `F136`)
   - [ ] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login.
 - [ ] **F138 — Cloud sessions (proposed)** (M21) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
-- [ ] **F9 — Alternate providers** (M11) (P2) (after `S129`) ([ADR-0063](../../adr/0063-provider-apis-and-thinking.md), [spec](../../tech/provider-apis.md))
-  - [x] **S23** — Run a session through a built-in Anthropic Messages provider (`messages`), sending a model's thinking back only while the conversation before it is what was sent, by a digest in the log.
-  - [x] **S24** — Run a session through a built-in OpenAI Responses provider (`responses`), sending the whole conversation each time and storing nothing on the server, and send a model's thinking back on every API only to one that can read it.
-  - [x] **S553** — Run a session through a built-in Google Interactions provider (`interactions`), storing nothing on the server.
-  - [x] **S529** — Run a session through Google's Generate Content API (`generate_content`), also built in, which gateways serve.
-  - [x] **S796** — Record what kind of failure a provider's error is, `rate_limit`, `overloaded`, `server`, `invalid_key`, or `invalid_request`, in `model.error` and `model.retry` on all five APIs, for an error status and an error inside a stream, and give advice by kind.
-  - [x] **S797** — Refuse a `tool_choice` that forces a call for a Claude model that rejects it, on `messages`, when a session starts or changes model and before a request is sent, naming the setting to change.
-  - [x] **S554** — Say once per switch of model that earlier thinking is not being sent.
-  - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
-- [ ] **F127 — Backup model** (M11) (P2) (after `F103`) ([spec](../../tech/provider-setup.md#backup-models))
-  - [ ] **S530** — Continue on the next model of a backup list when a provider is down or rate-limited after its retries, also in the middle of a turn, skipping one that cannot do the work, and tell the owner.
-  - [ ] **S556** — Ask before switching when configured to, stay on the backup until the owner chooses a model, and return to the main one on resume.
 - [ ] **F132 — Programmatic tool calling (proposed)** (M19) (P4)
   - [ ] **S538** — Decide whether the model can call commands from code with typed results through `bash`, or needs a second tool, and how that is sandboxed; a second tool needs an ADR that amends [ADR-0001](../../adr/0001-single-bash-tool-progressive-disclosure.md).
 - [ ] **F130 — Bedrock and Vertex sign-in** (M21) (P5) (after `F9`)

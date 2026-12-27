@@ -1,6 +1,6 @@
 ---
 title: servo session
-description: "List, search, resume, stop, message, wait for, fork, move, rename, archive, export, keep, and inspect sessions with servo session."
+description: "List, search, resume, stop, message, wait for, fork, take from, move, rename, archive, export, keep, and inspect sessions with servo session."
 order: 11
 ---
 
@@ -16,7 +16,7 @@ its own and goes on without the terminal.
 ## Synopsis
 
 ```text
-servo session [ls|search|resume|stop|send|wait|fork|move|export|archive|unarchive|keep|rename|inspect]
+servo session [ls|search|resume|stop|send|wait|fork|take|move|export|archive|unarchive|keep|rename|inspect]
 ```
 
 Without a subcommand it opens the
@@ -25,7 +25,7 @@ script, or a `bash` call, it prints what `servo session ls` does.
 
 Where a command takes `<id>`, enough of the id to name a single session is enough.
 A command the model runs in a `bash` call is refused `search`, `resume`, `stop`, `send`, `wait`,
-`move`, `export`, `archive`, `unarchive`, and `keep`.
+`fork`, `take`, `move`, `export`, `archive`, `unarchive`, and `keep`.
 
 ## `servo session ls [--all] [--running] [--archived] [--limit N] [--json]`
 
@@ -84,7 +84,7 @@ branch switched since the session ran shows the new branch, and a session in a
 | `created_at`, `updated_at` | RFC 3339 UTC with millisecond precision. |
 | `parent_id` | Present for a session a plugin spawned. |
 | `depth` | Spawn depth: `0` for a session a person started. |
-| `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), and the `seq` of the last record it copied. |
+| `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), the `seq` of the last record it copied, and `workspace`, which says [where it works](/reference/session-files/#forks). |
 | `status` | The state in the session's index: `active`, `idle`, `interrupted`, or `error`. `running` says whether it is running now. |
 | `running` | Present while the session runs in a process of its own; see below. |
 | `archived` | `true` for an archived session, which only `--archived` lists. Absent otherwise. |
@@ -262,7 +262,7 @@ These options also work with `servo -r`:
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
 | `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
 | `--permissions <mode>` | Continue in permission mode `all`, `auto`, or `manual`, which is saved with the session. |
-| `--fork` | Continue in a copy, up to the latest finished turn, and leave the original as it is. A session that is open elsewhere can be copied too. |
+| `--fork` | Continue in a copy, up to the latest finished turn, in a [worktree of its own](#where-a-fork-works), and leave the original as it is. A session that is open elsewhere can be copied too. |
 | `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
 | `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
 | `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
@@ -431,14 +431,18 @@ It exits as `servo run` would have:
 The outcome is read from the log, so the command also works after the session has ended, and
 it starts none.
 
-## `servo session fork <id> [--at <turn>]`
+## `servo session fork <id> [--at <turn>] [--here] [--files turn|now]`
 
-Copies a session up to the end of a finished turn into a new session in the same
-directory, and prints the new id and the command that resumes it:
+Copies a session up to the end of a finished turn into a new session with a git
+worktree and branch of its own, and prints where it works and the command that
+resumes it:
 
 ```text
 $ servo session fork 01J8 --at 2
 Forked 01J8Q2... at turn 2 into 01K3TA....
+Worktree: /home/you/.servo/worktrees/app/agents/quiet-otter-3f1
+Branch: agents/quiet-otter-3f1
+Files: as they are now
 Resume with: servo session resume 01K3TA...
 ```
 
@@ -447,6 +451,9 @@ Resume with: servo session resume 01K3TA...
   Without it, the fork ends on the latest turn that finished. A turn that was
   interrupted, failed, or was stopped by a plugin is a branch point too, and the
   output says how it ended.
+- `--here` makes the fork work in the source's directory, with no worktree.
+- `--files` says which files the fork starts with when they have changed since the
+  turn. See [Which files a fork starts with](#which-files-a-fork-starts-with).
 - The fork keeps everything the session recorded through that turn, including a
   model, effort, or context change made after it and before the next message.
   The turns after it are not part of the fork.
@@ -456,11 +463,130 @@ Resume with: servo session resume 01K3TA...
   stored replies, and saved command output), so it keeps working if the source
   is deleted. It does not inherit the source's background jobs.
 
+### Where a fork works
+
+The worktree goes [where every other one does](/reference/built-in-plugins/worktree/#where-a-worktree-goes),
+and the fork opens in the same subfolder of it that the source was in.
+
+- Its files are the source's as they are now, or
+  [as an earlier turn left them](#which-files-a-fork-starts-with). Staged, unstaged,
+  and untracked changes become one commit on the new branch. The source's files,
+  index, and stash stay as they are.
+- Files that git ignores, such as `node_modules` or `.env`, are not copied, and
+  submodules are empty.
+- The model is told once, with your next message, that it works in another folder.
+- `worktree_create` hooks are not asked.
+
+The fork works in the source's directory, and the command says why, when that
+directory is not in a git checkout, has no commit yet, or is in the middle of a merge
+or rebase, or when the [worktree plugin](/reference/built-in-plugins/worktree/) is off.
+If the source is open at the time, a note adds that both sessions edit the same files.
+Such a fork has the files that are there, whichever turn you name, and `--files turn` is
+refused.
+
+If git fails to make the worktree, there is no fork: the command prints git's reason
+and exits non-zero. `--here` forks without one.
+
+When a fork closes and nothing was done in its worktree, Servo removes the worktree and
+its branch. It stays when:
+
+- a file was changed, added, or committed;
+- it holds a file that git ignores, unless that is in a folder ignored as a whole, such
+  as `target/`;
+- another session works in it, or was forked from it.
+
+Resuming a fork whose worktree is gone makes it again at the same path. The files come
+from its branch, or from what the fork started with when the branch is gone too. If the
+branch is checked out somewhere else, the resume fails and names that folder.
+
+### Which files a fork starts with
+
+A fork that ends on the source's latest turn starts with the files as they are now.
+
+When the source went on after the turn you fork at, or is running a turn, Servo compares
+the files now with those at the end of that turn. If they are the same, the fork is made.
+If they differ, there is no fork until you say which ones you want:
+
+```text
+$ servo session fork 01J8 --at 4
+Error: 4 files have changed since turn 4
+Hint: add --files turn for the files as of that turn, or --files now
+```
+
+| Option | What the fork starts with |
+|---|---|
+| `--files turn` | The files as the turn left them, which is what the conversation remembers. The branch starts at the commit that was checked out then, so what was committed since is not in it, and merging the branch does not undo that. |
+| `--files now` | The files as they are now. The model may remember older versions of them. |
+
+[`/fork`](/reference/slash-commands/fork/) asks instead. `servo -r <id> --fork` and
+`servo run -r <id> --fork` always take the files as they are now.
+
+The worktree plugin records the files at the end of each turn, and keeps those of the
+latest 100 turns unless you set
+[`worktree.snapshots`](/reference/built-in-plugins/worktree/#the-files-of-each-turn).
+Without a record for the turn, `--files now` is the only choice, and the error says why:
+
+- the session worked outside a git checkout, or in the middle of a merge or rebase, when
+  the turn ended;
+- the session had no sandbox, and the repository's own git config names a filter;
+- recording was off, or took longer than 10 seconds, or more than 100 MiB was
+  uncommitted;
+- the record was dropped because newer turns took its place, or was
+  [removed to free disk space](/reference/commands/storage/);
+- the commit that was checked out then is gone from the repository;
+- the turn ran in a version of Servo that did not record files.
+
+### What cannot be forked
+
 `servo session fork` refuses, with exit 2, a session with no finished turn, a
 turn the session does not have (naming how many it has), a turn that has not
 finished, a session another session started, a session missing a file its log
 cites (unless Servo [removed it to free disk space](/reference/commands/storage/)), and a session from before saved outputs were named through `$SESSION`,
 which can be resumed but not forked.
+
+A command the model runs cannot fork a session.
+
+## `servo session take <id> [--yes | --undo]`
+
+Brings what is new in a fork into the checkout it was forked from. `<id>` names the fork.
+
+```text
+$ servo session take 01K3TA
+New in agents/brave-otter-7d2:
+  M src/cart.js +1 -1
+  A src/currency.js +3
+Bring 2 files into /home/ada/shop? [y/N] y
+Took 2 files from agents/brave-otter-7d2 into /home/ada/shop, uncommitted.
+```
+
+| Option | Effect |
+|---|---|
+| `--yes` | Do not ask. Needed where there is no terminal to ask on. |
+| `--undo` | Reverse the last take that still stands. Its changes can be taken again. |
+
+- It takes what the fork committed and what it did not, from its whole checkout, also when
+  the sessions work in a subfolder.
+- The changes stay uncommitted, and nothing is staged. Your own changes to other lines stay.
+- All files are written or none. When some do not fit, it names them and the `git merge` that
+  combines them, and exits 2.
+- The next take brings what is new since the last one.
+- The model of the original session is told which files changed, with your next message there.
+- Submodules and `.servo.json` files are not taken. They are named, so you can change them yourself.
+
+Git applies the changes in the sandbox of the original's folder, and under its
+[`permissions.files`](/reference/configuration/config-json/#command-and-file-globs) entries.
+
+### When a take is refused
+
+It exits 2 and changes nothing when:
+
+- the fork is open. Use [`/fork take`](/reference/slash-commands/fork/#bring-the-changes-back) in either
+  session, or end the fork with `servo session stop`;
+- the original session is running a turn. A turn that starts during a take waits for it. A
+  running job or agent of that session does not stop a take, but Servo mentions it;
+- the fork was made with `--here`, so it has no changes of its own;
+- the fork's worktree or the original checkout is gone;
+- the fork's branch was merged with the original's, or rebased. Use `git merge` from then on.
 
 ## `servo session move <id> <dir>`
 
@@ -517,7 +643,7 @@ The command exits 2 and changes nothing when:
 
 A command the model runs cannot move a session.
 
-A fork works in the folder its source is in now, also when you fork at a turn
+A fork starts from the folder its source is in now, also when you fork at a turn
 from before the move. Moving is not activity, so it does not change which session
 `servo -r` opens.
 
