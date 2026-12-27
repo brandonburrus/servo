@@ -216,7 +216,8 @@ fn said<'a>(mut turn: impl Iterator<Item = &'a Event>) -> Option<String> {
         EventPayload::UserMessage { .. }
         | EventPayload::OutsideMessage { .. }
         | EventPayload::DeveloperMessage { .. }
-        | EventPayload::AgentReport { .. } => Some(None),
+        | EventPayload::AgentReport { .. }
+        | EventPayload::AgentDirections { .. } => Some(None),
         _ => None,
     })?
 }

@@ -240,6 +240,33 @@ async fn a_queued_message_is_one_step_with_what_became_of_it() {
     assert_eq!((steps[4].under, steps[5].under), (Some(3), Some(3)));
 }
 
+/// What the model is told beside a message is on that message. On its own it is a step.
+#[tokio::test]
+async fn a_quiet_note_belongs_to_the_message_before_it() {
+    let quiet = |id: &str, text: &str| json!({"type": "developer.message", "msg_id": id, "content": text, "quiet": true});
+    let events = log(vec![
+        created("s"),
+        quiet("m1", "an agent was started"),
+        said("m2", "ask @reviewer"),
+        quiet("m3", "these are agents"),
+        json!({"type": "turn.started", "turn_id": "t1"}),
+        request("r1", 1),
+        response("r1", "m4", json!([call("c1", "ls", "List it")])),
+    ]);
+    let steps = inspected(events, None).await.steps;
+    let bodies: Vec<_> = told(&steps).into_iter().skip(3).collect();
+    assert_eq!(
+        bodies,
+        [
+            (StepKind::Message, "an agent was started", vec![2]),
+            (StepKind::Message, "ask @reviewer", vec![3, 4, 5]),
+            (StepKind::Command, "List it", vec![6, 7]),
+        ]
+    );
+    let messages: Vec<_> = steps[4].messages().map(ToString::to_string).collect();
+    assert_eq!(messages, ["m2", "m3"]);
+}
+
 fn queued(id: &str, label: &str) -> Value {
     json!({"type": "agent.queued", "id": id, "label": label,
         "spec": {"task": format!("the task of {label}"), "max_depth": 1}})

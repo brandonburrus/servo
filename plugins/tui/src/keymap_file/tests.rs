@@ -349,7 +349,7 @@ fn the_keys_that_leave_cannot_be_given_away() {
             .any(|said| said.message.contains("prompt.interrupt is fixed"))
     );
     assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
-    assert_eq!(written(&keymap, KeyAction::CompletionNext), ["down"]);
+    assert_eq!(written(&keymap, KeyAction::CompletionNext), ["down", "tab"]);
     assert_eq!(
         keymap.focus(&press(KeyCode::Char('c'), KeyModifiers::CONTROL)),
         Some(KeyAction::Interrupt)

@@ -601,7 +601,7 @@ impl Pen<'_> {
 fn ink(item: &Item) -> Role {
     match item.command {
         true => Role::Accent,
-        false => Role::Paste,
+        false => Role::Agent,
     }
 }
 

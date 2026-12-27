@@ -1086,7 +1086,8 @@ impl SessionTrace {
             // user message does.
             EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
-            | EventPayload::AgentReport { .. } => {
+            | EventPayload::AgentReport { .. }
+            | EventPayload::AgentDirections { .. } => {
                 if let Some(words) = words(attrs) {
                     match &self.turn {
                         Some(turn) => turn.active.span.add_event(observed.name, vec![words]),

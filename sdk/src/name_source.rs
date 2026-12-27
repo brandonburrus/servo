@@ -1,31 +1,36 @@
-//! What a message can name with `@` besides a file, such as a resource of an MCP server.
+//! What a message can name with `@` besides a file, such as an agent or a resource of an MCP
+//! server.
 //!
 //! The session reads such a name where it reads the files a message names: when the turn
 //! that carries it starts. What it holds goes after the words of the message, so
 //! everything downstream sees one ordinary message.
 
 use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 
 use crate::Result;
 use crate::frontend::Completions;
+use crate::session::SessionOps;
 
 /// A plugin's names for things that are not files of the workspace.
 ///
-/// Register one with [`Registry::reference_source`](crate::Registry::reference_source).
+/// Register one with [`Registry::name_source`](crate::Registry::name_source).
 /// What it is given is what follows the `@`. Text that somebody else wrote is not named by
 /// the person, so nothing looks for a name in pasted text or in what a model writes.
 #[async_trait]
-pub trait ReferenceSource: Send + Sync + 'static {
+pub trait NameSource: Send + Sync + 'static {
     /// What the source is called, such as `mcp`.
     fn id(&self) -> &str;
 
     /// Whether `name` is one of its names, as far as its spelling says. The first source
-    /// that claims a name reads it, and a name nobody claims is a file's.
+    /// that holds a name has it, and a name nobody holds is a file's. `quoted` says that
+    /// the person typed quotes around it, as for a path with a space.
     ///
-    /// Asked for every name, so it only looks at what it holds already.
-    fn claims(&self, name: &str) -> bool;
+    /// Asked for every name, so it only looks at what it has already.
+    fn holds(&self, name: &str, quoted: bool) -> bool;
 
     /// The names that finish `typed`, best first, for a list beside the files. A row says
     /// what it is with its label and its detail.
@@ -34,15 +39,66 @@ pub trait ReferenceSource: Send + Sync + 'static {
     /// [reading](Completions::reading) when a later question can find more.
     async fn complete(&self, typed: &str) -> Completions;
 
-    /// Read what a name it [claims](Self::claims) stands for.
+    /// Read what a name it [holds](Self::holds) stands for, or `None` for one that has
+    /// nothing to read, about which [`note`](Self::note) says what there is to say.
     ///
     /// An error keeps the name in the message as it was typed, and is told beside it.
-    async fn resolve(&self, name: &str) -> Result<Reference>;
+    async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
+
+    /// What the model has to know about the names it holds in `line`, which goes to
+    /// `session` as a message. It is asked when the message is delivered.
+    ///
+    /// The model reads it right after the message as Servo's own words, so it must hold
+    /// none that the owner, a model, or a file wrote.
+    async fn note(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Option<String> {
+        None
+    }
 }
 
-impl fmt::Debug for dyn ReferenceSource {
+/// A line a person typed, with the names in it that one source holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NamedLine {
+    /// The whole line, as it was typed.
+    pub text: String,
+    /// In the order they come in it.
+    pub names: Vec<LineName>,
+}
+
+impl NamedLine {
+    #[must_use]
+    pub fn new(text: impl Into<String>, names: Vec<LineName>) -> Self {
+        Self {
+            text: text.into(),
+            names,
+        }
+    }
+}
+
+/// A name in a [`NamedLine`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LineName {
+    /// The name as the source holds it: without its `@`, and without the punctuation of the
+    /// sentence it ends.
+    pub name: String,
+    /// Where the whole word is in the line, in bytes, with all of that.
+    pub range: Range<usize>,
+}
+
+impl LineName {
+    #[must_use]
+    pub fn new(name: impl Into<String>, range: Range<usize>) -> Self {
+        Self {
+            name: name.into(),
+            range,
+        }
+    }
+}
+
+impl fmt::Debug for dyn NameSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ReferenceSource")
+        f.debug_struct("NameSource")
             .field("id", &self.id())
             .finish()
     }

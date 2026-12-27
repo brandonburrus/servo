@@ -54,6 +54,11 @@ gotcha there unless it spans files.
 - **A file is completed by the session too** (`files.rs`). `Attended::follow_files`
   has one question out at most and polls it once before the frame, so a session in
   this process answers in the frame of the key. Never wait for it anywhere else.
+- **The session decides whether an agent takes a line**, and not the surface: what the field says
+  beside the arrow (`mention::goes`) is a guess from the names and the agents known here. A line that
+  starts with a name is asked about first (`frontend/directing.rs`), holds the lines after it as
+  `Kind::Direct`, and is drawn from `agent.directed`. The names come with the list, or are asked for by
+  themselves for a line from the history (`App::wants_names`).
 - **A line that names a skill is on screen before it is read** (`App::echoed`). Its
   files are put under it when the `user.message` comes, and a `skill_not_loaded`
   warning means it failed: `conversation.rs` finds the line for both.
@@ -187,6 +192,7 @@ one:
   `calls.rs`: the calls that are out, and what each came to.
   `frontend/command.rs`: a slash command at work beside the loop.
   `frontend/placing.rs`: where a session belongs, and putting another one up.
+  `frontend/directing.rs`: asking whether an agent takes a line.
   `frontend/queue.rs`: asking the session to give up, send, or drop what waits.
   `frontend/refused.rs`: the lines that no turn read, on their way back to the prompt.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
@@ -204,7 +210,7 @@ one:
   the order of Servo's commands in them (`ORDER`). A command names its topic when it registers.
 - Composer: `input.rs`, `input/vim.rs` (vim's commands, undo and register, knowing
   only the field), `app/vim.rs` (which field a key is for), `menu.rs` (completion),
-  `files.rs` (the files the session offers), `mention.rs` (where a line names something),
+  `files.rs` (the agents and files the session offers), `mention.rs` (where a line names something),
   `editor.rs` (`Ctrl+E`), `clipboard.rs` (`/copy`).
 - `notify.rs`: whether the person is at the terminal, and what it is sent to tell them
   something. `frontend/notifying.rs`: what the session on screen has to tell.

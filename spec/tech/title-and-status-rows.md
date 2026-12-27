@@ -94,7 +94,7 @@ prints the one line that is drawn.
 | When it runs | After the first frame of an open session, then when something it reads differs from its last run, and with `every_s` also after that many seconds. Never sooner than `refresh_s` after its last start, and never twice at once. One that passes `timeout_s` is killed with its process group |
 | Never while drawing | A frame draws the last line each printed |
 | What it prints | The first line of standard output as UTF-8, at most 200 characters for an entry and 500 for a whole line. Servo keeps 4 KiB and drains the rest. An empty line draws nothing |
-| Colors choose a role | 30 `Faint`, 31 `Alert`, 32 `User`, 33 `Warn`, 34 `Steer`, 35 `Paste`, 36 `Accent`, 37 `Prose`, 90 `Dim`, and 91 to 97 as 31 to 37. 0 and 39 are `Dim`, and 1 is bold until 22 or 0. `38;5;n` from 0 to 15 is the matching code. Every other code and every other escape sequence is dropped |
+| Colors choose a role | 30 `Faint`, 31 `Alert`, 32 `User`, 33 `Warn`, 34 `Steer`, 35 `Agent`, 36 `Accent`, 37 `Prose`, 90 `Dim`, and 91 to 97 as 31 to 37. 0 and 39 are `Dim`, and 1 is bold until 22 or 0. `38;5;n` from 0 to 15 is the matching code. Every other code and every other escape sequence is dropped |
 
 ## Narrow terminals
 

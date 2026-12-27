@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use crate::reference::Reference;
+use crate::name_source::Reference;
 
 /// The tags of the block a file is sent in.
 const OPEN: &str = "\n\n<file path=\"";

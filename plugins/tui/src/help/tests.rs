@@ -256,8 +256,8 @@ fn a_subcommand_that_was_found_leads_with_its_own_help() {
 fn a_search_lists_everything_until_something_is_typed() {
     let mut seen = Seen::wide();
     seen.look_for("");
-    assert_eq!(seen.found().len(), 7 + 1 + 3, "but no subcommands");
-    assert!(seen.text().contains("11 found"), "{}", seen.text());
+    assert_eq!(seen.found().len(), 7 + 1 + 4, "but no subcommands");
+    assert!(seen.text().contains("12 found"), "{}", seen.text());
     assert_eq!(seen.caret, Some((4, 3)));
     seen.look_for("");
     assert_eq!(

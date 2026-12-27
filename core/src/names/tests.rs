@@ -384,14 +384,14 @@ fn a_name_that_could_break_the_block_is_refused() {
 struct Docs;
 
 #[async_trait::async_trait]
-impl servo_agent_sdk::ReferenceSource for Docs {
+impl servo_agent_sdk::NameSource for Docs {
     fn id(&self) -> &str {
         "docs"
     }
 
-    fn claims(&self, name: &str) -> bool {
+    fn holds(&self, name: &str, quoted: bool) -> bool {
         assert_ne!(name, "falls-over", "a source of names that falls over");
-        name.starts_with("docs:")
+        !quoted && name.starts_with("docs:")
     }
 
     async fn complete(&self, typed: &str) -> Completions {
@@ -404,22 +404,24 @@ impl servo_agent_sdk::ReferenceSource for Docs {
         }
     }
 
-    async fn resolve(&self, name: &str) -> Result<Reference> {
+    async fn resolve(&self, name: &str) -> Result<Option<Reference>> {
         let guide = Reference::new("resource").with_attribute("uri", name);
-        match name {
-            "docs:guide" => Ok(guide.with_body(Some("Read this.".to_owned()))),
-            "docs:big" => Ok(guide.with_body(Some("x".repeat(references::LIMIT + 1)))),
-            "docs:half" => Ok(guide.with_body(Some("x".repeat(references::LIMIT)))),
+        let body = match name {
+            "docs:name" => return Ok(None),
+            "docs:guide" => "Read this.".to_owned(),
+            "docs:big" => "x".repeat(sources::LIMIT + 1),
+            "docs:half" => "x".repeat(sources::LIMIT),
             "docs:panics" => panic!("it fell over"),
-            _ => Err(Error::Invalid("there is no such page".to_owned())),
-        }
+            _ => return Err(Error::Invalid("there is no such page".to_owned())),
+        };
+        Ok(Some(guide.with_body(Some(body))))
     }
 }
 
-fn referring() -> References {
-    let references = References::default();
-    references.replace(vec![Arc::new(Docs)]);
-    references
+fn referring() -> Sources {
+    let sources = Sources::default();
+    sources.replace(vec![Arc::new(Docs)]);
+    sources
 }
 
 async fn referred(root: &Path, text: &str, names: &[&str]) -> (String, String) {
@@ -459,6 +461,9 @@ async fn a_name_that_a_plugin_claims_is_read_by_it() {
          \n\n<file path=\"docs:guide\">\na file\n</file>"
     );
     assert_eq!(said, "");
+    // One that is only a name has nothing to read, and is no file that is missing.
+    let named = referred(root.path(), "ask @docs:name", &["@docs:name"]).await;
+    assert_eq!(named, ("ask @docs:name".to_owned(), String::new()));
 }
 
 /// One that cannot be read does not stop the message, and says why.

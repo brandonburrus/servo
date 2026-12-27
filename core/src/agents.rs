@@ -29,7 +29,7 @@ use servo_agent_sdk::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use mail::{Doorbell, Mail, Report};
+pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
 use record::{Owed, Recorded};
 
 use crate::actor::{Settled, Started};
@@ -679,10 +679,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     place.agents.insert(Arc::clone(&agent));
     drop(building);
     if lineage.by == By::Owner {
-        place.agents.mail().note(format!(
-            "The owner started agent {number} ({}): {}",
-            agent.label, spec.task
-        ));
+        directed(lineage, &agent, true, &spec.task);
         // Once there is an agent to wait for, so the work is not taken for over at once,
         // and before its first step, so the turn that reads its answer is part of it.
         place.tree.attention().owner_spoke(asked);
@@ -701,6 +698,32 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     })
 }
 
+/// Record that the owner started `agent` of `lineage`'s session or told it `text`, and
+/// leave it for the session's model to read.
+fn directed(lineage: &Lineage, agent: &Agent, started: bool, text: &str) {
+    let redaction = lineage.hosting.redaction();
+    let text = redaction.redact_text(text);
+    let id = agent.number.to_string();
+    let seq = lineage
+        .emitter
+        .commit_numbered(CommittedPayload::AgentDirected {
+            id: id.clone(),
+            label: agent.label.clone(),
+            started,
+            text: text.clone(),
+        });
+    // One that is not in the log ends the session, which then asks its model nothing.
+    if let Some(seq) = seq {
+        lineage.hosting.place().agents.mail().direct(Directed {
+            seq,
+            id,
+            label: name(&agent.label),
+            started,
+            words: text,
+        });
+    }
+}
+
 /// Take over the agents a resumed session's log names: end the ones a crash cut off,
 /// and leave every answer that was never delivered for the owner's next turn.
 /// Nothing starts again by itself.
@@ -710,6 +733,12 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
     let recorded = record::recorded(events);
     if recorded.is_empty() {
         return;
+    }
+    for unread in record::undelivered(events) {
+        place.agents.mail().direct(Directed {
+            label: name(&unread.label),
+            ..unread
+        });
     }
     // Nothing else says it before the next agent is started, and one that is only
     // continued takes a slot too.
@@ -1377,15 +1406,20 @@ impl AgentHandle {
         if by == Stop::Parent {
             return;
         }
-        let agent = format!("agent {} ({})", self.agent.number, name(&self.agent.label));
-        // Only the owner's words may arrive as Servo's own message.
-        let note = match by {
-            Stop::Owner => format!("The owner told {agent}: {message}"),
-            _ => format!("A session above you sent {agent} a message."),
+        let Some(parent) = &self.parent else {
+            return;
         };
-        if let Some(parent) = &self.parent {
-            parent.hosting.place().agents.mail().note(note);
+        if by == Stop::Owner {
+            directed(parent, &self.agent, false, message);
+            return;
         }
+        let agent = format!("agent {} ({})", self.agent.number, name(&self.agent.label));
+        parent
+            .hosting
+            .place()
+            .agents
+            .mail()
+            .note(format!("A session above you sent {agent} a message."));
     }
 
     /// Put an agent that has ended back to work. `false` when someone else did first.

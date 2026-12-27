@@ -50,9 +50,9 @@ fn the_ones_at_work_come_first_with_what_each_started_under_it() {
 fn a_running_agent_has_a_filled_diamond_of_its_own_tone() {
     let agents = agents();
     let mark = row(&agents[1], &agents, NOW).mark;
-    assert_eq!((mark.text.as_str(), mark.tone), ("◆", Role::Paste));
+    assert_eq!((mark.text.as_str(), mark.tone), ("◆", Role::Agent));
     let mark = row(&agents[4], &agents, NOW).mark;
-    assert_eq!((mark.text.as_str(), mark.tone), ("◇", Role::Paste));
+    assert_eq!((mark.text.as_str(), mark.tone), ("◇", Role::Agent));
 }
 
 #[test]

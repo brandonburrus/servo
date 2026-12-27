@@ -503,7 +503,7 @@ fn tone(code: u16) -> Option<Role> {
         32 | 92 => Role::User,
         33 | 93 => Role::Warn,
         34 | 94 => Role::Steer,
-        35 | 95 => Role::Paste,
+        35 | 95 => Role::Agent,
         36 | 96 => Role::Accent,
         37 | 97 => Role::Prose,
         _ => return None,

@@ -121,6 +121,7 @@ fn escape_cancels_a_command_at_work_from_either_mode() {
 fn escape_closes_the_list_first_and_normal_has_none() {
     let mut app = app();
     app.candidates = vec![crate::menu::Candidate {
+        needs_more: false,
         name: "help".to_owned(),
         summary: String::new(),
         aliases: Vec::new(),

@@ -20,8 +20,8 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
-    Dictation, Frontend, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
-    PromptAdornment, PromptAdornmentSlot, ReferenceSource, Registered, RegisteredDictation,
+    Dictation, Frontend, NameSource, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
+    PromptAdornment, PromptAdornmentSlot, Registered, RegisteredDictation,
     RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus, Registry, Result,
     SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
@@ -259,8 +259,8 @@ pub(crate) fn command_sources(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommandSo
 }
 
 /// Every source of names after an `@` the loaded plugins registered, in load order.
-pub(crate) fn reference_sources(plugins: &PluginSet) -> Vec<Arc<dyn ReferenceSource>> {
-    let sources = plugins.contributions().reference_sources();
+pub(crate) fn name_sources(plugins: &PluginSet) -> Vec<Arc<dyn NameSource>> {
+    let sources = plugins.contributions().name_sources();
     sources.iter().map(Registered::item_arc).collect()
 }
 

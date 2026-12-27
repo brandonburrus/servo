@@ -21,6 +21,7 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
   wait with [`wake`](/reference/built-in-plugins/jobs/#wakes) and not `sleep`, and
   to prefer `start` over `run` unless the answer is piped into another command.
 - The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
+- Each definition's name after a typed `@` in the prompt. See [Mentions](#mentions).
 - An **Agents** section in [`/help`](/reference/slash-commands/#help-and-quit), with
   each definition's settings and instructions. It is left out when
   `agents.max_depth` is `0`.
@@ -329,6 +330,38 @@ loaded is named on standard error by `agent start` and `agent run`, and in a war
 
 A tool list in such a file restricts nothing here, because it names another
 program's tools. Use `commands` and `read_only` to restrict an agent.
+
+## Mentions
+
+In the terminal's prompt, `@` and the name of a definition mean that agent:
+
+```text
+fix the parser, then have @reviewer check it and @tester run the tests
+```
+
+The message goes to your session like any other, and your session does the delegating. With the
+message, its model gets a note from Servo that has a line for each agent you name:
+
+- the IDs of the agents of that definition that this session started and that are queued or running
+  when the message is read, with the command that messages one
+- the command that starts a new one, or why none can start
+
+What you can write:
+
+| Message | What it asks for |
+|---|---|
+| `@reviewer check the parser` | A reviewer with that task. |
+| `@reviewer check the parser @reviewer check the lexer` | Two reviewers. The note says how often you named one. |
+| `@reviewer` | A reviewer, with a task your session takes from the conversation. |
+
+The agents your session starts follow every rule of the [`agent` command](#the-agent-command). To start or
+message one yourself, without a request to the model, use
+[`/agents`](/reference/slash-commands/agents/#starting-one).
+
+The name has to match in full and in the same case. Punctuation that ends the word is left out, so
+`@reviewer, check it` works. A name in quotes, or one with a `/` or a `.`, is always a file, so `@./reviewer` reaches a file of
+an agent's name. Pasted text, lines that start with `/` or `!`, an agent's own conversation, `servo run`, and
+`servo session send` have no agent mentions.
 
 ## Settings
 

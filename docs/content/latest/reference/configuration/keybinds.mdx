@@ -19,7 +19,7 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 
 | Key | Action |
 |---|---|
-| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, accept the selected row instead. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status line says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
+| `Enter` | Submit the prompt. While a turn runs, steer the line into that turn, or queue it for the next one if `tui.submit_while_running` is `"queue"`. If the completion list is open, it [acts on the selected row](#completion) first. A line you typed that starts with `!` runs as a shell command instead of reaching the model, and the status line says `Enter Run`. If a large paste is part of that command, the first `Enter` shows the paste in full and the second runs it. Before the session is open, or while a slash command runs, the line [waits](/reference/built-in-plugins/tui/#lines-that-wait). |
 | `Ctrl+Enter` | Submit the prompt without accepting a selected row. While a turn runs, do the other of steering and queueing than `Enter` does. Only terminals that report the modifier can tell it from `Enter`. |
 | `Alt+Enter` | The same alternate submit, for terminals that cannot send `Ctrl+Enter` (it arrives as a plain `Enter`). On macOS, `Option+Enter`. The status line names whichever key your terminal can send. |
 | `Shift+Enter` | Insert a newline. |
@@ -37,7 +37,7 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Ctrl+T` | Start or stop [dictation](/reference/plugin-sdk/dictation/#in-the-terminal) when a plugin provides it. Does nothing otherwise. |
 | `Ctrl+V` | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
-| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. A paste that is only the full paths of images, PDFs, or recordings [attaches them](/reference/built-in-plugins/tui/#attached-files). Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
+| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one pale purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. A paste that is only the full paths of images, PDFs, or recordings [attaches them](/reference/built-in-plugins/tui/#attached-files). Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
@@ -195,11 +195,16 @@ The completion list opens while the text under the cursor is naming something it
 can finish. A prompt that starts with `/` names a command or skill, and the
 list's top edge says `Commands and skills`. A `/` that begins a later word
 names only a skill, and the edge says `Skills`; taking one replaces just that
-word and keeps the rest of the prompt. A typed `@` that begins a word names a
-file in the session's workspace, and the edge says `Files`. A prompt that
-starts with `!` is offered nothing, and neither is pasted text. The list shows
+word and keeps the rest of the prompt. A typed `@` that begins a word names an
+[agent definition](/reference/built-in-plugins/agents/#mentions) or a file in the
+session's workspace, and the edge says what is listed, such as `Agents and files`. A
+prompt that starts with `!` is offered nothing, and neither is pasted text. The list shows
 8 rows at a time, or as many as
 [`tui.max_completions`](/reference/configuration/config-json/#tui) says.
+
+The list stays open while a longer name starts with what you typed, with a name you typed in
+full as its first row: `@echo` still offers `echo2`. When nothing longer is left it closes, and
+`Enter` sends the line.
 
 After some commands and a space, the list holds what can follow, and the edge
 says `Arguments`: the levels for `/effort`, branches for `/branch`, finished
@@ -209,9 +214,10 @@ the line as you typed it.
 
 | Key | Action |
 |---|---|
-| `Up` / `Down` | Move through the matching rows. |
-| `Tab` | Take the selected row, or the first when none is selected. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
-| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A skill or file you spelled out in full closes the list, so `Enter` sends the line. |
+| `Tab` / `Shift+Tab`, `Down` / `Up` | Move to the next or previous row, round both ends. When there is only one row, `Tab` puts it in the line without sending it. |
+| `Enter` on an agent, skill, or file | Put the name in the line with a space after it, and close the list. Press `Enter` again to send. A path with whitespace is quoted, as in `@"my notes.txt"`. A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Enter` on a command | Run it. A command that cannot go without an argument, such as `/rename`, is put in the line with a space for you to finish. |
+| `Enter` on an argument | Run the command with it, once you have moved to a row. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
 ## Picker
@@ -800,9 +806,9 @@ changed: naming it in the file is a warning.
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
-| `previous` | `up` | | Move to the previous matching command. |
-| `next` | `down` | | Move to the next matching command. |
-| `complete` | `tab`, `enter` | | Complete the line with the selected command. |
+| `previous` | `up`, `shift+tab` | | Move to the previous row. |
+| `next` | `down`, `tab` | | Move to the next row. With only one row, `Tab` puts it in the line. |
+| `complete` | `enter` | | Take the selected row, and run it when it is a command. |
 | `close` | `esc` | Fixed | Close the list and keep the line. |
 
 #### `picker`

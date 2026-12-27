@@ -298,6 +298,7 @@ pub(crate) struct View<'a> {
 fn prompt_marks(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
+    agents: &[String],
 ) -> Vec<(Range<usize>, Role)> {
     let mut marks: Vec<(Range<usize>, Role)> = draft
         .pasted
@@ -314,6 +315,9 @@ fn prompt_marks(
     } else if draft.typed_at(0) && draft.text.starts_with('!') {
         marks.push((0..1, Role::Shell));
     } else if !draft.text.starts_with(['/', '!']) {
+        // Ahead of the files, because the first mark over a place wins.
+        let agents = crate::mention::agents(draft, agents).into_iter();
+        marks.extend(agents.map(|(range, _)| (range, Role::Agent)));
         marks.extend(
             crate::mention::ranges(draft)
                 .into_iter()
@@ -393,7 +397,7 @@ impl<'a> From<&'a App> for View<'a> {
                 .unsettled()
                 .map(|range| (range, Role::Dim))
                 .into_iter()
-                .chain(prompt_marks(&draft, &app.candidates))
+                .chain(prompt_marks(&draft, &app.candidates, app.files.agents()))
                 .collect(),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
@@ -1821,7 +1825,13 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 KeyAction::CompletionNext,
                 false,
             ),
-            hint(KeyAction::Complete, "Complete"),
+            hint(
+                KeyAction::Complete,
+                match menu.finishes() {
+                    true => "Run",
+                    false => "Select",
+                },
+            ),
             hint(KeyAction::CompletionClose, "Close"),
         ]
         .into_iter()
@@ -2775,6 +2785,7 @@ struct Ink {
     dim: Style,
     steer: Style,
     accent: Style,
+    agent: Style,
     alert: Style,
     warn: Style,
     /// Whether the frame has no colour, which a command's own colours answer to.
@@ -2797,6 +2808,7 @@ impl Ink {
             dim: palette.style(Role::Dim),
             steer: palette.style(Role::Steer),
             accent: palette.style(Role::Accent),
+            agent: palette.style(Role::Agent),
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
             plain: palette.plain(),
@@ -4988,7 +5000,15 @@ fn block_lines_stream(
             files,
             attachments,
             marks,
-        } => user_lines(out, (text, *ran, marks), files, attachments, width, ink),
+            agents,
+        } => {
+            // A line has one or the other: a command names no agent.
+            let marks = match agents.is_empty() {
+                true => (marks.as_slice(), ink.accent),
+                false => (agents.as_slice(), ink.agent),
+            };
+            user_lines(out, (text, *ran, marks), files, attachments, width, ink);
+        }
         Block::Reply {
             text,
             reasoning,
@@ -5129,7 +5149,7 @@ fn report_lines(
 /// The words of a turn the person typed, and what it carried.
 fn user_lines(
     out: &mut Vec<Line<'static>>,
-    (text, ran, marks): (&str, bool, &[Range<usize>]),
+    (text, ran, (marks, tone)): (&str, bool, (&[Range<usize>], Style)),
     files: &[servo_agent_sdk::MentionedFile],
     attachments: &[Attachment],
     width: usize,
@@ -5152,7 +5172,7 @@ fn user_lines(
     let room = width.saturating_sub(MARK).max(1);
     let rows = prompt_lines(text, room);
     for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
-        let words = marked(row, offset, marks, ink.accent);
+        let words = marked(row, offset, marks, tone);
         out.push(turned((at == 0).then_some("◆"), words, width, ink, mark));
     }
     // The files sit under the words they were sent with, off the band: the

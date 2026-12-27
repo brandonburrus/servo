@@ -29,8 +29,8 @@ use servo_agent_sdk::{
     ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    CommandSpec, Plugin, PromptAdornment, Provider, Reaped, ReferenceSource,
-    Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
+    CommandSpec, NameSource, Plugin, PromptAdornment, Provider, Reaped, Result as PluginResult,
+    SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::agent::{RunAs, RunSandbox, read_only_note};
@@ -791,7 +791,7 @@ pub(crate) struct Installed {
     linked: Vec<Arc<dyn Plugin>>,
     slash_commands: Vec<Arc<SlashCommandEntry>>,
     slash_sources: Vec<Arc<dyn SlashCommandSource>>,
-    pub(crate) reference_sources: Vec<Arc<dyn ReferenceSource>>,
+    pub(crate) name_sources: Vec<Arc<dyn NameSource>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
@@ -807,7 +807,7 @@ impl Installed {
             linked: prepared.plugins.linked().to_vec(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
             slash_sources: crate::plugins::command_sources(&prepared.plugins),
-            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
+            name_sources: crate::plugins::name_sources(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
@@ -1562,7 +1562,7 @@ impl SessionRefresher for CliRefresher {
             commands: wired.commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
-            reference_sources: crate::plugins::reference_sources(&prepared.plugins),
+            name_sources: crate::plugins::name_sources(&prepared.plugins),
             approval: Some(wired.approval),
             permissions: self
                 .permissions

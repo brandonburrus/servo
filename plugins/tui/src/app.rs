@@ -41,7 +41,7 @@ use crate::input::{Draft, Input};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
 use crate::mention::{self, Mention};
-use crate::menu::{Candidate, Menu, Offered, Source};
+use crate::menu::{Candidate, Kind, Menu, Offered, Source};
 use crate::queue::{End, Queue, Ticket};
 use crate::view::{Docked, WEDGE};
 use servo_agent_sdk::palette::{Palette, Role};
@@ -325,6 +325,8 @@ pub(crate) enum Block {
         /// the tone the field gave them. Only a line the surface echoed knows
         /// which of its bytes were typed, so a line read back from a log has none.
         marks: Vec<Range<usize>>,
+        /// The stretches that name an agent, as the log says.
+        agents: Vec<Range<usize>>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -2239,6 +2241,17 @@ impl App {
         typed.then_some(mention.query)
     }
 
+    /// What to ask the session to finish: the name that is being typed, or nothing at all
+    /// when there is a name on the line and it is not known yet which are agents.
+    pub(crate) fn wants_names(&self) -> Option<String> {
+        self.naming().or_else(|| {
+            let unsure =
+                !self.files.has_every_agent() && !self.input.text().starts_with(['/', '!']);
+            let names = || !crate::mention::ranges(&self.input.draft()).is_empty();
+            (unsure && names()).then(String::new)
+        })
+    }
+
     /// The folder the session works in.
     pub(crate) fn folder(&self) -> Option<PathBuf> {
         self.checkout.clone()
@@ -3458,6 +3471,7 @@ impl App {
             files: Vec::new(),
             attachments: Vec::new(),
             marks,
+            agents: Vec::new(),
         });
     }
 
@@ -4089,6 +4103,7 @@ impl App {
         if menu.source == Source::Commands && self.surfaces.is_none() {
             menu.rows.retain(|row| row.name != crate::commands::DETACH);
         }
+        menu.say_who_works(&self.working);
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
@@ -4138,13 +4153,40 @@ impl App {
     }
 
     /// Take the row the list has picked: a command's name and the space its
-    /// arguments start after, or a path put where the mention was.
+    /// arguments start after, or a name put where the mention was. The list is done with it,
+    /// except for a directory, which is a place to go on from.
     fn complete(&mut self) {
-        let done = self
-            .list()
-            .and_then(|menu| menu.completed(self.input.text()));
-        if let Some(done) = done {
-            self.input.replace_range(done.range, &done.text);
+        let Some(menu) = self.list() else {
+            return;
+        };
+        let Some(done) = menu.completed(self.input.text()) else {
+            return;
+        };
+        self.input.replace_range(done.range, &done.text);
+        if menu.picked().is_some_and(|row| row.kind == Kind::Dir) {
+            return;
+        }
+        // The space that follows a name is there already in the middle of a line.
+        if self.input.text()[self.input.cursor()..].starts_with(' ') {
+            self.input.right();
+        }
+        if let Some(open) = self.list() {
+            self.closed = Some((self.input.edits(), open.range.start));
+        }
+    }
+
+    /// Take the row the list has picked and leave the line as it is to be sent: a command
+    /// that is named in full already, by whichever of its names, stays as it is typed.
+    fn finish(&mut self, menu: &Menu) {
+        let typed = menu.source == Source::Commands && menu.picked == 0 && menu.is_whole();
+        if typed {
+            return;
+        }
+        self.complete();
+        // No arguments follow the name of a command that runs now.
+        let named = self.input.text().trim_end().len();
+        if named < self.input.text().len() {
+            self.input.replace_range(named..self.input.text().len(), "");
         }
     }
 
@@ -4174,24 +4216,30 @@ impl App {
                     self.step(false);
                     return Action::None;
                 }
+                // With one row there is nowhere to go, and `Tab` is how a name is finished.
+                Some(KeyAction::CompletionNext)
+                    if menu.rows.len() == 1 && key.code == KeyCode::Tab =>
+                {
+                    self.complete();
+                    return Action::None;
+                }
                 Some(KeyAction::CompletionNext) if rows => {
                     self.step(true);
                     return Action::None;
                 }
-                // An open list only ever stands over a name that is not whole — a
-                // whole one closes it — so taking a row finishes the picked one. A
-                // line that already names its command has no list to take the key,
-                // and runs.
                 // A command's arguments may be what was meant as typed, so the
                 // key that sends a line sends it until a row has been moved to.
-                Some(KeyAction::Complete)
-                    if rows
-                        && !(menu.source == Source::Arguments
-                            && !self.walked()
-                            && keymap.focus(key) == Some(KeyAction::Submit)) =>
-                {
-                    self.complete();
-                    return Action::None;
+                Some(KeyAction::Complete) if rows => {
+                    let sends = keymap.focus(key) == Some(KeyAction::Submit);
+                    let as_typed = menu.source == Source::Arguments && !self.walked() && sends;
+                    match sends && menu.finishes() {
+                        _ if as_typed => {}
+                        true => self.finish(&menu),
+                        false => {
+                            self.complete();
+                            return Action::None;
+                        }
+                    }
                 }
                 _ => {}
             }
