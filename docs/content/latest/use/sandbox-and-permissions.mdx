@@ -271,8 +271,9 @@ files in your project with `touch`, `mkdir`, `cp`, `mv`, `rm`, `tee`, `sed -i`, 
 
 A file that Git ignores is in no restore point, so `rm .env` is reviewed. So is a
 command that copies something in from outside the project, and any program that writes
-files itself, such as `python` or a formatter. Without a sandbox every edit is
-reviewed.
+files itself, such as `python` or a formatter. Edits to CI workflows, skills, and
+agent definitions are reviewed too, and so is moving or removing a folder that holds
+them, such as `.github` or `.claude`. Without a sandbox every edit is reviewed.
 
 An agent's edits skip the review only in a [worktree](/docs/use/worktrees/) of its
 own.
@@ -292,6 +293,9 @@ allows. `permissions.auto.context` sets how much more it gets:
 It never sees command output, the model's replies, or files you attached, because text
 in them could argue for a command. A script can hold such text too, so `scripts` is the
 easiest level to mislead. Text you paste into a message counts as yours.
+
+If hiding a secret would take out more than one word of a command or script, such as a
+block over several lines, the reviewer is not asked and Servo asks you instead.
 
 ### If `auto` does not do what you expect
 
