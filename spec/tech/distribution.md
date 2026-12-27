@@ -98,8 +98,9 @@ Its second phase, after the release pull request merges:
   Building for size did not change the first frame (18 and 19 ms) or a keypress (3.5 and 3.6 ms) in three
   runs of the TUI bench.
 
-  On GitHub's Mac runners 0.18.1 did not finish in 10 minutes with `opt-level = 3`. For size with 16 units,
-  the Apple silicon job took 9m 12s, and the Intel one was stopped at 10 minutes just after it had compiled.
+  On GitHub's runners 0.18.1 did not finish for a Mac in 10 minutes with `opt-level = 3`. With today's
+  settings the jobs took 10m 42s for Apple silicon, 11m 35s for Intel Macs, 5m 17s for Linux on arm64, and
+  5m 58s for Linux on x86_64, with archives of 19.6 to 21.9 MiB.
 
 ## The install script
 
