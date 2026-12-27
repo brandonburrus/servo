@@ -7,10 +7,10 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
     AgentWorktree, ApprovalPolicy, ApprovalReport, BackgroundKind, BackgroundProcesses,
-    BackgroundWake, CommandFilter, Contributions, EventPayload, FinishReason, Input, Message,
-    ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable,
-    Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionOps, SpendLimits, StreamItem, TextDelta,
+    BackgroundWake, CommandFilter, ContentPart, Contributions, EventPayload, FinishReason, Input,
+    Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
+    PriceTable, Pricing, PromptEnv, Provider, RegisteredHook, SessionCtx, SessionEndAnswer,
+    SessionEndHook, SessionEndInput, SessionHandle, SessionOps, SpendLimits, StreamItem, TextDelta,
     TransientPayload, TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer,
     UserMessageHook, UserMessageInput, WakeTrigger, WireRequest,
 };
@@ -649,6 +649,26 @@ impl Top {
 
     pub(crate) fn events(&self) -> Vec<Event> {
         self.world.events(&self.id)
+    }
+
+    /// What each message told the model that the owner said to agents.
+    fn directions(&self) -> Vec<Vec<String>> {
+        let events = self.events().into_iter();
+        events
+            .filter_map(|event| match event.payload {
+                EventPayload::AgentDirections { content, .. } => Some(content),
+                _ => None,
+            })
+            .map(|content| {
+                let parts = content.into_iter();
+                parts
+                    .map(|part| match part {
+                        ContentPart::Text { text } => text,
+                        other => panic!("{other:?} is no text"),
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The last report message this session was given.
@@ -1306,16 +1326,61 @@ async fn the_owner_stepping_in_is_noted_and_starts_no_turn() {
 
     top.session.send(Input::new("hello")).await.expect("sent");
     top.session.wait_idle().await.expect("idle");
-    let (notice, _, steered) = top.notices().remove(0);
-    for line in [
-        "agent 1 (docs) was stopped after",
-        "The owner started agent 1 (docs): hold:a",
-        "The owner told agent 1 (docs): shorter please",
-    ] {
-        assert!(notice.contains(line), "{line:?} in {notice}");
-    }
-    assert!(steered);
+    let notices = top.notices();
+    let said: Vec<&str> = notices.iter().map(|notice| notice.0.as_str()).collect();
+    let done = "- started agent 1 (docs)\n- sent a message to agent 1 (docs)\n";
+    assert!(said.iter().any(|notice| notice.contains(done)), "{said:?}");
+    let stopped = "agent 1 (docs) was stopped after";
+    let of_the_stop = notices.iter().find(|notice| notice.0.contains(stopped));
+    assert!(of_the_stop.is_some_and(|notice| notice.2), "{said:?}");
+    // The owner's words can hold a page they pasted, so Servo never says them itself.
+    assert!(!said.concat().contains("shorter please"), "{said:?}");
+    assert_eq!(top.directions(), [["hold:a", "shorter please"]]);
     assert!(top.report().contains("stopped by the owner"));
+}
+
+/// What the owner told an agent is in the log before the model hears of it, so a crash in
+/// between loses nothing and says nothing twice.
+#[tokio::test]
+async fn a_resumed_session_is_told_once_what_the_owner_did() {
+    let top = Top::new().await;
+    let agent = top
+        .session
+        .start_child(ChildSpec::new("ok"))
+        .await
+        .expect("started");
+    agent.wait().await.expect("it ends");
+    top.told(1).await;
+    top.session.wait_idle().await.expect("idle");
+    let directed = top.directions();
+    let again = top.session.start_child(ChildSpec::new("hold:b")).await;
+    in_state(&again.expect("started"), AgentState::Running).await;
+    assert_eq!(top.directions(), directed, "nothing asked the model since");
+
+    let world = Arc::clone(&top.world);
+    let resumed = Top::over(Arc::clone(&world)).await;
+    for hello in ["hello", "and again"] {
+        resumed.session.send(Input::new(hello)).await.expect("sent");
+        resumed.session.wait_idle().await.expect("idle");
+    }
+    let all = resumed.directions();
+    assert_eq!(all[directed.len()..], [["hold:b"]]);
+}
+
+/// One that ended before the words arrived is left as it is, where `send` continues it.
+#[tokio::test]
+async fn words_for_an_agent_at_work_do_not_continue_one_that_ended() {
+    let top = Top::new().await;
+    let started = top.session.start_child(ChildSpec::new("hold:a")).await;
+    let started = started.expect("started");
+    in_state(&started, AgentState::Running).await;
+    let told = started.send_if_working("shorter").await.expect("sent");
+    assert_eq!(told, Some(AgentSent::Delivered));
+    started.stop().await.expect("stopped");
+    let told = started.send_if_working("still there?").await;
+    assert_eq!(told.expect("no fault"), None);
+    assert_eq!(started.info().await.state, AgentState::Stopped);
+    assert!(started.send_if_working(" ").await.is_err());
 }
 
 /// The owner reads the name above the command they are asked to allow, so a model may not

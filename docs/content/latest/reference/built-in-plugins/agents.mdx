@@ -21,6 +21,7 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
   prefer `agent wake` over `sleep`, and `start` over `run` unless the answer is
   piped into another command.
 - The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
+- Each definition's name after a typed `@` in the prompt. See [Mentions](#mentions).
 - An **Agents** section in [`/help`](/reference/slash-commands/#help-and-quit), with
   each definition's settings and instructions. It is left out when
   `agents.max_depth` is `0`.
@@ -324,6 +325,41 @@ loaded is named on standard error by `agent start` and `agent run`, and in a war
 
 A tool list in such a file restricts nothing here, because it names another
 program's tools. Use `commands` and `read_only` to restrict an agent.
+
+## Mentions
+
+In the terminal's prompt, `@` and the name of a definition mean that agent:
+
+```text
+@reviewer check the parser
+```
+
+A line that starts with one agent and names no other goes to the agent, without a request
+to your session's model:
+
+| Agents of that definition that this session started | What happens |
+|---|---|
+| None queued or running | One starts with the words after the name as its task, as with `/agents start --agent`. One that has ended is not continued. |
+| One queued or running | It gets the words as a message, as with `/agents send`. |
+| Two or more | The line goes to your session. |
+
+- Files in the line do not count as a second agent. Their paths stay in the task as you typed
+  them, and the agent can open them. An [attached file](/reference/built-in-plugins/tui/#attached-files)
+  cannot be sent to an agent.
+- When the line cannot be sent, because it has no words after the name or the start is refused, it
+  stays in the prompt with the reason.
+- The line does not wait for a running turn, runs no `user_message` hook, and does not name the session. The
+  transcript shows it with `Started agent 3 (reviewer)` or `Told agent 3 (reviewer)`.
+- The session's model learns of it at its next request. Servo says which agent was started or messaged, and your
+  line follows as your own words.
+
+Any other line that names agents goes to your session as you typed it. The model also gets a note from Servo with
+each agent the line names, the IDs of those running when the message is read, and the command that starts or messages it.
+
+The name has to match in full and in the same case. Punctuation that ends the word is left out, so
+`@reviewer, check it` works. A name in quotes, or one with a `/` or a `.`, is always a file, so `@./reviewer` reaches a file of
+an agent's name. Pasted text, lines that start with `/` or `!`, an agent's own conversation, `servo run`, and
+`servo session send` have no agent mentions.
 
 ## Settings
 

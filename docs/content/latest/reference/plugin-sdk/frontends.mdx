@@ -272,29 +272,37 @@ pub trait SlashCommandSource: Send + Sync + 'static {
 - Servo calls `commands` several times a second. Return what you already hold, and the
   same `Arc` for a command that did not change.
 
-`Registry::reference_source` installs a `ReferenceSource`, for what a message can
+`Registry::name_source` installs a `NameSource`, for what a message can
 name after `@` besides a file:
 
 ```rust
 #[async_trait]
-pub trait ReferenceSource: Send + Sync + 'static {
+pub trait NameSource: Send + Sync + 'static {
     fn id(&self) -> &str;
-    fn claims(&self, name: &str) -> bool;
+    fn holds(&self, name: &str, quoted: bool) -> bool;
     async fn complete(&self, typed: &str) -> Completions;
-    async fn resolve(&self, name: &str) -> Result<Reference>;
+    async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
+    async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<String>;
+    async fn direct(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Result<Option<DirectLine>>;
 }
 ```
 
-- `claims` says from its spelling whether a name is the source's. The first source that claims a
-  name reads it, and a name no source claims is a file's.
+- `holds` says from its spelling whether a name is the source's, and `quoted` whether the person typed
+  quotes around it. The first source that holds a name has it, and a name no source holds is a file's.
 - `complete` gives rows for the list that opens after `@`. It runs with every key, so
   answer from memory, and set `reading` on the `Completions` when asking again can find more.
-- `resolve` reads the name when the turn that carries the message starts. An error leaves the
-  name as typed and shows a warning.
+  A row with the kind `CompletionKind::Agent` is an agent, and comes before the files.
+- `resolve` reads the name when the turn that carries the message starts. `None` is for a name with
+  nothing to read. An error leaves the name as typed and shows a warning.
+- `note` (default `None`) tells the model something about the names, right after the message, as Servo's
+  own words. Put no text in it that a person, a model, or a file wrote.
+- `direct` (default `None`) takes a line that starts with one of the source's names, in place of the session. `None`
+  leaves the line to the session. An error leaves it in the prompt.
 
-A `Reference` has a `tag`, `attributes`, and an optional `body`. Servo writes them after the
-words of the message as one `<tag name="value">` block, and escapes them so that
-the text cannot end the block.
+A `NamedLine` has the `text`, the `names` that this source holds in it, and whether
+`files` came with it. A `Reference` has a `tag`, `attributes`, and an optional `body`.
+Servo writes them after the words of the message as one `<tag name="value">` block,
+and escapes them so that the text cannot end the block.
 
 ## Prompt adornments
 

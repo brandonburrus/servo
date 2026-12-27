@@ -1,11 +1,15 @@
-//! The names a person types in a line: files with `@`, and skills with a `/` after its
+//! The names a person types in a line: agents and files with `@`, and skills with a `/` after its
 //! first word.
 //!
 //! The session reads them, wherever it runs, and is told where they are: only here is it
 //! known what was typed and what was pasted. Nothing a model writes is ever read for
 //! names, which is why this is not a hook.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
+
+use servo_agent_sdk::Input;
+use servo_agent_sdk::protocol::connection::DirectInput;
 
 use crate::input::Draft;
 use crate::menu::{Candidate, inline_skills};
@@ -68,6 +72,88 @@ pub(crate) fn names(draft: &Draft, candidates: &[Candidate]) -> Vec<Range<usize>
     let sent = names.iter().map(|name| draft.in_words(name));
     // An `@` right before the label of a file has no name left.
     sent.filter(|name| name.len() > 1).collect()
+}
+
+/// Where a line that names agents goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Goes {
+    /// To a new agent of this name.
+    Starts(String),
+    /// To the agent of this name that is at work, by its number.
+    Tells { name: String, id: String },
+    /// To the session, which gives each agent its part.
+    Session,
+}
+
+/// Where the agents that `draft` names are in its text, and what they are called, of those in
+/// `agents`.
+pub(crate) fn agents<'a>(draft: &Draft, agents: &'a [String]) -> Vec<(Range<usize>, &'a str)> {
+    let named = ranges(draft).into_iter().filter_map(|range| {
+        // The quotes of a path are no part of any agent's name, so one in them is not found.
+        let word = draft.text.get(range.start + 1..range.end)?;
+        let bare = word.trim_end_matches(TRAILING);
+        let found = [word, bare]
+            .into_iter()
+            .find_map(|word| agents.iter().find(|name| *name == word))?;
+        Some((range, found.as_str()))
+    });
+    match draft.text.starts_with(['/', '!']) {
+        true => Vec::new(),
+        false => named.collect(),
+    }
+}
+
+/// The words of `text`, a message that was sent, that name one of `agents`.
+pub(crate) fn words_that_name(text: &str, agents: &[&str]) -> Vec<Range<usize>> {
+    let sent = Draft {
+        text: text.to_owned(),
+        ..Draft::default()
+    };
+    let names: Vec<String> = agents.iter().map(|name| (*name).to_owned()).collect();
+    let found = self::agents(&sent, &names).into_iter();
+    found.map(|(range, _)| range).collect()
+}
+
+/// Where `draft` goes, and whether it says anything to the agent it goes to, when it names
+/// any of `known`. `working` has the agents at work, each with the name it was started by.
+///
+/// The session decides it once more as the line is sent. This is what it will say, as far as
+/// anyone knows here.
+pub(crate) fn goes(
+    draft: &Draft,
+    known: &[String],
+    working: &BTreeMap<String, String>,
+) -> Option<(Goes, bool)> {
+    let named = agents(draft, known);
+    let (first, name) = named.first()?;
+    let leads = draft.text[..first.start].trim().is_empty();
+    if !leads || named.iter().any(|(_, other)| other != name) {
+        return Some((Goes::Session, true));
+    }
+    let says = !draft.text[first.end..].trim().is_empty();
+    let mut at_work = working.iter().filter(|(_, started)| started == name);
+    let goes = match (at_work.next(), at_work.next()) {
+        (None, _) => Goes::Starts((*name).to_owned()),
+        (Some((id, _)), None) => Goes::Tells {
+            name: (*name).to_owned(),
+            id: id.clone(),
+        },
+        _ => Goes::Session,
+    };
+    Some((goes, says))
+}
+
+/// What to ask the session about `input` before it is sent, when an agent may be meant to
+/// have it: it starts with a name.
+pub(crate) fn for_an_agent(input: &Input) -> Option<DirectInput> {
+    let first = input.expand.first()?;
+    let (before, rest) = input.text.split_at_checked(first.start)?;
+    let leads = before.trim().is_empty() && rest.starts_with('@');
+    leads.then(|| {
+        DirectInput::new(input.text.clone())
+            .with_expand(input.expand.clone())
+            .with_files(!input.attachments.is_empty())
+    })
 }
 
 /// A file that a line names, to be read before the line is sent.

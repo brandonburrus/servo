@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 9,
+          "default": 10,
           "minimum": 0
         },
         "servo_version": {
@@ -645,6 +645,10 @@
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
+        "quiet": {
+          "description": "Whether only the model needs it, because the owner sees what it says in another\nway. A surface shows no line for it.",
+          "type": "boolean"
+        },
         "steered": {
           "description": "Whether it reached a turn that was already running, rather than\nopening one.",
           "type": "boolean"
@@ -695,6 +699,77 @@
         "msg_id",
         "content",
         "agents"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "description": "The whole line as the owner typed it, when it was one that starts with the\nagent's name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started": {
+          "description": "Whether it was started, rather than told something.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What the agent was told, redacted.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent.directed"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label",
+        "started",
+        "text"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "content": {
+          "description": "One part for each record in `directed`, in that order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "directed": {
+          "description": "The `seq` of each `agent.directed` it tells of.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent.directions"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "content",
+        "directed"
       ]
     },
     {

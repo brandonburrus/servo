@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- `@reviewer <task>` in the prompt field starts or messages an agent ([agent mentions](tech/agent-mentions.md), `F178`). `NameSource` takes
+  the place of `ReferenceSource`, the event log is version 10, and the session protocol version 3. Agents have a color role of their own, and
+  pasted text is a gray lavender, as the owner chose from a mock.
 - Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
   and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and

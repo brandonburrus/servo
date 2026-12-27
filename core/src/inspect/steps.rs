@@ -306,6 +306,9 @@ impl Reader<'_> {
             EventPayload::DeveloperMessage { content, .. } => {
                 self.head(content, &event);
             }
+            EventPayload::AgentDirections { content, .. } => {
+                self.head(&words(content), &event);
+            }
             EventPayload::AgentReport { content, .. } => {
                 // The notice that agents ended comes right before what they said, and the two
                 // are one message to whoever reads them.

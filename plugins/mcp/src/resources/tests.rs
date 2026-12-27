@@ -32,12 +32,15 @@ fn values(completions: &Completions) -> Vec<&str> {
 #[tokio::test]
 async fn a_name_is_a_resource_only_after_a_server_that_may_be_used() {
     let source = listed().await;
-    assert!(source.claims("docs:guide://money"));
-    assert!(source.claims("docs:"));
-    assert!(!source.claims("docs"));
-    assert!(!source.claims("./docs:notes"));
-    assert!(!source.claims("other:guide://money"));
-    assert!(!source.claims("deploys:guide://money"), "not approved");
+    assert!(source.holds("docs:guide://money", false));
+    assert!(source.holds("docs:", false));
+    assert!(!source.holds("docs", false));
+    assert!(!source.holds("./docs:notes", false));
+    assert!(!source.holds("other:guide://money", false));
+    assert!(
+        !source.holds("deploys:guide://money", false),
+        "not approved"
+    );
 }
 
 #[tokio::test]
@@ -88,15 +91,27 @@ async fn typing_the_name_of_a_server_starts_it() {
 #[tokio::test]
 async fn a_resource_goes_with_a_message_as_a_block() {
     let source = listed().await;
-    let money = source.resolve("docs:guide://money").await.expect("read");
+    let money = source
+        .resolve("docs:guide://money")
+        .await
+        .expect("read")
+        .expect("a resource");
     assert_eq!(
         reference_block(&money),
         "\n\n<resource server=\"docs\" uri=\"guide://money\" title=\"Money and rounding\">\n\
          # Money\n\nRound once, on the total.\n</resource>"
     );
-    let page = source.resolve("docs:api://orders").await.expect("read");
+    let page = source
+        .resolve("docs:api://orders")
+        .await
+        .expect("read")
+        .expect("a resource");
     assert_eq!(page.body.as_deref(), Some("The page of orders."));
-    let logo = source.resolve("docs:guide://logo").await.expect("named");
+    let logo = source
+        .resolve("docs:guide://logo")
+        .await
+        .expect("named")
+        .expect("a resource");
     assert_eq!(
         reference_block(&logo),
         "\n\n<resource server=\"docs\" uri=\"guide://logo\" title=\"logo\" type=\"image/png\" \

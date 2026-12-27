@@ -233,13 +233,19 @@ impl Emitter {
     /// after a lost `tool.finished` would make the log look complete, and
     /// recovery would never synthesize the result it is missing.
     pub fn commit(&self, payload: CommittedPayload) {
-        if self.commit_durable(payload) {
-            self.deliver_telemetry_warning();
-            self.deliver_logging_warning();
-        }
+        self.commit_numbered(payload);
     }
 
-    fn commit_durable(&self, payload: CommittedPayload) -> bool {
+    /// [`commit`](Self::commit), saying the `seq` the record has in the log. `None` when it
+    /// could not be written.
+    pub(crate) fn commit_numbered(&self, payload: CommittedPayload) -> Option<u64> {
+        let seq = self.commit_durable(payload)?;
+        self.deliver_telemetry_warning();
+        self.deliver_logging_warning();
+        Some(seq)
+    }
+
+    fn commit_durable(&self, payload: CommittedPayload) -> Option<u64> {
         // The check, the number, the write and the latch are one critical
         // section: two threads sharing an emitter cannot number in one order and
         // append in another, nor append past a failure the other just latched.
@@ -260,9 +266,9 @@ impl Emitter {
     }
 
     /// Number and write one event. The caller holds the commit gate.
-    fn write_committed(&self, payload: CommittedPayload) -> bool {
+    fn write_committed(&self, payload: CommittedPayload) -> Option<u64> {
         if self.failure().is_some() {
-            return false;
+            return None;
         }
         // Only the gate holder numbers, so the mutex's release/acquire edge is
         // what orders commits; the counter is atomic only so `next_seq` and
@@ -298,7 +304,7 @@ impl Emitter {
         );
         if let Err(error) = written {
             self.latch(SinkError::from(error));
-            return false;
+            return None;
         }
         if let Some(payload) = observed {
             if let Some(follower) = follower {
@@ -320,7 +326,7 @@ impl Emitter {
                 logging.log.observe(&logging.session, &payload);
             }
         }
-        true
+        Some(seq)
     }
 
     /// Attach opt-in trace observation to this emitter. Only committed events
@@ -406,7 +412,7 @@ impl Emitter {
                     .to_owned(),
             ),
         };
-        if self.commit_durable(payload) {
+        if self.commit_durable(payload).is_some() {
             attachment.log.consume_warning(&attachment.session);
         } else {
             attachment.log.release_warning(&attachment.session);
@@ -439,7 +445,7 @@ impl Emitter {
                     .to_owned(),
             ),
         };
-        if self.commit_durable(payload) {
+        if self.commit_durable(payload).is_some() {
             attachment.telemetry.consume_warning(&attachment.session);
         } else {
             attachment.telemetry.release_warning(&attachment.session);

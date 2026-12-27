@@ -62,7 +62,7 @@ fn workspace() -> Files {
     ];
     let rows = paths.map(|path| servo_agent_sdk::Completion::new(path, ""));
     let mut files = Files::default();
-    files.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    files.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
     files
 }
 

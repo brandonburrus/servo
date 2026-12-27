@@ -80,6 +80,8 @@ mod manager;
 mod manifest;
 #[cfg(feature = "plugin")]
 mod mention;
+#[cfg(feature = "plugin")]
+mod name_source;
 #[cfg(feature = "protocol")]
 mod names;
 #[cfg(feature = "plugin")]
@@ -104,8 +106,6 @@ mod provider;
 mod providers;
 #[cfg(feature = "plugin")]
 pub mod redaction;
-#[cfg(feature = "plugin")]
-mod reference;
 #[cfg(feature = "plugin")]
 pub mod resume;
 #[cfg(feature = "plugin")]
@@ -212,9 +212,9 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandDoc, CommandLevel, Completion, Completions, EditingMode, Frontend, FrontendHost,
-    FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession, Page,
-    PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
+    CommandDoc, CommandLevel, Completion, CompletionKind, Completions, EditingMode, Frontend,
+    FrontendHost, FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession,
+    Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
     PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
     TranscriptVerbosity,
@@ -257,6 +257,8 @@ pub use manifest::{
 };
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, mention_block, reference_block, split_mentions};
+#[cfg(feature = "plugin")]
+pub use name_source::{DirectLine, LineName, NameSource, NamedLine, Reference};
 #[cfg(feature = "protocol")]
 pub use names::ModelNames;
 #[cfg(feature = "plugin")]
@@ -292,8 +294,8 @@ pub use plugin::{
     BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
-    RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredPrompt,
-    RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor, RegisteredReferenceSource,
+    RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource,
+    RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor,
     RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
     RegisteredSlashCommandSource, RegisteredSpendingSource, RegisteredStatus, RegisteredUndoCheck,
     Registry, SettingsLayer,
@@ -319,8 +321,6 @@ pub use providers::{
     ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, ReviewerChoice,
     ReviewerChoices, SetupKey,
 };
-#[cfg(feature = "plugin")]
-pub use reference::{Reference, ReferenceSource};
 #[cfg(feature = "plugin")]
 pub use review::{
     Answer, Decider, Decision, DecisionFactory, DecisionModel, DecisionRequest, EarlierCommand,

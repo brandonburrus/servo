@@ -37,7 +37,7 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Ctrl+T` | Start or stop [dictation](/reference/plugin-sdk/dictation/#in-the-terminal) when a plugin provides it. Does nothing otherwise. |
 | `Ctrl+V` | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
 | `Ctrl+Y` | Open the [permission questions your agents wait on](/docs/use/sandbox-and-permissions/#when-an-agent-asks), one after another. The draft stays. Does nothing when no agent asks. |
-| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. A paste that is only the full paths of images, PDFs, or recordings [attaches them](/reference/built-in-plugins/tui/#attached-files). Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
+| Paste | Insert the text. A paste of more than 10 lines or 1,000 characters shows as one pale purple `[Pasted N lines]` placeholder that the cursor crosses and `Backspace` or `Delete` removes as a single character, and it is sent in full. A paste that is only the full paths of images, PDFs, or recordings [attaches them](/reference/built-in-plugins/tui/#attached-files). Pasted text is never a command, a shell line, or an `@` mention, and a paste while the approval question or the force-stop question is up is dropped. |
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
@@ -185,9 +185,10 @@ The completion list opens while the text under the cursor is naming something it
 can finish. A prompt that starts with `/` names a command or skill, and the
 list's top edge says `Commands and skills`. A `/` that begins a later word
 names only a skill, and the edge says `Skills`; taking one replaces just that
-word and keeps the rest of the prompt. A typed `@` that begins a word names a
-file in the session's workspace, and the edge says `Files`. A prompt that
-starts with `!` is offered nothing, and neither is pasted text. The list shows
+word and keeps the rest of the prompt. A typed `@` that begins a word names an
+[agent definition](/reference/built-in-plugins/agents/#mentions) or a file in the
+session's workspace, and the edge says what is listed, such as `Agents and files`. A
+prompt that starts with `!` is offered nothing, and neither is pasted text. The list shows
 8 rows at a time, or as many as
 [`tui.max_completions`](/reference/configuration/config-json/#tui) says.
 
@@ -200,8 +201,8 @@ the line as you typed it.
 | Key | Action |
 |---|---|
 | `Up` / `Down` | Move through the matching rows. |
-| `Tab` | Take the selected row, or the first when none is selected. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
-| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. A skill or file you spelled out in full closes the list, so `Enter` sends the line. |
+| `Tab` | Take the selected row, or the first when none is selected. A command becomes the line, with the space its arguments start after. A skill after a later `/` replaces only its word with `/<name>` and a space when one does not already follow. An agent replaces the mention with `@<name>` and a space. A file replaces the mention with `@path` and a space (`@"my notes.txt"` when the path has whitespace). A directory goes on into it as `@src/`, with no space, and the list opens again on what is inside. |
+| `Enter` | Take the selected row, as `Tab` does. Press `Enter` again to run a command or send the line. An agent, skill, or file you spelled out in full closes the list, so `Enter` sends the line. |
 | `Esc` | Close the list and keep the current line. Editing the line opens it again. |
 
 ## Picker

@@ -13,6 +13,7 @@ mod command;
 mod definition;
 mod help;
 mod limits;
+mod mention;
 mod prompt;
 mod render;
 mod settings;
@@ -31,6 +32,7 @@ use servo_agent_sdk::{
 
 use crate::catalog::Catalog;
 use crate::command::AgentCommand;
+use crate::mention::Mentions;
 use crate::prompt::DefinitionIndex;
 use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING};
 use crate::slash::AgentsSlash;
@@ -116,6 +118,7 @@ impl Plugin for AgentsPlugin {
         if let Some(index) = DefinitionIndex::new(&agents.catalog) {
             registry.prompt(Arc::new(index));
         }
+        registry.name_source(Arc::new(Mentions::new(Arc::clone(&agents))));
         registry.command(Arc::new(AgentCommand::new(agents)));
         Ok(())
     }

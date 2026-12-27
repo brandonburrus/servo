@@ -97,6 +97,8 @@ pub(crate) enum NoteKind {
     Compaction,
     /// The harness activated itself, such as when a background job settled.
     Wake,
+    /// The person's line went to an agent. Its name stands in parentheses at the end.
+    Agent,
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -325,6 +327,8 @@ pub(crate) enum Block {
         /// the tone the field gave them. Only a line the surface echoed knows
         /// which of its bytes were typed, so a line read back from a log has none.
         marks: Vec<Range<usize>>,
+        /// The stretches that name an agent, as the log says.
+        agents: Vec<Range<usize>>,
     },
     /// What the model thought, what it said, whether it is still saying it, and
     /// how long it spent thinking.
@@ -1653,6 +1657,10 @@ pub(crate) struct App {
     pub(crate) front: bool,
     /// The message that waits and is open in the prompt, while one is.
     editing: Option<Editing>,
+    /// The line that an agent may take, until the session says.
+    asking_for_an_agent: Option<String>,
+    /// Why the line in the field was not sent, and the edit of the field it is about.
+    refused: Option<(u64, String)>,
     /// What is being read for the prompt.
     reads: Reads,
     /// Whether the person has sent a line with this on screen. One that was sent while the
@@ -1878,6 +1886,8 @@ impl App {
             reads: Reads::default(),
             front: false,
             editing: None,
+            asking_for_an_agent: None,
+            refused: None,
             seen: false,
             workspace: PathBuf::new(),
             walk: None,
@@ -2223,6 +2233,72 @@ impl App {
         let mention = crate::menu::mention_at(text, self.input.cursor())?;
         let typed = self.input.typed_at(mention.range.start);
         typed.then_some(mention.query)
+    }
+
+    /// What to ask the session to finish: the name that is being typed, or nothing at all
+    /// when there is a name on the line and it is not known yet which are agents.
+    pub(crate) fn wants_names(&self) -> Option<String> {
+        self.naming().or_else(|| {
+            let unsure =
+                !self.files.has_every_agent() && !self.input.text().starts_with(['/', '!']);
+            let names = || !mention::ranges(&self.input.draft()).is_empty();
+            (unsure && names()).then(String::new)
+        })
+    }
+
+    /// Where the line in the field goes when it names an agent, and whether it says anything
+    /// to that one. A message that waits stays the session's.
+    pub(crate) fn goes(&self) -> Option<(mention::Goes, bool)> {
+        if self.files.agents().is_empty() || self.open_message().is_some() {
+            return None;
+        }
+        mention::goes(&self.input.draft(), self.files.agents(), &self.working)
+    }
+
+    /// Why the line in the field was not sent, until it is changed.
+    pub(crate) fn refusal(&self) -> Option<&str> {
+        let (edits, why) = self.refused.as_ref()?;
+        (*edits == self.input.edits()).then_some(why)
+    }
+
+    /// Say why the line in the field cannot go to the agent it is for, when it cannot.
+    fn refuses_the_agent(&mut self) -> bool {
+        let why = match self.goes() {
+            Some((mention::Goes::Starts(name) | mention::Goes::Tells { name, .. }, false)) => {
+                format!("Say what {name} should do")
+            }
+            Some((mention::Goes::Starts(_) | mention::Goes::Tells { .. }, true))
+                if !self.input.draft().attachments().is_empty() =>
+            {
+                "An agent cannot be sent an attached file. Name its path instead".to_owned()
+            }
+            _ => return false,
+        };
+        self.refused = Some((self.input.edits(), why));
+        true
+    }
+
+    /// The session is asked whether an agent takes the line read last, which shows as `words`
+    /// meanwhile. Gives it as it was typed.
+    pub(crate) fn asks_for_an_agent(&mut self, words: &str) -> Option<Line> {
+        self.asking_for_an_agent = Some(words.to_owned());
+        self.sending.clone()
+    }
+
+    /// The session has said it, of the line `typed`.
+    pub(crate) fn has_asked_for_an_agent(&mut self, typed: Option<Line>) {
+        self.asking_for_an_agent = None;
+        self.sending = typed;
+    }
+
+    /// An agent has the line. What it was told is drawn from the log.
+    pub(crate) fn told_an_agent(&mut self, words: &str, notes: Vec<String>) {
+        self.sending = None;
+        self.recall(words);
+        self.put_startup_warnings_away();
+        for note in notes {
+            self.feedback(note);
+        }
     }
 
     /// The folder the session works in.
@@ -2797,7 +2873,7 @@ impl App {
             draft: self.input.draft(),
             alternate,
         };
-        if self.keeps_its_files(&line) || self.shows_in_full(&line) {
+        if self.keeps_its_files(&line) || self.shows_in_full(&line) || self.refuses_the_agent() {
             return Action::None;
         }
         let files = std::mem::take(&mut self.input.files);
@@ -3004,7 +3080,8 @@ impl App {
 
     /// The line that is sent once the session is where it belongs, for the dock.
     pub(crate) fn line_placed(&self) -> Option<Docked<'_>> {
-        let placing = self.placing.as_deref()?;
+        let placing = self.placing.as_deref();
+        let placing = placing.or(self.asking_for_an_agent.as_deref())?;
         let read = self.sending.as_ref().map(|line| &line.draft);
         let typed = read.filter(|draft| draft.words() == placing);
         Some(typed.map_or_else(|| Docked::from(placing), Docked::from))
@@ -3436,6 +3513,7 @@ impl App {
             files: Vec::new(),
             attachments: Vec::new(),
             marks,
+            agents: Vec::new(),
         });
     }
 
@@ -4053,6 +4131,7 @@ impl App {
         if menu.source == Source::Commands && self.surfaces.is_none() {
             menu.rows.retain(|row| row.name != crate::commands::DETACH);
         }
+        menu.say_who_works(&self.working);
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {

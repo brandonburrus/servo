@@ -46,6 +46,7 @@ use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
+use crate::mention::Goes;
 use crate::menu::{Candidate, Menu, Source};
 use crate::pager::{Mode, Pager};
 use crate::palette_style::PaletteStyle;
@@ -101,6 +102,10 @@ pub(crate) struct View<'a> {
     /// Stretches of the prompt drawn in a role of their own: spoken words that may
     /// still change, pasted text, typed mentions, and a typed slash command, in that order of precedence.
     pub(crate) marks: Vec<(Range<usize>, Role)>,
+    /// Where the line goes when it names an agent, and whether it says anything to that one.
+    pub(crate) goes: Option<(Goes, bool)>,
+    /// Why the line was not sent.
+    pub(crate) refusal: Option<&'a str>,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     /// The most columns the conversation takes, or none for all there are.
@@ -296,6 +301,7 @@ pub(crate) struct View<'a> {
 fn prompt_marks(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
+    agents: &[String],
 ) -> Vec<(Range<usize>, Role)> {
     let mut marks: Vec<(Range<usize>, Role)> = draft
         .pasted
@@ -312,6 +318,9 @@ fn prompt_marks(
     } else if draft.typed_at(0) && draft.text.starts_with('!') {
         marks.push((0..1, Role::Shell));
     } else if !draft.text.starts_with(['/', '!']) {
+        // Ahead of the files, because the first mark over a place wins.
+        let agents = crate::mention::agents(draft, agents).into_iter();
+        marks.extend(agents.map(|(range, _)| (range, Role::Agent)));
         marks.extend(
             crate::mention::ranges(draft)
                 .into_iter()
@@ -391,8 +400,10 @@ impl<'a> From<&'a App> for View<'a> {
                 .unsettled()
                 .map(|range| (range, Role::Dim))
                 .into_iter()
-                .chain(prompt_marks(&draft, &app.candidates))
+                .chain(prompt_marks(&draft, &app.candidates, app.files.agents()))
                 .collect(),
+            goes: app.goes(),
+            refusal: app.refusal(),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
             thinking: app.look.thinking,
@@ -677,7 +688,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(rows) = browsed(view) {
         rows.at_width(inset(whole).width);
     }
-    let worded = send(view).word.is_some();
+    let word = send(view, area.width as usize).word;
     let asking = view.startup.is_some();
     let questioning = !asking && view.question.is_some();
     let modal = asking || questioning || view.permission.is_some();
@@ -725,7 +736,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else if let Some(open) = listed {
         open.shown(LISTED.min(most)).len()
     } else {
-        prompt_rows(view.prompt, area.width as usize, worded, most)
+        prompt_rows(view.prompt, area.width as usize, word.as_deref(), most)
     };
     // The title and status rows are always there, so the transcript gives way
     // first: a surface without its chrome would not say where it is or what the
@@ -2641,6 +2652,13 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         piece
     };
     let mut left: Vec<Piece> = Vec::new();
+    // First, for it is about the key that was just pressed.
+    if let Some(why) = view.refusal.filter(|_| !screen) {
+        left.push(vec![Span::styled(
+            why.to_owned(),
+            palette.style(Role::Warn),
+        )]);
+    }
     match view.agents_asking {
         0 => {}
         1 => left.push(waits(
@@ -2750,6 +2768,7 @@ struct Ink {
     dim: Style,
     steer: Style,
     accent: Style,
+    agent: Style,
     alert: Style,
     warn: Style,
     /// Whether the frame has no colour, which a command's own colours answer to.
@@ -2772,6 +2791,7 @@ impl Ink {
             dim: palette.style(Role::Dim),
             steer: palette.style(Role::Steer),
             accent: palette.style(Role::Accent),
+            agent: palette.style(Role::Agent),
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
             plain: palette.plain(),
@@ -3123,11 +3143,12 @@ pub(crate) fn draw_agent(
     // A slash, a `!`, and an `@` are the session's own; to an agent they are text.
     view.shell = false;
     view.marks.retain(|(_, role)| *role == Role::Paste);
+    view.goes = None;
     let width = area.width as usize;
     let rows = prompt_rows(
         view.prompt,
         width,
-        send(&view).word.is_some(),
+        send(&view, width).word.as_deref(),
         (area.height as usize).saturating_sub(AGENT_FLOOR),
     );
     let layout = Layout::vertical([
@@ -3235,7 +3256,7 @@ pub(crate) fn draw_preview(
     } else if modal {
         question_rows(&view, width, most)
     } else {
-        prompt_rows(view.prompt, width, send(&view).word.is_some(), most)
+        prompt_rows(view.prompt, width, send(&view, width).word.as_deref(), most)
     };
     let layout = Layout::vertical([
         Constraint::Length(1),
@@ -4063,15 +4084,15 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
 
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
     let width = area.width as usize;
-    let arrow = send(view);
-    let worded = arrow.word.is_some();
+    let arrow = send(view, width);
+    let word = arrow.word.as_deref();
     // The control shares the field's last row, and its cells are not the line's
     // on any row: the text is wrapped at what the control leaves, sized by it,
     // and the caret is placed in the room that is left. Reserving it only where
     // the control is drawn clipped the end of a line that was still submitted,
     // and put the caret under the control.
-    let tailed = field_tail(worded);
-    let room = field_room(width, worded);
+    let tailed = field_tail(word);
+    let room = field_room(width, word);
     let lines = prompt_lines(view.prompt, room);
     let offsets = prompt_offsets(view.prompt, room);
     let (row, column) = prompt_cursor(view.prompt, view.cursor, room);
@@ -4109,7 +4130,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         if last {
             // The control keeps the end of the field's last row, so the way out
             // of the field is in the same place whatever the line says.
-            if let Some(word) = arrow.word {
+            if let Some(word) = word {
                 tail.push(Span::styled(
                     format!("{word} "),
                     view.palette.style(Role::Dim),
@@ -4249,9 +4270,9 @@ fn counted_files(files: usize) -> String {
 /// What the send control would do with the line as it stands.
 struct Arrow {
     style: Style,
-    /// The word before the arrow, six cells with its space, when a turn is
-    /// running and there is a line to send.
-    word: Option<&'static str>,
+    /// The word before the arrow, when a turn is running and there is a line to send, or
+    /// when the line names an agent.
+    word: Option<Cow<'static, str>>,
 }
 
 /// The control reports the future it is offering: dim on an empty field, blue
@@ -4266,10 +4287,13 @@ struct Arrow {
 /// Over a message that is open both keys do the same, so the word is there on every
 /// terminal: `Queue` puts it back behind the turn that runs, and `Drop` is what is left to
 /// do with one that was emptied.
-fn send(view: &View<'_>) -> Arrow {
+///
+/// A line that names an agent says where it goes on every terminal, because that is not the
+/// session it is typed in when the line starts with the name.
+fn send(view: &View<'_>, width: usize) -> Arrow {
     let does = |role, word| Arrow {
         style: view.palette.style(role),
-        word: Some(word),
+        word: Some(Cow::Borrowed(word)),
     };
     match view.open {
         Some(open) if open.emptied => return does(Role::Warn, "Drop"),
@@ -4288,24 +4312,46 @@ fn send(view: &View<'_>) -> Arrow {
             word: None,
         };
     }
+    // A narrow field keeps its room for the line.
+    let fits = |word: &str| cells(word) * 3 <= width;
+    let to_agent = match &view.goes {
+        Some((Goes::Starts(name), says)) => Some((format!("Start {name}"), *says)),
+        Some((Goes::Tells { id, .. }, says)) => Some((format!("Tell agent {id}"), *says)),
+        _ => None,
+    };
+    if let Some((word, says)) = to_agent {
+        let role = if says { Role::Agent } else { Role::Dim };
+        return Arrow {
+            style: view.palette.style(role),
+            word: fits(&word).then_some(Cow::Owned(word)),
+        };
+    }
+    let to_session = |word: &'static str| {
+        let word = view.goes.is_some().then_some(word);
+        word.filter(|word| fits(word)).map(Cow::Borrowed)
+    };
     if !view.status.busy() {
         return Arrow {
             style: view.palette.style(Role::Steer),
-            word: None,
+            word: to_session("Main session"),
         };
     }
     let mode = match view.alternate_held {
         true => view.submit_while_running.inverse(),
         false => view.submit_while_running,
     };
-    let (style, word) = match mode {
-        SubmitWhileRunning::Steer => (view.palette.style(Role::Steer), "Steer"),
-        SubmitWhileRunning::Queue => (view.palette.style(Role::Queued), "Queue"),
-        _ => (view.palette.style(Role::Steer), "Submit"),
+    let (role, word, named) = match mode {
+        SubmitWhileRunning::Steer => (Role::Steer, "Steer", "Steer main session"),
+        SubmitWhileRunning::Queue => (Role::Queued, "Queue", "Queue for main session"),
+        _ => (Role::Steer, "Submit", "Main session"),
+    };
+    let word = match view.enhanced_keys {
+        true => to_session(named).or(Some(Cow::Borrowed(word))),
+        false => to_session("Main session"),
     };
     Arrow {
-        style,
-        word: view.enhanced_keys.then_some(word),
+        style: view.palette.style(role),
+        word,
     }
 }
 
@@ -4963,7 +5009,15 @@ fn block_lines_stream(
             files,
             attachments,
             marks,
-        } => user_lines(out, (text, *ran, marks), files, attachments, width, ink),
+            agents,
+        } => {
+            // A line has one or the other: a command goes to no agent.
+            let marks = match agents.is_empty() {
+                true => (marks.as_slice(), ink.accent),
+                false => (agents.as_slice(), ink.agent),
+            };
+            user_lines(out, (text, *ran, marks), files, attachments, width, ink);
+        }
         Block::Reply {
             text,
             reasoning,
@@ -5104,7 +5158,7 @@ fn report_lines(
 /// The words of a turn the person typed, and what it carried.
 fn user_lines(
     out: &mut Vec<Line<'static>>,
-    (text, ran, marks): (&str, bool, &[Range<usize>]),
+    (text, ran, (marks, tone)): (&str, bool, (&[Range<usize>], Style)),
     files: &[servo_agent_sdk::MentionedFile],
     attachments: &[Attachment],
     width: usize,
@@ -5127,7 +5181,7 @@ fn user_lines(
     let room = width.saturating_sub(MARK).max(1);
     let rows = prompt_lines(text, room);
     for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
-        let words = marked(row, offset, marks, ink.accent);
+        let words = marked(row, offset, marks, tone);
         out.push(turned((at == 0).then_some("◆"), words, width, ink, mark));
     }
     // The files sit under the words they were sent with, off the band: the
@@ -5407,14 +5461,25 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
     // on the first row and the rest hangs in the body column.
     let once = match kind {
         NoteKind::Compaction => Some(COMPACTED),
-        NoteKind::Feedback => Some(HINT),
+        NoteKind::Feedback | NoteKind::Agent => Some(HINT),
         NoteKind::Question | NoteKind::Wake => None,
     };
     if let Some(mark) = once {
         let mut rows = prompt_lines(&text, body).into_iter();
         if let Some(first) = rows.next() {
             let mut spans = lead(mark, ink.dim);
-            spans.push(Span::styled(first, ink.dim));
+            let name = first
+                .split_once('(')
+                .filter(|_| kind == NoteKind::Agent)
+                .and_then(|(did, name)| Some((did, name.strip_suffix(')')?)));
+            match name {
+                Some((did, name)) => spans.extend([
+                    Span::styled(format!("{did}("), ink.dim),
+                    Span::styled(name.to_owned(), ink.agent),
+                    Span::styled(")", ink.dim),
+                ]),
+                None => spans.push(Span::styled(first, ink.dim)),
+            }
             out.push(Line::from(spans));
         }
         for row in rows {
@@ -5435,7 +5500,9 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Feedback | NoteKind::Compaction => unreachable!("handled above"),
+        NoteKind::Feedback | NoteKind::Agent | NoteKind::Compaction => {
+            unreachable!("handled above")
+        }
     };
     // A note cannot be expanded and the transcript does not scroll
     // sideways, so each of its lines is wrapped to what the row has left
@@ -6209,8 +6276,8 @@ fn cells(line: &str) -> usize {
 }
 
 /// How many rows the prompt needs, capped at what the layout gives it.
-fn prompt_rows(prompt: &str, width: usize, worded: bool, most: usize) -> usize {
-    let room = field_room(width, worded);
+fn prompt_rows(prompt: &str, width: usize, word: Option<&str>, most: usize) -> usize {
+    let room = field_room(width, word);
     let lines = prompt_lines(prompt, room).len();
     lines.clamp(1, most.max(1))
 }
@@ -6222,18 +6289,15 @@ fn prompt_rows(prompt: &str, width: usize, worded: bool, most: usize) -> usize {
 /// wrap, so a draft that wraps onto a second row is drawn on a second row: counting
 /// the edges and not the control put the last word of a long line under the arrow,
 /// or off the row it was laid out for.
-fn field_room(width: usize, worded: bool) -> usize {
+fn field_room(width: usize, word: Option<&str>) -> usize {
     let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
-    inner.saturating_sub(field_tail(worded)).max(1)
+    inner.saturating_sub(field_tail(word)).max(1)
 }
 
 /// The cells the send control takes at the end of the field's last row: the arrow
-/// and its space, and a six-cell word before them while one is shown.
-fn field_tail(worded: bool) -> usize {
-    match worded {
-        true => 8,
-        false => 2,
-    }
+/// and its space, and the word before them with its own while one is shown.
+fn field_tail(word: Option<&str>) -> usize {
+    2 + word.map_or(0, |word| cells(word) + 1)
 }
 
 /// `text` as one row of at most `width` cells.

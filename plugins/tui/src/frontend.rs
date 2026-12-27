@@ -518,7 +518,7 @@ impl Attended<'_> {
                     }
                 }
                 offered = self.files.landed(), if self.files.is_waiting() => {
-                    self.dirty |= self.shared.app().files.offer(offered);
+                    self.dirty |= self.shared.app().files.offer(self.files.typed(), offered);
                 }
                 told = self.elsewhere.landed(), if self.elsewhere.is_waiting() => {
                     let mut app = self.shared.app();
@@ -689,7 +689,7 @@ impl Attended<'_> {
     /// Ask the session what finishes the name of the file that is being typed. Before a
     /// frame, so that a session which answers at once is drawn with its answer.
     fn follow_files(&mut self) {
-        let typed = self.shared.app().naming();
+        let typed = self.shared.app().wants_names();
         let session = &*self.session;
         let offered = self.files.follow(typed.as_deref(), |typed| {
             let session = Arc::clone(session);
@@ -698,7 +698,7 @@ impl Attended<'_> {
         });
         let files = &mut self.shared.app().files;
         self.dirty |= match offered {
-            Some(offered) => files.offer(offered),
+            Some(offered) => files.offer(self.files.typed(), offered),
             None => self.files.is_waiting() && files.asked(),
         };
     }
@@ -815,10 +815,15 @@ impl Attended<'_> {
 
     /// Put up what the session's plugins contribute, where it changed. Says whether it did.
     fn refresh_contributed(&mut self) -> bool {
-        self.caps.surfaces.as_deref().is_some_and(|surfaces| {
+        let changed = self.caps.surfaces.as_deref().is_some_and(|surfaces| {
             self.contributed
                 .put_up(&*self.shared, surfaces, self.session)
-        })
+        });
+        // What brings other commands, such as a reload, may bring other agents.
+        if changed {
+            self.shared.app().files.forget_agents();
+        }
+        changed
     }
 
     /// Watch the running turn, and take in how it ended once it has settled.
@@ -907,7 +912,10 @@ impl Attended<'_> {
         // A session that was put away has nothing to say in the one that took its place,
         // but that it did not close: this is where anyone would look for it. A command is the
         // person's and not the session's, and so is a message that was taken from it.
-        let heard = matches!(landed.came, Came::Closed(_) | Came::Ran(_) | Came::Queue(_));
+        let heard = matches!(
+            landed.came,
+            Came::Closed(_) | Came::Ran(_) | Came::Queue(_) | Came::Directed { .. }
+        );
         let shown = Arc::ptr_eq(&landed.session, self.session);
         if !heard && !shown {
             return;
@@ -940,6 +948,7 @@ impl Attended<'_> {
                     self.refuse(ticket, &error, STEER_AGAIN);
                 }
             }
+            Came::Directed { taken, line } => self.directed(taken, *line, shown),
             Came::Queue(answer) => self.decided(answer, shown),
             Came::Done {
                 done: Err(error),
@@ -1003,11 +1012,11 @@ impl Attended<'_> {
             Action::None => self.dirty = true,
             Action::Send(line) => {
                 let (input, mentions) = self.shared.app().wire(&line);
-                self.send_with(Outgoing::Prompt(input), mentions);
+                self.send_typed(Outgoing::Prompt(input), mentions);
             }
             Action::Steer(line) => {
                 let (input, mentions) = self.shared.app().wire(&line);
-                self.send_with(Outgoing::Steer(input), mentions);
+                self.send_typed(Outgoing::Steer(input), mentions);
             }
             Action::Edit => {
                 edit_line(&self.shared).await;
@@ -1022,7 +1031,7 @@ impl Attended<'_> {
             Action::Inspect(call) => self.run_inspect(&call),
             Action::InlineSkills { line, steer } => {
                 let (input, mentions) = self.shared.app().wire(&line);
-                self.send_with(Outgoing::Skills { input, steer }, mentions);
+                self.send_typed(Outgoing::Skills { input, steer }, mentions);
             }
             Action::Interrupt => {
                 self.stopped = self.shared.app().is_undecided();
@@ -2099,6 +2108,7 @@ pub(crate) use choosing::put_up;
 pub(crate) mod command;
 mod contributed;
 mod dictation;
+pub(crate) mod directing;
 mod notifying;
 mod permission;
 pub(crate) use permission::settle;

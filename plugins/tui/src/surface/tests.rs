@@ -614,6 +614,7 @@ fn a_command_that_fails_marks_its_own_line() {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     });
     app.command_failed("there is no x", "name another");
 

@@ -513,8 +513,7 @@ visual system for a future surface that draws agent or subagent messages inline;
 nothing emits it today and no log or protocol value carries it yet.
 
 **The parent is told when the owner steps in.** A message to an agent, a stop, or a start is
-noted at the parent's next request. ([Agent mentions](agent-mentions.md#contracts), `F178`, move the owner's words out of that
-note and into a `user` message.) The note does not start a turn, except for a stop when the
+noted at the parent's next request, and the owner's words follow in a [`user` message](agent-mentions.md#contracts). The note does not start a turn, except for a stop when the
 parent is an agent itself, which may be waiting for the one that was stopped.
 
 **Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
@@ -543,7 +542,7 @@ use a definition with `worktree: true` without `--no-worktree`, as it cannot pas
   agent itself. `child.spawned` follows when the session exists. It keeps the kind `child`, so crash
   settlement finds agents as it finds other children, and gains the agent's ID. Opening an
   agent again reads its restrictions from here, so editing a definition later cannot widen a
-  stored agent.
+  stored agent. `agent.directed` records what the owner told an agent past the parent.
 - **Delivery is read from the log too.** `agent.report`, the message that carries results,
   names each agent and which of its turns ended. A result that is owed is delivered exactly
   when such a message follows its `agent.ended` in the parent's log and names the same turn, so a

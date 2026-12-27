@@ -444,6 +444,9 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
                 "Servo told the agent".clone_into(&mut said.title);
                 said.mark = BrowserCell::new("↵", Role::Dim);
             }
+            EventPayload::AgentDirections { .. } => {
+                "You told its agents".clone_into(&mut said.title);
+            }
             EventPayload::AgentReport { agents, .. } => {
                 let names: Vec<String> = agents.iter().map(|ended| agent(&ended.id)).collect();
                 said.title = match names.as_slice() {

@@ -69,6 +69,7 @@ fn a_developer_message_round_trips_as_its_own_event() {
         content: "a job settled".to_owned(),
         trigger: None,
         steered: false,
+        quiet: false,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(
@@ -92,6 +93,7 @@ fn a_wake_trigger_round_trips_and_is_absent_when_none() {
         content: "the job settled".to_owned(),
         trigger: Some(WakeTrigger::BackgroundJobs { count: 2 }),
         steered: false,
+        quiet: false,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(
@@ -107,6 +109,7 @@ fn a_wake_trigger_round_trips_and_is_absent_when_none() {
         content: "not a wake".to_owned(),
         trigger: None,
         steered: false,
+        quiet: false,
     };
     let json = serde_json::to_value(&plain).unwrap();
     assert!(json.get("trigger").is_none());
@@ -171,6 +174,7 @@ fn an_unknown_wake_trigger_keeps_its_kind_and_metadata() {
         content: "a newer trigger spoke".to_owned(),
         steered: false,
         trigger: Some(trigger),
+        quiet: false,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(

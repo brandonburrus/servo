@@ -12,7 +12,7 @@ use crate::text::plain;
 pub(super) fn said(check: &PermissionCheck) -> Vec<PagePart> {
     let by_reviewer = check.reviewed && check.verdict != PermissionVerdict::Deny;
     let (text, tone) = match check.verdict {
-        _ if by_reviewer => ("The reviewer would decide.", Role::Paste),
+        _ if by_reviewer => ("The reviewer would decide.", Role::Agent),
         PermissionVerdict::Allow => ("It would run.", Role::Key),
         PermissionVerdict::Ask => ("Servo would ask you first.", Role::Steer),
         _ => ("It would be refused.", Role::Alert),
@@ -39,7 +39,7 @@ pub(super) fn said(check: &PermissionCheck) -> Vec<PagePart> {
     }
     for part in &check.parts {
         let (name, tone) = match reviewed(part) {
-            true => ("Reviewed", Role::Paste),
+            true => ("Reviewed", Role::Agent),
             // Short enough for the column that names have.
             false if part.verdict == PermissionVerdict::Ask => ("Asks first", Role::Steer),
             false => (group(part.verdict), mark(part.verdict).tone),

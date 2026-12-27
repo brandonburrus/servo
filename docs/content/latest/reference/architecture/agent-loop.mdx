@@ -252,7 +252,9 @@ one that waits for its own agents gives its place up.
 An ending is delivered between two model requests of a running turn, or as a turn of
 its own in an idle session. The parent reads a developer message with the facts,
 then `agent.report` with the agents' words in the `user` role. Which endings are
-still owed is read from the log, so a crash neither loses nor repeats one. See the
+still owed is read from the log, so a crash neither loses nor repeats one. What the
+owner told an agent directly is recorded as `agent.directed` and reaches the parent the same
+way, before its next request, and starts no turn. See the
 [agents plugin](/reference/built-in-plugins/agents/).
 
 ## Surfaces call the same session API

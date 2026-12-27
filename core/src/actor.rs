@@ -18,13 +18,14 @@ use std::task::{Context, Poll, Waker, ready};
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use servo_agent_sdk::protocol::connection::DirectInput;
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
-    ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason,
-    Error, EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider, QuestionId,
-    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
-    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, TurnOutcome,
-    WakeTrigger, WatchFrom, Watched, Withdrawal,
+    ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery,
+    DirectLine, EndReason, Error, EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider,
+    QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
+    SessionError, SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing,
+    TurnOutcome, WakeTrigger, WatchFrom, Watched, Withdrawal,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -992,6 +993,31 @@ impl SessionDriver for Driven {
                 Err(gone(&"the session"))
             }
         }
+    }
+
+    async fn direct(&self, line: DirectInput) -> Result<Option<DirectLine>> {
+        reached_itself(&self.hosted.id())?;
+        if self.idle.ended() {
+            return Err(gone(&"the session"));
+        }
+        let DirectInput {
+            text,
+            mut expand,
+            files,
+            ..
+        } = line;
+        expand.sort_unstable_by_key(|range| range.start);
+        self.names.check(&text, &expand, None)?;
+        let (sources, hosted) = (self.names.sources.clone(), Arc::clone(&self.hosted));
+        // In a task of its own: an agent that is being started is not left half made when
+        // whoever asked goes away.
+        let line = text.clone();
+        let directing = crate::agents::LINE.scope(line, async move {
+            sources.direct(&text, &expand, files, hosted).await
+        });
+        tokio::spawn(directing)
+            .await
+            .map_err(|error| Error::Other(format!("the line could not be given: {error}")))?
     }
 
     async fn ephemeral_fork(&self) -> Result<Arc<dyn SessionHandle>> {

@@ -97,13 +97,13 @@ impl Looking {
                 (before, session.history(before, limit).await.ok())
             }));
         }
-        let typed = app.naming();
+        let typed = app.wants_names();
         let offered = self.files.follow(typed.as_deref(), |typed| {
             let session = Arc::clone(session);
             async move { session.complete(&typed).await.unwrap_or_default() }.boxed()
         });
         match offered {
-            Some(offered) => app.files.offer(offered),
+            Some(offered) => app.files.offer(self.files.typed(), offered),
             None => self.files.is_waiting() && app.files.asked(),
         }
     }
@@ -182,7 +182,7 @@ impl Looking {
                 preview.app_mut().older_came(before, page);
                 true
             }
-            Look::Files(offered) => preview.app_mut().files.offer(offered),
+            Look::Files(offered) => preview.app_mut().files.offer(self.files.typed(), offered),
         }
     }
 }

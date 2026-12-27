@@ -53,7 +53,7 @@ const MONEY: usize = 7;
 const CELLS: usize = 8;
 
 /// The colour of what an agent did. No other row has it.
-pub(super) const AGENT: Role = Role::Paste;
+pub(super) const AGENT: Role = Role::Agent;
 
 /// The session, or one of its agents.
 pub(super) struct Log {

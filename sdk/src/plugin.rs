@@ -21,10 +21,10 @@ use crate::hooks::{
     SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
 };
 use crate::manifest::Manifest;
+use crate::name_source::NameSource;
 use crate::prompt::PromptContribution;
 use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
-use crate::reference::ReferenceSource;
 use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
@@ -763,8 +763,8 @@ impl Registry {
     }
 
     /// Install a source of names a message can hold after an `@` besides those of files.
-    pub fn reference_source(&mut self, source: Arc<dyn ReferenceSource>) {
-        self.contributions.reference_sources.push(Registered::new(
+    pub fn name_source(&mut self, source: Arc<dyn NameSource>) {
+        self.contributions.name_sources.push(Registered::new(
             self.plugin.clone(),
             self.priority.get(),
             source,
@@ -957,7 +957,7 @@ pub struct Contributions {
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
     slash_command_sources: Vec<RegisteredSlashCommandSource>,
-    reference_sources: Vec<RegisteredReferenceSource>,
+    name_sources: Vec<RegisteredNameSource>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
@@ -987,7 +987,7 @@ impl Contributions {
             frontends,
             slash_commands,
             slash_command_sources,
-            reference_sources,
+            name_sources,
             prompt_adornments,
             secret_stores,
             redactors,
@@ -1012,7 +1012,7 @@ impl Contributions {
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
         self.slash_command_sources.extend(slash_command_sources);
-        self.reference_sources.extend(reference_sources);
+        self.name_sources.extend(name_sources);
         self.prompt_adornments.extend(prompt_adornments);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
@@ -1083,8 +1083,8 @@ impl Contributions {
 
     /// Every source of names after an `@`, in the order the plugins registered them.
     #[must_use]
-    pub fn reference_sources(&self) -> &[RegisteredReferenceSource] {
-        &self.reference_sources
+    pub fn name_sources(&self) -> &[RegisteredNameSource] {
+        &self.name_sources
     }
 
     /// Every prompt adornment, in the order the plugins registered them.
@@ -1382,8 +1382,8 @@ pub type RegisteredFrontend = Registered<dyn Frontend>;
 pub type RegisteredSlashCommand = Registered<SlashCommandEntry>;
 /// A [`SlashCommandSource`] and the plugin that registered it.
 pub type RegisteredSlashCommandSource = Registered<dyn SlashCommandSource>;
-/// A [`ReferenceSource`] and the plugin that registered it.
-pub type RegisteredReferenceSource = Registered<dyn ReferenceSource>;
+/// A [`NameSource`] and the plugin that registered it.
+pub type RegisteredNameSource = Registered<dyn NameSource>;
 /// A [`PromptAdornment`] and the plugin that registered it.
 pub type RegisteredPromptAdornment = Registered<dyn PromptAdornment>;
 /// A [`PromptContribution`] and the plugin that registered it.

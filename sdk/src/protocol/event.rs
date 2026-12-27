@@ -779,7 +779,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 9;
+pub const EVENT_SCHEMA_VERSION: u32 = 10;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1468,6 +1468,10 @@ event_payload! {
         /// opening one.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         steered: bool,
+        /// Whether only the model needs it, because the owner sees what it says in another
+        /// way. A surface shows no line for it.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        quiet: bool,
     },
     /// What agents answered, read by the model right after the developer message
     /// that says they ended. It is not the owner speaking: it runs no
@@ -1477,6 +1481,31 @@ event_payload! {
         msg_id: MsgId,
         content: String,
         agents: Vec<crate::protocol::ReportedAgent>,
+    },
+    /// The owner started an agent of this session or told it something, past this session's
+    /// model. It adds nothing to the conversation: the `agent.directions` that names its
+    /// `seq` does, and until there is one the model has not been told.
+    AgentDirected("agent.directed") {
+        id: String,
+        label: String,
+        /// Whether it was started, rather than told something.
+        started: bool,
+        /// What the agent was told, redacted.
+        text: String,
+        /// The whole line as the owner typed it, when it was one that starts with the
+        /// agent's name.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        line: Option<String>,
+    },
+    /// What the owner told agents, read by the model right after the developer message
+    /// that says which agents. The words are the owner's, but not to this session: it runs
+    /// no `UserMessage` hooks and names no session title.
+    AgentDirections("agent.directions") {
+        msg_id: MsgId,
+        /// One part for each record in `directed`, in that order.
+        content: Vec<ContentPart>,
+        /// The `seq` of each `agent.directed` it tells of.
+        directed: Vec<u64>,
     },
     TurnStarted("turn.started") {
         turn_id: TurnId,

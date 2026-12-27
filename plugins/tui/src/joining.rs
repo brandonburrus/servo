@@ -24,10 +24,8 @@ pub(crate) async fn join(
     let Watched { moment, events, .. } = session.watch(WatchFrom::Newest(PAGE)).await?;
     let mut app = App::new(asked(session, named), History::at(None));
     app.folder = pictures::folder(session.dir(), &session.id());
-    let agents = match moment.page.more {
-        true => session.agents().await.unwrap_or_default(),
-        false => Vec::new(),
-    };
+    // Asked after the moment, so an event that comes says what became of any of them since.
+    let agents = session.agents().await.unwrap_or_default();
     app.joins(moment, agents, warnings);
     while let Some((before, limit)) = app.older_needed() {
         app.older_asked(before);

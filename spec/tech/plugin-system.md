@@ -667,23 +667,35 @@ pub struct FrontendStart {
 - **Secret store and redactor:** at most one enabled plugin may contribute each; a second is a startup error naming both plugins. The host treats values as opaque through `SecretValue` (redacted `Debug`, explicit `expose_secret`, no `Display`/`Serialize`). The host redaction boundary uses those contributions at loop boundaries even without a hook, so a contributed redactor is not optional advice: prompts are redacted before storage and hashing, user input and tool metadata/errors before commit, model requests and streamed deltas before encoding/display, replies before persistence/display, tool results regardless of hook cancellation, and child spawn specs before logging. Streamed redaction uses the redactor's bounded `RedactionStream`; a redactor that does not implement one gets a bounded fallback that withholds later output after 16 KiB rather than retaining an unbounded tail. A child inherits the parent boundary's known values before its own prompt is redacted, so a parent credential is scrubbed without another keychain read. The `secrets` plugin's pattern redactor streams safe prefixes with a bounded hold-back and implements `RedactionStream`, and it also runs hooks at `SessionStart`, `UserMessage`, `ModelRequest`, and `ToolAfter`. Redaction never includes a value, prefix, or surrounding line in diagnostics; only the `[redacted]` marker and count appear. With `secrets.disabled: true` or the plugin absent, its contributions are skipped: no keychain storage or retrieval, no `api_key_secret`/default keychain provider resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations, no redaction hooks, and an inert host boundary. A live session is the exception: a `/reload` onto a set with no redactor keeps the one the session had, with every value it knew, and children spawned afterwards inherit both, so disabling the plugin never exposes what the session already protected. The local diagnostic log, telemetry, and provider error scrubbing continue through the same SDK pattern engine and rule set without the plugin, seeded from configured endpoint and environment credentials; `SERVO_BASH` remains an implicit guardrail, not containment, and the real boundary is the executor/sandbox (`F35`, keychain access controls).
 - **Reading secrets from another plugin.** `HostContext::secrets()` returns a `SecretsHandle`, and `SecretsHandle::store()` gives the build's `SecretStore`, if any. A plugin registers before the plugin that owns the store may have, and reads a value only later, when a command runs or a connection opens, so the host fills a `SecretsSlot` on the `HostContext` once every enabled plugin has registered: `store()` is `None` inside `register`, and afterwards when no enabled plugin contributed a store (the `secrets` plugin is disabled or not linked). A plugin keeps a clone of the handle and reads through it. A reload builds a fresh set and a fresh handle; the `SecretsSlot` that fills it is in the SDK's host-only surface, so a plugin cannot write the store.
 - **Live status contributions** are polled while a frontend draws and let a plugin say what is happening without a turn event. `StatusContribution` returns a short label or `None`; polling is cheap, in-process, and side-effect free, and never touches the keychain, network, a prompt, or files. `needs_owner` says that the plugin waits for the owner: an attended session asks every status once a second and announces each wait once, as [`session.attention`](protocols.md#event-schema). A plugin answers only once a wait has lasted a couple of seconds. Statuses are ordered by plugin priority ascending and then registration order, and the first non-empty status wins. A frontend gives that status precedence over an owner question and over its built-in turn status; the TUI draws it as an accent spinner and dim label above the prompt, hides every duration timer while it shows, and keeps ticking on an idle surface. Whitespace is trimmed, control characters are stripped, and only the first line is shown. `Frontend::install_statuses` supplies the statuses before `run`; `StartupAnswer::statuses` updates them once the project is settled, and `SessionSurfaces::statuses` after `/reload` or when a frontend switches sessions, both applied through `FrontendServices::replace_statuses`. `servo plugin ls` lists each status as `id@priority` and `--json` as `{id, priority}`. The `secrets` plugin's `keychain` status contributes `Waiting for OS Keychain...` while its store is blocked on the person, or on another Servo that is. `servo run`, `servo secret`, and `servo mcp` have no surface to draw a status, so they print it on stderr as `servo: <status>`, once for each wait that needs the owner. It is also how a plugin says what it is busy with: the `worktree` plugin counts the worktrees its git library is adding and removing, the host's own included, and reports `Creating new worktree` or `Removing worktree`, so no separate activity API exists.
-- **Reference sources** answer what a message can name after `@` besides a file. A plugin registers a
-  `ReferenceSource` with `Registry::reference_source`. The session holds the sources, a reload replaces them, and
-  they are ordered by `Manifest::priority` and then registration order. No frontend installs one: it asks the session, so a
-  terminal in another process has the same list and the same references. The first source that claims a name reads it,
-  when the turn that carries the message starts, and a name nobody claims is a file's. What it stands for follows the words
-  of the message as one block, whose text cannot end it early. A name that cannot be read stays as typed, with a warning.
-  The `mcp` plugin uses it for [resources](mcp.md#prompts-and-resources). [GitHub references](github.md) (`F95`) are to use it too,
-  with `#` as a second sign and pull requests and issues as further tags.
+- **Name sources** say what a name that a person typed after `@` means besides a file: `@reviewer` is an agent to the
+  `agents` plugin ([agent mentions](agent-mentions.md)), and `@<server>:<address>` a
+  [resource](mcp.md#prompts-and-resources) to `mcp`. A plugin registers one with `Registry::name_source`.
+  - **The session holds the sources**, and a reload replaces them. They are ordered by `Manifest::priority`
+    ascending and then registration order, and the first that `holds` a name has it. A name that none holds
+    is a file. No frontend installs one: it asks the session, so a terminal in another process has the same
+    list and the same names.
+  - **`holds` answers from memory.** `complete` and `resolve` only read. `direct` is the one that acts.
+  - **What `resolve` gives follows the words of the message as one block**, when the turn that carries the message
+    starts. The host writes the block, so its text cannot end it early. A name that cannot be read stays as typed, with a warning.
+  - **`note` goes to the model as a developer message right after the message**, so it holds no words of the owner, a model, or a file.
 
   ```rust
   #[async_trait]
-  pub trait ReferenceSource: Send + Sync + 'static {
+  pub trait NameSource: Send + Sync + 'static {
       fn id(&self) -> &str;
-      fn claims(&self, name: &str) -> bool;                  // by its spelling, from what it holds
-      async fn complete(&self, typed: &str) -> Completions;  // asked with every key, so from what it holds
-      async fn resolve(&self, name: &str) -> Result<Reference>;
+      fn holds(&self, name: &str, quoted: bool) -> bool;     // by its spelling, from what it has
+      async fn complete(&self, typed: &str) -> Completions;  // asked with every key, so from what it has
+      async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
+      async fn note(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Option<String> { None }
+      /// Take a line that starts with a name of this source, in place of the session.
+      async fn direct(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Result<Option<DirectLine>> { Ok(None) }
   }
+
+  #[non_exhaustive]
+  pub struct NamedLine { pub text: String, pub names: Vec<LineName>, pub files: bool }  // the names this source holds
+
+  #[non_exhaustive]
+  pub struct LineName { pub name: String, pub range: Range<usize> }  // without its sign and the sentence's punctuation
 
   #[non_exhaustive]
   pub struct Reference {
@@ -692,63 +704,14 @@ pub struct FrontendStart {
       pub body: Option<String>,               // none for something that is only named
   }
   ```
+
+  Planned with [GitHub references](github.md) (`F95`), as the owner approved on 2026-12-26: a `sign()` of `NameSign::At` or `NameSign::Hash`, so that
+  `#123` is an issue, and answers of `complete` for a source with nothing to offer here (the list stays closed, and a message
+  goes as typed with no warning) and for one that is unavailable (the list's one row says why, in the plugin's own words).
 - **Slash command sources** give commands that come and go while a session runs. A plugin registers a `SlashCommandSource` with
   `Registry::slash_command_source`, and `commands()` hands out what there is now, the same `Arc` for one that did not
   change. Each name is a spelling as other commands have, a colon, and up to 128 letters, digits, and any of `_-./`, so
   it never meets a registered command. One that is not, or is there twice, is left out. The `mcp` plugin uses it for prompts.
-- **Name sources** (planned, `F95` and `F178`) say what a name that a person typed in a message means: `#123`
-  is an issue to the `github` plugin ([GitHub references](github.md)), and `@reviewer` an agent to the
-  `agents` plugin ([agent mentions](agent-mentions.md)). A plugin registers one with `Registry::name_source`.
-  - **The session holds the sources**, and a reload replaces them. They are ordered by `Manifest::priority`
-    ascending and then registration order, and the first that `holds` a name has it. An `@` name that none holds
-    is a file. No frontend installs one: it asks the session, so a terminal in another process has the same
-    list and the same names.
-  - **`holds` answers from memory.** The session gives the other calls a deadline of its own. `complete` and
-    `read` only read. `direct` is the one that acts.
-  - **`Inactive` means there is nothing to offer here**: the list stays closed and a message goes as typed with
-    no warning. `Unavailable` and `failed` carry one fixed line of the plugin's own wording that the list row or
-    the warning under the line shows, never a raw command's output.
-  - **The host writes the blocks** from `references`, so a plugin cannot get the escaping wrong, and sends `note`
-    as a developer message after the message. A note holds no words of a model or a definition.
-
-  The owner approved the contract on 2026-12-26, before `mcp` used `ReferenceSource`. It takes that trait's place.
-  How MCP resources move to it, with blocks and attributes of their own, is reviewed with the owner before it is built:
-
-  ```rust
-  pub enum NameSign { At, Hash }                 // the character a name starts with
-
-  pub enum NameCompletion {
-      Inactive,                                  // no list opens for this sign
-      Rows(Completions),
-      Unavailable(String),                       // the list's one row says why
-  }
-
-  #[non_exhaustive]
-  pub struct NamedLine { pub text: String, pub names: Vec<Range<usize>> }  // the names this source holds
-
-  #[non_exhaustive]
-  pub struct NameText {                          // `Default`, with setters
-      pub references: Vec<ResolvedReference>,    // each becomes a block of the message
-      pub failed: Vec<(String, String)>,         // a name sent as typed, and why
-      pub note: Option<String>,                  // for the model, beside the message
-  }
-
-  pub enum ReferenceKind { Issue, PullRequest }
-
-  #[non_exhaustive]
-  pub struct ResolvedReference { pub number: u32, pub kind: ReferenceKind, pub url: String, pub title: String, pub body: Option<String> }
-
-  #[async_trait]
-  pub trait NameSource: Send + Sync + 'static {
-      fn id(&self) -> &str;
-      fn sign(&self) -> NameSign;
-      fn holds(&self, name: &str) -> bool;       // the name without its sign
-      async fn complete(&self, typed: &str, session: Arc<dyn SessionHandle>) -> NameCompletion;
-      async fn read(&self, line: &NamedLine, session: Arc<dyn SessionHandle>) -> NameText;
-      /// Take a line that starts with a name of this source, in place of the session.
-      async fn direct(&self, _line: &NamedLine, _session: Arc<dyn SessionHandle>) -> Result<Option<DirectLine>> { Ok(None) }
-  }
-  ```
 - **A dictation source writes spoken text into the prompt field.** At most one enabled plugin may contribute one; a second is a startup error naming both plugins. The source listens and recognizes, and the frontend owns the key, the field, and the drawing, so nothing a source says is sent by itself. `Frontend::install_dictations` supplies it before `run`, `StartupAnswer::dictations` once the project is settled, and `SessionSurfaces::dictations` after `/reload` or a session switch, applied through `FrontendServices::replace_dictations`. `FrontendServices::dictate()` starts or stops a recording from a slash command, which always toggles, since there is no key to hold. When `setup()` names a slash line, the key runs that line in place of recording. `servo plugin ls` lists the source's id under `DICTATION` and in `dictations`. What the terminal does with it is in [voice input](voice.md#using-it).
 - **Prompt contributions** are rendered once per session (tech spec A5). A block is tagged `<plugin>.<id>`, and that tag is how the budget breakdown names it. The base prompt and the command index are core contributions, so they appear as `core.base` and `core.index`.
 - **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.

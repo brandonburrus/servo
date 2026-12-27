@@ -339,6 +339,23 @@ impl<'a> Observation<'a> {
                 .content(Some("content"), Some("servo.content.agent_report"), || {
                     content.as_str()
                 }),
+            EventPayload::AgentDirected {
+                id,
+                label,
+                started,
+                text,
+                ..
+            } => new("agent.directed", LogLevel::Info)
+                .log("agent_id", id.as_str())
+                .content(Some("label"), None, || label.as_str())
+                .log("started", *started)
+                .log("chars", text.chars().count() as u64)
+                .content(Some("text"), None, || text.as_str()),
+            EventPayload::AgentDirections {
+                msg_id, directed, ..
+            } => new("agent.directions", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("directed", directed.len() as u64),
             EventPayload::AgentQueued { id, label, spec } => new("agent.queued", LogLevel::Info)
                 .log("agent_id", id.as_str())
                 .content(Some("label"), None, || label.as_str())

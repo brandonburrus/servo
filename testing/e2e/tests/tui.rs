@@ -34,6 +34,8 @@ mod diff;
 mod forks;
 #[path = "tui/mcp.rs"]
 mod mcp;
+#[path = "tui/mentions.rs"]
+mod mentions;
 #[path = "tui/pages.rs"]
 mod pages;
 #[path = "tui/permissions.rs"]
@@ -927,12 +929,10 @@ fn an_agent_the_owner_starts_from_the_prompt_answers_in_the_conversation() {
     assert_eq!(requests[0]["model"], "other");
     assert_eq!(told(&requests[0], "user"), ["count the files"]);
     let facts = told(&requests[1], "developer").join("\n");
-    assert!(
-        facts.contains("The owner started agent 1 (counter): count the files"),
-        "{facts}"
-    );
+    assert!(facts.contains("- started agent 1 (counter)"), "{facts}");
     assert!(facts.contains("agent 1 (counter) finished"), "{facts}");
     let answers = told(&requests[1], "user").join("\n");
+    assert!(answers.contains("count the files"), "{answers}");
     assert!(answers.contains("there are three"), "{answers}");
 
     surface.type_at("/quit\r");
@@ -1053,12 +1053,13 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     assert_eq!(asked.len(), 3, "neither the message nor the stop asked");
     let facts = told(&asked[2], "developer").join("\n");
     assert!(
-        facts.contains("The owner told agent 1 (reader): skip the tests"),
+        facts.contains("- sent a message to agent 1 (reader)"),
         "{facts}"
     );
     assert!(facts.contains("agent 1 (reader) was stopped"), "{facts}");
     let words = told(&asked[2], "user");
     assert!(words.contains(&"and now".to_owned()), "{words:?}");
+    assert!(words.contains(&"skip the tests".to_owned()), "{words:?}");
     assert!(
         words
             .iter()

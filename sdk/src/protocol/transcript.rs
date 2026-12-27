@@ -106,6 +106,8 @@ pub struct Transcript {
     /// Messages steered into a running turn, which a context view marks.
     #[serde(default)]
     steered: BTreeSet<MsgId>,
+    /// Messages of the owner's that were for agents.
+    directions: BTreeSet<MsgId>,
     /// The folder the session was moved from and the one it has, until the model
     /// is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,6 +144,7 @@ impl Default for Transcript {
             questions: Vec::new(),
             answered: HashSet::new(),
             steered: BTreeSet::new(),
+            directions: BTreeSet::new(),
             moved: None,
             forked: None,
             cut_short: Vec::new(),
@@ -468,6 +471,20 @@ impl Transcript {
                     Some(msg_id.clone()),
                     Message::Report {
                         content: content.clone(),
+                    },
+                );
+                change.appended += 1;
+            }
+            EventPayload::AgentDirections {
+                msg_id, content, ..
+            } => {
+                self.directions.insert(msg_id.clone());
+                change.first_changed = Some(self.entries.len());
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::User {
+                        content: safe_content(content.clone()),
+                        name: None,
                     },
                 );
                 change.appended += 1;
@@ -807,6 +824,13 @@ impl Transcript {
         self.last_message_id.as_ref()
     }
 
+    /// Whether the message holds what the owner told agents, and not this session.
+    #[must_use]
+    pub fn is_directions(&self, id: &MsgId) -> bool {
+        self.directions.contains(id)
+    }
+
+    /// Whether the message was steered into a running turn.
     #[must_use]
     pub fn is_steered(&self, id: &MsgId) -> bool {
         self.steered.contains(id)

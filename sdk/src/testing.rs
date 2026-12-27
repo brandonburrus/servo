@@ -326,6 +326,13 @@ impl ChildHandle for FakeAgent {
         })
     }
 
+    async fn send_if_working(&self, message: &str) -> Result<Option<AgentSent>> {
+        match self.info().await.state.is_live() {
+            true => self.send(message).await.map(Some),
+            false => Ok(None),
+        }
+    }
+
     async fn stop(&self) -> Result<AgentInfo> {
         if self.info().await.state.is_live() {
             self.finish(AgentState::Stopped, None);
@@ -906,13 +913,16 @@ impl SessionOps for FakeSession {
 
     async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
         let mut agents = Self::lock(&self.agents);
-        let label = spec.label.clone().unwrap_or_else(|| "agent".to_owned());
-        let info = AgentInfo::new(
+        let definition = spec.definition.as_ref().map(|held| held.name.clone());
+        let label = spec.label.clone().or_else(|| definition.clone());
+        let label = label.unwrap_or_else(|| "agent".to_owned());
+        let mut info = AgentInfo::new(
             (agents.len() + 1).to_string(),
             label,
             spec.task.clone(),
             AgentState::Running,
         );
+        info.definition = definition;
         let agent = Arc::new(FakeAgent {
             spec,
             outcome: Mutex::new(AgentOutcome::new(info, None)),

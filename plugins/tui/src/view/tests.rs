@@ -32,6 +32,7 @@ fn turn(text: &str) -> Block {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     }
 }
 
@@ -169,6 +170,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         prompt: "run the tests",
         cursor: "run the tests".len(),
         marks: Vec::new(),
+        goes: None,
+        refusal: None,
         shell: false,
         notice: None,
         model: "claude-sonnet-5",
@@ -1516,7 +1519,7 @@ fn a_mention_lists_the_files_under_its_own_name() {
     let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
         .map(|path| servo_agent_sdk::Completion::new(path, ""));
     let mut files = crate::files::Files::default();
-    files.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    files.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
@@ -1823,22 +1826,53 @@ fn rendered_tool(tool: Tool, width: usize, commands: CommandLevel) -> Vec<String
 #[test]
 fn the_field_is_as_tall_as_the_line_the_control_leaves() {
     let wide = "x".repeat(75);
-    assert_eq!(field_room(80, false), 74, "eighty columns, no control word");
-    assert_eq!(field_room(80, true), 68, "eighty columns, with the word");
+    assert_eq!(field_room(80, None), 74, "eighty columns, no control word");
     assert_eq!(
-        prompt_rows(&wide, 80, false, usize::MAX),
+        field_room(80, Some("Steer")),
+        68,
+        "eighty columns, with the word"
+    );
+    assert_eq!(
+        prompt_rows(&wide, 80, None, usize::MAX),
         2,
         "seventy-five cells wrap"
     );
     assert_eq!(
-        prompt_rows(&wide, 80, true, usize::MAX),
+        prompt_rows(&wide, 80, Some("Steer"), usize::MAX),
         2,
         "and wrap with the word before the arrow"
     );
-    assert_eq!(prompt_rows("run the tests", 80, false, usize::MAX), 1);
+    assert_eq!(prompt_rows("run the tests", 80, None, usize::MAX), 1);
     // A field is never laid out with nothing to draw on: the narrowest window
     // still gets one row and one cell.
-    assert_eq!(field_room(1, true), 1);
+    assert_eq!(field_room(1, Some("Steer")), 1);
+}
+
+/// While a turn runs, the word before the arrow says what becomes of the line there and that
+/// no agent gets it, and the last row leaves room for all of it.
+#[test]
+fn a_line_that_names_an_agent_says_that_it_goes_to_the_main_session() {
+    let working = Status::Working;
+    let mut open = view(&[], &working);
+    open.goes = Some((crate::mention::Goes::Session, true));
+    for (mode, word) in [
+        (SubmitWhileRunning::Steer, "Steer main session →"),
+        (SubmitWhileRunning::Queue, "Queue for main session →"),
+    ] {
+        open.submit_while_running = mode;
+        let drawn = drawn_at(&open, 80, 12);
+        assert!(drawn.contains(word), "{drawn}");
+    }
+    let long = "word ".repeat(13);
+    open.prompt = &long;
+    open.cursor = long.len();
+    let drawn = drawn_at(&open, 80, 12);
+    let last = drawn.lines().find(|row| row.contains('→')).expect("a row");
+    assert!(last.contains("Queue for main session →"), "{drawn}");
+    assert!(
+        !last.contains("word word word word"),
+        "the line wraps: {drawn}"
+    );
 }
 
 /// Every row of the field is the field's own width, and only the row with the
@@ -2225,6 +2259,7 @@ fn carrying(text: &str, attachments: Vec<Attachment>) -> Block {
         files: Vec::new(),
         attachments,
         marks: Vec::new(),
+        agents: Vec::new(),
     }
 }
 
@@ -3848,6 +3883,7 @@ fn a_line_that_did_not_run_takes_the_alert_tone_on_its_mark() {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     }];
     let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
     let (x, y) = (0..16)
@@ -5659,6 +5695,7 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         ],
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     }];
     let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
@@ -5724,24 +5761,28 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
         ..crate::input::Draft::default()
     };
     assert_eq!(
-        prompt_marks(&draft("/help jobs", Vec::new()), &[]),
+        prompt_marks(&draft("/help jobs", Vec::new()), &[], &[]),
         vec![(within(0, 5), Role::Accent)]
     );
     assert_eq!(
-        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[]),
+        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[], &[]),
         vec![(within(5, 17), Role::Steer)]
     );
     assert_eq!(
-        prompt_marks(&draft("!rg @src", Vec::new()), &[]),
+        prompt_marks(&draft("!rg @src", Vec::new()), &[], &[]),
         vec![(within(0, 1), Role::Shell)],
         "only the typed `!` is syntax; the `@` after it is a shell argument"
     );
     assert_eq!(
-        prompt_marks(&draft("@src /help", vec![within(0, 4), within(5, 10)]), &[]),
+        prompt_marks(
+            &draft("@src /help", vec![within(0, 4), within(5, 10)]),
+            &[],
+            &[]
+        ),
         vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
     );
     assert_eq!(
-        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[]),
+        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[], &[]),
         vec![(within(3, 9), Role::Paste)]
     );
 }
@@ -5774,21 +5815,25 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
         },
     ];
     assert_eq!(
-        prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates),
+        prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates, &[]),
         vec![(within(9, 13), Role::Accent)]
     );
     assert_eq!(
-        prompt_marks(&draft("use /rev and /okf now", Vec::new()), &candidates),
+        prompt_marks(
+            &draft("use /rev and /okf now", Vec::new()),
+            &candidates,
+            &[]
+        ),
         vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
         "a skill answers by alias too"
     );
     assert_eq!(
-        prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates),
+        prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates, &[]),
         Vec::new(),
         "a path and an unfinished skill are plain text"
     );
     assert_eq!(
-        prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates),
+        prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates, &[]),
         vec![(within(5, 10), Role::Paste)],
         "a pasted skill is text"
     );
@@ -8883,6 +8928,7 @@ fn a_marked_name_keeps_its_accent_in_the_transcript() {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: vec![std::ops::Range { start: 37, end: 41 }],
+        agents: Vec::new(),
     }];
     let view = view(&blocks, &Status::Idle);
     let frame = probe_at(&view, 30, 14);

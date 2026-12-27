@@ -1167,6 +1167,19 @@ pub struct Completion {
     /// What the row says about it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
+    /// What it is, when it is not what the list is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<CompletionKind>,
+}
+
+/// What a [`Completion`] names among the files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CompletionKind {
+    /// An agent the session can start, by the name of its definition.
+    Agent,
 }
 
 impl Completion {
@@ -1177,8 +1190,11 @@ impl Completion {
             value: value.into(),
             label: None,
             detail: detail.into(),
+            kind: None,
         }
     }
+
+    with_fields!(with_kind => kind: Option<CompletionKind>);
 
     /// The same row showing `label` in place of its value.
     #[must_use]

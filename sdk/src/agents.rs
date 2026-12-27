@@ -236,6 +236,14 @@ pub trait ChildHandle: Send + Sync {
     /// process, and one whose own parent has ended.
     async fn send(&self, message: &str) -> Result<AgentSent>;
 
+    /// Tell the agent something if it is queued or working. `None` when it has ended, which
+    /// [`send`](Self::send) would continue it from, and nothing was done then.
+    async fn send_if_working(&self, _message: &str) -> Result<Option<AgentSent>> {
+        Err(crate::Error::Invalid(
+            "this agent handle cannot tell whether the agent is working".to_owned(),
+        ))
+    }
+
     /// Stop it and everything it started, and wait until they have. One that has
     /// ended is left as it is.
     async fn stop(&self) -> Result<AgentInfo>;

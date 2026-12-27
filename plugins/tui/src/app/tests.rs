@@ -1247,6 +1247,7 @@ fn a_new_theme_redraws_the_frozen_rows_without_moving_the_reader() {
             files: Vec::new(),
             attachments: Vec::new(),
             marks: Vec::new(),
+            agents: Vec::new(),
         });
     }
     let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("terminal");
@@ -2605,6 +2606,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
             content: "Background jobs you asked to wake on settled: - build".to_owned(),
             trigger: Some(WakeTrigger::BackgroundJobs { count }),
             steered: false,
+            quiet: false
         })));
         assert_eq!(notes(&app), [caption]);
         assert!(matches!(
@@ -2631,6 +2633,7 @@ fn an_unknown_wake_trigger_is_shown_generically() {
             fields: std::collections::BTreeMap::new(),
         }),
         steered: false,
+        quiet: false
     })));
     assert_eq!(notes(&app), ["Servo activated"]);
     assert!(matches!(
@@ -4368,7 +4371,7 @@ fn mentions() -> App {
     let rows = ["README.md", "src/", "src/main.rs", "src/menu.rs"]
         .map(|path| servo_agent_sdk::Completion::new(path, ""));
     app.files
-        .offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+        .offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
     app
 }
 
@@ -5840,6 +5843,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             files: Vec::new(),
             attachments: Vec::new(),
             marks: Vec::new(),
+            agents: Vec::new(),
         })
         .chain(std::iter::once(Block::Reply {
             text: "done".to_owned(),
@@ -5892,6 +5896,7 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
         files: Vec::new(),
         attachments: Vec::new(),
         marks: Vec::new(),
+        agents: Vec::new(),
     });
     draw(&mut app);
     let unseen = app.unseen;
@@ -8175,6 +8180,7 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             content: "An agent you started has ended".to_owned(),
             trigger: Some(trigger),
             steered,
+            quiet: false,
         }));
         let last = app.blocks.end().checked_sub(1)?;
         Some(match app.blocks.remove(last) {
@@ -8360,6 +8366,7 @@ fn a_completed_agent_folds_into_the_summary_and_any_other_does_not() {
             content: "An agent you started has ended".to_owned(),
             trigger: Some(WakeTrigger::Agents { count: 1 }),
             steered: true,
+            quiet: false,
         }));
         app.apply(answered("1", "pong"));
         let current = drawn(&mut app, 80, 24);
@@ -10113,4 +10120,207 @@ fn a_command_that_sends_a_turn_shows_its_line() {
     assert_eq!(shown(&app), 1);
     app.sent_by_command("/demo fix the bug", &"and its notes".into());
     assert_eq!(shown(&app), 1, "it is one line however much it sends");
+}
+
+/// Where the line in the field goes, as the prompt's last row says it.
+fn sent_to(app: &mut App) -> String {
+    let screen = drawn(app, 80, 12);
+    let row = screen.lines().find(|row| row.contains('→'));
+    let row = row.unwrap_or_else(|| panic!("an arrow: {screen}"));
+    let before = row
+        .split('→')
+        .next()
+        .expect("the cells before it")
+        .trim_end();
+    before
+        .rsplit("  ")
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+fn with_agents() -> App {
+    let mut app = app();
+    let agent = |name: &str, about: &str| {
+        let row = servo_agent_sdk::Completion::new(name, about);
+        row.with_kind(Some(servo_agent_sdk::CompletionKind::Agent))
+    };
+    let rows = vec![
+        agent("explorer", "Reads the code"),
+        agent("reviewer", "Finds bugs"),
+        servo_agent_sdk::Completion::new("reviews/", ""),
+    ];
+    app.files.offer("", servo_agent_sdk::Completions::new(rows));
+    app
+}
+
+fn starts_from(id: &str, definition: &str) -> StreamItem {
+    let spec =
+        serde_json::json!({"task": "review", "definition": {"name": definition, "sha256": "0"}});
+    event(CommittedPayload::AgentQueued {
+        id: id.to_owned(),
+        label: definition.to_owned(),
+        spec: serde_json::from_value(spec).expect("a spec"),
+    })
+}
+
+/// The agents come first, with what each is for, or that it works already.
+#[test]
+fn an_at_lists_the_agents_before_the_files() {
+    let mut app = with_agents();
+    chars(&mut app, "@");
+    let screen = drawn(&mut app, 80, 14);
+    assert!(screen.contains("╭─ Agents and files ─"), "{screen}");
+    assert!(screen.contains("Finds bugs"), "{screen}");
+
+    chars(&mut app, "rev");
+    assert_eq!(
+        named(&app),
+        Some(vec!["reviewer".to_owned(), "reviews/".to_owned()])
+    );
+    app.apply(starts_from("3", "reviewer"));
+    assert!(drawn(&mut app, 80, 14).contains("running · agent 3"));
+    app.apply(starts_from("4", "reviewer"));
+    assert!(drawn(&mut app, 80, 14).contains("running · agents 3 and 4"));
+
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.input.text(), "@reviewer ");
+    assert!(app.list().is_none());
+}
+
+/// An agent's name is found by how it starts, in its own case. A file is found by any part.
+#[test]
+fn an_agent_is_offered_by_how_its_name_starts() {
+    let mut app = with_agents();
+    chars(&mut app, "@view");
+    assert_eq!(named(&app), Some(vec!["reviews/".to_owned()]));
+    app.input.clear();
+    chars(&mut app, "@Rev");
+    assert_eq!(named(&app), Some(vec!["reviews/".to_owned()]));
+}
+
+/// The person sees who gets the line before it is sent.
+#[test]
+fn the_field_says_where_a_line_that_names_an_agent_goes() {
+    let mut app = with_agents();
+    let mut goes = |line: &str| {
+        app.input.clear();
+        chars(&mut app, line);
+        sent_to(&mut app)
+    };
+    assert_eq!(goes("@reviewer look"), "Start reviewer");
+    assert_eq!(goes("  @reviewer, look"), "Start reviewer");
+    assert_eq!(goes("@reviewer ask @reviewer"), "Start reviewer");
+    assert_eq!(goes("@reviewer read @src/x.rs"), "Start reviewer");
+    assert_eq!(goes("ask @reviewer to look"), "Main session");
+    assert_eq!(goes("@reviewer then @explorer"), "Main session");
+    for line in [
+        "look at it",
+        "read @src/x.rs",
+        "@Reviewer look",
+        "@review it",
+    ] {
+        assert!(!goes(line).contains("session"), "{line}");
+        assert!(!goes(line).contains("Start"), "{line}");
+    }
+
+    app.apply(starts_from("3", "reviewer"));
+    app.input.clear();
+    chars(&mut app, "@reviewer look");
+    assert_eq!(sent_to(&mut app), "Tell agent 3");
+    app.apply(starts_from("5", "reviewer"));
+    assert_eq!(sent_to(&mut app), "Main session");
+    app.apply(event(CommittedPayload::AgentEnded {
+        id: "3".to_owned(),
+        state: servo_agent_sdk::AgentState::Finished,
+        child_id: None,
+        turn: None,
+        reported: false,
+    }));
+    assert_eq!(sent_to(&mut app), "Tell agent 5");
+}
+
+/// The name of an agent has its own color once it is whole.
+#[test]
+fn a_whole_agent_name_is_marked_as_one() {
+    let mut app = with_agents();
+    let mut marks = |line: &str| {
+        app.input.clear();
+        chars(&mut app, line);
+        crate::view::View::from(&app).marks
+    };
+    let at = |start, end, role| vec![(std::ops::Range { start, end }, role)];
+    assert_eq!(marks("@review")[..], at(0, 7, Role::Steer)[..]);
+    assert_eq!(marks("@reviewer look")[0], at(0, 9, Role::Agent)[0]);
+}
+
+/// With nothing to do for the agent the line stays, and says what it lacks until it is
+/// changed.
+#[test]
+fn a_mention_with_no_words_is_not_sent() {
+    let mut app = with_agents();
+    chars(&mut app, "@reviewer ");
+    assert_eq!(pressed(&mut app, KeyCode::Enter), Action::None);
+    assert_eq!(app.input.text(), "@reviewer ");
+    let why = "Say what reviewer should do";
+    assert!(drawn(&mut app, 80, 12).contains(why));
+    chars(&mut app, "l");
+    assert!(!drawn(&mut app, 80, 12).contains(why));
+    let sent = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(sent, Action::Send("@reviewer l".to_owned()));
+}
+
+/// A line kept from the history names agents that nobody has asked about yet.
+#[test]
+fn the_agents_are_asked_for_when_a_line_has_a_name_that_is_not_known() {
+    let mut app = app();
+    assert_eq!(app.wants_names(), None);
+    chars(&mut app, "@reviewer look");
+    assert_eq!(app.wants_names().as_deref(), Some(""));
+    app.files
+        .offer("", servo_agent_sdk::Completions::new(Vec::new()));
+    assert_eq!(app.wants_names(), None, "once");
+}
+
+/// The model's note about the names is not for the person, who sees them marked.
+#[test]
+fn the_agents_that_a_message_names_are_marked_in_it() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::UserMessage {
+        typed: None,
+        msg_id: MsgId::from("m_1".to_owned()),
+        content: vec![ContentPart::Text {
+            text: "ask @reviewer and @explorer, not @src".to_owned(),
+        }],
+        steered: false,
+        queue_id: None,
+    }));
+    app.apply(event(CommittedPayload::DeveloperMessage {
+        msg_id: MsgId::from("m_2".to_owned()),
+        content: "These are agents:\n- @reviewer: start it\n- @explorer: start it".to_owned(),
+        trigger: None,
+        steered: false,
+        quiet: true,
+    }));
+    assert_eq!(notes(&app), Vec::<&str>::new());
+    let Some(Block::User { text, agents, .. }) = app.blocks.last() else {
+        panic!("the message is last");
+    };
+    let named: Vec<&str> = agents.iter().map(|at| &text[at.clone()]).collect();
+    assert_eq!(named, ["@reviewer", "@explorer,"]);
+}
+
+/// The command that told an agent something says so itself.
+#[test]
+fn what_agents_are_told_is_not_drawn_twice() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::AgentDirected {
+        id: "1".to_owned(),
+        label: "reviewer".to_owned(),
+        started: false,
+        text: "look again".to_owned(),
+        line: None,
+    }));
+    assert!(app.blocks.is_empty());
 }

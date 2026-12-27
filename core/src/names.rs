@@ -10,7 +10,7 @@
 //! text that was pasted, name nothing whatever they hold, and nothing a model writes is
 //! read.
 //!
-//! After an `@` a name can also be one that a plugin [reads](servo_agent_sdk::ReferenceSource),
+//! After an `@` a name can also be one that a plugin [reads](servo_agent_sdk::NameSource),
 //! such as a resource of an MCP server. It goes where a file's text does.
 //!
 //! A file that cannot be read does not stop the message. It is sent as the words it was,
@@ -28,13 +28,13 @@ use servo_agent_sdk::{
 
 mod files;
 pub(crate) mod index;
-mod references;
 mod skills;
+mod sources;
 
 use files::Refused;
 use index::Workspace;
-use references::{References, Referred};
 use skills::Skills;
+use sources::{Referred, Sources};
 
 /// The most all the files of one message may be, in bytes, so that one naming many
 /// files cannot add up to what no single file is allowed to.
@@ -98,7 +98,7 @@ pub(crate) struct Lookup {
     /// What is in `folder`, once somebody asks.
     files: Workspace,
     /// What a name can be besides a file. They are the same wherever it was typed.
-    pub(crate) references: References,
+    pub(crate) sources: Sources,
 }
 
 impl Lookup {
@@ -127,7 +127,7 @@ impl Lookup {
     pub(crate) async fn complete(&self, typed: &str) -> Completions {
         let folder = self.folder().clone();
         let files = self.files.complete(&folder, typed);
-        self.references.complete(typed, files).await
+        self.sources.complete(typed, files).await
     }
 
     pub(crate) fn set_first(&self, first: FirstNames) {
@@ -192,6 +192,8 @@ pub(crate) struct Read {
     pub(crate) text: String,
     /// What to say of the names that were sent as the words they are.
     pub(crate) warning: Option<Warning>,
+    /// What the model is told about the names beside the message.
+    pub(crate) notes: Vec<String>,
 }
 
 impl Read {
@@ -200,7 +202,12 @@ impl Read {
         Self {
             text,
             warning: None,
+            notes: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_notes(self, notes: Vec<String>) -> Self {
+        Self { notes, ..self }
     }
 }
 
@@ -221,6 +228,7 @@ pub(crate) fn skills<'a>(text: &'a str, expand: &[Range<usize>]) -> Vec<&'a str>
 struct Name<'a> {
     written: &'a str,
     paths: Vec<&'a str>,
+    quoted: bool,
 }
 
 impl<'a> Name<'a> {
@@ -235,7 +243,11 @@ impl<'a> Name<'a> {
             && !quoted.contains(['"', '\n'])
         {
             let paths = vec![quoted];
-            return Some(Self { written, paths });
+            return Some(Self {
+                written,
+                paths,
+                quoted: true,
+            });
         }
         if path.is_empty() || path.contains(char::is_whitespace) {
             return None;
@@ -245,7 +257,11 @@ impl<'a> Name<'a> {
         if stripped.len() < path.len() && !stripped.is_empty() {
             paths.push(stripped);
         }
-        Some(Self { written, paths })
+        Some(Self {
+            written,
+            paths,
+            quoted: false,
+        })
     }
 }
 
@@ -347,7 +363,8 @@ pub(crate) fn read(
         };
         match referred {
             None => {}
-            Some(Ok(reference)) => {
+            Some(Ok(None)) => continue,
+            Some(Ok(Some(reference))) => {
                 let bytes = reference.body.as_ref().map_or(0, String::len);
                 if named.contains(&reference) {
                 } else if total + bytes > MESSAGE_LIMIT {
@@ -389,6 +406,7 @@ pub(crate) fn read(
     Read {
         text,
         warning: unread.warning(),
+        notes: Vec::new(),
     }
 }
 

@@ -7,6 +7,7 @@
 //! field's top edge becomes the seam the two of them meet on. A reader sees one box
 //! that grew, not a box with another box on top of it.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use ratatui::Frame;
@@ -28,6 +29,8 @@ pub(crate) enum Kind {
     Command,
     Skill,
     File,
+    /// An agent, by the name of its definition.
+    Agent,
     /// A directory: taking it goes on into it rather than finishing the mention.
     Dir,
     /// What a command offers for the text after its name.
@@ -445,11 +448,36 @@ impl Menu {
 
     /// What the box calls the rows it holds.
     fn label(&self) -> &'static str {
-        // Only a resource has something said about it.
-        let resources = self.rows.iter().any(|row| !row.summary.is_empty());
-        match self.source {
-            Source::Files if resources => "Files and resources",
-            source => source.label(),
+        if self.source != Source::Files {
+            return self.source.label();
+        }
+        let any = |is: fn(&Candidate) -> bool| self.rows.iter().any(is);
+        let agents = any(|row| row.kind == Kind::Agent);
+        // Only a resource has something said about it, among what is no agent.
+        let resources = any(|row| row.kind != Kind::Agent && !row.summary.is_empty());
+        let files = any(|row| row.kind != Kind::Agent);
+        match (agents, files, resources) {
+            (true, _, true) => "Agents, files and resources",
+            (true, true, false) => "Agents and files",
+            (true, false, false) => "Agents",
+            (false, _, true) => "Files and resources",
+            (false, _, false) => Source::Files.label(),
+        }
+    }
+
+    /// Say on the row of each agent which of `working` were started from it.
+    pub(crate) fn say_who_works(&mut self, working: &BTreeMap<String, String>) {
+        for row in &mut self.rows {
+            if row.kind != Kind::Agent {
+                continue;
+            }
+            let started = working.iter().filter(|(_, name)| **name == row.name);
+            let ids: Vec<&str> = started.map(|(id, _)| id.as_str()).collect();
+            row.summary = match ids.as_slice() {
+                [] => continue,
+                [id] => format!("running · agent {id}"),
+                [ids @ .., last] => format!("running · agents {} and {last}", ids.join(", ")),
+            };
         }
     }
 
@@ -631,13 +659,13 @@ fn line(
     // missing stops reading as one object.
     let room = match row.kind {
         Kind::Command | Kind::Skill => inner.saturating_sub(4).max(2),
-        Kind::File | Kind::Dir => inner.saturating_sub(2).max(2),
+        Kind::File | Kind::Agent | Kind::Dir => inner.saturating_sub(2).max(2),
         // A title can fill the row, and what it says about itself still shows.
         Kind::Argument => (inner * 2 / 3).max(2),
     };
     let name = match row.kind {
         Kind::Command | Kind::Skill => list::fit(&format!("/{}", row.name), room),
-        Kind::File | Kind::Dir => list::mid(&format!("@{}", row.name), room),
+        Kind::File | Kind::Agent | Kind::Dir => list::mid(&format!("@{}", row.name), room),
         Kind::Argument => list::fit(row.label.as_deref().unwrap_or(&row.name), room),
     };
     // The marker came with the row, not from the list: only what was typed after
@@ -651,7 +679,7 @@ fn line(
             .to_ascii_lowercase()
             .find(typed)
             .map_or((1, 1), |at| (at, at + typed.len())),
-        Kind::Command | Kind::Skill => {
+        Kind::Command | Kind::Skill | Kind::Agent => {
             let to = name
                 .char_indices()
                 .nth(typed.chars().count() + 1)
@@ -675,6 +703,7 @@ fn line(
     let tone = match row.kind {
         Kind::Command | Kind::Skill | Kind::Argument => Role::Accent,
         Kind::File | Kind::Dir => Role::Steer,
+        Kind::Agent => Role::Agent,
     };
     let role = palette.style(tone);
     let head = &name[..from];

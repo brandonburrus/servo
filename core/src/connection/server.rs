@@ -15,13 +15,13 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
-    CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
-    ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
-    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges, ReadData,
-    ReadDetail, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
-    Reload, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted,
-    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
-    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DirectInput, Directed,
+    DropQueued, FindInPage, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt,
+    Leave, NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews,
+    ReadChanges, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadSpending,
+    ReadSpendingTotals, ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput,
+    SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile,
+    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, ForkTake,
@@ -942,6 +942,11 @@ impl Served {
                     })
                 })
             }
+            DirectInput::METHOD => self.run(id, params, |line: DirectInput| async move {
+                let ready = shared.ready().await;
+                let taken = ready.host.session.direct(line).await?;
+                Ok(Directed::new(taken))
+            }),
             TakeQueued::METHOD => self.run(id, params, |asked: TakeQueued| async move {
                 // A client this far behind may never read the answer, and the message
                 // would be nowhere: it stays in the queue until the answer can go out.
@@ -1467,6 +1472,7 @@ fn keeps_place(method: &str) -> bool {
             | Place::METHOD
             | SendInput::METHOD
             | SteerInput::METHOD
+            | DirectInput::METHOD
             | TakeQueued::METHOD
             | DropQueued::METHOD
             | SendUnsent::METHOD

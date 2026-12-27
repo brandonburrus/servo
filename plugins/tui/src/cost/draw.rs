@@ -326,7 +326,7 @@ fn place_row(
     let agent = is_agent(report, place);
     let (mark, tone) = match place {
         Place::Everything => ("≡", Role::Accent),
-        Place::Session(_) if agent => ("◇", Role::Paste),
+        Place::Session(_) if agent => ("◇", Role::Agent),
         Place::Session(_) => ("●", Role::Accent),
         Place::Message(_) => ("◆", Role::User),
         Place::Model(_) => (" ", Role::Dim),

@@ -53,6 +53,7 @@ fn log(shape: &str) -> Vec<Event> {
                     content: "wake".to_owned(),
                     trigger: None,
                     steered: false,
+                    quiet: false,
                 },
                 's' => {
                     turn += 1;

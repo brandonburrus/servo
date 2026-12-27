@@ -800,6 +800,7 @@ fn developer_and_shell_messages_are_listed_with_their_records() {
                 content: "wake up".to_owned(),
                 trigger: None,
                 steered: false,
+                quiet: false,
             },
         ),
         committed(

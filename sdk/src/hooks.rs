@@ -219,6 +219,12 @@ impl SessionState {
         *lock(&self.cells.session) = session;
     }
 
+    /// The handle [`set_session_handle`](Self::set_session_handle) was given.
+    #[must_use]
+    pub fn session(&self) -> Option<Arc<dyn SessionOps>> {
+        lock(&self.cells.session).clone()
+    }
+
     /// Hand every plugin's context the account the session shares with its tree.
     #[cfg(any(feature = "host", test))]
     pub fn set_spending(&self, spending: Arc<dyn Spending>) {

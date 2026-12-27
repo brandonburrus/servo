@@ -18,13 +18,14 @@ use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
-    Delivery, EndReason, Error, HistoryPage, PermissionReport, Result, SessionHandle, Sessions,
-    TurnId, Warning,
+    Delivery, DirectLine, EndReason, Error, HistoryPage, PermissionReport, Result, SessionHandle,
+    Sessions, TurnId, Warning,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::frontend::command::Ran;
+use crate::frontend::directing::ForAgent;
 use crate::frontend::queue;
 use crate::held::{Ahead, Position, Work};
 use crate::queue::Ticket;
@@ -36,6 +37,9 @@ pub(crate) enum Kind {
     Refresh,
     /// Something the session is to do. The lines that wait already go on waiting.
     Ask,
+    /// Whether an agent takes a line. One that is sent after it waits, or it would go first
+    /// when the session has to have it after all.
+    Direct,
     /// The mode a line runs in, so one that is sent after it waits as well.
     Mode,
     /// Starting a command for the person's shell, which a line sent after it comes after.
@@ -53,7 +57,7 @@ impl Kind {
     fn ahead(self, beside: Option<Work>) -> Option<Ahead> {
         match self {
             Self::Refresh | Self::Ask | Self::Close => None,
-            Self::Mode => Some(Ahead::Answer(beside)),
+            Self::Mode | Self::Direct => Some(Ahead::Answer(beside)),
             Self::Shell => Some(Ahead::Work(Work::Shell)),
             Self::Command => Some(Ahead::Work(Work::Command)),
         }
@@ -71,6 +75,11 @@ pub(crate) enum Came {
     Steered {
         ticket: Ticket,
         taken: Result<Delivery>,
+    },
+    /// An agent took the line, or the session is to have it, or neither can.
+    Directed {
+        taken: Result<Option<DirectLine>>,
+        line: Box<ForAgent>,
     },
     /// The session answered about messages that wait.
     Queue(queue::Answer),
@@ -279,7 +288,7 @@ impl Calls {
     /// Whether `session` has not answered yet what the person asked it to do.
     pub(crate) fn asks(&self, session: &Arc<dyn SessionHandle>) -> bool {
         self.of(session)
-            .any(|kind| matches!(kind, Kind::Ask | Kind::Mode | Kind::Shell))
+            .any(|kind| matches!(kind, Kind::Ask | Kind::Direct | Kind::Mode | Kind::Shell))
     }
 
     /// Whether `session` is still starting a command for the person's shell.

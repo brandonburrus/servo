@@ -66,6 +66,25 @@ Type the task after `/agents start`, with no quotes:
 To start one of your [custom agents](/docs/customize/agents/), you can also pick it in
 `/agents`, under **You can start**, and type its task there.
 
+With a custom agent, `@` and its name are quicker:
+
+<Prompt>
+  @reviewer Check the error handling in src/parser.rs
+</Prompt>
+
+If no `reviewer` is working, this starts one with that task. If one is already
+working, it gets your words as a message instead. The words before the send arrow say
+which of the two happens before you press `Enter`. Your session goes on with what it was
+doing, and learns about the agent the next time it asks the model.
+
+The line goes straight to the agent only when it starts with the agent's name and names no
+other agent. Anything else is a request to your session, which starts or messages the agents
+when their part is due:
+
+<Prompt>
+  Fix the parser, then have @reviewer check it and @tester run the tests
+</Prompt>
+
 The answer arrives in your conversation like any other. Options go before the task, such
 as `--worktree` and `--read-only` for the two setups below. The
 [`/agents` reference](/reference/slash-commands/agents/#starting-one) has the rest.
@@ -186,6 +205,7 @@ Two settings control how many agents there can be:
 - An agent does one task in its own conversation and sends you the answer.
 - It cannot see your conversation, so your prompt has to say what matters.
 - Use `/agents` to watch, message, or stop one, and `/agents start` to start one yourself.
+- Start a line with `@` and the name of a custom agent to give that agent a task or a message.
 - An agent in a worktree puts its edits on a branch, and you choose when to apply them.
 - A read-only agent can look at the project and cannot change it.
 

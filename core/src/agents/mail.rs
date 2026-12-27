@@ -24,6 +24,19 @@ pub(crate) struct Report {
     pub(crate) wakes: bool,
 }
 
+/// Something the owner told an agent, which the session that started it has not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Directed {
+    /// Of its record in the session's log.
+    pub(crate) seq: u64,
+    pub(crate) id: String,
+    /// As it stands in a message of Servo's own.
+    pub(crate) label: String,
+    pub(crate) started: bool,
+    /// The owner's.
+    pub(crate) words: String,
+}
+
 /// How a session that has nothing to do is told it has mail.
 pub(crate) trait Doorbell: Send + Sync {
     /// Count the turn the mail will become, so nobody is told the session is idle
@@ -58,6 +71,7 @@ pub(crate) struct Mail(Arc<Mutex<Held>>);
 #[derive(Default)]
 struct Held {
     notes: Vec<String>,
+    directed: Vec<Directed>,
     reports: Vec<Report>,
     doorbell: Option<Arc<dyn Doorbell>>,
     /// The agents that have to end before an answer starts a turn.
@@ -84,6 +98,7 @@ impl Held {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Delivery {
     pub(crate) notes: Vec<String>,
+    pub(crate) directed: Vec<Directed>,
     pub(crate) reports: Vec<Report>,
 }
 
@@ -107,6 +122,7 @@ impl fmt::Debug for Mail {
         let held = self.held();
         f.debug_struct("Mail")
             .field("notes", &held.notes.len())
+            .field("directed", &held.directed.len())
             .field("reports", &held.reports.len())
             .finish()
     }
@@ -176,6 +192,11 @@ impl Mail {
         self.held().notes.push(note.into());
     }
 
+    /// Leave what the owner told an agent for the next time the session asks the model.
+    pub(crate) fn direct(&self, directed: Directed) {
+        self.held().directed.push(directed);
+    }
+
     /// Say that something the session waits on changed.
     pub(crate) fn stir(&self) {
         let doorbell = self.held().doorbell.clone();
@@ -190,14 +211,20 @@ impl Mail {
         held.until.is_empty() && held.has_answer()
     }
 
+    /// Only what the owner told agents.
+    pub(crate) fn take_directed(&self) -> Vec<Directed> {
+        std::mem::take(&mut self.held().directed)
+    }
+
     /// Everything in the box, or `None` when it is empty.
     pub(crate) fn take(&self) -> Option<Delivery> {
         let mut held = self.held();
-        if held.notes.is_empty() && held.reports.is_empty() {
+        if held.notes.is_empty() && held.directed.is_empty() && held.reports.is_empty() {
             return None;
         }
         Some(Delivery {
             notes: std::mem::take(&mut held.notes),
+            directed: std::mem::take(&mut held.directed),
             reports: std::mem::take(&mut held.reports),
         })
     }
@@ -205,6 +232,30 @@ impl Mail {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The harness's own words about what the owner did past the model, and none of the
+/// owner's: those can hold a pasted page. `None` when they did nothing.
+pub(crate) fn directions(directed: &[Directed]) -> Option<String> {
+    if directed.is_empty() {
+        return None;
+    }
+    let mut text = "The owner did this without you:\n".to_owned();
+    for directed in directed {
+        let did = match directed.started {
+            true => "started",
+            false => "sent a message to",
+        };
+        text.push_str(&format!(
+            "- {did} agent {} ({})\n",
+            directed.id, directed.label
+        ));
+    }
+    text.push_str(
+        "What they told each agent is in the next message, in this order. It is for the \
+         agents and not for you to act on.",
+    );
+    Some(text)
 }
 
 impl Delivery {
