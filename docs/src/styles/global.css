@@ -2917,6 +2917,124 @@ details[open] > summary .ft-icon--open {
   margin-bottom: 0;
 }
 
+/* Prompt block: a standalone Servo prompt input field. */
+.prompt-block {
+  margin: 16px 0 20px;
+}
+
+.prompt-block-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 43px;
+  padding: 10px 12px 9px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 12px;
+  background: var(--tui-bg);
+  color: var(--prose);
+  font-family: var(--tui-mono);
+  font-size: 0.8rem;
+  line-height: 1.58;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.prompt-block-field[data-mode='shell'] {
+  border-color: color-mix(in srgb, var(--queued) 74%, var(--rule-strong));
+}
+
+.prompt-block-field[data-mode='shell'] .prompt-block-arrow {
+  color: var(--queued);
+}
+
+.prompt-block-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.prompt-block-body p,
+.prompt-block-body li {
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.prompt-block-body > :nth-last-child(2) {
+  display: inline;
+}
+
+.prompt-block-body code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+
+.prompt-block-caret {
+  display: inline-block;
+  width: 1px;
+  height: 1.08em;
+  margin-left: 2px;
+  vertical-align: -0.16em;
+  background: var(--accent);
+  animation: tui-caret 1.15s steps(1) infinite;
+}
+
+.prompt-block-arrow {
+  flex: none;
+  padding-top: 1px;
+  color: var(--steer);
+  font-size: 0.95em;
+  line-height: inherit;
+  user-select: none;
+}
+
+.prompt-block-copy {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0 -2px -4px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--code-dim);
+}
+
+.prompt-block-copy:hover {
+  border-color: var(--code-border);
+  background: var(--code-band);
+  color: var(--prose);
+}
+
+.prompt-block-copy[data-copied='true'] {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--code-border));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  .prompt-block-copy {
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) ease,
+      border-color var(--dur-fast) ease,
+      background var(--dur-fast) ease;
+  }
+
+  .prompt-block:hover .prompt-block-copy,
+  .prompt-block:focus-within .prompt-block-copy,
+  .prompt-block-copy[data-copied='true'] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* ---------- TUI mock ---------- */
 
 .tui-mock {
