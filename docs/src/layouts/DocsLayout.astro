@@ -45,7 +45,9 @@ const {
 
 const release = assertKnownVersion(manifest, version);
 const { previous, next } = neighbours(groups, slug);
-const parentTitle = navPath(groups, slug).at(-2)?.title;
+// A guide and a top-level reference page can share a name, and browser titles must be unique.
+const parentTitle =
+  navPath(groups, slug).at(-2)?.title ?? (slug.startsWith('reference/') ? 'Reference' : undefined);
 const showPager = slug !== 'home';
 const showDocsRs =
   (slug === 'reference/plugin-sdk' || slug.startsWith('reference/plugin-sdk/')) &&

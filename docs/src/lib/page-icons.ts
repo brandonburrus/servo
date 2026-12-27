@@ -74,7 +74,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/session-files': 'file-database',
   'reference/servo-protocol': 'workflow',
   'reference/servo-events': 'square-asterisk',
-  'reference/built-in-plugins': 'package',
+  'reference/built-in-plugins': 'cpu',
   'reference/built-in-plugins/core': 'cog',
   'reference/built-in-plugins/context-files': 'files',
   'reference/built-in-plugins/context': 'gallery-vertical-end',
