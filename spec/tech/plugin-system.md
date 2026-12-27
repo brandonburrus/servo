@@ -1318,7 +1318,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `reviewer` | servo-agent-plugin-reviewer | The questions and the verdict of the `auto` permission mode ([auto permissions](auto-permissions.md)) |
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)). With `F164` it also carries the `browser` command to the Mac app, which has the browser ([browser canvas](browser.md#how-it-is-held-to-this)) |
 | `acp` (planned, `F73`) | servo-agent-plugin-acp | A frontend that speaks the Agent Client Protocol |
-| `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
+| `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
 | `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
 | `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `github` (planned, `F95`) | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` and the `github.references` prompt block ([GitHub references](github.md)) |

@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- [Auto-merge](tech/auto-merge.md) (`F59`) has a design ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)): `/auto-merge` fixes checks, conflicts, and comments as the owner
+  set it, and merges never, after a question, or by itself. The owner chose the settings and the command. The screens are in review, and GitHub's sign-in
+  also reads checks and logs.
 - The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
   (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
   The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of

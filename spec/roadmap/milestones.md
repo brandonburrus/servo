@@ -116,7 +116,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Install a release binary, complete first run, and update it.
 - [ ] **M14 — Mac app.** Work in Servo all day from a native Mac app, with GitHub in it and in the terminal. **Requires:** `F27`, `F59`, `F66`, `F67`, `F86`, `F95`, `F157`, `F158`.
   The designs are the [Mac app](../tech/mac-app.md) and [`servo rpc`](../tech/rpc.md), which every later app uses too. Their tests are the acceptance test. The session connection (`F65`) ships earlier, with detached sessions.
-  [GitHub sign-in and mentions](../tech/github.md) (`F95`) come before the app, which offers the sign-in. Auto-merge (`F59`) needs a design before it is built.
+  [GitHub sign-in and mentions](../tech/github.md) (`F95`) come before the app, which offers the sign-in. [Auto-merge](../tech/auto-merge.md) (`F59`) builds on them.
   **Exit gate:**
   - [ ] Start, steer, interrupt, and finish a real change in the app, with the same session open in the terminal.
   - [ ] See every session that needs an answer, and answer one from a notification.
