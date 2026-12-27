@@ -1202,6 +1202,8 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("logging", json!({}), UserOnly("logging"), NextSession),
         ("logging.level", json!("x"), UserOnly("logging.level"), NextSession),
         ("logging.include_content", json!(true), UserOnly("logging.include_content"), NextSession),
+        ("update", json!({}), UserOnly("update"), Restart),
+        ("update.check", json!(false), UserOnly("update"), Restart),
         ("trust", json!({}), UserOnly("trust"), Restart),
         ("trust.deny_behavior", json!("x"), UserOnly("trust"), Restart),
         ("permissions", json!({}), Project, Reload),

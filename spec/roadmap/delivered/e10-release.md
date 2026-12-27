@@ -33,3 +33,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S449** — Serve current and frozen versioned docs with version-aware links, slug-preserving switching, and guarded archives.
   - [x] **S450** — Gate docs with type checks, tooling tests, production build, and link and artifact verification.
   - [x] **S451** — Publish built docs to GitHub Pages at `getservo.dev` on releases or manual dispatch.
+- [x] **F76 — Self-update** (M13) (P2) (after `F75`, `F136`) ([ADR-0081](../../adr/0081-release-binaries-built-in-ci.md), [spec](../../tech/distribution.md#servo-update))
+  - [x] **S203** — Check an update against the checksums of its release, over HTTPS from GitHub only, and keep the working installation on any failure.
+  - [x] **S367** — Add `servo update [--check] [--version <v>]`, installing only on explicit request and leaving an installation by Cargo or from source alone.
+  - [x] **S712** — Look for a newer version at most once a day from the terminal and show one line, unless `update.check` is off.
+- [x] **F173 — Uninstall** (M13) (P3) (after `F76`) ([spec](../../tech/distribution.md#servo-uninstall))
+  - [x] **S791** — Remove Servo and what it installed with `servo uninstall`, keeping the owner's data unless `--data` is given and never deleting a worktree that holds work.

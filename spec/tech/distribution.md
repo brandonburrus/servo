@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Distribution and updates
-description: "Release binaries and the install script, and the planned servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced."
+description: "Release binaries, the install script, servo update, servo uninstall, and the daily version check: how each file is built, checked, and put in place, and what is never replaced."
 tags: [spec, tech, release, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,12 +9,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Distribution and updates
 
-**Status**: Approved by the owner on 2026-12-24. The release workflow and the install script exist and no release has used them yet; the rest is planned · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
+**Status**: Approved by the owner on 2026-12-24. All of it exists but the parts marked planned, and no release has used it yet · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
 
 `cargo install servo-agent` needs a Rust toolchain and takes minutes to compile. So each release also
-holds binaries. A script installs one, and a command that replaces it with a newer one is planned.
-`cargo install` stays.
+holds binaries. A script installs one, `servo update` replaces it with a newer one, and `servo uninstall`
+removes it. `cargo install` stays.
 
 The owner approved the file names, the release order, the commands, flags, and exit codes, the config
 key, and the messages below. A change to one goes back to the owner before it is built.
@@ -30,8 +30,8 @@ key, and the messages below. A change to one goes back to the owner before it is
 | `SHA256SUMS` | One line for each archive, as `sha256sum` prints it |
 
 A binary has the default features and the `dist` profile. The workflow sets the variable
-`SERVO_RELEASE_BUILD` while it compiles. With `servo update` (`F76`) the build turns it into a mark in
-the binary that says it is a release binary, as it does with `SERVO_TARGET`. A running Servo never
+`SERVO_RELEASE_BUILD` while it compiles, and the build script turns it into a mark in the binary that
+says it is a release binary, as it does with `SERVO_TARGET`. A running Servo never
 reads the variable. A build from source has no mark.
 
 ## How a release is made
@@ -145,7 +145,9 @@ their contents.
 | `servo update --check` | Reports the running and the newest version and changes nothing. Exits `0` when it is current and `7` when there is a newer one |
 | `servo update --version <v>` | Installs exactly that release, a release candidate included. An older one asks first |
 | `--yes` | Answers that question for a script |
-| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, or `source`, and `app` once there is one), and `updated` |
+| `--json` | Prints one object: `current`, `latest`, `update_available`, `installed_by` (`release`, `cargo`, or `source`, and `app` once there is one), and `updated`. It never asks, so an older version needs `--yes` |
+
+`--check` with `--version` is a usage error.
 
 1. It asks `github.com` for the newest release by the address that `releases/latest` leads to. That is
    never a draft or a release candidate. When the running version is the same or newer, as with a
@@ -158,7 +160,7 @@ their contents.
 4. It gives the new file the old one's permissions and renames it into place.
 
 - **The old binary stays until the rename**, which is one step. Any failure before it removes the
-  temporary file and changes nothing else.
+  temporary file and changes nothing else. So does `Ctrl+C`, which exits `130`.
 - **A link is followed**, so the file it leads to is replaced and the link stays.
 - **Only HTTPS to GitHub.** A redirect anywhere but `github.com` and `githubusercontent.com` is
   refused. A download is at most 100 MiB and 5 minutes. Proxy settings are honored as elsewhere.
@@ -183,23 +185,31 @@ run. Without it each exits `2` and changes nothing.
 
 ## `servo uninstall`
 
-Planned (`F173`).
-
 | Command | What it does |
 |---|---|
-| `servo uninstall` | Lists what goes and what stays, asks, and removes the binary and the services Servo installed |
+| `servo uninstall` | Lists what goes and what stays, asks, and removes the binary and, once there are any, the services Servo installed (planned) |
 | `--data` | Also deletes what Servo made in its home, and its secrets in the keychain |
 | `--dry-run` | Prints the list and changes nothing |
 | `--yes` | Answers the question for a script |
 
 - **The owner's data stays by default**: config, sessions, and secrets. The last line names the folder.
-- **Services go first**, so nothing starts again on its own: those of [automations](automations.md) and the
+- **Services go first** (planned), so nothing starts again on its own: those of [automations](automations.md) and the
   [web interface](web.md).
 - **`--data` deletes only the files and folders that Servo makes, by name**, and then the home if nothing else is in it. `SERVO_HOME`
-  can name any folder, the owner's home included. Links are not followed.
-- **It is refused while a session is working**, naming `servo session stop --all`.
-- **A worktree that holds work is never deleted**, also with `--data`: changes that are not committed, or
-  commits that are on no other branch. They are in Servo's home by default, so what stays is listed.
+  can name any folder, the owner's home included. Links are not followed. Exported sessions stay, since they
+  are named by title and cannot be told from the owner's own files.
+- **The program goes last**, after the secrets, the worktrees, and the home. A step that fails stops the rest and
+  exits `1`, so the command can be run again.
+- **Open sessions are stopped first**, working or not, with or without `--data`. A warning before the question
+  says how many there are, and a yes, or `--yes`, agrees to it. Each host is ended as
+  [`servo session stop`](detached-sessions.md#leaving-and-coming-back) does. A process that has a session and is
+  no host, such as a `servo run`, gets `SIGTERM`, and `SIGKILL` when it still has the session after 10 seconds.
+  Its number comes from the lock that it holds. What a killed one left running is stopped too. If one cannot
+  be stopped, or another is opened meanwhile, nothing is removed and the exit code is `1`. With `--data` the
+  home is read again afterwards, so work that a stopped agent left in a worktree stays.
+- **Declining exits `1`**, and having nobody to ask exits `2` and names `--yes`.
+- **A worktree that holds work is never deleted**, also with `--data`: changes that are not committed,
+  commits that are on no other branch, or a lock. They are in Servo's home by default, so what stays is listed.
 - **What Cargo or an app installed is left to them**, as for [an update](#what-is-not-replaced). The services
   and data are handled, and the command for the rest is printed.
 - Refused for the agent, and in a `!` command, which `SERVO_SOCKET` tells apart.
@@ -261,8 +271,9 @@ Planned (`F173`).
 
 ## Testing
 
-End-to-end tests must cover every row. They are the acceptance test for `F75` and `F76`. They use a
-local server in place of GitHub, through a build of the test binary and never through a setting.
+Tests must cover every row, end to end where they need the whole program. They are the acceptance test for
+`F75`, `F76`, and `F173`. They use a local server in place of GitHub, through a build of the test binary and
+never through a setting.
 
 | Area | Cases |
 |---|---|
@@ -270,6 +281,7 @@ local server in place of GitHub, through a build of the test binary and never th
 | The script | Each of the four targets; Rosetta; `--version` and `--dir`; a wrong checksum; no checksum tool; a folder Cargo installed to; a cut-off script; a folder not on `PATH`; another `servo` first on `PATH`; `dash` and `bash` |
 | `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an open session goes on |
 | Not replaced | The Mac app's copy, through the link in `~/.local/bin`; Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
+| `servo uninstall` | Each option; yes, no, and nobody to ask; a session open in a terminal and in a run, both stopped, and one that has to be killed; a home with files that are not Servo's, links, and exports; a worktree with changes, with commits of its own, locked, and with neither; Cargo and a build from source; a folder that cannot be written |
 | The daily check | Once in 24 hours, also when it fails, with two terminals, and after the clock went back; the line once a day; off in config; refused in a project file; none in `servo run`; `servo doctor` makes no request |
 
 ## Decisions
