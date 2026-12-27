@@ -201,7 +201,7 @@ A plugin whose files can grow lists them with `Manifest::with_extras`, and asks 
 limit, as in a unit test.
 
 `redact(text)` returns `text` with what the session's redaction boundary removes
-taken out: the session's secrets, and anything its redactor recognises as one.
+taken out: the session's secrets, and anything its redactor recognizes as one.
 
 A hook sees a call's arguments as they will run, credentials included, and the
 host scrubs only the copy it records, so a plugin that keeps any of that text

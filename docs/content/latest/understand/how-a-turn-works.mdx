@@ -20,8 +20,9 @@ docs have somewhere to land.
 3. **The model replies.** Text streams to your terminal as it arrives. A reply
    may end there, or it may include one or more commands to run.
 4. **Servo runs the commands.** Servo first checks whether each command may run,
-   and may ask you. The command then goes through the session's executor, which decides what it can read, write, and reach. Its output
-   becomes a result the model sees on the next request.
+   and may ask you. The command then runs inside the session's
+   [sandbox](/docs/use/sandbox/), which limits what it can read, write, and reach.
+   Its output becomes a result the model sees on the next request.
 5. **The cycle repeats or ends.** Servo asks the model again with the results
    until a reply has no commands, the turn is interrupted, a limit stops it, or
    an error ends it.
@@ -102,23 +103,24 @@ the terminal. See [Budgets](/docs/use/budgets/).
 Work the model already did stays in the conversation, and the turn is marked
 interrupted.
 
-## Child sessions
+## Agents and nested runs
 
-A command can start a child session to handle part of a task with its own
-conversation and working directory. The parent waits for the child's answer, and
-interrupting the parent's turn interrupts the child at every level below it. A
-child has its own model profile and default reasoning effort, and does not
-inherit an explicit effort override from its parent.
+A command can hand part of a task to another session, which has its own
+conversation and working directory. There are two ways:
 
-A child follows its parent's
-[permissions](/docs/use/sandbox-and-permissions/#what-agents-may-run) and has no
-prompt of its own. When an agent's command needs your answer, the question comes to the
-session you have open. For any other child, the command is refused.
+- An [agent](/docs/use/agents/) works beside your session. Your turn goes on, and
+  the agent's answer joins the next model request, or starts a turn when your
+  session is idle. Interrupting your turn leaves its agents working.
+- A nested run is a `servo run` that a command starts. The command waits for its
+  answer, and interrupting your turn interrupts the run and any run below it.
 
-An [agent](/docs/use/agents/) is a child session that works beside its parent. The
-parent's turn goes on, and the agent's answer joins the next model request, or
-starts a turn when the session is idle. Interrupting the parent's turn leaves its
-agents working.
+Both follow your session's
+[permissions](/docs/use/permissions/#what-agents-may-run) and have no prompt of
+their own. When an agent's command needs your answer, the question comes to the
+session you have open. In a nested run, the command is refused.
+
+Each has its own model and default reasoning effort. An effort you set for your
+session does not carry over.
 
 ## Recap
 
