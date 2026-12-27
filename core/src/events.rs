@@ -4,7 +4,7 @@
 //! counter, so the core stamps them here: `seq` starts at 1 and is gap-free over
 //! the committed events only, and a transient delta carries neither.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,12 +15,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use futures::StreamExt;
 use futures::stream;
 use servo_agent_sdk::{
-    CommittedPayload, Error, Event, EventPayload, QueuedInput, SessionId, SessionSnapshot,
-    TransientPayload, UnsentInput,
+    ApprovalId, CommittedPayload, Error, Event, EventPayload, QueuedInput, SessionId,
+    SessionSnapshot, TranscriptEntry, TransientPayload, UnsentInput,
 };
 use servo_agent_sdk::{EventStream, HistoryPage, Moment, StreamItem, WatchFrom, Watched};
 use tokio::sync::{broadcast, watch};
 
+mod history;
 mod live;
 
 use crate::attention::by_owner;
@@ -29,6 +30,7 @@ use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 use crate::title::retitle;
+use history::{History, Recorded, Span, Starts, fitting};
 
 pub use servo_agent_sdk::{DiscardEvents, EventSink};
 
@@ -667,17 +669,20 @@ const PAGE_BYTES: usize = 8 * 1024 * 1024;
 /// bound.
 pub const FANOUT_CAPACITY: usize = 1024;
 
+/// How many events a fanout for a session in another process holds at least, once it was
+/// given more.
+const JOINED_EVENTS: usize = 2048;
+
 /// A sink that records a session's events and hands them to every watcher.
 ///
 /// It writes to the sink that owns durability first, so an event a watcher sees
 /// is one the log has, and an event whose write failed is neither recorded nor
 /// broadcast. What it hands the event to next is the frontend, and that is last:
 /// a frontend that refuses the event can cost the session its drawing, not the
-/// record of it, and it is already kept here by then. The committed events are
-/// also kept here: a surface that opens a resumed session has no watcher of its
-/// own yet, and both its first `snapshot` and a replay `subscribe(Some(n))` are
-/// answered from this list rather than from a re-read of the log on the loop's
-/// path.
+/// record of it, and it is already kept here by then. The newest committed events
+/// are also kept here: a surface that opens a resumed session has no watcher of its
+/// own yet, and its first page is answered from them. Older ones are read back from
+/// the log when something asks for them (see [`Fanout::set_log`]).
 pub struct Fanout {
     /// The sink that owns durability, and with it the log's lock. Held behind a
     /// lock so [`Fanout::release`] can let go of it while handles on this fanout
@@ -714,28 +719,13 @@ struct Live {
     event: Arc<Event>,
 }
 
-/// A committed event and the slot it was broadcast in, or `0` for one a resumed
-/// log already held before this fanout existed.
-struct Recorded {
-    at: u64,
-    event: Arc<Event>,
-}
-
-impl Recorded {
-    /// A stored event, which was never broadcast and so holds the slot before
-    /// the first.
-    fn stored(event: Event) -> Self {
-        Self {
-            at: 0,
-            event: Arc::new(event),
-        }
-    }
-}
-
 struct Record {
     /// How many events have been broadcast through `live`.
     sent: u64,
-    committed: Vec<Recorded>,
+    committed: History,
+    /// When each approval was asked for, in milliseconds since the Unix epoch. The
+    /// transcript is folded from payloads, and only the events say when.
+    asked_at: HashMap<ApprovalId, Option<u64>>,
     /// The transcript the committed events fold to, kept up to date as they
     /// land so a snapshot does not refold the log on every call.
     transcript: servo_agent_sdk::Transcript,
@@ -772,71 +762,45 @@ impl Title {
 }
 
 impl Record {
-    /// The `seq` of the last committed event, or 0 before there is one.
-    fn position(&self) -> u64 {
-        self.committed
-            .last()
-            .and_then(|recorded| recorded.event.seq())
-            .unwrap_or(0)
-    }
-
-    /// How many committed events have a `seq` of at most `seq`.
-    fn up_to(&self, seq: u64) -> usize {
-        // Committed sequences only grow, so this is a search rather than a walk
-        // through a long session's history.
-        self.committed
-            .partition_point(|recorded| recorded.event.seq().is_some_and(|at| at <= seq))
-    }
-
     /// Where a page of about `limit` events that ends at index `end` starts.
     fn page_start(&self, end: usize, limit: usize) -> usize {
-        page_start(|at| &self.committed[at].event.payload, end, limit)
+        page_start(|at| self.committed.starts(at), end, limit)
     }
 
-    /// The committed events in the slots `(first, last]`, which are the ones a
-    /// lag can supply from the log instead of losing.
-    fn committed_between(&self, first: u64, last: u64) -> Vec<Event> {
-        // The slots only go up as events arrive, so the two ends are found by
-        // search: a lag recovery that copied every event of a long session while
-        // holding the record would block publication on the same lock, and a
-        // subscriber that keeps lagging would pay for the whole log each time.
-        let from = self
-            .committed
-            .partition_point(|recorded| recorded.at <= first);
-        let to = self
-            .committed
-            .partition_point(|recorded| recorded.at <= last);
-        self.committed[from..to]
-            .iter()
-            .map(|recorded| (*recorded.event).clone())
-            .collect()
+    /// Remember when an approval was asked for.
+    fn note_asked(&mut self, event: &Event) {
+        if let EventPayload::ApprovalRequested { approval_id, .. } = &event.payload {
+            let stamp = event.stamp.as_ref();
+            let at = stamp.and_then(|at| crate::clock::millis_of(&at.ts));
+            self.asked_at.insert(approval_id.clone(), at);
+        }
     }
 }
 
-/// Where a page of about `limit` events that ends at index `end` starts, `at` being what is
-/// at an index.
+/// Where a page of about `limit` events that ends at index `end` starts, `at` saying
+/// whether one can start at an index.
 ///
 /// A page is folded on its own, so it may not start inside a call. It starts at a turn or a
 /// person's command where one is near enough, and otherwise, in a turn longer than a page,
 /// at one of its requests: by then every call before it has its result.
-fn page_start<'a>(at: impl Fn(usize) -> &'a EventPayload, end: usize, limit: usize) -> usize {
+fn page_start(at: impl Fn(usize) -> Starts, end: usize, limit: usize) -> usize {
     let target = end.saturating_sub(limit.max(1));
     let far = target.saturating_sub(limit);
-    let nearest = |from: usize, starts: fn(&EventPayload) -> bool| {
+    let nearest = |from: usize, starts: fn(Starts) -> bool| {
         (from..=target).rev().find(|index| starts(at(*index)))
     };
     if target == 0 {
         return 0;
     }
-    nearest(far, opens_work)
-        .or_else(|| nearest(0, |payload| opens_work(payload) || asks_anew(payload)))
+    nearest(far, |starts| starts == Starts::Work)
+        .or_else(|| nearest(0, |starts| starts != Starts::Nothing))
         .unwrap_or(0)
 }
 
 /// The page of about `limit` of the newest `events`, or fewer that are long, which are all
 /// that a log holds.
 pub(crate) fn newest_page(mut events: Vec<Event>, limit: usize) -> HistoryPage {
-    let start = page_start(|at| &events[at].payload, events.len(), limit);
+    let start = page_start(|at| Starts::of(&events[at].payload), events.len(), limit);
     let events: Vec<_> = events.drain(start..).map(Arc::new).collect();
     page_of(&events, start > 0)
 }
@@ -845,7 +809,7 @@ pub(crate) fn newest_page(mut events: Vec<Event>, limit: usize) -> HistoryPage {
 /// long. It starts where a page may, so what is there can be folded on its own.
 pub(crate) fn around_page(mut events: Vec<Event>, seq: u64, limit: usize) -> HistoryPage {
     let through = events.partition_point(|event| event.seq().is_none_or(|at| at <= seq));
-    let start = page_start(|at| &events[at].payload, through, limit / 2);
+    let start = page_start(|at| Starts::of(&events[at].payload), through, limit / 2);
     let before: Vec<_> = events.drain(start..through).map(Arc::new).collect();
     let mut page = page_of(&before, start > 0);
     let mut size = 0;
@@ -877,7 +841,9 @@ fn asks_anew(payload: &EventPayload) -> bool {
 /// A page of the newest of `events` that fit in one, with `more` before them or not.
 /// Made after the lock on the record is let go, since it copies them.
 fn page_of(events: &[Arc<Event>], more: bool) -> HistoryPage {
-    let start = fitting(events);
+    let sizes = events.iter().enumerate().rev();
+    let sizes = sizes.map(|(at, event)| (at, written(event), Starts::of(&event.payload)));
+    let start = fitting(sizes).unwrap_or(0);
     HistoryPage::new(
         events[start..]
             .iter()
@@ -885,27 +851,6 @@ fn page_of(events: &[Arc<Event>], more: bool) -> HistoryPage {
             .collect(),
         more || start > 0,
     )
-}
-
-/// Where the newest of `events` that fit in a page start: at a turn if one does, else at
-/// a round. The newest round is given whole, however long it is.
-fn fitting(events: &[Arc<Event>]) -> usize {
-    let mut size = 0;
-    let (mut turn, mut round) = (None, None);
-    for (at, event) in events.iter().enumerate().rev() {
-        size += written(event);
-        if size > PAGE_BYTES
-            && let Some(start) = turn.or(round)
-        {
-            return start;
-        }
-        if opens_work(&event.payload) {
-            turn = Some(at);
-        } else if asks_anew(&event.payload) {
-            round = Some(at);
-        }
-    }
-    0
 }
 
 /// How many bytes `event` is as JSON.
@@ -928,13 +873,6 @@ fn written(event: &Event) -> usize {
     // What cannot be written is not sent either.
     let _ = serde_json::to_writer(&mut count, event);
     count.0
-}
-
-fn shared(recorded: &[Recorded]) -> Vec<Arc<Event>> {
-    recorded
-        .iter()
-        .map(|recorded| Arc::clone(&recorded.event))
-        .collect()
 }
 
 impl fmt::Debug for Fanout {
@@ -967,22 +905,25 @@ impl Fanout {
         let transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
         let title = Title::of(&history);
         let used = history.iter().any(|event| by_owner(&event.payload));
-        let committed = history.into_iter().map(Recorded::stored).collect();
+        let mut record = Record {
+            sent: 0,
+            committed: History::default(),
+            asked_at: HashMap::new(),
+            transcript,
+            live: live::Live::default(),
+            queue_told: 0,
+            attention_told: None,
+            title,
+            used,
+        };
+        history.iter().for_each(|event| record.note_asked(event));
+        record.committed = History::stored(history);
         Arc::new(Self {
             inner: Mutex::new(Some(inner)),
             forward: Mutex::new(Some(forward)),
             live,
             ended,
-            record: Mutex::new(Record {
-                sent: 0,
-                committed,
-                transcript,
-                live: live::Live::default(),
-                queue_told: 0,
-                attention_told: None,
-                title,
-                used,
-            }),
+            record: Mutex::new(record),
             log: OnceLock::new(),
         })
     }
@@ -1012,6 +953,23 @@ impl Fanout {
         fanout
     }
 
+    /// Hold only the newest events once there are many, and give the `seq` of the first that
+    /// is left when some went. Only for a fanout that is [`joined`](Self::joined), whose
+    /// log another process has.
+    pub(crate) fn let_go_of_old(&self) -> Option<u64> {
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        let len = record.committed.len();
+        if len < 2 * JOINED_EVENTS {
+            return None;
+        }
+        // What is left is folded on its own, so it starts where a page may.
+        let start = record.page_start(len, JOINED_EVENTS);
+        let first = record.committed.forget(start)?;
+        let held = record.committed.held();
+        record.transcript = servo_agent_sdk::Transcript::from_events_ref(held);
+        Some(first)
+    }
+
     /// Say that `dropped` events were lost on their way here. A watcher is told with the
     /// next one.
     pub(crate) fn lost(&self, dropped: u64) {
@@ -1020,24 +978,33 @@ impl Fanout {
     }
 
     /// Put a stored session's history ahead of whatever was committed here since
-    /// it was built, moving the events in rather than holding a second copy.
+    /// it was built. Only the newest are held when the log has been [set](Fanout::set_log).
     pub fn restore_history(&self, history: Vec<Event>) {
-        let mut transcript = servo_agent_sdk::Transcript::from_events_ref(&history);
+        self.restore_history_of(history, &[]);
+    }
+
+    /// The same for a session that holds `entries`, which are not held a second time.
+    pub fn restore_history_of(&self, history: Vec<Event>, entries: &[Arc<TranscriptEntry>]) {
+        let mut transcript = servo_agent_sdk::Transcript::new();
+        // Not only at the end: by then it would have been in memory twice.
+        for some in history.chunks(256) {
+            for event in some {
+                transcript.apply(&event.payload);
+            }
+            transcript.share(entries);
+        }
+        transcript.finish();
         let mut title = Title::of(&history);
         let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        for recorded in &record.committed {
-            transcript.apply(&recorded.event.payload);
-            title.apply(&recorded.event.payload);
+        for event in record.committed.held() {
+            transcript.apply(&event.payload);
+            title.apply(&event.payload);
         }
         record.transcript = transcript;
         record.title = title;
         record.used |= history.iter().any(|event| by_owner(&event.payload));
-        let since = std::mem::take(&mut record.committed);
-        record.committed = history
-            .into_iter()
-            .map(Recorded::stored)
-            .chain(since)
-            .collect();
+        history.iter().for_each(|event| record.note_asked(event));
+        record.committed.restore(history, self.log());
     }
 
     /// The snapshot the committed events fold to, without refolding them.
@@ -1045,22 +1012,18 @@ impl Fanout {
     pub fn snapshot(&self) -> SessionSnapshot {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         let mut snapshot = record.transcript.snapshot();
-        if snapshot.approvals.is_empty() {
-            return snapshot;
-        }
-        // The transcript is folded from payloads, and only the events say when.
-        for recorded in &record.committed {
-            let EventPayload::ApprovalRequested { approval_id, .. } = &recorded.event.payload
-            else {
-                continue;
-            };
-            let mut approvals = snapshot.approvals.iter_mut();
-            if let Some(approval) = approvals.find(|one| one.approval_id == *approval_id) {
-                let stamp = recorded.event.stamp.as_ref();
-                approval.at_unix_ms = stamp.and_then(|at| crate::clock::millis_of(&at.ts));
-            }
+        for approval in &mut snapshot.approvals {
+            let asked = record.asked_at.get(&approval.approval_id);
+            approval.at_unix_ms = asked.copied().flatten();
         }
         snapshot
+    }
+
+    /// Hold the conversation together with the session it is of, whose `entries` these are,
+    /// where both say the same.
+    pub(crate) fn share(&self, entries: &[Arc<TranscriptEntry>]) {
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.transcript.share(entries);
     }
 
     /// What the session is doing now, in a few words, from the last thing it
@@ -1070,9 +1033,8 @@ impl Fanout {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         record
             .committed
-            .iter()
-            .rev()
-            .find_map(|recorded| match &recorded.event.payload {
+            .newest()
+            .find_map(|payload| match payload {
                 EventPayload::TurnFinished { .. } => Some(None),
                 EventPayload::ToolStarted {
                     command,
@@ -1092,13 +1054,11 @@ impl Fanout {
             .flatten()
     }
 
-    /// What `read` makes of the newest committed event that it makes anything of.
+    /// What `read` makes of the newest committed event that it makes anything of, among
+    /// those held in memory.
     pub(crate) fn newest<T>(&self, read: impl FnMut(&EventPayload) -> Option<T>) -> Option<T> {
         let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        let payloads = record.committed.iter().rev();
-        payloads
-            .map(|recorded| &recorded.event.payload)
-            .find_map(read)
+        record.committed.newest().find_map(read)
     }
 
     /// The messages nobody has read: those that wait, and those that were not sent.
@@ -1154,6 +1114,9 @@ impl Fanout {
     /// Say where the log this fanout records for is kept, so a surface that shows
     /// the session as it is stored can read the lines behind the events. Said once:
     /// a later call is ignored, because the log does not move.
+    ///
+    /// The log must hold every event committed here, one to a line, once the write of it
+    /// is done: old events are let go of, and read from there.
     pub fn set_log(&self, path: PathBuf) {
         let _ = self.log.set(path);
     }
@@ -1164,42 +1127,36 @@ impl Fanout {
         self.log.get().map(PathBuf::as_path)
     }
 
-    /// The committed events, in the order the log has them.
+    /// The committed events, in the order the log has them. Reads the log of a long
+    /// session.
     #[must_use]
     pub fn committed(&self) -> Vec<Event> {
-        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        record
-            .committed
-            .iter()
-            .map(|recorded| (*recorded.event).clone())
-            .collect()
+        self.committed_since(None)
     }
 
     /// The committed events after `after`, which is what a replay owes a reader.
     #[must_use]
     pub fn committed_since(&self, after: Option<u64>) -> Vec<Event> {
-        let after = after.unwrap_or(0);
-        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-        // Committed sequences only grow, so the first event after `after` is found
-        // by search rather than by walking a long session's history.
-        let from = record
-            .committed
-            .partition_point(|recorded| recorded.event.seq().is_some_and(|seq| seq <= after));
-        record.committed[from..]
-            .iter()
-            .filter(|recorded| recorded.event.seq().is_some_and(|seq| seq > after))
-            .map(|recorded| (*recorded.event).clone())
-            .collect()
+        let span = {
+            let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+            self.span_since(&record, after.unwrap_or(0))
+        };
+        span.into_events()
+    }
+
+    fn span_since(&self, record: &Record, after: u64) -> Span {
+        let committed = &record.committed;
+        committed.span(committed.up_to(after), committed.len(), self.log())
     }
 
     /// The session at one moment, and its events from exactly there.
     pub fn watch(self: &Arc<Self>, from: WatchFrom) -> Result<Watched, Error> {
         let ended = self.ended.subscribe();
-        let (page, more, moment, watching) = {
+        let (page, moment, watching) = {
             // One hold for the page, what is under way, and the receiver, so no event
             // falls between what the watcher is told now and what it is told next.
             let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-            let position = record.position();
+            let position = record.committed.position();
             let start = match from {
                 WatchFrom::Newest(limit) => record.page_start(record.committed.len(), limit),
                 WatchFrom::After(seq) if seq > position => {
@@ -1207,7 +1164,7 @@ impl Fanout {
                         "the session's last event is {position}, which is before {seq}"
                     )));
                 }
-                WatchFrom::After(seq) => record.up_to(seq),
+                WatchFrom::After(seq) => record.committed.up_to(seq),
                 _ => {
                     return Err(Error::Invalid(
                         "a session cannot be watched from there".to_owned(),
@@ -1228,14 +1185,12 @@ impl Fanout {
                 seen: record.sent,
                 pending: VecDeque::new(),
             };
-            (
-                shared(&record.committed[start..]),
-                start > 0,
-                moment,
-                watching,
-            )
+            let end = record.committed.len();
+            let page = record.committed.page_span(start, end, self.log());
+            (page, moment, watching)
         };
         let mut moment = moment;
+        let (page, more) = page.read();
         moment.page = page_of(&page, more);
         Ok(Watched::new(
             moment,
@@ -1247,12 +1202,13 @@ impl Fanout {
     /// before `before`.
     #[must_use]
     pub fn history(&self, before: u64, limit: usize) -> HistoryPage {
-        let (events, more) = {
+        let span = {
             let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
-            let end = record.up_to(before.saturating_sub(1));
+            let end = record.committed.up_to(before.saturating_sub(1));
             let start = record.page_start(end, limit);
-            (shared(&record.committed[start..end]), start > 0)
+            record.committed.page_span(start, end, self.log())
         };
+        let (events, more) = span.read();
         page_of(&events, more)
     }
 
@@ -1302,29 +1258,13 @@ impl Fanout {
             // last one it could have been given.
             let seen = record.sent;
             let live = self.live.subscribe();
-            let backlog: Vec<Event> = match since {
-                Some(after) => {
-                    let from = record.committed.partition_point(|recorded| {
-                        recorded.event.seq().is_some_and(|seq| seq <= after)
-                    });
-                    record.committed[from..]
-                        .iter()
-                        .filter(|recorded| recorded.event.seq().is_some_and(|seq| seq > after))
-                        .map(|recorded| (*recorded.event).clone())
-                        .collect()
-                }
-                None => Vec::new(),
-            };
-            let watermark = match since {
-                Some(after) => backlog.last().and_then(|event| event.seq()).or(Some(after)),
-                None => record
-                    .committed
-                    .last()
-                    .and_then(|recorded| recorded.event.seq()),
-            };
+            let position = record.committed.position();
+            let backlog = since.map(|after| self.span_since(&record, after));
+            let watermark = since.map_or(position, |after| after.max(position));
             drop(record);
             (live, backlog, watermark, seen)
         };
+        let backlog = backlog.unwrap_or_default().into_events();
         let replay = backlog.into_iter().map(|event| StreamItem::Event {
             event: Box::new(event),
             queued_at_unix_us: None,
@@ -1333,7 +1273,7 @@ impl Fanout {
             fanout: Arc::clone(self),
             live,
             ended,
-            watermark,
+            watermark: Some(watermark),
             seen,
             pending: VecDeque::new(),
         };
@@ -1391,10 +1331,12 @@ impl EventSink for Fanout {
             record.transcript.apply(&shared.payload);
             record.title.apply(&shared.payload);
             record.used |= by_owner(&shared.payload);
-            record.committed.push(Recorded {
+            record.note_asked(&shared);
+            let recorded = Recorded {
                 at,
                 event: Arc::clone(&shared),
-            });
+            };
+            record.committed.push(recorded, self.log());
         }
         let queued_at_unix_us = unix_us();
         let _ = self.live.send(Live {
@@ -1496,8 +1438,12 @@ impl Watching {
             let attention = attention.filter(|(at, _)| lost(*at));
             let attention = attention.map(|(_, event)| Event::clone(event));
             let again: Vec<Event> = queue.into_iter().chain(attention).collect();
-            (record.committed_between(first, last), again)
+            // The slots only go up as events arrive, so the two ends are found by search.
+            let committed = &record.committed;
+            let (from, to) = (committed.up_to_slot(first), committed.up_to_slot(last));
+            (committed.span(from, to, self.fanout.log()), again)
         };
+        let replayed = replayed.into_events();
         let count = u64::try_from(replayed.len() + again.len()).unwrap_or(u64::MAX);
         for event in replayed {
             if let Some(seq) = event.seq() {

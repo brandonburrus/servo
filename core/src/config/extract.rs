@@ -2008,13 +2008,14 @@ fn extract_storage(session: &Value, origins: &Origins) -> Result<StorageConfig, 
     let path = key("session.storage.over_limit");
     storage.over_limit = match string_field(block, "over_limit", origins, &path)?.as_deref() {
         None | Some("trim") => OverLimit::Trim,
+        Some("delete") => OverLimit::Delete,
         Some("warn") => OverLimit::Warn,
         Some(other) => {
             return Err(located(
                 origins,
                 &path,
                 format!("session.storage.over_limit is {other:?}, which it cannot be"),
-                "set session.storage.over_limit to trim or warn",
+                "set session.storage.over_limit to trim, delete, or warn",
             ));
         }
     };

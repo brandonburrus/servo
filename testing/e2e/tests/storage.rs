@@ -7,7 +7,7 @@ use std::process::Output;
 use std::time::Duration;
 
 use serde_json::Value;
-use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, says, wait_until};
+use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, runs_within, says, wait_until};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -424,4 +424,79 @@ fn a_file_that_is_too_large_is_not_captured() {
     );
     let dir = work.home.join("sessions").join(work.session_of("write"));
     assert_eq!(restore_points(&dir), Vec::<String>::new());
+}
+
+/// Told to delete, a start removes whole sessions and names them, but not the one it goes on
+/// in, one that is kept, or one with work in its worktree.
+#[test]
+fn a_start_deletes_whole_sessions_only_when_told_to() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![
+        says("one"),
+        says("two"),
+        says("three"),
+        runs("echo draft > draft.txt"),
+        says("four"),
+        slowly("again"),
+    ]);
+    let run = |args: &[&str]| worked(servo(&work, &mock, false, args));
+    run(&["run", "goes on"]);
+    run(&["run", "is kept"]);
+    run(&["run", "may go"]);
+    run(&["run", "--worktree=draft", "has work"]);
+    let id = |task: &str| work.session_of(task);
+    let there = |id: &str| work.home.join("sessions").join(id).exists();
+    let (goes_on, kept, free, busy) = (id("goes on"), id("is kept"), id("may go"), id("has work"));
+    run(&["session", "keep", &kept]);
+    for id in [&goes_on, &kept, &free, &busy] {
+        age(&work, &work.home.join("sessions").join(id));
+    }
+
+    let limit = "session.storage.limit=1KB";
+    let delete = "session.storage.over_limit=delete";
+    let options = ["-c", limit, "-c", delete];
+    let resumed = [&options[..], &["run", "--resume", &goes_on, "more"]].concat();
+    let said = err(&run(&resumed));
+
+    assert!(
+        said.contains("deleted 1 session with its conversation"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&free) && said.contains("uncommitted work"),
+        "{said}"
+    );
+    assert!(!there(&free));
+    assert!(there(&goes_on) && there(&kept) && there(&busy));
+}
+
+/// Whatever a command prints goes to the disk, so it costs the process next to nothing.
+/// A build for tests takes minutes over a gigabyte, so this prints less and holds the
+/// process to a part of that.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_command_prints_is_not_held_in_memory() {
+    const PRINTED_KB: u64 = 12 * 1024;
+    let work = Workspace::repo();
+    let print = |kb: u64| format!("yes 'one of very many lines' | head -c {}", kb * 1024);
+    let mock = Mock::start(vec![
+        runs_within(60, &print(256)),
+        runs_within(60, &print(PRINTED_KB)),
+        slowly("printed"),
+    ]);
+    let running = work.spawn(&mock, &["run", "print a lot"]);
+    let peak = || {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", running.pid()));
+        let status = status.expect("it still runs");
+        let most = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+        let most = most.and_then(|most| most.trim().strip_suffix(" kB"));
+        let most: u64 = most.and_then(|most| most.parse().ok()).expect("its peak");
+        most
+    };
+    wait_until("a little is printed", || mock.received() == 2);
+    let before = peak();
+    wait_until("a lot is printed", || mock.received() == 3);
+    let grew = peak() - before;
+    assert!(grew < PRINTED_KB / 2, "{grew} kB more than {before} kB");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }

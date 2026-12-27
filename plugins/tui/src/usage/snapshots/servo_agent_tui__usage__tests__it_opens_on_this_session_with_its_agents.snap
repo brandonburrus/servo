@@ -1,0 +1,34 @@
+---
+source: plugins/tui/src/usage/tests.rs
+expression: surface.wide()
+---
+ ~/src/shop
+ ╭ Usage · $0.5400 ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Usage › This session                                                                                               │
+ │ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ This session  This project  All sessions                                                                           │
+ │ Round invoice totals, with 1 agent                                                                       1 message │
+ │                                                                                                                    │
+ │ Model                                                    Requests      Input     Output    From cache         Cost │
+ │ ≡ Total                                                         6       120k       3.6k           75%      $0.5400 │
+ │                                                                                                                    │
+ │   Sonnet 5                                                      3      40.0k       1.2k           75%      $0.4000 │
+ │   Haiku 5                                                       3      80.0k       2.4k           75%      $0.1400 │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ │                                                                                                                    │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ a/model                                                                     Enter Split in /cost  Tab Scope  Esc Close

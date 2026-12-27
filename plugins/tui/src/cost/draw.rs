@@ -18,7 +18,7 @@ use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
     Around, BESIDE, DOT, Drawn, MIN_HEIGHT, MIN_WIDTH, ROOMY, Spans, asked, bold, left_edge,
-    row_of, sides, trail, wrapped,
+    row_of, sides, text, trail, window, wrapped,
 };
 use crate::picker;
 
@@ -37,7 +37,8 @@ const BAR: usize = 40;
 const SAID: usize = 3;
 
 /// Where a price is set.
-const PRICING: &str = "https://getservo.dev/reference/configuration/config-json/#pricing";
+pub(crate) const PRICING: &str =
+    "https://getservo.dev/reference/configuration/config-json/#pricing";
 
 /// The least columns for the details beside the list.
 pub(super) const ROOM: u16 = BESIDE as u16;
@@ -128,13 +129,6 @@ fn empty(screen: &Screen) -> &str {
         }
         None => "",
     }
-}
-
-fn text(said: &str, role: Role, width: usize, palette: &Palette) -> Vec<Drawn> {
-    wrapped(said, width)
-        .into_iter()
-        .map(|row| Drawn::plain(vec![Span::styled(row, palette.style(role))]))
-        .collect()
 }
 
 /// The top edge: what everything cost, and how much of the limit that is.
@@ -240,7 +234,7 @@ fn is_agent(report: &SpendingReport, place: &Place) -> bool {
     sum::session(report, id).is_some_and(|session| session.above.is_some())
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     plain(&text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
@@ -267,17 +261,6 @@ fn named(report: &SpendingReport, place: &Place, names: &ModelNames) -> String {
         name if name.is_empty() => "Untitled".to_owned(),
         name => name,
     }
-}
-
-/// `rows` from about `first` on, `room` of them, where that begins, and which those are
-/// when they are not all.
-fn window(rows: Vec<Drawn>, first: usize, room: usize) -> (Vec<Drawn>, usize, Option<String>) {
-    let total = rows.len();
-    let first = first.min(total.saturating_sub(room));
-    let mut shown: Vec<Drawn> = rows.into_iter().skip(first).take(room).collect();
-    let range = picker::range(first, first + shown.len().max(1) - 1, total);
-    shown.resize_with(room, Drawn::blank);
-    (shown, first, range)
 }
 
 /// The list, `room` rows of it, and which of the rows those are when they are not all.
@@ -712,7 +695,7 @@ fn clipped(mut rows: Vec<String>, width: usize) -> Vec<String> {
 }
 
 /// A count at a glance, which over a session goes into the millions.
-fn tokens(count: u64) -> String {
+pub(crate) fn tokens(count: u64) -> String {
     match count {
         0..1_000_000 => crate::view::count(count),
         _ => format!("{:.2}M", count as f64 / 1_000_000.0),

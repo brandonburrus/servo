@@ -3579,6 +3579,8 @@ async fn only_a_running_persons_command_can_name_a_secret() {
 
     let (running, token) = persons_command(&dispatcher);
     refused(dispatcher.token()).await;
+    let job = dispatcher.issue(Caller::new(Origin::Owner, None, CancellationToken::new()));
+    refused(&job.env[0].1).await;
     drop(running);
     refused(&token).await;
 

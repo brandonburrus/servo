@@ -2061,9 +2061,13 @@ impl Server {
     }
 
     /// Whether `caller` is the person's command that is running, and says so with
-    /// the token that command was given: the session's own speaks for any call.
+    /// the token that command was given: the session's own speaks for any call. A job it
+    /// started is the person's too, has no call, and is not that command.
     fn by_person(&self, caller: &Caller, given: &str) -> bool {
-        caller.origin == Origin::Owner && caller.is_live() && !self.is_own(given)
+        caller.origin == Origin::Owner
+            && caller.call_id.is_some()
+            && caller.is_live()
+            && !self.is_own(given)
     }
 
     /// Whether `given` is the session's own token, which no command is handed.

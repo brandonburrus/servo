@@ -197,3 +197,74 @@ fn a_sandboxed_agent_in_a_worktree_cannot_read_what_the_owner_guards() {
     assert!(!told.contains("guarded where"), "{told}");
     assert!(!told.contains("owner only"), "{told}");
 }
+
+/// Runs `command` in the session that was given `do it`, which somebody opens directly,
+/// and gives back why it was refused.
+fn opened(workspace: &Workspace, command: &str) -> Vec<String> {
+    let resume = format!("-r={}", workspace.session_of("do it"));
+    let mock = Mock::start(vec![
+        to("do it", runs(command)),
+        to("do it", says("it was refused")),
+    ]);
+    workspace.servo(&mock, &["run", &resume, "go on"]);
+    refused(workspace, "do it")
+}
+
+/// The mode was chosen with a flag, so only the log of the session at the top says it.
+#[test]
+fn an_agents_session_that_is_opened_keeps_the_mode_of_the_one_that_started_it() {
+    let workspace = permitting(
+        Workspace::new(),
+        "none",
+        &json!({"commands": {"agent": "allow"}}),
+    );
+    let mock = Mock::start(vec![
+        to("lead it", runs("agent run 'do it'")),
+        to("do it", says("nothing yet")),
+        to("lead it", says("done")),
+    ]);
+    workspace.succeeds(&mock, &["run", "--permissions", "manual", "lead it"]);
+
+    let reasons = opened(&workspace, "touch made");
+
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(reasons[0].contains("nobody can give it"), "{reasons:?}");
+    assert!(!workspace.project.join("made").exists());
+
+    let resume = format!("-r={}", workspace.session_of("do it"));
+    let mock = Mock::start(Vec::new());
+    let looser = workspace.servo(&mock, &["run", "--permissions", "all", &resume, "go on"]);
+    assert!(!looser.status.success(), "{looser:?}");
+    assert!(stderr(&looser).contains("cannot be looser"), "{looser:?}");
+}
+
+/// A file that git ignores is in no worktree, so what it asks for is in no config that an
+/// agent in one has.
+#[test]
+fn an_agents_session_that_is_opened_keeps_the_entries_of_the_project_that_started_it() {
+    let workspace = Workspace::repo();
+    workspace.write(".git/info/exclude", ".servo.json\nsecrets/\n");
+    workspace.write("secrets/key", "owner only\n");
+    let asked = json!({"permissions": {
+        "commands": {"touch": "deny"},
+        "files": {"secrets/**": {"read": "deny"}},
+    }});
+    workspace.write(".servo.json", &asked.to_string());
+    let mock = Mock::start(vec![
+        to("lead it", runs("agent run --worktree --name w 'do it'")),
+        // Its worktree is kept when it is on no branch.
+        to("do it", runs("git checkout --quiet --detach")),
+        to("do it", says("nothing yet")),
+        to("lead it", says("done")),
+    ]);
+    workspace.succeeds(&mock, &["trust", "grant"]);
+    workspace.succeeds(&mock, &["run", "lead it"]);
+
+    let reasons = opened(&workspace, "touch made");
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(reasons[0].contains("\"touch\""), "{reasons:?}");
+    let key = workspace.project.join("secrets/key");
+    let reasons = opened(&workspace, &format!("cat '{}'", key.display()));
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    assert!(reasons[1].contains("secrets/key"), "{reasons:?}");
+}

@@ -105,3 +105,54 @@ fn a_colour_that_names_no_target_is_cleared_and_links_nothing() {
             .all(|cell| cell.underline_color == Color::Reset)
     );
 }
+
+#[test]
+fn a_bare_address_is_found_without_the_sentence_around_it() {
+    for (text, expected) in [
+        ("https://a.dev/pull/271", vec!["https://a.dev/pull/271"]),
+        ("Open HTTPS://a.dev.", vec!["HTTPS://a.dev"]),
+        (
+            "(see http://localhost:3000/x?a=1&b=2#c), then",
+            vec!["http://localhost:3000/x?a=1&b=2#c"],
+        ),
+        (
+            "https://a.dev/Rust_(game) is",
+            vec!["https://a.dev/Rust_(game)"],
+        ),
+        ("[https://a.dev/x_y]: it's", vec!["https://a.dev/x_y"]),
+        ("'https://a.dev'!", vec!["https://a.dev"]),
+        ("\"https://a.dev\"", vec!["https://a.dev"]),
+        (
+            "“https://a.dev”、https://b.dev。",
+            vec!["https://a.dev", "https://b.dev"],
+        ),
+        ("https://a.dev/日本 x", vec!["https://a.dev/日本"]),
+        (
+            "https://a.dev/?to=https://b.dev",
+            vec!["https://a.dev/?to=https://b.dev"],
+        ),
+        ("ssh://a https://b.dev", vec!["https://b.dev"]),
+    ] {
+        let found: Vec<&str> = addresses(text).into_iter().map(|at| &text[at]).collect();
+        assert_eq!(found, expected, "{text}");
+    }
+}
+
+#[test]
+fn nothing_but_a_web_address_is_found() {
+    for text in [
+        "",
+        "://",
+        "https://",
+        "https:// a.dev",
+        "https://...",
+        "file:///etc/passwd",
+        "git+https://a.dev",
+        "xhttps://a.dev",
+        "vscode://x",
+        "a.dev/x",
+        "mailto:a@b.dev",
+    ] {
+        assert!(addresses(text).is_empty(), "{text}");
+    }
+}

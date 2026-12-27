@@ -1,6 +1,7 @@
 use servo_agent_core::SessionStore;
 use servo_agent_sdk::{
-    AttentionKind, Ended, Input, Preview, RunningState, SessionLibrary as _, WatchFrom,
+    AttentionKind, Ended, Input, Preview, RunningState, SessionLibrary as _, UsageNews, UsageQuery,
+    WatchFrom,
 };
 
 use super::*;
@@ -208,6 +209,43 @@ fn a_task_starts_a_session_in_a_folder_with_nobody_there() {
             let nowhere = root.join("nowhere");
             let refused = sessions.start(&nowhere, "write it").await;
             refused.expect_err("there is no such folder");
+        },
+    );
+}
+
+#[test]
+fn what_sessions_used_is_added_up_unless_the_plugin_is_off() {
+    at_home(
+        "host::hosted::tests::library::what_sessions_used_is_added_up_unless_the_plugin_is_off",
+        |root| async move {
+            use futures::StreamExt as _;
+            let project = root.join("project");
+            store_session(&root, STORED, &project.to_string_lossy());
+            let sessions = hosted(&root);
+            for query in [
+                UsageQuery::new(),
+                UsageQuery::new().with_project(Some(project.clone())),
+            ] {
+                let news = sessions.usage(query).await.expect("it is read");
+                let news: Vec<_> = news.collect().await;
+                let Some(Ok(UsageNews::Report(report))) = news.last() else {
+                    panic!("a report comes last: {news:?}");
+                };
+                assert_eq!(report.sessions, 1);
+            }
+
+            let config = root.join("home/.servo/config.json");
+            std::fs::write(&config, r#"{"budgeting": {"disabled": true}}"#).expect("written");
+            let news = sessions
+                .usage(UsageQuery::new())
+                .await
+                .expect("it is asked");
+            let news: Vec<_> = news.collect().await;
+            let [Err(error)] = news.as_slice() else {
+                panic!("it is refused: {news:?}");
+            };
+            let said = error.to_string();
+            assert!(said.contains("the budgeting plugin is off"), "{said}");
         },
     );
 }

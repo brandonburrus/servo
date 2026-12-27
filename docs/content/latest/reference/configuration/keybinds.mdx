@@ -179,6 +179,16 @@ Servo has no click or drag actions. While it holds the mouse, most terminals sti
 text with `Shift` held (`Option` on some macOS terminals); `/copy` copies the
 last reply without selecting.
 
+### Open a link
+
+Your terminal opens the links in a reply, not Servo. Because Servo holds the
+mouse, add `Shift` to the keys your terminal uses for links:
+
+| Terminal | Open a link |
+|---|---|
+| Ghostty | `Cmd+Shift` and click on macOS, `Ctrl+Shift` and click on Linux |
+| kitty | `Ctrl+Shift` and click |
+
 ## Completion
 
 The completion list opens while the text under the cursor is naming something it
@@ -506,6 +516,19 @@ The screen that [`/cost`](/reference/slash-commands/cost/) opens has its own key
 | `Esc` / `Ctrl+C` | Go back to the list, or close the screen. |
 | [Scrolling keys](#scrolling-everywhere) | Scroll the details, or move through the list when it is alone on the screen. |
 
+## Usage
+
+The screen that [`/usage`](/reference/slash-commands/usage/) opens has its own keys.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between rows, wrapping at the ends. |
+| `Enter` | Show the days of a model or the models of a day. On this session, open `/cost`. |
+| `Tab` / `Shift+Tab` | Show the next or previous scope: this session, this project, or all sessions. |
+| `Left` / `Right` | Choose a shorter or longer period. |
+| `Esc` / `Ctrl+C` | Stop reading, go back, or close the screen. |
+| [Scrolling keys](#scrolling-everywhere) | Move by a row, half a page, or a page, or to either end. |
+
 ## Sessions
 
 The list that [`/sessions`](/reference/slash-commands/sessions/) and `servo -s` open. A
@@ -701,8 +724,8 @@ each action is a key or a list of keys:
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
 - The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`,
-  `question`, `aside`, `force_stop`, `agents`, `diff`, `cost`, and `sessions`. The tables below
-  list every action in each.
+  `question`, `aside`, `force_stop`, `agents`, `diff`, `cost`, `usage`, and `sessions`.
+  The tables below list every action in each.
 
 The status line's hints show your keys: each names the first
 key of its action, and a hint for an action with no key is left out.
@@ -898,6 +921,21 @@ The screen `/cost` opens.
 | `previous_view` | `shift+tab` | | Show the previous view. |
 | `close` | `esc`, `ctrl+c` | Fixed | Go back to the list, or close the screen. |
 
+#### `usage`
+
+The screen `/usage` opens.
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up`, `k` | | Move to the row above. |
+| `next` | `down`, `j` | | Move to the row below. |
+| `open` | `enter` | Fixed | Show the days of a model or the models of a day, or open `/cost`. |
+| `next_scope` | `tab` | | Show the next scope. |
+| `previous_scope` | `shift+tab` | | Show the previous scope. |
+| `shorter` | `left` | | Choose a shorter period. |
+| `longer` | `right` | | Choose a longer period. |
+| `close` | `esc`, `ctrl+c` | Fixed | Stop reading, go back, or close the screen. |
+
 #### `sessions`
 
 The list `/sessions` opens.
@@ -928,8 +966,8 @@ The list `/sessions` opens.
   only `shift`) types text wherever you write or answer a line, so you cannot
   bind one in `prompt`, `transcript`, `completion`, `approval`, or `question`.
   Hold `ctrl` or `alt` with it. You can bind plain characters in `picker`,
-  `aside`, `force_stop`, `agents`, `diff`, and `cost`, where nothing is typed, and in `sessions`,
-  where they are text during a search.
+  `aside`, `force_stop`, `agents`, `diff`, `cost`, and `usage`, where nothing is typed,
+  and in `sessions`, where they are text during a search.
 - **One key, one action.** The prompt and the transcript share the keyboard, so
   a key runs one action across both contexts. The completion list, a picker, the
   approval question, the answer sidebar, the owner question, the force-stop

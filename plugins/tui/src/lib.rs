@@ -68,6 +68,7 @@ mod terminal;
 mod tips;
 mod trace;
 mod upkeep;
+mod usage;
 mod view;
 mod words;
 

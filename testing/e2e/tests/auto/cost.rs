@@ -63,8 +63,10 @@ fn usage_shows_the_reviewer_as_its_own_model_also_after_a_resume() {
 
 #[test]
 fn a_limit_reached_in_the_middle_of_a_script_stops_its_next_command() {
+    // One review passes this limit, and the estimate of a request with the whole
+    // system prompt does not.
     let world = two_commands(World::running(&["sh ./both.sh"], []));
-    let output = world.servo(&["run", "--max-tokens", "900", "go"]);
+    let output = world.servo(&["run", "--max-tokens", "1000", "go"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     assert_eq!(world.reviewed().len(), 1, "{:?}", world.reviewed());
     assert!(!world.has("second"));
@@ -79,7 +81,7 @@ fn a_limit_reached_in_the_middle_of_a_script_stops_its_next_command() {
         ],
         [],
     ));
-    let output = world.servo(&["run", "--max-tokens", "900", "go"]);
+    let output = world.servo(&["run", "--max-tokens", "1000", "go"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     assert_eq!(world.reviewed().len(), 1, "{:?}", world.reviewed());
     assert!(!world.has("second"));
