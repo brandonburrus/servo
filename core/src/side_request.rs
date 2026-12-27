@@ -20,6 +20,7 @@ use crate::config::ReasoningProfile;
 use crate::events::Emitter;
 use crate::permissions::plain_error;
 use crate::plugins::RedactionBoundary;
+use crate::provider::bounded_reply;
 use crate::retry::{RetryPolicy, attempt_with_retry};
 use crate::session::{CONTENT_FILTER_FINISH, ModelChoice, Providers};
 use crate::tree::Bill;
@@ -59,7 +60,7 @@ pub(crate) async fn send(provider: &dyn Provider, request: &ModelRequest) -> Res
     let _stop = cancel.clone().drop_guard();
     provider.prepare().await?;
     let wire = provider.encode(request)?;
-    let mut stream = provider.send(wire, cancel.clone()).await?;
+    let mut stream = bounded_reply(provider.send(wire, cancel.clone()).await?);
     let mut said = Said::default();
     while let Some(delta) = stream.next().await {
         match delta? {

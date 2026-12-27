@@ -30,6 +30,7 @@ use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::blocking::block_on;
 use crate::child::ChildSessions;
+use crate::forks::make_below;
 use crate::sandbox::{self, SandboxPaths};
 use crate::verbs::Load;
 use crate::worktree::{Worktrees, refused};
@@ -44,6 +45,10 @@ const GIT_CONFIG: [&str; 5] = [
     "GIT_CONFIG_SYSTEM",
     "GIT_CONFIG_NOSYSTEM",
 ];
+
+/// How long git gets for each step of committing what an agent left. The agent's end,
+/// `agent stop` and the parent's exit all wait for it.
+const CLOSING_LIMIT_S: u64 = if cfg!(test) { 10 } else { 120 };
 
 /// What git writes in a repository to change a ref.
 const REFS: [&str; 6] = [
@@ -73,6 +78,8 @@ struct Confined {
     grant: Grant,
     files: FileAccess,
     tmp: PathBuf,
+    /// How long each command may take, in seconds.
+    limit_s: u64,
     /// Holds `tmp`.
     _scratch: tempfile::TempDir,
 }
@@ -87,8 +94,7 @@ impl AuditSink for Unheard {
 impl Confined {
     fn run(&self, command: &str) -> Result<String, String> {
         let mut call = ShellCall::new("agent-worktree", command);
-        // As long as a command may take at all.
-        call.timeout_s = Some(u64::MAX);
+        call.timeout_s = Some(self.limit_s);
         call.grant = Some(&self.grant);
         call.files = Some(&self.files);
         let outcome = block_on(self.shell.run(call, &CancellationToken::new()))
@@ -259,6 +265,8 @@ impl Ground {
                     .collect(),
             ),
             tmp,
+            // As long as a command may take at all.
+            limit_s: u64::MAX,
             _scratch: scratch,
         })
     }
@@ -537,7 +545,8 @@ impl Ground {
         session: &SessionId,
         place: &Path,
     ) -> Result<(), Fail> {
-        let tree = agent::Tree::of_fork(held, None, session.as_str())
+        let root = self.worktrees.root().ok();
+        let tree = agent::Tree::of_fork(held, root.as_deref(), session.as_str())
             .map_err(refused)?
             .ok_or_else(|| gone(&held.source))?
             .at(place);
@@ -546,7 +555,9 @@ impl Ground {
 
     /// Remove the worktree of the fork `session` and its branch if nothing was done in it.
     pub(crate) fn end_unused(&self, held: &AgentWorktree, session: &SessionId) -> Result<(), Fail> {
-        let Some(tree) = agent::Tree::of_fork(held, None, session.as_str()).map_err(refused)?
+        let root = self.worktrees.root().ok();
+        let Some(tree) =
+            agent::Tree::of_fork(held, root.as_deref(), session.as_str()).map_err(refused)?
         else {
             return Ok(());
         };
@@ -621,7 +632,12 @@ impl Ground {
                 .and_then(|path| ProjectRoot::resolve(path).ok());
             let confined = path.as_deref().map(|path| {
                 let files = self.permissions.agent_file_rules(path).map_err(unguarded)?;
-                self.confined(Some(path), &[], files, &git_files(path, &held.branch))
+                let own = git_files(path, &held.branch);
+                self.confined(Some(path), &[], files, &own)
+                    .map(|confined| Confined {
+                        limit_s: CLOSING_LIMIT_S,
+                        ..confined
+                    })
             });
             let refs = self.refs(Path::new(&held.source));
             let left = tree.end(
@@ -717,6 +733,39 @@ pub(crate) fn release(
         }
     }
     said
+}
+
+/// The folder of the worktree at `root` that is where `dir` is in its checkout, so that
+/// an agent works in no more of its worktree than its parent does of the project.
+pub(super) fn same_folder(dir: &Path, source: &Path, root: &Path) -> Result<PathBuf, Fail> {
+    let refused = || {
+        Fail::new(
+            format!(
+                "the folder of the worktree {} that matches {} cannot be used",
+                root.display(),
+                dir.display()
+            ),
+            "remove what stands there, or start a new agent",
+        )
+    };
+    // A session that was moved since is in another checkout.
+    let below = match dir.strip_prefix(source) {
+        Ok(below) => below.to_path_buf(),
+        Err(_) => Checkout::detect(dir)
+            .and_then(|checkout| dir.strip_prefix(checkout.root).ok().map(Path::to_path_buf))
+            .ok_or_else(refused)?,
+    };
+    if below.as_os_str().is_empty() {
+        return Ok(root.to_path_buf());
+    }
+    let folder = root.join(&below);
+    make_below(&folder, root);
+    // A link there could lead anywhere, the top of the worktree included.
+    let expected = root.canonicalize().map_err(|_| refused())?.join(&below);
+    match folder.canonicalize() {
+        Ok(real) if real == expected && real.is_dir() => Ok(real),
+        _ => Err(refused()),
+    }
 }
 
 /// Where git keeps what it writes about the checkout of `branch` at `path`. The

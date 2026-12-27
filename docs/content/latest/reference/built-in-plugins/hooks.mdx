@@ -95,6 +95,9 @@ observation-only event ignores a handler's decision.
 | `mcp_elicitation` | MCP server name | Deny the request. |
 | `mcp_elicitation_result` | MCP server name | Observe. |
 
+An [agent](/reference/built-in-plugins/agents/) runs the handlers of the session
+that started it. Handlers that only the folder it works in names do not run for it.
+
 ## Payload and decisions
 
 The payload is one JSON object sent on stdin to a command or as the POST body to

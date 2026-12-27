@@ -641,10 +641,10 @@ fn a_roles_provider_keeps_its_own_endpoint_and_key_when_the_default_has_override
         sources
     };
 
-    let applied = prepare_from(overridden(), Some("other/small"), None).expect("loads");
+    let named = prepare_from(overridden(), Some("other/small"), None).expect("loads");
     assert_eq!(
-        applied.config.endpoint.base_url, "https://gateway.test/v1",
-        "as a default model it would take the default's override"
+        named.config.endpoint.base_url, "https://other.test/v1",
+        "naming another provider's model does not move the override to it"
     );
 
     let loaded = LoadedConfig::read(&overridden()).expect("reads");
