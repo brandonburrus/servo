@@ -2,6 +2,19 @@
 
 ## 2026-12-27
 
+- The owner raised the limit of a [release archive](tech/distribution.md) from 20 to 30 MiB, and release binaries are built for size,
+  since 0.18.1 was over the old limit and did not build on a Mac in 10 minutes.
+- Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
+  `task spec:lint` fails when one has none (`F61`). Seven behaviors had no test and got one. The `#` references wait for `F95`.
+- A command that is stopped takes what it started with it. Its background programs ignored the interrupt and kept running when
+  `bash` exited before the grace period ended, which one of the new tests showed ([shell](tech/agent-loop.md)).
+- A request whose connection drops before the response begins is [retried](tech/providers.md). It ended the turn, which another
+  of the new tests showed.
+- Two lines of the [requirements](product/requirements.md) follow what shipped: a command block never names the file its output was
+  saved to, and a session whose log cannot be written ends and says how to resume it.
+- A pull request runs the tests of the crates it changes and of their dependents, in a CI job for each group of crates
+  ([what a pull request runs](tech/quality.md#what-a-pull-request-runs)). The end-to-end programs are built once for all parts. `main`
+  and release branches still run everything, as the owner asked.
 - A provider's replies and error bodies have [size limits](tech/providers.md), a provider on this machine takes no proxy, and
   `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the owner's own default model, as the owner approved.
 - `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to
@@ -14,6 +27,8 @@
 
 ## 2026-12-26
 
+- The owner ran Copilot Fusion on a real account and asked for `Fusion used <model>` on the [row that closes a turn](DESIGN.md),
+  from the new `served.routed`, the strategy and the models it picked as notices outside the thinking, and for [names](tech/config.md#display-names) of Copilot and its models (`F185`).
 - Servo has its own [icon](tech/docs-site.md), a cog with three spokes and nine teeth that the owner chose, in place of the
   Lucide `cog`. The master SVGs are in `docs/brand/`.
 - The owner chose what the [Mac app](tech/mac-app.md) has in its first release: everything the terminal does with a session, voice

@@ -26,6 +26,12 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
 
+# Named, because only a named `bash` runs with `pipefail`. Without it an archive over
+# the size limit passes, since the step reports what `tee` returned.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: Build ${{ matrix.target }}

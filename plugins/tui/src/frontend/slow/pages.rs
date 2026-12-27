@@ -37,6 +37,7 @@ fn note(message: &str) -> CommittedPayload {
     CommittedPayload::Notice {
         kind: NoticeKind::Feedback,
         message: message.to_owned(),
+        models: Vec::new(),
     }
 }
 

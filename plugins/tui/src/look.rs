@@ -57,7 +57,7 @@ impl App {
     /// Go on with what the programs of the two lines printed for `from`, when this one has
     /// the same lines.
     pub(crate) fn keep_lines(&mut self, from: &mut Self) {
-        self.names = std::mem::take(&mut from.names);
+        self.call_by(std::mem::take(&mut from.names));
         self.line_width = from.line_width;
         if self.look.rows == from.look.rows {
             self.look.read = from.look.read;

@@ -82,8 +82,8 @@ Its second phase, after the release pull request merges:
   `attestations: write` for the attestation. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
-- **The `dist` profile uses 16 codegen units and no LTO**, so that each job stays under the 10 minute
-  cap of [quality](quality.md). Each pair was built from nothing on one machine:
+- **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, so that each
+  job stays under the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:
 
   | Machine | Setting | Build | Binary | Archive |
   |---|---|---|---|---|
@@ -91,9 +91,15 @@ Its second phase, after the release pull request merges:
   | The same | Thin LTO, 16 units | 2m 53s | 34.7 MiB | 15.2 MiB |
   | 4-core Linux, for x86_64 | Thin LTO, 16 units | 5m 22s | 45.4 MiB | 18.9 MiB |
   | The same | No LTO, 16 units | 3m 35s | 46.2 MiB | 19.0 MiB |
+  | The same, version 0.18.1 | No LTO, 16 units | 5m 18s | 76.5 MiB | 30.5 MiB |
+  | The same | For size, 16 units | 4m 13s | 61.4 MiB | 24.2 MiB |
+  | The same | For size, 4 units | 4m 11s | 55.0 MiB | 21.9 MiB |
 
-  On GitHub's Mac runners the whole job took from 6m 06s to 9m 13s in two runs with thin LTO, and 5m 50s
-  and 7m 23s in one run without. Each Linux job took under 5 minutes without. The largest archive is 1.0 MiB under its [limit](#performance-targets).
+  Building for size did not change the first frame (18 and 19 ms) or a keypress (3.5 and 3.6 ms) in three
+  runs of the TUI bench.
+
+  On GitHub's Mac runners 0.18.1 did not finish in 10 minutes with `opt-level = 3`. For size with 16 units,
+  the Apple silicon job took 9m 12s, and the Intel one was stopped at 10 minutes just after it had compiled.
 
 ## The install script
 
@@ -249,7 +255,7 @@ Planned (`F173`).
 |---|---|---|
 | Checking, unpacking, and replacing, without the download | p95 at most 2 seconds | End-to-end test with a local server |
 | Added to the first frame by the daily check | 0 ms | The TUI bench |
-| An archive | At most 20 MiB | The release workflow |
+| An archive | At most 30 MiB | The release workflow |
 
 ## Testing
 
@@ -275,8 +281,9 @@ local server in place of GitHub, through a build of the test binary and never th
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
 | `update.check` is user-only | A project must not decide whether the owner's machine makes a request |
+| An archive of up to 30 MiB, not 20 | The owner's choice, when Servo had grown past 20. Packing with `xz` would ask Linux users to have it installed |
 | `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
-| No LTO for release binaries | Thin LTO took half as long again for an archive of the same size and came within 47 seconds of the job cap, which is not raised. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |
+| Release binaries are built for size, without LTO | Version 0.18.1 did not finish on a Mac under the job cap otherwise. Thin LTO took half as long again for an archive of the same size. Full LTO took 2.6 times as long as thin for an archive 2.7 MiB smaller |
 | No Apple signature yet | It needs a paid developer account. [ADR-0081](../adr/0081-release-binaries-built-in-ci.md) says when to look again |
 
 ## Out of scope
