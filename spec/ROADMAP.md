@@ -90,7 +90,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M10 | Agent visibility | open | none |
 | M11 | Providers | open | `F185` |
 | M12 | Session management | open | `F8`, `F26`, `F135` |
-| M13 | Hardening and release | open | `F62`, `F64`, `F75`, `F76`, `F129` |
+| M13 | Hardening and release | open | `F62`, `F75`, `F76`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
 | M15 | Automations | open | `F100` |
 | M16 | Web interface | open | `F71` |
@@ -113,7 +113,6 @@ Every open feature, by priority, with deferred ones last:
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M12 |  |
 | [F135](roadmap/open/e02-cli.md) | Storage and memory limits | P2 | M12 |  |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
-| [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M13 |  |
 | [F75](roadmap/open/e10-release.md) | Distribution and first run | P2 | M13 |  |
 | [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75`, `F136` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
@@ -178,7 +177,7 @@ Each count links to the file that holds those features:
 | E3 | TUI | [3](roadmap/open/e03-tui.md) | [25](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [10](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [16](roadmap/delivered/e05-plugins.md) |
-| E6 | Evaluation Harness | [3](roadmap/open/e06-evals.md) | [2](roadmap/delivered/e06-evals.md) |
+| E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
