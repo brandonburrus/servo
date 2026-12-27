@@ -60,6 +60,8 @@ struct Live {
     events: EventSubscription,
     /// Billionths of a credit that the current turn was charged.
     turn_credits: f64,
+    /// Whether the current turn went to the model that answers when Fusion cannot choose.
+    fell_back: bool,
 }
 
 impl Lives {
@@ -177,11 +179,12 @@ pub(crate) async fn send(
         live.open.clear();
     }
     let one_off = body.tools.is_empty();
-    let fusion = body.is_fusion();
+    let fell_back = going.live.as_ref().is_some_and(|live| live.fell_back);
+    let router = body.router().filter(|_| !fell_back);
     let tools = body.tools.into_iter().map(|tool| tool.name).collect();
     let reading = Reading {
         going,
-        reply: Reply::new(tools, fusion),
+        reply: Reply::new(tools, router),
         ready: VecDeque::new(),
         cancel,
         one_off,
@@ -211,6 +214,7 @@ impl Going {
                 answers: HashMap::new(),
                 unasked: VecDeque::new(),
                 turn_credits: 0.0,
+                fell_back: false,
             }),
             runtime,
         };
@@ -239,6 +243,7 @@ impl Going {
         };
         if live.open.is_empty() {
             live.turn_credits = 0.0;
+            live.fell_back = false;
             return self.say(body, turns).await;
         }
         // First what was said meanwhile, while the runtime still waits: it joins the
@@ -532,6 +537,7 @@ impl Reading {
         };
         let mut out = VecDeque::new();
         let step = self.reply.take(event, &mut live.turn_credits, &mut out);
+        live.fell_back |= self.reply.fell_back;
         self.ready.extend(out.into_iter().map(Ok));
         step
     }

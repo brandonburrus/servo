@@ -401,7 +401,8 @@ impl SessionDriver for Fake {
         if self.refuse {
             return Err(Error::Other("the log refused `model.changed`".into()));
         }
-        Ok(ModelInfo::new("fake", spec.to_owned(), "fake"))
+        let (provider, model) = spec.split_once('/').unwrap_or(("fake", spec));
+        Ok(ModelInfo::new(provider, model, "fake"))
     }
 
     async fn models(&self, _refresh: bool) -> Result<ModelOffers> {

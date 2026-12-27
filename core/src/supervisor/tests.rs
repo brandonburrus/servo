@@ -176,3 +176,23 @@ async fn dropping_a_supervisor_kills_then_reaps_before_removing_the_guard() {
     }
     assert_eq!(waits.load(Ordering::SeqCst), 1);
 }
+
+/// What the child started can outlive it, so the group is killed even when the child
+/// itself stops when asked.
+#[tokio::test]
+async fn stopping_a_child_that_exits_in_time_still_kills_its_group() {
+    let (child, signals, waits, _) = fake(false);
+    let mut supervisor = Supervisor::start(Box::new(child), None)
+        .await
+        .expect("nothing to record");
+
+    let status = supervisor
+        .stop(Duration::from_secs(5))
+        .await
+        .expect("the child exits");
+
+    assert_eq!(status, ExitStatus::new(Some(0), None));
+    assert_eq!(waits.load(Ordering::SeqCst), 1);
+    assert_eq!(*signals.lock().unwrap(), [Signal::Int, Signal::Kill]);
+    supervisor.disarm();
+}

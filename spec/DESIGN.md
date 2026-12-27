@@ -771,7 +771,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **A finished turn closes with one row**: `✓ Completed in 2m 14s` with the mark in `USER`, `■ Stopped after 21s`, or
   `✗ Failed after 8s` with the mark in `ALERT`, the words in `DIM`. Its cost in `DIM` and the lines it changed, `+18` in
-  `USER` and `−4` in `ALERT`, follow three spaces apart, each left out when it is not known. Two blank rows follow it, one more than between other blocks, so a
+  `USER` and `−4` in `ALERT`, follow three spaces apart, each left out when it is not known. When a router such as
+  Copilot Fusion was asked, `Fusion used Opus 5.6 and GPT-5.5` in `DIM` comes last: each model once, in the order they were
+  first used, and with four or more the first two and `2 more`. Two blank rows follow it, one more than between other blocks, so a
   conversation reads as its exchanges.
 
 ### Tips
