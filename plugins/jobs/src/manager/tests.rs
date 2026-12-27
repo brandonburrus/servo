@@ -1,6 +1,7 @@
 use super::*;
 use servo_agent_sdk::{
-    BackgroundEntry, BackgroundStart, BackgroundWakeEvent, BackgroundWakeListener,
+    BackgroundEntry, BackgroundKill, BackgroundStart, BackgroundWakeEvent, BackgroundWakeListener,
+    CallId,
 };
 use std::time::Duration;
 
@@ -268,6 +269,8 @@ pub(crate) struct FakeBackground {
     pub(crate) agents: std::sync::Mutex<std::collections::BTreeMap<String, (String, AgentState)>>,
     highest_id: std::sync::atomic::AtomicU64,
     pub(crate) killed: std::sync::Mutex<Vec<String>>,
+    /// The call each stop was asked for by.
+    killed_for: std::sync::Mutex<Vec<(String, Option<CallId>)>>,
     pub(crate) started_for: std::sync::Mutex<Vec<BackgroundStart>>,
     start_failure: std::sync::Mutex<Option<(bool, bool)>>,
     kill_fails: std::sync::atomic::AtomicBool,
@@ -291,6 +294,7 @@ impl FakeBackground {
             agents: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             highest_id: std::sync::atomic::AtomicU64::new(0),
             killed: std::sync::Mutex::new(Vec::new()),
+            killed_for: std::sync::Mutex::new(Vec::new()),
             started_for: std::sync::Mutex::new(Vec::new()),
             start_failure: std::sync::Mutex::new(None),
             kill_fails: std::sync::atomic::AtomicBool::new(false),
@@ -510,6 +514,14 @@ impl BackgroundProcesses for FakeBackground {
         Ok(done)
     }
 
+    async fn kill_for(&self, kill: &BackgroundKill) -> Result<BackgroundStatus> {
+        self.killed_for
+            .lock()
+            .unwrap()
+            .push((kill.id.clone(), kill.origin.clone()));
+        self.kill(&kill.id).await
+    }
+
     async fn retry_reap(&self, id: &str) -> Result<BackgroundStatus> {
         self.status(id)
             .await
@@ -671,16 +683,21 @@ async fn start_list_logs_wake_and_kill_reconcile_through_the_host() {
         }
         other => panic!("expected settled record, got {other:?}"),
     }
+    // The last one tells the host that the ended job was reported.
     assert_eq!(
         fake.wake_calls.lock().unwrap().as_slice(),
-        &[BackgroundWake::Job("1".to_owned()), BackgroundWake::All]
+        &[
+            BackgroundWake::Job("1".to_owned()),
+            BackgroundWake::All,
+            BackgroundWake::Job("1".to_owned())
+        ]
     );
 
-    let killed = kill(&host, "2").await.unwrap();
+    let killed = kill(&host, "2", None).await.unwrap();
     assert_eq!(killed.status, JobStatus::Killed);
     assert_eq!(killed.signal, Some(15));
     assert!(fake.killed.lock().unwrap().contains(&"2".to_owned()));
-    let terminal = kill(&host, "2").await.unwrap();
+    let terminal = kill(&host, "2", None).await.unwrap();
     assert_eq!(terminal, killed);
     assert_eq!(
         wake(&host, BackgroundWake::Any).await.unwrap(),
@@ -1145,5 +1162,40 @@ async fn unavailable_host_and_unknown_ids_are_reported() {
             .await
             .is_err()
     );
-    assert!(kill(&host, "1").await.is_err());
+    assert!(kill(&host, "1", None).await.is_err());
+}
+
+#[tokio::test]
+async fn stopping_a_job_tells_the_host_which_call_asked() {
+    let (temp, host, fake) = test_host();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
+        .await
+        .unwrap();
+    let call = CallId::new("call-1");
+
+    kill(&host, "1", Some(&call)).await.unwrap();
+    // One that has ended is still reported, because its end is then printed.
+    kill(&host, "1", Some(&call)).await.unwrap();
+
+    let asked = ("1".to_owned(), Some(call));
+    assert_eq!(*fake.killed_for.lock().unwrap(), [asked.clone(), asked]);
+}
+
+#[tokio::test]
+async fn a_wake_on_an_ended_job_tells_the_host_it_was_reported() {
+    let (temp, host, fake) = test_host();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    start(&host, &words(&["echo"]), None, &work, None, 1 << 20)
+        .await
+        .unwrap();
+    fake.wait("1", None).await.unwrap();
+
+    let selector = BackgroundWake::Job("1".to_owned());
+    let outcome = wake(&host, selector.clone()).await.unwrap();
+
+    assert!(matches!(outcome, WakeOutcome::Settled { .. }));
+    assert_eq!(*fake.wake_calls.lock().unwrap(), [selector]);
 }

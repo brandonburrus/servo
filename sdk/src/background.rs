@@ -293,6 +293,28 @@ impl BackgroundStart {
     with_fields!(with_origin => origin: Option<crate::CallId>);
 }
 
+/// One background job to stop, and who asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackgroundKill {
+    pub id: String,
+    /// The `bash` call that asked, when one did.
+    pub origin: Option<crate::CallId>,
+}
+
+impl BackgroundKill {
+    /// Stop `id`, for no call in particular.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            origin: None,
+        }
+    }
+
+    with_fields!(with_origin => origin: Option<crate::CallId>);
+}
+
 /// The session-scoped background process service.
 ///
 /// One service belongs to a session and lives for as long as the session is
@@ -331,10 +353,11 @@ pub trait BackgroundProcesses: Send + Sync {
     ///
     /// Returns once the watch is armed. When the selected jobs settle, the
     /// listener installed with [`set_wake_listener`](Self::set_wake_listener)
-    /// is called with their statuses. A job selector that is unknown or
-    /// unverified is refused; one that is already terminal is delivered to the
-    /// listener at once so the caller still hears how it ended. A selection
-    /// with no running jobs is a no-op.
+    /// is called with their statuses. The end of a job is told once: a later
+    /// event leaves it out, and one with nothing left is not sent. A job selector
+    /// that is unknown or unverified is refused. One that is already terminal
+    /// arms nothing, and counts as told, because the caller reports how it ended.
+    /// A selection with no running jobs is a no-op.
     async fn wake(&self, selector: BackgroundWake) -> Result<()>;
 
     /// Arm a wake exactly as [`wake`](Self::wake) does and report the jobs the
@@ -344,8 +367,8 @@ pub trait BackgroundProcesses: Send + Sync {
     /// held its wake lock. A verified running job has a watch armed right now;
     /// an unverified job has no watch and appears with its unverified status so
     /// a caller can report it without claiming it was armed. For
-    /// [`BackgroundWake::Job`], a verified terminal job is reported with the
-    /// terminal status that was delivered to the listener. For
+    /// [`BackgroundWake::Job`], a verified terminal job is reported with its
+    /// terminal status, for the caller to show. For
     /// [`BackgroundWake::All`] and [`BackgroundWake::Any`], verified terminal
     /// jobs are not selected.
     ///
@@ -392,6 +415,15 @@ pub trait BackgroundProcesses: Send + Sync {
     /// An agent is not a process and is refused: its
     /// [`ChildHandle`](crate::ChildHandle) stops it.
     async fn kill(&self, id: &str) -> Result<BackgroundStatus>;
+
+    /// Stop a job as [`kill`](Self::kill) does, for the call that asked.
+    ///
+    /// The model knows how a job ended that it stopped itself, so no wake tells it
+    /// of one. A job that the owner or another job stops is told as before. A
+    /// service that does not track calls stops it for none.
+    async fn kill_for(&self, kill: &BackgroundKill) -> Result<BackgroundStatus> {
+        self.kill(&kill.id).await
+    }
 
     /// Retry settling an unverified guard for `id`.
     ///

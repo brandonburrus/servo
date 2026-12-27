@@ -15,10 +15,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses,
-    BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild, Executor, ExitStatus,
-    FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal, SpawnSpec,
+    AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind,
+    BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified,
+    BackgroundWake, BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild,
+    Executor, ExitStatus, FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal,
+    SpawnSpec,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -94,13 +95,52 @@ impl Drop for InflightGuard<'_> {
     }
 }
 
+/// Why a wake has nothing to say about a job's end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Told {
+    /// A wake or a command's output has told of it.
+    Reported,
+    /// The model stopped it, so a wake for the first to end waits for another.
+    Stopped,
+}
+
 #[derive(Default)]
 struct WakeState {
     listener: Option<BackgroundWakeListener>,
     tasks: Vec<JoinHandle<()>>,
+    /// The jobs whose end nobody is owed a word about. Ids are never reused.
+    told: BTreeMap<String, Told>,
 }
 
 impl WakeState {
+    /// Mark job `id`, and say whether it had no mark yet.
+    fn mark(&mut self, id: &str, how: Told) -> bool {
+        if self.told.contains_key(id) {
+            return false;
+        }
+        self.told.insert(id.to_owned(), how);
+        true
+    }
+
+    /// Whether the model stopped the job that `target` is.
+    fn stopped(&self, target: &SettledTarget) -> bool {
+        matches!(target, SettledTarget::Command(id, _) if self.told.get(id) == Some(&Told::Stopped))
+    }
+
+    /// Send the listener what of `settled` has not been told.
+    fn deliver(&mut self, mut settled: Vec<SettledTarget>) {
+        let Some(listener) = self.listener.clone() else {
+            return;
+        };
+        settled.retain(|target| match target {
+            SettledTarget::Command(id, _) => self.mark(id, Told::Reported),
+            SettledTarget::Agent(..) => true,
+        });
+        if !settled.is_empty() {
+            listener(wake_event(settled));
+        }
+    }
+
     fn call_off(&mut self) {
         for task in self.tasks.drain(..) {
             task.abort();
@@ -166,6 +206,12 @@ pub(crate) struct JobPass {
 pub(crate) trait Passes: Send + Sync {
     /// The pass for a job `origin` started, or that no running call did.
     fn issue(&self, origin: Option<&CallId>) -> JobPass;
+
+    /// Whether `call` is a `bash` call of the model that is running.
+    fn by_model(&self, call: &CallId) -> bool {
+        let _ = call;
+        false
+    }
 }
 
 /// The session-scoped background process service.
@@ -819,8 +865,9 @@ fn wake_event(settled: Vec<SettledTarget>) -> BackgroundWakeEvent {
 }
 
 enum WakePlan {
+    /// A job that has ended. The caller says how, so no wake tells of it.
     Settled {
-        deliver: SettledTarget,
+        id: String,
         report: Vec<BackgroundEntry>,
     },
     Watched {
@@ -925,14 +972,8 @@ impl Background {
             });
         }
         if !entry.is_running() {
-            let deliver = match &entry.state {
-                BackgroundEntryState::Command(status) => {
-                    SettledTarget::Command(id.to_owned(), status.clone())
-                }
-                _ => return Err(Error::Invalid(format!("job {id} is of an unknown kind"))),
-            };
             return Ok(WakePlan::Settled {
-                deliver,
+                id: id.to_owned(),
                 report: vec![entry],
             });
         }
@@ -968,12 +1009,8 @@ impl Background {
             ));
         }
         match self.wake_plan(selector)? {
-            // Delivered with the lock held: clearing the listener is the session's
-            // teardown, and no wake may land after it returns.
-            WakePlan::Settled { deliver, report } => {
-                if let Some(listener) = &state.listener {
-                    listener(wake_event(vec![deliver]));
-                }
+            WakePlan::Settled { id, report } => {
+                state.mark(&id, Told::Reported);
                 Ok(report)
             }
             WakePlan::Watched {
@@ -1046,24 +1083,27 @@ async fn wait_settled(mut rx: watch::Receiver<BackgroundStatus>) -> BackgroundSt
 }
 
 async fn dispatch_wake(wait_all: bool, targets: Vec<Target>, wake: Arc<Mutex<WakeState>>) {
-    let settled = if wait_all {
-        let mut settled = Vec::with_capacity(targets.len());
-        for target in targets {
-            settled.push(target.settle().await);
-        }
-        settled
-    } else {
-        let waiting: Vec<_> = targets
-            .into_iter()
-            .map(|target| Box::pin(target.settle()))
-            .collect();
-        vec![futures::future::select_all(waiting).await.0]
-    };
+    let mut waiting: Vec<_> = targets
+        .into_iter()
+        .map(|target| Box::pin(target.settle()))
+        .collect();
     // The listener runs under the same lock that installs and clears it, so a
     // session that has cleared its listener is never called after it returned.
-    let state = wake.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(listener) = &state.listener {
-        listener(wake_event(settled));
+    if wait_all {
+        let settled = futures::future::join_all(waiting).await;
+        wake.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .deliver(settled);
+        return;
+    }
+    while !waiting.is_empty() {
+        let (first, _, rest) = futures::future::select_all(waiting).await;
+        waiting = rest;
+        let mut state = wake.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.stopped(&first) {
+            state.deliver(vec![first]);
+            return;
+        }
     }
 }
 
@@ -1221,6 +1261,42 @@ impl BackgroundProcesses for Background {
             Some(error) => format!("background job {id} did not stop after KILL: {error}"),
             None => format!("background job {id} did not stop after KILL"),
         }))
+    }
+
+    async fn kill_for(&self, kill: &BackgroundKill) -> Result<BackgroundStatus> {
+        let BackgroundKill { id, origin, .. } = kill;
+        let passes = self
+            .passes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let by_model = origin
+            .as_ref()
+            .zip(passes)
+            .is_some_and(|(call, passes)| passes.by_model(call));
+        if !by_model {
+            return self.kill(id).await;
+        }
+        // Marked before the signal, so that no wake the end satisfies tells of it.
+        let marked = self.lookup(id).is_ok_and(|job| {
+            let how = match job.status().is_running() {
+                true => Told::Stopped,
+                false => Told::Reported,
+            };
+            self.wake
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .mark(id, how)
+        });
+        let result = self.kill(id).await;
+        if marked && result.is_err() {
+            self.wake
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .told
+                .remove(id);
+        }
+        result
     }
 
     async fn retry_reap(&self, id: &str) -> Result<BackgroundStatus> {

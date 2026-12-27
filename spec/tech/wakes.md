@@ -9,7 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Wakes
 
-**Status**: Approved by the owner on 2026-12-26, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-26. A job's end is told once and the model's own `job kill` wakes nobody; the
+`wake` command and its options are not built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F187`) · **Decisions**: [ADR-0111](../adr/0111-waiting-is-a-command-of-its-own.md)
 
 A wake starts a new turn when something the session waits for has happened. The model arms one and ends its turn, in place of

@@ -1394,6 +1394,8 @@ Planned (`F187`): a command of its own, [`wake`](wakes.md), replaces `job wake`,
   agent; a wake waits behind a
   running turn and is dropped when the listener clears. The host service and SDK keep a blocking `wait` for callers that
   need one. `job kill` leaves a terminal job unchanged.
+- The end of a job is told once, however many wakes cover it, and a job that the model stops with `job kill` wakes
+  nobody ([wakes](wakes.md#when-it-fires)).
 - Job logs are capped at `jobs.max_log_bytes` (default 50 MiB). Past the cap, output
   is discarded and the job is marked `truncated`.
 - A stale `running` record whose guard remains with an unverified host process is

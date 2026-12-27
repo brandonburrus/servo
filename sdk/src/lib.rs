@@ -172,9 +172,9 @@ pub use attention::{
 };
 #[cfg(feature = "plugin")]
 pub use background::{
-    BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
-    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
-    BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
+    BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,
+    BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
 };
 #[cfg(feature = "plugin")]
 pub use browser::{

@@ -782,6 +782,14 @@ pub(crate) struct JobPasses {
 }
 
 impl crate::background::Passes for JobPasses {
+    fn by_model(&self, call: &CallId) -> bool {
+        // The owner's `!` call has an id too, so it is the origin that decides.
+        self.dispatcher
+            .upgrade()
+            .and_then(|dispatcher| dispatcher.running_call(call))
+            .is_some_and(|call| call.origin == Origin::Model)
+    }
+
     fn issue(&self, origin: Option<&CallId>) -> JobPass {
         let dispatcher = self.dispatcher.upgrade();
         let call = origin

@@ -10,6 +10,8 @@ use tokio::io::ReadBuf;
 
 use super::*;
 
+mod wakes;
+
 struct BytesReader {
     bytes: Vec<u8>,
     pos: usize,
@@ -1074,7 +1076,7 @@ async fn wake_any_delivers_the_first_job_to_settle() {
 }
 
 #[tokio::test]
-async fn wake_job_waits_for_only_that_job_and_delivers_a_settled_one_at_once() {
+async fn wake_job_waits_for_only_that_job_and_arms_nothing_for_an_ended_one() {
     let root = dir();
     let work = workdir(root.path());
     let (first_tx, first) = tokio::sync::oneshot::channel();
@@ -1126,16 +1128,9 @@ async fn wake_job_waits_for_only_that_job_and_delivers_a_settled_one_at_once() {
     bg.wake(BackgroundWake::Job("alpha".to_owned()))
         .await
         .unwrap();
-    let immediate = rx
-        .try_recv()
-        .expect("an already settled job is delivered at once");
-    assert_eq!(
-        immediate
-            .jobs
-            .iter()
-            .map(|(id, status)| (id.as_str(), status.state.clone()))
-            .collect::<Vec<_>>(),
-        vec![("alpha", BackgroundState::Exited(exit_of(3)))]
+    assert!(
+        rx.try_recv().is_err(),
+        "a job that has ended is reported to the caller, not delivered"
     );
 }
 

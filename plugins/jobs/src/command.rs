@@ -174,7 +174,7 @@ impl Command for JobCommand {
                     agent.state,
                     safe_text(&agent.id, &redact)
                 )),
-                Ok(None) => match manager::kill(&host, &id).await {
+                Ok(None) => match manager::kill(&host, &id, invocation.call_id.as_ref()).await {
                     Ok(record) => Ok(format!("{}\n", status_label_with(&record, &redact))),
                     Err(error) => Err(error),
                 },

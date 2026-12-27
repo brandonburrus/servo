@@ -15,9 +15,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    AgentState, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
-    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, CallId, Error,
-    JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps, without_escapes,
+    AgentState, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,
+    BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    CallId, Error, JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps,
+    without_escapes,
 };
 use tokio::sync::Mutex;
 
@@ -901,6 +902,10 @@ pub(crate) async fn wake(host: &Host, selector: BackgroundWake) -> Result<WakeOu
                 )]));
             }
             if !record.status.is_running() {
+                // Printing how it ended is telling it, so no other wake has to.
+                if let Some(background) = host.background() {
+                    let _ = background.wake_entries(selector.clone()).await;
+                }
                 return Ok(WakeOutcome::Settled {
                     jobs: vec![record],
                     unverified: Vec::new(),
@@ -1157,13 +1162,20 @@ fn unverified_wake_error(items: &[BackgroundUnverified]) -> Error {
     ))
 }
 
-/// Stop a job and return its terminal record.
-pub(crate) async fn kill(host: &Host, id: &str) -> Result<Record> {
+/// Stop a job and return its terminal record. `origin` is the `bash` call that
+/// asked, so the host knows whether the model did.
+pub(crate) async fn kill(host: &Host, id: &str, origin: Option<&CallId>) -> Result<Record> {
     let record = {
         let _guard = store_lock().lock().await;
         get_locked(host, id).await?.0
     };
+    let kill = BackgroundKill::new(id).with_origin(origin.cloned());
     if !record.status.is_running() && record.unverified.is_none() {
+        // Printing how it ended is telling it, which the host has to hear of. A job
+        // from an earlier run of the session is one it no longer holds.
+        if let Some(background) = host.background() {
+            let _ = background.kill_for(&kill).await;
+        }
         return Ok(record);
     }
     let Some(background) = host.background() else {
@@ -1175,7 +1187,7 @@ pub(crate) async fn kill(host: &Host, id: &str) -> Result<Record> {
             "background job {id} could not be killed: {problem}"
         )));
     };
-    match background.kill(id).await {
+    match background.kill_for(&kill).await {
         Ok(_) => sync_after(host, id).await,
         Err(error) => {
             let _ = sync_after(host, id).await;
