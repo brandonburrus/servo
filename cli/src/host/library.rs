@@ -5,25 +5,27 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use servo_agent_core::connection::RemoteSession;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
-use servo_agent_core::{SessionStore, StoreError, rfc3339_millis, storage};
+use servo_agent_core::{SessionIndex, SessionStore, StoreError, rfc3339_millis, storage};
 use servo_agent_sdk::{
-    AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, HistoryPage, Input, ListFilter,
+    AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, HistoryPage, Input, Listing,
     Preview, Result, RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId,
-    SessionLibrary, SessionOps as _, SessionQuery, SessionRef as _, Sessions as _, StoredList,
-    UsageQuery, UsageStream, WorktreeChoice,
+    SessionLibrary, SessionOps as _, SessionQuery, SessionRef as _, StoredList, UsageQuery,
+    UsageStream, WorktreeChoice,
 };
 
-use super::hosted::Hosted;
+use super::open::Hosts;
 use super::run::Run;
 use super::start::{Asked, Start};
 use crate::app;
 use crate::deleting;
 use crate::manager::failed;
+use crate::projects::Projects;
 use crate::sessions::{self, exporting, running, searching, stopping};
 use crate::usage;
 use crate::verbs::{self, Load};
@@ -35,8 +37,18 @@ const CRASHED: &str = "Its process ended before the work was done";
 /// others, and all of them are read either way.
 const NEWEST: usize = 4_000;
 
+/// The sessions of one home, for whatever lists them: the terminal, or what serves an app.
+pub(crate) struct Library {
+    hosts: Arc<Hosts>,
+    projects: Projects,
+    /// What the last listing read, for the next.
+    index: Arc<SessionIndex>,
+    /// The session that is looked at here, for as long as it is.
+    looked_at: Mutex<Weak<RemoteSession>>,
+}
+
 #[async_trait]
-impl SessionLibrary for Hosted {
+impl SessionLibrary for Library {
     async fn running(&self) -> Result<Vec<RunningSession>> {
         self.at_home("the running sessions", |home, store| {
             let found = HostFiles::new(&home).list();
@@ -48,11 +60,17 @@ impl SessionLibrary for Hosted {
     }
 
     async fn stored(&self) -> Result<StoredList> {
-        let all = ListFilter::all().with_limit(usize::MAX);
-        let mut listing = self.manager.list(all).await?;
-        // An agent belongs to its session, which is where it is found.
-        listing.entries.retain(|meta| meta.parent_id.is_none());
+        let index = Arc::clone(&self.index);
         self.at_home("the stored sessions", move |home, store| {
+            let listed = store.list_again(&index);
+            let mut listed = listed.map_err(|error| failed(sessions::fail(error)))?;
+            // An agent belongs to its session, which is where it is found.
+            listed.entries.retain(|meta| meta.parent_id.is_none());
+            let skipped = sessions::skipped_warnings(&listed.skipped);
+            let listing = Listing::default()
+                .with_warnings(skipped)
+                .with_entries(listed.entries)
+                .with_unsaved(listed.unsaved);
             let mut ended: Vec<(SessionId, Ended)> = Vec::new();
             // What cannot be read of a crash is only not told.
             for (host, written) in HostFiles::new(&home).crashed().unwrap_or_default() {
@@ -118,7 +136,7 @@ impl SessionLibrary for Hosted {
     }
 
     async fn deletion(&self, id: &SessionId) -> Result<Deletion> {
-        let (id, given) = (id.clone(), self.manager.given().clone());
+        let (id, given) = (id.clone(), self.projects.given().clone());
         self.at_home("the session", move |_, store| {
             deleting::look(&store, &id, &given).map_err(failed)
         })
@@ -126,7 +144,7 @@ impl SessionLibrary for Hosted {
     }
 
     async fn delete(&self, deletion: &Deletion) -> Result<Deleted> {
-        let (deletion, given) = (deletion.clone(), self.manager.given().clone());
+        let (deletion, given) = (deletion.clone(), self.projects.given().clone());
         self.at_home("the session", move |_, store| {
             let gone = deleting::delete(&store, &deletion, &given).map_err(failed)?;
             Ok(Deleted::new(gone.left).with_kept(gone.kept))
@@ -164,7 +182,7 @@ impl SessionLibrary for Hosted {
 
     async fn usage(&self, query: UsageQuery) -> Result<UsageStream> {
         let store = SessionStore::new(self.hosts.home());
-        let (given, policy) = (self.manager.given().clone(), self.manager.policy());
+        let (given, policy) = (self.projects.given().clone(), self.projects.policy());
         Ok(streamed(move |stop, tell| {
             let dir = query.project.as_deref();
             // The prices are those of the project, and else of the folder that the terminal
@@ -228,7 +246,32 @@ impl SessionLibrary for Hosted {
     }
 }
 
-impl Hosted {
+impl Library {
+    pub(super) fn new(hosts: Arc<Hosts>, projects: Projects) -> Self {
+        Self {
+            hosts,
+            projects,
+            index: Arc::default(),
+            looked_at: Mutex::default(),
+        }
+    }
+
+    /// The session that somebody looks at here right now.
+    pub(super) fn looked_at(&self) -> Option<SessionId> {
+        let looked_at = self.looked_at.lock();
+        let looked_at = looked_at.unwrap_or_else(PoisonError::into_inner).upgrade();
+        looked_at.map(|session| session.id())
+    }
+
+    /// How `session`, which works in `dir` if that is known, is started here.
+    pub(super) fn start_in(&self, session: Asked, dir: Option<&Path>) -> Start {
+        let policy = match dir {
+            Some(dir) => self.projects.policy_in(dir),
+            None => self.projects.policy(),
+        };
+        Start::plain(session, self.projects.given().clone(), policy)
+    }
+
     async fn cwd_of(&self, id: &SessionId) -> Result<Option<PathBuf>> {
         let id = id.clone();
         self.at_home("the session", move |_, store| Ok(store.cwd_of(&id)))
