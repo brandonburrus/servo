@@ -4992,6 +4992,7 @@ fn block_lines_stream(
         Block::Output(text) => output_lines(out, text, width, ink, cache),
         Block::Turn(ended) => out.push(turn_line(ended, width, ink)),
         Block::Note { kind, text } => note_lines(out, *kind, text, width, ink),
+        Block::Models(note) => note_lines(out, NoteKind::Feedback, &note.said, width, ink),
         Block::Warning { message, hint } => warning_lines(out, message, hint, width, ink),
         Block::Failure { problem, hint } => failure_lines(out, problem, hint, width, ink),
         Block::Tool(tool) => {

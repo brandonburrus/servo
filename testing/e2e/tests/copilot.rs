@@ -67,6 +67,9 @@ while True:
         said[session] = len(params["events"])
     if method == "session.sendMessages":
         prompt = " ".join(message["prompt"] for message in params["messages"])
+        if session in able:
+            event("session.fusion_resolved", pattern="single", primaryModel="claude-opus-5.6",
+                  hint="Using Single: one solver will work on your request.")
         if session not in able:
             answer("A title")
         elif "list" in prompt:
@@ -170,8 +173,15 @@ fn a_session_on_copilot_runs_commands_and_goes_on_in_a_new_process() {
         "{made:?}"
     );
 
-    // The terminal's row for the turn says which model Fusion used from this.
     let log = files_named(&home.join(".servo"), "events.jsonl");
+    // What Fusion is about to do is told beside the reply.
+    for told in [
+        r#""message":"Fusion is using Single: one solver will work on your request.""#,
+        r#""message":"Fusion picked claude-opus-5.6","models":["claude-opus-5.6"]"#,
+    ] {
+        assert!(log.contains(told), "{told} in {log}");
+    }
+    // The terminal's row for the turn says which model Fusion used from this.
     assert!(
         log.contains(r#""routed":{"router":"Fusion","models":["claude-opus-5.6"]}"#),
         "{log}"

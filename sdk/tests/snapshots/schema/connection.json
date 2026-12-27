@@ -4520,6 +4520,13 @@
             "message": {
               "type": "string"
             },
+            "models": {
+              "description": "The ids of the models that `message` names, of the provider that is asked. A\nsurface can show the names a person knows them by instead.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "type": {
               "const": "session.notice",
               "type": "string"

@@ -173,6 +173,57 @@ pub(crate) struct TurnEnd {
     pub(crate) routed: Option<TurnRouted>,
 }
 
+/// A remark that names models by what a person calls them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelsNote {
+    /// As it came, with ids.
+    message: String,
+    /// Those ids, as `provider/model`.
+    models: Vec<String>,
+    pub(crate) said: String,
+}
+
+impl ModelsNote {
+    pub(super) fn new(message: String, provider: &str, models: &[String]) -> Self {
+        let models = models.iter().map(|model| format!("{provider}/{model}"));
+        Self {
+            models: models.collect(),
+            said: message.clone(),
+            message,
+        }
+    }
+
+    /// Say it with the names that `names` has. Says whether that is new.
+    pub(super) fn say(&mut self, names: &ModelNames) -> bool {
+        let words = self.message.split(' ').map(|word| {
+            let id = word.trim_end_matches([',', '.', ':']);
+            let known = self
+                .models
+                .iter()
+                .find(|model| !id.is_empty() && bare(model) == id);
+            match known {
+                Some(model) => format!("{}{}", called(model, names), &word[id.len()..]),
+                None => word.to_owned(),
+            }
+        });
+        let said = words.collect::<Vec<_>>().join(" ");
+        std::mem::replace(&mut self.said, said.clone()) != said
+    }
+}
+
+/// The id in `provider/model`.
+fn bare(model: &str) -> &str {
+    model.split_once('/').map_or(model, |(_, id)| id)
+}
+
+/// What a person calls `model`, written `provider/model`, where the provider goes without
+/// saying.
+fn called(model: &str, names: &ModelNames) -> String {
+    let (_, name) = names.model(model);
+    let name = if name == model { bare(model) } else { name };
+    display_safe(name).into_owned()
+}
+
 /// What a router did in a turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct TurnRouted {
@@ -209,16 +260,7 @@ impl TurnRouted {
 
     /// Say it with the names that `names` has. Says whether that is new.
     pub(crate) fn say(&mut self, names: &ModelNames) -> bool {
-        let of = |id: &String| {
-            let (_, name) = names.model(id);
-            // The provider is the turn's own, so it says nothing new.
-            let name = match name == id {
-                true => id.split_once('/').map_or(name, |(_, model)| model),
-                false => name,
-            };
-            display_safe(name).into_owned()
-        };
-        let mut models: Vec<String> = self.models.iter().map(of).collect();
+        let mut models: Vec<String> = self.models.iter().map(|id| called(id, names)).collect();
         // Two ids can have one name.
         let mut seen = BTreeSet::new();
         models.retain(|name| seen.insert(name.clone()));
@@ -339,6 +381,8 @@ pub(crate) enum Block {
     Output(String),
     /// Something the session could not do, or wants read.
     Note { kind: NoteKind, text: String },
+    /// A remark that names models, drawn as a [`Feedback`](NoteKind::Feedback) note.
+    Models(ModelsNote),
     /// Something to look twice at, and the specific way to resolve it.
     Warning { message: String, hint: String },
     /// A line that did not run, and the specific way to resolve it.

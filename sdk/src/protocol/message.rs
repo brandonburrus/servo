@@ -1337,6 +1337,14 @@ pub enum ModelDelta {
     Reasoning(ReasoningDelta),
     /// Who the endpoint says served the reply. Sent once, before `Finish`.
     Served(ServedBy),
+    /// Something to tell the person now, such as how a router goes about the request. It
+    /// becomes a `session.notice`, and no part of the reply.
+    Notice {
+        message: String,
+        /// The ids of the models that `message` names, each a word of its own.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        models: Vec<String>,
+    },
     Text(TextDelta),
     ToolCall {
         index: u32,

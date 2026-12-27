@@ -970,8 +970,9 @@ impl Conversation {
                 ..
             } => {
                 if let Some(routed) = served.and_then(|served| served.routed) {
-                    let provider = self.model.split_once('/').map_or("", |(name, _)| name);
-                    self.routed.get_or_insert_default().add(provider, routed);
+                    let mut all = self.routed.take().unwrap_or_default();
+                    all.add(self.provider(), routed);
+                    self.routed = Some(all);
                 }
                 self.model_response(change, thought_ms, usage)
             }
@@ -1158,6 +1159,7 @@ impl Conversation {
             EventPayload::Notice {
                 kind: NoticeKind::Compaction,
                 message,
+                ..
             } => {
                 self.compacted(Compactor::Session, message);
                 true
@@ -1165,6 +1167,17 @@ impl Conversation {
             EventPayload::Notice {
                 kind: NoticeKind::Feedback,
                 message,
+                models,
+            } if !models.is_empty() => {
+                let mut note = ModelsNote::new(message, self.provider(), &models);
+                note.say(&self.names);
+                self.push_block(Block::Models(note));
+                true
+            }
+            EventPayload::Notice {
+                kind: NoticeKind::Feedback,
+                message,
+                ..
             } => {
                 self.feedback(message);
                 true
@@ -1857,6 +1870,11 @@ impl Conversation {
         !new.is_empty()
     }
 
+    /// The provider that is asked.
+    fn provider(&self) -> &str {
+        self.model.split_once('/').map_or("", |(name, _)| name)
+    }
+
     /// Call the providers and models by `names`. Says whether one is new.
     pub(crate) fn call_by(&mut self, names: ModelNames) -> bool {
         if self.names == names {
@@ -1864,10 +1882,12 @@ impl Conversation {
         }
         let mut new = Vec::new();
         for (at, block) in self.blocks.numbered_mut() {
-            if let Block::Turn(ended) = block
-                && let Some(routed) = &mut ended.routed
-                && routed.say(&names)
-            {
+            let named = match block {
+                Block::Turn(ended) => ended.routed.as_mut().is_some_and(|it| it.say(&names)),
+                Block::Models(note) => note.say(&names),
+                _ => false,
+            };
+            if named {
                 new.push(at);
             }
         }

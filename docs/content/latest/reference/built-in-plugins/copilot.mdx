@@ -68,6 +68,17 @@ that the CLI made to each model.
 that checks the draft. The effort level selects the tier: `standard`, `high`, or `max`. With no
 level set, it is `standard`. Any other level is refused.
 
+When a turn starts, two lines say how Fusion goes about it and which models it picked:
+
+```text
+✦ Fusion is using Single: one solver will work on your request.
+
+✦ Fusion picked GPT-5.5
+```
+
+With more than one model, the second line says what each is for. These lines are for you and
+are not part of the conversation the model reads.
+
 Servo shows each step and its model as thinking. The reply is the answer that Fusion settled
 on, and the row that closes the turn names the models it used, such as
 `Fusion used Opus 5.6 and GPT-5.5`. From four models on, it names two and counts the rest.

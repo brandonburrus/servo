@@ -108,25 +108,20 @@ impl Reply {
             }
             "assistant.message" => return self.message(data, out),
             "session.fusion_resolved" => {
-                let hint = data["hint"]
-                    .as_str()
-                    .or(data["primaryModel"].as_str())
-                    .unwrap_or_default();
                 let pattern = text_of(data, "pattern");
+                out.push_back(notice(strategy(pattern, text_of(data, "hint")), Vec::new()));
+                out.extend(picked(pattern, data));
                 // The other patterns tell of each step as it starts.
                 if pattern == "single" {
                     self.uses(text_of(data, "primaryModel"));
                 }
-                think(out, &format!("Copilot Fusion chose {pattern}: {hint}\n\n"));
             }
             "session.fusion_route_failed" => {
                 self.router = None;
                 self.fell_back = true;
                 let model = text_of(data, "fallbackModel");
-                think(
-                    out,
-                    &format!("Copilot Fusion could not choose, so {model} answers\n\n"),
-                );
+                let message = format!("Fusion could not choose a model, so {model} answers");
+                out.push_back(notice(message, vec![model.to_owned()]));
             }
             "assistant.fusion_phase_started" => {
                 let model = text_of(data, "model");
@@ -302,6 +297,79 @@ fn is_staged(data: &Value) -> bool {
 fn think(out: &mut VecDeque<ModelDelta>, text: &str) {
     if !text.is_empty() {
         out.push_back(ModelDelta::Reasoning(ReasoningDelta::new(text)));
+    }
+}
+
+fn notice(message: String, models: Vec<String>) -> ModelDelta {
+    ModelDelta::Notice { message, models }
+}
+
+/// What Fusion says of how it goes about the request.
+fn strategy(pattern: &str, hint: &str) -> String {
+    let mut letters = pattern.chars();
+    let name: String = letters
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(letters)
+        .collect();
+    let hint = hint.trim();
+    match hint.strip_prefix("Using ") {
+        Some(rest) => format!("Fusion is using {rest}"),
+        None if hint.is_empty() => format!("Fusion is using {name}"),
+        None => format!("Fusion is using {name}: {hint}"),
+    }
+}
+
+/// Which models Fusion picked for the request, and what each is for. Not every one has to
+/// be used in the end.
+fn picked(pattern: &str, data: &Value) -> Option<ModelDelta> {
+    let of = |name: &str| data[name].as_str().filter(|model| !model.is_empty());
+    let other = of("secondaryModel");
+    let first = of("primaryModel")?;
+    // The models of each part, and what the part is.
+    let mut parts = Vec::new();
+    match pattern {
+        "cascade" => {
+            parts.push((vec![first], " to answer"));
+            let judge = of("judgeModel").or(other);
+            parts.extend(judge.map(|it| (vec![it], " to check it")));
+            let repair = of("repairModel").or(other);
+            parts.extend(repair.map(|it| (vec![it], " to repair it if needed")));
+        }
+        "critique" => {
+            parts.push((vec![first], " to answer"));
+            let mut critics: Vec<&str> = Vec::new();
+            for critic in data["critics"].as_array().into_iter().flatten() {
+                let model = text_of(critic, "model");
+                if !model.is_empty() && !critics.contains(&model) {
+                    critics.push(model);
+                }
+            }
+            if critics.is_empty() {
+                critics.extend(other);
+            }
+            if !critics.is_empty() {
+                parts.push((critics, " to review it"));
+            }
+        }
+        _ => parts.push((vec![first], "")),
+    }
+    let said = parts
+        .iter()
+        .map(|(models, part)| format!("{}{part}", listed(models)));
+    let said = listed(&said.collect::<Vec<_>>());
+    let models = parts.iter().flat_map(|(models, _)| models);
+    let models = models.map(|&model| model.to_owned()).collect();
+    Some(notice(format!("Fusion picked {said}"), models))
+}
+
+/// `a`, `a and b`, or `a, b and c`.
+fn listed<S: std::borrow::Borrow<str>>(items: &[S]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.borrow().to_owned(),
+        [before @ .., last] => format!("{} and {}", before.join(", "), last.borrow()),
     }
 }
 

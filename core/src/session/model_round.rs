@@ -1,7 +1,7 @@
 //! One model round: build the request, attempt and stream it, record the reply.
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::ModelRef;
+use servo_agent_sdk::{ModelRef, NoticeKind};
 
 use super::*;
 use crate::changed_messages::{self, logged_view};
@@ -566,6 +566,10 @@ impl<'a> ModelRound<'a> {
         let mut tool_slots = ToolCallSlots::default();
         while let Some(delta) = futures::StreamExt::next(stream).await {
             let mut delta = match delta {
+                Ok(ModelDelta::Notice { message, models }) => {
+                    self.session.note_from_model(&message, &models);
+                    continue;
+                }
                 Ok(delta) => tool_slots.admit(delta),
                 Err(error) => {
                     stream_error = Some(error);
@@ -710,6 +714,16 @@ fn rewritten(
 }
 
 impl Session {
+    /// Tell the person what a provider said beside its reply.
+    fn note_from_model(&self, message: &str, models: &[String]) {
+        let clean = |text: &str| self.redaction.redact_text(text);
+        self.emitter.commit(CommittedPayload::Notice {
+            kind: NoticeKind::Feedback,
+            message: clean(message),
+            models: models.iter().map(|model| clean(model)).collect(),
+        });
+    }
+
     /// Record a round that failed, answering the error as it may be shown.
     pub(super) fn record_model_failure(&self, error: Error, sent: &Sent) -> Error {
         let emitter = &self.emitter;

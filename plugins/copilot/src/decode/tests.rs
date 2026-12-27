@@ -51,6 +51,15 @@ fn end(deltas: &[ModelDelta]) -> (&str, Usage, Option<&str>) {
     (finish_reason.as_str(), *usage, served)
 }
 
+/// What the person is told beside the reply.
+fn told(deltas: &[ModelDelta]) -> Vec<&str> {
+    let told = deltas.iter().filter_map(|delta| match delta {
+        ModelDelta::Notice { message, .. } => Some(message.as_str()),
+        _ => None,
+    });
+    told.collect()
+}
+
 /// The router and the models it used, when the reply says so.
 fn routed(deltas: &[ModelDelta]) -> Option<(&str, Vec<&str>)> {
     deltas.iter().find_map(|delta| match delta {
@@ -139,7 +148,8 @@ fn a_fusion_turn_shows_its_steps_as_thinking_and_answers_once() {
     let mut events = vec![
         (
             "session.fusion_resolved",
-            json!({ "pattern": "cascade", "hint": "Draft, then check" }),
+            json!({ "pattern": "cascade", "hint": "Draft, then check",
+            "primaryModel": "small", "judgeModel": "judge", "repairModel": "large" }),
         ),
         (
             "assistant.fusion_phase_started",
@@ -188,14 +198,18 @@ fn a_fusion_turn_shows_its_steps_as_thinking_and_answers_once() {
     let (deltas, _) = read(&events);
     let (said, thought) = texts(&deltas);
     assert_eq!(said, "Final.");
-    for shown in [
-        "cascade: Draft, then check",
-        "primary: small",
-        "Draft.",
-        "Not enough.",
-    ] {
+    for shown in ["primary: small", "Draft.", "Not enough."] {
         assert!(thought.contains(shown), "{thought}");
     }
+    // How it goes about it is the person's to see, and not a thought.
+    assert!(!thought.contains("Draft, then check"), "{thought}");
+    assert_eq!(
+        told(&deltas),
+        [
+            "Fusion is using Cascade: Draft, then check",
+            "Fusion picked small to answer, judge to check it and large to repair it if needed",
+        ]
+    );
     let (_, usage, served) = end(&deltas);
     // The size of the conversation is the drafter's, and the charge the whole turn's.
     assert_eq!(usage.input_tokens, 100);
@@ -224,9 +238,11 @@ fn a_single_pattern_streams_as_any_model_does() {
         ),
         ("session.idle", json!({})),
     ]);
-    let (said, thought) = texts(&deltas);
-    assert_eq!(said, "Hi");
-    assert!(thought.contains("so m answers"));
+    assert_eq!(texts(&deltas).0, "Hi");
+    assert_eq!(
+        told(&deltas),
+        ["Fusion could not choose a model, so m answers"]
+    );
     assert_eq!(end(&deltas).2, Some("m"));
     assert_eq!(routed(&deltas), None, "Fusion chose nothing");
     // Nothing said what it cost, which is not the same as free.
@@ -238,7 +254,8 @@ fn a_turn_that_goes_to_one_model_names_it_once() {
     let (deltas, _) = read(&[
         (
             "session.fusion_resolved",
-            json!({ "pattern": "single", "primaryModel": "large" }),
+            json!({ "pattern": "single", "primaryModel": "large",
+            "hint": "Using Single: one solver will work on your request." }),
         ),
         (
             "assistant.usage",
@@ -248,8 +265,31 @@ fn a_turn_that_goes_to_one_model_names_it_once() {
         ("assistant.usage", json!({ "model": "tiny", "agent": true })),
         ("session.idle", json!({})),
     ]);
+    assert_eq!(
+        told(&deltas),
+        [
+            "Fusion is using Single: one solver will work on your request.",
+            "Fusion picked large",
+        ]
+    );
     assert_eq!(routed(&deltas), Some(("Fusion", vec!["large"])));
     assert_eq!(end(&deltas).2, None);
+}
+
+#[test]
+fn a_plan_with_critics_names_each() {
+    let (deltas, _) = read(&[(
+        "session.fusion_resolved",
+        json!({ "pattern": "critique", "primaryModel": "large",
+            "critics": [{ "model": "one" }, { "model": "one" }, { "model": "two" }] }),
+    )]);
+    assert_eq!(
+        told(&deltas),
+        [
+            "Fusion is using Critique",
+            "Fusion picked large to answer and one and two to review it",
+        ]
+    );
 }
 
 #[test]

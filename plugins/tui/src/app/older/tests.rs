@@ -130,6 +130,34 @@ fn a_turn_names_the_models_of_all_its_replies_whichever_page_they_are_in() {
     assert!(shows(&mut app, "Fusion used Opus 5.6, GPT-5.5 and three"));
 }
 
+/// A plan is told outside the thinking, by the names a person knows the models by.
+#[test]
+fn a_remark_that_names_models_has_a_line_of_its_own() {
+    let mut log = Log::default();
+    log.turn("asked")
+        .add(CommittedPayload::Notice {
+            kind: NoticeKind::Feedback,
+            message: "Fusion picked gpt-5-mini to answer, gpt-5 to check it".to_owned(),
+            models: vec!["gpt-5-mini".to_owned(), "gpt-5".to_owned()],
+        })
+        .reply(Some(2_000), "Done.", &[])
+        .turn_ends("asked", TurnReason::Completed);
+    let mut app = opened(log.from(1), TranscriptVerbosity::Condensed);
+    assert!(shows(
+        &mut app,
+        "✦ Fusion picked gpt-5-mini to answer, gpt-5 to check it"
+    ));
+    let provider = app.model.split_once('/').map_or("", |(name, _)| name);
+    let names = servo_agent_sdk::ModelNames::default()
+        .with_model(format!("{provider}/gpt-5"), "GPT-5", true)
+        .with_model(format!("{provider}/gpt-5-mini"), "GPT-5 mini", true);
+    app.call_by(names);
+    assert!(shows(
+        &mut app,
+        "Fusion picked GPT-5 mini to answer, GPT-5 to check it"
+    ));
+}
+
 #[test]
 fn many_models_are_counted_after_the_first_two() {
     let mut log = Log::default();
@@ -266,6 +294,7 @@ fn a_page_that_begins_at_a_compaction_reads_the_same() {
     log.add(CommittedPayload::Notice {
         kind: NoticeKind::Compaction,
         message: "Compacted 12 messages.".to_owned(),
+        models: Vec::new(),
     })
     .turn("more")
     .reply(None, "Certainly.", &[]);

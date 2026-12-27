@@ -434,6 +434,7 @@ impl Log {
             self.add(CommittedPayload::Notice {
                 kind: NoticeKind::Compaction,
                 message: format!("Compacted at {id}."),
+                models: Vec::new(),
             });
         }
         let Some(agents) = agents else {

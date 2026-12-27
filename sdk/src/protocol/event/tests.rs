@@ -1347,6 +1347,7 @@ fn a_notice_keeps_an_unknown_kind_verbatim() {
         CommittedPayload::Notice {
             kind: NoticeKind::Other("future".to_owned()),
             message: "noted".to_owned(),
+            models: Vec::new(),
         },
     );
     let json = serde_json::to_value(&event).unwrap();
