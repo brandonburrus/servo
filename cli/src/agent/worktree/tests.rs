@@ -66,6 +66,7 @@ impl World {
                 mode: mode.to_owned(),
                 ..SandboxConfig::default()
             })),
+            Default::default(),
         );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -165,6 +166,16 @@ impl World {
         recorded: &ChildSpawnSpec,
         session: Option<&SessionId>,
     ) -> servo_agent_sdk::Result<(SessionId, String, Vec<String>)> {
+        self.open_below(&self.project, recorded, session)
+    }
+
+    /// [`open`](Self::open), for a parent that works in `parent`.
+    fn open_below(
+        &self,
+        parent: &Path,
+        recorded: &ChildSpawnSpec,
+        session: Option<&SessionId>,
+    ) -> servo_agent_sdk::Result<(SessionId, String, Vec<String>)> {
         let spec = spec("ignored");
         let redaction = RedactionBoundary::new(None, None);
         // The one opened before lets go of its log in tasks of its own.
@@ -180,7 +191,7 @@ impl World {
                 .host
                 .clone()
                 .open_agent(AgentOpen {
-                    child: self.request(&spec, &self.project, &redaction),
+                    child: self.request(&spec, parent, &redaction),
                     recorded,
                     session,
                 })
@@ -920,4 +931,51 @@ fn walk(folder: &Path) -> usize {
         .map(|entry| entry.expect("an entry").path())
         .map(|path| if path.is_dir() { walk(&path) } else { 1 })
         .sum()
+}
+
+#[test]
+fn an_agent_is_opened_in_the_folder_its_parent_works_in_and_no_higher() {
+    in_world(
+        "an_agent_is_opened_in_the_folder_its_parent_works_in_and_no_higher",
+        "none",
+        |world| {
+            world.write("sub/kept", "k\n");
+            let below = world.project.join("sub");
+            let setup = world.prepare(&spec("parser"), &below).expect("can start");
+            let mut recorded = ChildSpawnSpec::new("go");
+            recorded.worktree = setup.worktree;
+            let (id, cwd, _) = world.open_below(&below, &recorded, None).expect("opened");
+            let tree = world.place("parser");
+            assert_eq!(Path::new(&cwd), tree.join("sub"));
+
+            // A link there leads somewhere the parent does not work.
+            std::fs::remove_dir_all(tree.join("sub")).expect("removed");
+            std::os::unix::fs::symlink(".", tree.join("sub")).expect("link");
+            let refused = world
+                .open_below(&below, &recorded, Some(&id))
+                .expect_err("refused")
+                .to_string();
+            assert!(refused.contains("cannot be used"), "{refused}");
+        },
+    );
+}
+
+#[test]
+fn committing_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take() {
+    in_world(
+        "committing_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take",
+        "none",
+        |world| {
+            git_in(&world.project, &["config", "filter.slow.clean", "sleep 300"]);
+            commit(&world.project, ".gitattributes", "*.slow filter=slow\n");
+            let (recorded, _) = world.start("parser");
+            world.open(&recorded, None).expect("opened");
+            let tree = world.place("parser");
+            put(&tree, "work.slow", "w\n");
+            let begun = std::time::Instant::now();
+            let work = world.close(&recorded);
+            assert!(begun.elapsed() < std::time::Duration::from_secs(60));
+            assert!(tree.join("work.slow").exists(), "{:?}", work.facts);
+        },
+    );
 }

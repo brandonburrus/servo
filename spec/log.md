@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to
+  make a worktree. An agent works in the folder of its worktree that matches its parent's, and has the run's hooks
+  ([subagents](tech/subagents.md#worktrees)). Committing what an agent left has a time limit of its own.
 - The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
   An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
 - In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and

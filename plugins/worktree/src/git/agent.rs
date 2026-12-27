@@ -19,7 +19,7 @@ use servo_agent_sdk::{AgentWorktree, PROJECT_FILE};
 use super::turns::Snapshot;
 use super::{
     Checkout, HEAD_COMMIT, Head, LIST, MAX_NAME, RANDOM_NAME_TRIES, Refusal, With, branch_exists,
-    checkout_of, drawn_name, head_commit, is_servo_branch, marker, parse_entries, reason,
+    checkout_of, drawn_name, head_commit, is_servo_branch, marker, no_link_on_the_way, parse_entries, read_small, reason,
     run_git_with,
 };
 
@@ -640,7 +640,7 @@ pub(super) fn unfinished(checkout: &Checkout) -> Option<&'static str> {
 fn is_marked(path: &Path) -> bool {
     Checkout::detect(path)
         .filter(|checkout| checkout.root == path)
-        .and_then(|checkout| fs::read_to_string(checkout.git_dir.join("locked")).ok())
+        .and_then(|checkout| read_small(&checkout.git_dir.join("locked")))
         .is_some_and(|locked| locked.trim() == MARK)
 }
 
@@ -869,7 +869,7 @@ pub fn drop_merged(main: &Path, branch: &str, refs: Sandbox<'_>) -> Result<(), R
 /// `path` is not a working tree git can read.
 pub fn holds(path: &Path) -> Result<Option<&'static str>, Refusal> {
     let checkout = checkout_of(path)?;
-    Ok(if checkout.git_dir.join("locked").exists() {
+    Ok(if checkout.git_dir.join("locked").symlink_metadata().is_ok() {
         Some("a lock on it")
     } else if unfinished(&checkout).is_some() {
         Some("an unfinished merge or rebase")
@@ -1060,6 +1060,12 @@ pub struct Tree<'a> {
     place: Option<PathBuf>,
     /// Where it is.
     path: Option<PathBuf>,
+    /// The checkout it was made from.
+    checkout: Checkout,
+    /// Below where worktrees go, when that is known.
+    root: Option<PathBuf>,
+    /// Where it would go or was found, when a link is on the way there.
+    linked: Option<PathBuf>,
     /// Another worktree that has its branch checked out.
     elsewhere: Option<PathBuf>,
     /// Whether its branch was gone and a person has one of that name now.
@@ -1105,7 +1111,11 @@ impl<'a> Tree<'a> {
         let below = Path::new(&checkout.repo_name()).join(&held.branch);
         let place = root.map(|root| {
             let place = root.join(&below);
-            // git lists a worktree by its real path.
+            // git lists a worktree by its real path. Through a link a command made, that
+            // is the path of something else.
+            if no_link_on_the_way(&place, Some(root), &checkout).is_err() {
+                return place;
+            }
             match (place.parent().map(fs::canonicalize), place.file_name()) {
                 (Some(Ok(parent)), Some(leaf)) => parent.join(leaf),
                 _ => place,
@@ -1135,6 +1145,13 @@ impl<'a> Tree<'a> {
             })
             .map(|entry| entry.path.clone())
             .filter(|path| path.exists() && !taken);
+        // One a link leads to is not this worktree, and nothing is run or written there.
+        let unlinked = |at: &Path| no_link_on_the_way(at, root, &checkout).is_ok();
+        let linked = root
+            .map(|root| root.join(&below))
+            .filter(|at| !unlinked(at))
+            .or_else(|| path.clone().filter(|at| !unlinked(at)));
+        let path = path.filter(|at| unlinked(at));
         let elsewhere = entries
             .iter()
             .find(|entry| {
@@ -1151,6 +1168,9 @@ impl<'a> Tree<'a> {
             path,
             elsewhere,
             taken,
+            checkout,
+            root: root.map(Path::to_path_buf),
+            linked,
         }))
     }
 
@@ -1177,6 +1197,9 @@ impl<'a> Tree<'a> {
     pub fn attach(&self, refs: Sandbox<'_>) -> Result<PathBuf, Refusal> {
         if let Some(half) = &self.path {
             self.take_down(half)?;
+        }
+        for at in self.linked.iter().chain(&self.place) {
+            no_link_on_the_way(at, self.root.as_deref(), &self.checkout)?;
         }
         let branch = &self.held.branch;
         if let Some(other) = &self.elsewhere {
@@ -1237,6 +1260,11 @@ impl<'a> Tree<'a> {
             &place.to_string_lossy(),
             branch,
         ])?;
+        // Looked at again, for a link made while git was at work.
+        if let Err(refusal) = no_link_on_the_way(place, self.root.as_deref(), &self.checkout) {
+            let _ = self.take_down(place);
+            return Err(refusal);
+        }
         Ok(fs::canonicalize(place).unwrap_or_else(|_| place.clone()))
     }
 

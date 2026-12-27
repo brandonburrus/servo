@@ -24,6 +24,7 @@ use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
 use crate::agent::RunSandbox;
+use crate::plan::RunHooks;
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::held::RunApproval;
@@ -64,6 +65,8 @@ pub(crate) struct ChildSessions {
     pub(crate) headless: HeadlessPolicy,
     /// The run's sandbox settings, which its agents run under wherever they work.
     pub(crate) sandbox: RunSandbox,
+    /// The run's hook handlers, which its agents keep likewise.
+    pub(crate) hooks: RunHooks,
     /// The branches of agents whose worktree could not be made, which stay for the
     /// changes they hold.
     pub(crate) unmade: Mutex<BTreeSet<String>>,
@@ -92,6 +95,7 @@ impl ChildSessions {
         headless: HeadlessPolicy,
         permissions: Arc<Permissions>,
         sandbox: RunSandbox,
+        hooks: RunHooks,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -104,6 +108,7 @@ impl ChildSessions {
             headless,
             permissions,
             sandbox,
+            hooks,
             unmade: Mutex::default(),
         })
     }
@@ -313,6 +318,7 @@ impl ChildSessions {
             permissions: crate::plan::SharedPermissions {
                 held: Arc::clone(&self.permissions),
                 own: false,
+                hooks: self.hooks.clone(),
             },
             sandbox: Arc::clone(&self.sandbox),
             place: request.place.clone(),
