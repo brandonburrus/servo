@@ -85,3 +85,34 @@ fn a_command_of_the_model_cannot_delete() {
         assert!(stderr(&refused).contains("not available from a bash tool call"));
     }
 }
+
+#[test]
+fn a_fork_goes_with_the_worktree_it_was_given() {
+    let work = Workspace::repo();
+    let mock = Mock::start(vec![says("The parser.")]);
+    work.succeeds(&mock, &["run", "look at the parser"]);
+    let source = work.session_of("look at the parser");
+    let worktrees = || {
+        let list = work.git(&["worktree", "list", "--porcelain"]);
+        list.matches("worktree ").count()
+    };
+    let before = worktrees();
+    let forked = work.succeeds(&mock, &["session", "fork", &source]);
+    let forked = String::from_utf8_lossy(&forked.stdout).into_owned();
+    let fork = forked
+        .split_once(" into ")
+        .and_then(|(_, rest)| rest.split(['.', '\n']).next())
+        .expect("its id");
+    assert_eq!(worktrees(), before + 1, "the fork has its own");
+
+    let gone = work.succeeds(&mock, &["session", "rm", "--yes", fork]);
+    let said = String::from_utf8_lossy(&gone.stdout).into_owned();
+    assert!(!said.contains("Stays"), "{said}");
+    assert_eq!(worktrees(), before);
+    assert!(
+        work.git(&["for-each-ref", "refs/servo/forks"])
+            .trim()
+            .is_empty()
+    );
+    assert!(work.home.join("sessions").join(&source).exists());
+}
