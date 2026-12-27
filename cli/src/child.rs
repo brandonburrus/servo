@@ -24,11 +24,11 @@ use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
 
 use crate::agent::RunSandbox;
-use crate::plan::RunHooks;
 use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::held::RunApproval;
 use crate::logging::LoggingCell;
+use crate::plan::RunHooks;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::version::VERSION as SERVO_VERSION;

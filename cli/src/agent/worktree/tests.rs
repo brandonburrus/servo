@@ -966,7 +966,10 @@ fn committing_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take
         "committing_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take",
         "none",
         |world| {
-            git_in(&world.project, &["config", "filter.slow.clean", "sleep 300"]);
+            git_in(
+                &world.project,
+                &["config", "filter.slow.clean", "sleep 300"],
+            );
             commit(&world.project, ".gitattributes", "*.slow filter=slow\n");
             let (recorded, _) = world.start("parser");
             world.open(&recorded, None).expect("opened");

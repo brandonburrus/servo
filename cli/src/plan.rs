@@ -498,9 +498,7 @@ impl SessionPlan {
         let mut hook_timeouts =
             effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
         if permissions.own {
-            permissions
-                .hooks
-                .set(Handlers::of(&hooks, &hook_timeouts));
+            permissions.hooks.set(Handlers::of(&hooks, &hook_timeouts));
         } else {
             permissions.hooks.hold(&mut hooks, &mut hook_timeouts);
         }

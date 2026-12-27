@@ -905,7 +905,11 @@ fn an_agent_of_a_session_below_the_top_works_in_the_same_folder_of_its_worktree(
     let told = Told::by(&mock);
     assert_eq!(
         printed(&told.worked),
-        [workspace.worktree("parser").join("pkg/a").to_str().expect("utf-8")]
+        [workspace
+            .worktree("parser")
+            .join("pkg/a")
+            .to_str()
+            .expect("utf-8")]
     );
 }
 

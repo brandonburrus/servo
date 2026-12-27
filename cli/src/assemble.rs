@@ -34,7 +34,6 @@ use servo_agent_sdk::{
 };
 
 use crate::agent::{RunAs, RunSandbox, read_only_note};
-use crate::plan::{Handlers, RunHooks};
 use crate::app::{self, Given};
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
@@ -42,6 +41,7 @@ use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::plan::SharedPermissions;
+use crate::plan::{Handlers, RunHooks};
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::verbs::Load;

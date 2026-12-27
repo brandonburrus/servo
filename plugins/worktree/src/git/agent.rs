@@ -19,8 +19,8 @@ use servo_agent_sdk::{AgentWorktree, PROJECT_FILE};
 use super::turns::Snapshot;
 use super::{
     Checkout, HEAD_COMMIT, Head, LIST, MAX_NAME, RANDOM_NAME_TRIES, Refusal, With, branch_exists,
-    checkout_of, drawn_name, head_commit, is_servo_branch, marker, no_link_on_the_way, parse_entries, read_small, reason,
-    run_git_with,
+    checkout_of, drawn_name, head_commit, is_servo_branch, marker, no_link_on_the_way,
+    parse_entries, read_small, reason, run_git_with,
 };
 
 /// The first part of an agent's branch, and the folder its worktree is in.
@@ -869,17 +869,19 @@ pub fn drop_merged(main: &Path, branch: &str, refs: Sandbox<'_>) -> Result<(), R
 /// `path` is not a working tree git can read.
 pub fn holds(path: &Path) -> Result<Option<&'static str>, Refusal> {
     let checkout = checkout_of(path)?;
-    Ok(if checkout.git_dir.join("locked").symlink_metadata().is_ok() {
-        Some("a lock on it")
-    } else if unfinished(&checkout).is_some() {
-        Some("an unfinished merge or rebase")
-    } else if !super::dirty_files(path, true)?.is_empty() {
-        Some("uncommitted work")
-    } else if has_ignored_file(path)? {
-        Some("a file that git ignores")
-    } else {
-        None
-    })
+    Ok(
+        if checkout.git_dir.join("locked").symlink_metadata().is_ok() {
+            Some("a lock on it")
+        } else if unfinished(&checkout).is_some() {
+            Some("an unfinished merge or rebase")
+        } else if !super::dirty_files(path, true)?.is_empty() {
+            Some("uncommitted work")
+        } else if has_ignored_file(path)? {
+            Some("a file that git ignores")
+        } else {
+            None
+        },
+    )
 }
 
 /// What an agent will start from, once there is room for it.
