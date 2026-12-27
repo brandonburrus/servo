@@ -27,6 +27,7 @@ Prove a change with the smallest set of local checks that can fail because of it
 | The macOS sandbox | also `task test:native` |
 | Wire types in `sdk/src/protocol/` | also `task schema:check` |
 | A config key | `task docs:config`, then commit what it rewrote |
+| `README.md`, or a crate's name, license, or description | `task readmes`, then commit what it rewrote |
 | `spec/` | `task spec:check` |
 | `docs/` | `task docs:check-current` (needs `npm ci` in `docs/` once per checkout) |
 | New code in a crate | `task coverage` only when the crate may be near its floor: 95% for `servo-agent-core`, 85% for the rest |
