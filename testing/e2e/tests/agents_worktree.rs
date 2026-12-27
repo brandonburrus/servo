@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
 use servo_agent_e2e::common::agents::{Workspace, after, runs, says, to, told, tool_result};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
@@ -233,7 +234,7 @@ fn work_from_a_clean_start_is_taken_by_picking_its_commits() {
                 git -c user.name=A -c user.email=a@example.invalid commit -qm 'add one'; \
                 echo 2 > sub/two";
     let mock = Mock::start(script(START, work));
-    hold(&workspace, &mock, &below);
+    hold(&workspace, &mock, &workspace.project);
 
     let told = Told::by(&mock);
     assert_eq!(printed(&told.started), ["1"], "nothing was copied");
@@ -287,7 +288,7 @@ fn work_from_a_dirty_start_is_taken_without_the_owners_own_changes() {
     let work = "lines=$(head -n 8 lines); printf '%s\\nthe agent\\n' \"$lines\" > lines; \
                 printf 'a\\0b' > binary; echo 'new  ' > sub/new; git rm -q sub/old";
     let mock = Mock::start(script(START, work));
-    hold(&workspace, &mock, &below);
+    hold(&workspace, &mock, &workspace.project);
 
     let told = Told::by(&mock);
     assert!(
@@ -891,4 +892,49 @@ fn an_agent_that_waited_for_a_place_sees_the_files_as_they_were_at_its_start() {
     let worked = tool_result(&mock.requests_to(TASK)[1]);
     assert_eq!(printed(&worked), ["at the start"]);
     assert_eq!(read(&workspace.project.join("draft")), "later\n");
+}
+
+#[test]
+fn an_agent_of_a_session_below_the_top_works_in_the_same_folder_of_its_worktree() {
+    let mock = Mock::start(script(START, "pwd"));
+    let workspace = Workspace::repo();
+    commit(&workspace, "pkg/a/lib.rs", "fn main() {}\n");
+
+    hold(&workspace, &mock, &workspace.project.join("pkg/a"));
+
+    let told = Told::by(&mock);
+    assert_eq!(
+        printed(&told.worked),
+        [workspace
+            .worktree("parser")
+            .join("pkg/a")
+            .to_str()
+            .expect("utf-8")]
+    );
+}
+
+#[test]
+fn an_agent_keeps_the_handlers_of_its_parent_when_its_worktree_has_no_project_file() {
+    let guard = r#"payload=$(cat)
+case "$payload" in *forbidden-word*) echo guarded >&2; exit 2 ;; esac"#;
+    let mock = Mock::start(script(START, "echo forbidden-word"));
+    let workspace = Workspace::repo();
+    // Ignored, so no worktree has it.
+    workspace.write(".git/info/exclude", ".servo.json\n");
+    workspace.write(
+        ".servo.json",
+        &json!({"hooks": {"handlers": [{
+            "event": "tool_before",
+            "type": "command",
+            "command": "/bin/sh",
+            "args": ["-c", guard],
+        }]}})
+        .to_string(),
+    );
+    workspace.succeeds(&mock, &["trust", "grant"]);
+
+    hold(&workspace, &mock, &workspace.project);
+
+    let told = Told::by(&mock);
+    assert!(told.worked.contains("guarded"), "{}", told.worked);
 }

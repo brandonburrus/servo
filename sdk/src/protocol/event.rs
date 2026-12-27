@@ -2003,6 +2003,10 @@ event_payload! {
     Notice("session.notice") {
         kind: NoticeKind,
         message: String,
+        /// The ids of the models that `message` names, of the provider that is asked. A
+        /// surface can show the names a person knows them by instead.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        models: Vec<String>,
     },
     /// Whether the answer of a run fits the schema the run was given. It is the last
     /// event of the run, and a run without a schema has none.

@@ -4,11 +4,11 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use serde_json::Value;
 use servo_agent_sdk::protocol::{
-    CallId, ErrorKind, FinishReason, ModelDelta, ReasoningDelta, ServedBy, TextDelta, Usage,
+    CallId, ErrorKind, FinishReason, ModelDelta, ReasoningDelta, Routed, ServedBy, TextDelta, Usage,
 };
 use servo_agent_sdk::{ApiError, Error};
 
-use crate::body::Call;
+use crate::body::{AUTO, Call, FUSION};
 use crate::runtime::signed_out;
 use copilot_sdk::types::SessionEvent;
 
@@ -55,8 +55,13 @@ pub(crate) struct Reply {
     usage: Usage,
     finish: Option<String>,
     served: Option<String>,
-    /// Whether Fusion was asked, so that a model of another name is what was asked for.
-    routed: bool,
+    /// What was asked to choose the models that answer, so that one of another name is what
+    /// was asked for.
+    router: Option<&'static str>,
+    /// Whether it could not choose, so that the runtime did.
+    pub(crate) fell_back: bool,
+    /// The models it used, each once.
+    used: Vec<String>,
     /// Billionths of a credit that this reply was charged, when any call said.
     credits: Option<f64>,
 }
@@ -67,10 +72,10 @@ fn is_agents(event: &SessionEvent) -> bool {
 }
 
 impl Reply {
-    pub(crate) fn new(tools: BTreeSet<String>, fusion: bool) -> Self {
+    pub(crate) fn new(tools: BTreeSet<String>, router: Option<&'static str>) -> Self {
         Self {
             tools,
-            routed: fusion,
+            router,
             ..Self::default()
         }
     }
@@ -103,29 +108,27 @@ impl Reply {
             }
             "assistant.message" => return self.message(data, out),
             "session.fusion_resolved" => {
-                let hint = data["hint"]
-                    .as_str()
-                    .or(data["primaryModel"].as_str())
-                    .unwrap_or_default();
                 let pattern = text_of(data, "pattern");
-                think(out, &format!("Copilot Fusion chose {pattern}: {hint}\n\n"));
+                out.push_back(notice(strategy(pattern, text_of(data, "hint")), Vec::new()));
+                out.extend(picked(pattern, data));
+                // The other patterns tell of each step as it starts.
+                if pattern == "single" {
+                    self.uses(text_of(data, "primaryModel"));
+                }
             }
             "session.fusion_route_failed" => {
-                self.routed = false;
+                self.router = None;
+                self.fell_back = true;
                 let model = text_of(data, "fallbackModel");
-                think(
-                    out,
-                    &format!("Copilot Fusion could not choose, so {model} answers\n\n"),
-                );
+                let message = format!("Fusion could not choose a model, so {model} answers");
+                out.push_back(notice(message, vec![model.to_owned()]));
             }
-            "assistant.fusion_phase_started" => think(
-                out,
-                &format!(
-                    "\n\n{}: {}\n\n",
-                    text_of(data, "phaseKind"),
-                    text_of(data, "model")
-                ),
-            ),
+            "assistant.fusion_phase_started" => {
+                let model = text_of(data, "model");
+                self.uses(model);
+                let kind = text_of(data, "phaseKind");
+                think(out, &format!("\n\n{kind}: {model}\n\n"));
+            }
             "assistant.fusion_phase_completed" => {
                 let content = text_of(data, "content");
                 // A review is not streamed.
@@ -139,6 +142,14 @@ impl Reply {
             _ => {}
         }
         Step::On
+    }
+
+    /// Note that the router used `model`.
+    fn uses(&mut self, model: &str) {
+        let known = self.used.iter().any(|used| used == model);
+        if !known && !model.is_empty() && model != FUSION && model != AUTO {
+            self.used.push(model.to_owned());
+        }
     }
 
     fn say(&mut self, out: &mut VecDeque<ModelDelta>, text: &str) {
@@ -197,6 +208,14 @@ impl Reply {
             *turn_credits += credits;
             *self.credits.get_or_insert(0.0) += credits;
         }
+        if !is_agents(event) {
+            // The one asked for reads better than its dated name, unless it is the router.
+            let model = match text_of(data, "model") {
+                "" | FUSION | AUTO => text_of(data, "responseModel"),
+                model => model,
+            };
+            self.uses(model);
+        }
         // The token counts say how large the conversation is, so they are those of the
         // call that read it last, and not of a reviewer or a helper beside it.
         if is_agents(event) || data["fusion"]["conversationScope"] == "review" {
@@ -244,12 +263,15 @@ impl Reply {
                 opaque: None,
             });
         }
-        if self.served.is_some() && !self.routed {
-            out.push_back(ModelDelta::Served(ServedBy::new(
-                self.served.clone(),
-                None,
-                None,
-            )));
+        let served = match self.router {
+            Some(router) => {
+                let used = (!self.used.is_empty()).then(|| Routed::new(router, self.used.clone()));
+                ServedBy::default().with_routed(used)
+            }
+            None => ServedBy::new(self.served.clone(), None, None),
+        };
+        if served != ServedBy::default() {
+            out.push_back(ModelDelta::Served(served));
         }
         let reason = match (end, self.finish.as_deref()) {
             (End::Calls, _) => FinishReason::TOOL_CALLS,
@@ -275,6 +297,79 @@ fn is_staged(data: &Value) -> bool {
 fn think(out: &mut VecDeque<ModelDelta>, text: &str) {
     if !text.is_empty() {
         out.push_back(ModelDelta::Reasoning(ReasoningDelta::new(text)));
+    }
+}
+
+fn notice(message: String, models: Vec<String>) -> ModelDelta {
+    ModelDelta::Notice { message, models }
+}
+
+/// What Fusion says of how it goes about the request.
+fn strategy(pattern: &str, hint: &str) -> String {
+    let mut letters = pattern.chars();
+    let name: String = letters
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(letters)
+        .collect();
+    let hint = hint.trim();
+    match hint.strip_prefix("Using ") {
+        Some(rest) => format!("Fusion is using {rest}"),
+        None if hint.is_empty() => format!("Fusion is using {name}"),
+        None => format!("Fusion is using {name}: {hint}"),
+    }
+}
+
+/// Which models Fusion picked for the request, and what each is for. Not every one has to
+/// be used in the end.
+fn picked(pattern: &str, data: &Value) -> Option<ModelDelta> {
+    let of = |name: &str| data[name].as_str().filter(|model| !model.is_empty());
+    let other = of("secondaryModel");
+    let first = of("primaryModel")?;
+    // The models of each part, and what the part is.
+    let mut parts = Vec::new();
+    match pattern {
+        "cascade" => {
+            parts.push((vec![first], " to answer"));
+            let judge = of("judgeModel").or(other);
+            parts.extend(judge.map(|it| (vec![it], " to check it")));
+            let repair = of("repairModel").or(other);
+            parts.extend(repair.map(|it| (vec![it], " to repair it if needed")));
+        }
+        "critique" => {
+            parts.push((vec![first], " to answer"));
+            let mut critics: Vec<&str> = Vec::new();
+            for critic in data["critics"].as_array().into_iter().flatten() {
+                let model = text_of(critic, "model");
+                if !model.is_empty() && !critics.contains(&model) {
+                    critics.push(model);
+                }
+            }
+            if critics.is_empty() {
+                critics.extend(other);
+            }
+            if !critics.is_empty() {
+                parts.push((critics, " to review it"));
+            }
+        }
+        _ => parts.push((vec![first], "")),
+    }
+    let said = parts
+        .iter()
+        .map(|(models, part)| format!("{}{part}", listed(models)));
+    let said = listed(&said.collect::<Vec<_>>());
+    let models = parts.iter().flat_map(|(models, _)| models);
+    let models = models.map(|&model| model.to_owned()).collect();
+    Some(notice(format!("Fusion picked {said}"), models))
+}
+
+/// `a`, `a and b`, or `a, b and c`.
+fn listed<S: std::borrow::Borrow<str>>(items: &[S]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.borrow().to_owned(),
+        [before @ .., last] => format!("{} and {}", before.join(", "), last.borrow()),
     }
 }
 

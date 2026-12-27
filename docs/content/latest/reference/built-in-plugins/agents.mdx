@@ -40,7 +40,7 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 | `agent list [--all] [--json]` | List this session's agents. `--all` adds the ones they started. |
 | `agent send <id> "<message>"` | Redirect a running agent, add to the task of a queued one, or continue one that ended. |
 | `agent stop <id>...` | Stop agents and everything they started. |
-| `agent transcript <id> [--tail N] [--full]` | Print an agent's messages, its commands with shortened output, and the agents it started. `--tail` keeps the last `N` of those, and `--full` shortens nothing. |
+| `agent transcript <id> [--tail N] [--full]` | Print an agent's messages, its commands with shortened output, and the agents it started, with every line of an entry after its first indented. `--tail` keeps the last `N` entries, and `--full` shortens nothing. |
 
 Without a task argument, `start` and `run` read the task from standard input.
 `start` prints only the ID on standard output and `run` only the answer. Cautions
@@ -118,8 +118,9 @@ Its commands are those of the session that started it, less what the definition'
 `commands` leaves out. It never gains one. It has no `ask-user`, and a sandbox
 refusal is answered by
 [`permissions.approval.headless`](/reference/configuration/config-json/#permissions).
-Its sandbox settings, trust policy, redaction, and [permissions](#permission) come
-from the session that started it.
+Its sandbox settings, trust policy, redaction, [permissions](#permission), and
+[hooks](/reference/built-in-plugins/hooks/) come from the session that started it,
+also when it works in a worktree of its own.
 
 ## Answers
 
@@ -155,6 +156,10 @@ new branch `agents/<label>`. A name an agent has used before gets a number, even
 when its branch is gone. The worktree goes under
 [`worktree.root`](/reference/built-in-plugins/worktree/#where-a-worktree-goes).
 
+The agent works in the same folder of its worktree as the session that started it
+works in of the checkout. A session started in `services/api` has an agent in
+`services/api` of the worktree, and the macOS sandbox lets it write that folder.
+
 The agent starts from the current state of the checkout: `HEAD`, or a commit of
 your uncommitted changes. That commit holds staged, unstaged, and untracked files
 and leaves out ignored ones. Your checkout, index, and stash are not touched.
@@ -169,7 +174,8 @@ the agent runs without it, and `agent start` names it.
 
 When the agent ends:
 
-1. Servo commits what the agent left uncommitted.
+1. Servo commits what the agent left uncommitted, giving git two minutes for each
+   step.
 2. The answer names the branch, the commits, the changed files, and a command that
    takes only the agent's work.
 3. An agent that changed nothing loses its worktree and branch. Otherwise both stay

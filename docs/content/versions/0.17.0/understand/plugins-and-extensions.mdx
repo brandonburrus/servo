@@ -1,0 +1,119 @@
+---
+title: How Plugins Fit Together
+description: "See how Servo's core loop, built-in plugins, and your own configuration add features without changing the loop."
+order: 40
+---
+
+Servo is a fixed core surrounded by plugins. The core owns the turn loop,
+sessions, the `bash` tool, and the system prompt. Everything around that, from
+the terminal interface to checkpoints and background jobs, is a plugin. This
+page explains what that arrangement means when you use Servo and when you want
+to build on it.
+
+## The core stays fixed
+
+The loop is the same in every build: your message starts a turn, the model
+replies, commands run, and the turn repeats or ends. A plugin adds to that loop.
+It does not run a loop of its own, and it does not rewrite the conversation
+behind the loop's back.
+
+The model-facing surface is fixed too. There is one tool, `bash`, and every
+capability the model gets is a command contributed by a plugin. That is why
+adding MCP servers, skills, background jobs, or a new vocabulary to Servo never
+changes the shape of a provider request.
+
+## What a plugin can add
+
+A plugin registers its contributions when the set is built. In user terms, a
+plugin can add:
+
+- **Commands** the model runs through `bash`, such as `skill`, `job`, or
+  `mcp-<server>`.
+- **Slash commands** you type in the terminal, such as `/model`, `/undo`, or
+  `/worktree`.
+- **A frontend**, a surface that starts and drives sessions, such as the
+  terminal interface. Headless `servo run` is built in and needs none.
+- **Hooks** at fixed points in a session, turn, model request, or tool call. A
+  plugin hook can observe or change work; a configured
+  [user hook](/docs/customize/hooks/) can observe, block, or decide a permission
+  request.
+- **Prompt blocks**, named pieces of the system prompt such as the command index
+  or loaded instructions.
+- **An executor** for a `sandbox.mode`, such as the macOS sandbox.
+- **A provider encoder** for a `providers.*.api` dialect, such as Chat
+  Completions.
+- **Secret storage and redaction**, such as the keychain store and its redactor.
+- **Live status**, a short label a frontend can show while drawing, such as
+  waiting for the keychain.
+
+[Plugins](/docs/customize/plugins/) lists the plugins in the default build and
+what each adds.
+
+## One registry, frozen before a session
+
+All contributions are known before a session starts. The host freezes the set
+after plugins register, so the prompt, command list, and hooks do not change in
+the middle of a turn. Running `/reload` builds a fresh set and swaps it in
+between turns only if the whole refresh succeeds.
+
+Two plugins cannot claim the same command, slash command, frontend, executor,
+provider `api`, context policy, or external command name. A collision stops
+startup and names both plugins.
+
+A disabled plugin still exists in the build. Settings decide which plugins load.
+`core` is required; the rest are optional and can be turned off in user config
+or with `servo plugin disable`. A project cannot disable a
+plugin, because which plugins load is a property of your setup rather than the
+repository you happen to open.
+
+## Built-in plugins and your own
+
+Most of what you configure in Servo is a built-in plugin with its own settings
+block:
+
+| You want to change | Plugin | Guide |
+|---|---|---|
+| Repository context files | `context_files` | [Context Files](/docs/customize/instructions/) |
+| Repeatable tasks | `skills` | [Skills](/docs/customize/skills/) |
+| Agents you start by name | `agents` | [Agents](/docs/customize/agents/) |
+| External tools | `mcp` | [MCP Servers](/docs/customize/mcp/) |
+| Policy and audit | `hooks` | [Hooks](/docs/customize/hooks/) |
+| Restore points | `checkpoints` | [Checkpoints](/docs/use/checkpoints/) |
+| Background commands | `jobs` | [Background Jobs](/docs/use/background-jobs/) |
+| Limits and spend | `budgeting` | [Budgets](/docs/use/budgets/) |
+| Confinement | `sandbox` | [Sandbox and Permissions](/docs/use/sandbox-and-permissions/) |
+| Keys and redaction | `secrets` | [Secrets](/docs/customize/secrets/) |
+
+Building your own plugin is different from configuring a built-in one. A plugin
+is a code change to the Servo binary, written against the plugin SDK. It can add
+a command, a frontend, an executor, a provider, or hooks that rewrite a tool
+call or prompt. The [Plugin SDK reference](/reference/plugin-sdk/) documents the
+contract, and the
+[Plugin Architecture reference](/reference/architecture/plugin-architecture/)
+covers how plugins are structured and loaded.
+
+If you want to change how Servo behaves without building a plugin, prefer the
+built-in route that fits:
+[context files and skills](/docs/customize/choose-your-approach/) for
+content, [hooks](/docs/customize/hooks/) for policy, [MCP](/docs/customize/mcp/)
+for external tools, and
+[configuration](/docs/customize/configuration-and-trust/) for settings.
+
+## Recap
+
+- The core loop, one `bash` tool, and the transcript stay fixed; plugins
+  contribute around them.
+- Plugins add commands, slash commands, frontends, hooks, prompt blocks,
+  executors, providers, secret handling, and status labels.
+- The full set is known before a session starts and changes only with `/reload`
+  or a new session.
+- Built-in plugins cover most customization and have user config blocks; a
+  project can adjust some of their settings but cannot disable them.
+- A custom plugin is code written against the plugin SDK.
+
+## Next
+
+- [How to Customize](/docs/customize/choose-your-approach/)
+- [Plugins](/docs/customize/plugins/)
+- [Plugin Architecture reference](/reference/architecture/plugin-architecture/)
+- [Plugin SDK reference](/reference/plugin-sdk/)

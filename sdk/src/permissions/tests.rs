@@ -281,3 +281,24 @@ fn a_spawn_holds_every_file_rule_unless_it_is_told_otherwise() {
         PermissionModeSource::Default
     );
 }
+
+#[test]
+fn a_name_folds_as_the_file_system_folds_it() {
+    let fold = |name: &str| -> String { name.chars().flat_map(super::folded_case).collect() };
+    for (written, same) in [
+        ("\u{17f}h", "sh"),
+        ("\u{df}h", "ssh"),
+        ("\u{1e9e}h", "ssh"),
+        ("\u{fb01}nd", "find"),
+        ("\u{fb05}at", "stat"),
+        ("\u{212a}ill", "kill"),
+        ("RM", "rm"),
+    ] {
+        assert_eq!(fold(written), same, "{written}");
+    }
+    let glob = CommandGlob::parse("ssh").expect("a glob");
+    assert_eq!(
+        glob.touches(&[Some("/usr/bin/\u{df}H".to_owned())]),
+        NAMES_IGNORE_CASE
+    );
+}

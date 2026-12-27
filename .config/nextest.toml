@@ -36,3 +36,7 @@ threads-required = 'num-test-threads'
 # suite alone. The settings above apply here as well.
 [profile.e2e]
 default-filter = 'package(servo-agent-e2e)'
+
+# The fixture server is an example, which an archive of the tests leaves out.
+[profile.e2e.archive]
+include = [{ path = "debug/examples/mcp_fixture", relative-to = "target", on-missing = "error" }]

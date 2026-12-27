@@ -298,6 +298,13 @@ worktree that was trusted by itself passes on a copy of that grant, and only whe
 files that trust covers. A file that trust covers and git ignores is not in the copy, so the agent runs
 without it, and `agent start` names it.
 
+**It works where its parent does.** The agent opens in the folder of its worktree that matches the
+folder its parent works in, so its sandbox covers no more of the worktree than the parent's covers of
+the checkout. A link on the way to that folder is refused.
+
+**Servo goes through no link to make or open it** that is below `worktree.root` or inside the
+checkout. `worktree.root` is [user-only](plugin-system.md).
+
 **No repository hook runs.** The model can now cause host-side git commands, and a hook
 folder inside the project, such as `.husky`, is something it can write. Every git command
 Servo runs for an agent turns hooks, the file-system monitor, and commit signing off.
@@ -322,7 +329,7 @@ nothing uncommitted, the agent starts at `HEAD`.
 
 **When the agent ends,** in any state, `interrupted` included:
 
-- Uncommitted work is committed on its branch.
+- Uncommitted work is committed on its branch. Each git command of that commit has 120 seconds.
 - The result names the branch, the commits, and the changed files, and the command that
   takes only the agent's work. It depends on where the agent started and what it committed:
 
@@ -566,8 +573,9 @@ Each is additive. A plugin built against today's contract still compiles.
 ## Security
 
 - **An agent never has more access than its parent**: commands, directory trust, sandbox,
-  redaction, read-only, depth, and command permissions all come from the parent and can only get
-  narrower.
+  redaction, read-only, depth, command permissions, and `hooks.handlers` all come from the parent.
+  The handlers are those of the run's own session; what the agent's folder configures does not
+  replace or add to them. Everything else can only get narrower.
 - **Agent output is untrusted** (see [Results](#results)). The residual risk is a parent
   model that follows a report anyway; its own sandbox still applies.
 - **Definitions are instructions.** A project's are read only when it is trusted, and trust

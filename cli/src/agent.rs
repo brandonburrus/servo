@@ -409,7 +409,12 @@ impl ChildSessions {
         let request = &open.child;
         let recorded = open.recorded;
         let (dir, made) = match &recorded.worktree {
-            Some(worktree) => self.open_worktree(worktree).await?,
+            Some(worktree) => {
+                let (root, made) = self.open_worktree(worktree).await?;
+                let parent = self.agent_dir(request);
+                let source = Path::new(&worktree.source);
+                (worktree::same_folder(&parent, source, &root)?, made)
+            }
             None => (self.agent_dir(request), false),
         };
         if !dir.is_dir() {
@@ -510,6 +515,7 @@ impl ChildSessions {
             permissions: crate::plan::SharedPermissions {
                 held: Arc::clone(&self.permissions),
                 own: false,
+                hooks: self.hooks.clone(),
             },
             sandbox: Arc::clone(&self.sandbox),
             place: request.place.clone(),

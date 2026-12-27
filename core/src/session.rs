@@ -2576,11 +2576,12 @@ impl Session {
         };
         let emitter = self.emitter.clone();
         let identity = self.identity.clone();
+        let redaction = self.redaction.clone();
         let prompt = prompt.to_owned();
         self.title_task = Some(tokio::spawn(async move {
             // A title that cannot be had is not an event: the session is fine and
             // the first line of its first message is still its title.
-            let Ok(title) = crate::titler::generate(&*providers, &prompt).await else {
+            let Ok(title) = crate::titler::generate(&*providers, &redaction, &prompt).await else {
                 return;
             };
             // The record that names the session is in the log before a name can
@@ -6195,7 +6196,7 @@ impl StreamedReply {
                     events.push(event);
                 }
             }
-            ModelDelta::Served(_) | ModelDelta::Finish { .. } => {}
+            ModelDelta::Served(_) | ModelDelta::Notice { .. } | ModelDelta::Finish { .. } => {}
             _ => {}
         }
         events
@@ -6406,7 +6407,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
         }) => (*block, Some(text.clone()), None, None, opaque.clone()),
         // Who served the reply is a fact for the committed record, not something
         // a surface draws as it streams.
-        ModelDelta::Served(_) => return None,
+        ModelDelta::Served(_) | ModelDelta::Notice { .. } => return None,
         ModelDelta::Text(TextDelta {
             text,
             block,

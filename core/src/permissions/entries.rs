@@ -1,6 +1,6 @@
 //! Finding the entries that could be about a command.
 
-use servo_agent_sdk::{CommandGlob, NAMES_IGNORE_CASE, PermissionVerdict};
+use servo_agent_sdk::{CommandGlob, PermissionVerdict, folded_name};
 
 use super::policy::Policy;
 use crate::config::CommandRule;
@@ -46,7 +46,7 @@ pub(super) struct Name {
 
 impl Name {
     pub(super) fn of(name: &str) -> Self {
-        let whole: String = name.chars().map(fold).collect();
+        let whole = folded_name(name);
         let last = whole
             .rfind('/')
             .map(|slash| slash + 1)
@@ -69,7 +69,7 @@ impl NameTest {
         let first = glob.as_str().split(' ').next().unwrap_or_default();
         let fixed = first.split('*').next().unwrap_or_default();
         Self {
-            start: fixed.chars().map(fold).collect(),
+            start: folded_name(fixed),
             ends: fixed.len() == first.len(),
             names_path: first.contains('/'),
         }
@@ -86,14 +86,6 @@ impl NameTest {
         shown
             .strip_prefix(self.start.as_str())
             .is_some_and(|rest| !self.ends || rest.chars().next().is_none_or(char::is_whitespace))
-    }
-}
-
-fn fold(letter: char) -> char {
-    if NAMES_IGNORE_CASE {
-        letter.to_lowercase().next().unwrap_or(letter)
-    } else {
-        letter
     }
 }
 

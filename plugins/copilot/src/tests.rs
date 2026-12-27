@@ -156,7 +156,9 @@ async fn serve(
                 json!({ "success": true })
             }
             "account.getCurrentAuth" => json!({ "authErrors": ["no token"] }),
-            "models.list" => json!({ "models": [{ "id": "m", "capabilities": {} }] }),
+            "models.list" => {
+                json!({ "models": [{ "id": "m", "name": "Model M", "capabilities": {} }] })
+            }
             _ => json!({}),
         };
         let mut bytes = framed(&json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }));
@@ -638,6 +640,7 @@ async fn being_signed_out_says_how_to_sign_in() {
     let models = standin.runtime.models().await.expect("a list");
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["m", "fusion"]);
+    assert_eq!(models[0].name.as_deref(), Some("Model M"));
 }
 
 /// Answers each model request with a call of `bash` until a result is in it, then with

@@ -1148,6 +1148,7 @@ impl Factory {
                 mode: "none".to_owned(),
                 ..servo_agent_core::SandboxConfig::default()
             })),
+            Default::default(),
         );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

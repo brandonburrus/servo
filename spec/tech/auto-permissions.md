@@ -190,6 +190,10 @@ Writing files is most of what a coding session does, and the owner can take it b
   when they cannot tell within 50 ms. They ask Git three things at once to keep to that, so a slow
   Git means a review and never a wait.
 
+Nor is a command a plain edit when it changes a CI workflow, a skill, or an agent definition, or
+moves, copies over, or removes a folder that holds them, such as `.github` or `.claude`. These
+decide what runs or what an agent is told later, so they are reviewed.
+
 Asking checkpoints is safer than repeating their rules. For example, a file that is tracked and
 also matches `.gitignore` is not ignored to Git, but checkpoints skip it.
 
@@ -240,7 +244,11 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
   name, or that is run by its path, when it is text of at most 32 KiB inside the project. The
   text in a file can try to talk the reviewer into a yes, and `/permissions` says so while
   this is on.
-- **Everything is redacted** as a model request is.
+- **Everything is redacted** as a model request is. When redaction would take out more than one
+  word of the line or of a script, such as a block over several lines, the reviewer is not asked
+  and the owner is.
+- **Names the model wrote** in a fact, such as a file or a host, are quoted and said to be its
+  words.
 - **Size.** At most 24,000 tokens go to the reviewer, or less for a smaller model, because
   Jev's normal limit is 32,000 and it gets less accurate as content grows. Room goes to the
   line, the policy, then the owner's messages, then earlier commands, newest first in each.

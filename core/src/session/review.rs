@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::permission::{Asked, Gate, Refusal, item_as_text};
 use crate::decision::Asking;
-use crate::permissions::{Before, Flag, ToReview};
+use crate::permissions::{Before, Flag, Surroundings, ToReview};
 use crate::review::Reviewing;
 use crate::review::seen::{Seen, branch, read_scripts};
 use crate::tree::Tree;
@@ -102,7 +102,9 @@ impl Gate {
         } else {
             &what.line
         };
+        let raw = line;
         let line = self.desk.redaction.redact_text(line);
+        let withheld = takes_more_than_a_word(raw, &line);
         let who = {
             let mut who = self.permissions.history().who(&self.reviews.session);
             // A job's lines belong to no reply.
@@ -196,7 +198,13 @@ impl Gate {
         let outcome = tokio::select! {
             biased;
             () = cancel.cancelled() => return Reviewed::Cancelled,
-            outcome = self.ask_reviewer(asked, &line, what, &reviewing) => outcome,
+            outcome = async {
+                if withheld {
+                    Outcome::failed(WITHHELD.to_owned())
+                } else {
+                    self.ask_reviewer(asked, &line, what, &reviewing).await
+                }
+            } => outcome,
         };
         let (result, error) = (outcome.result, outcome.error.clone());
         let reason = outcome.reason.clone().unwrap_or_default();
@@ -252,11 +260,7 @@ impl Gate {
         if self.agent.is_some() {
             // In a worktree of its own a mistake stays on its branch. Elsewhere it is
             // in somebody else's files, and nothing was saved before its commands.
-            return asked
-                .around
-                .owners
-                .as_ref()
-                .is_some_and(|owners| *owners != asked.around.checkout);
+            return in_its_own_checkout(&asked.around);
         }
         let state = self.hooks.session_state();
         let asks = reviewing.undo_checks.iter().map(|check| {
@@ -277,9 +281,9 @@ impl Gate {
         reviewing: &Reviewing,
     ) -> Outcome {
         let reviews = &self.reviews;
-        let request = self.shown(asked, line, what, reviewing).await;
-        let Some(request) = request else {
-            return Outcome::failed("the line is too long for the reviewer to read".to_owned());
+        let request = match self.shown(asked, line, what, reviewing).await {
+            Ok(request) => request,
+            Err(why) => return Outcome::failed(why.to_owned()),
         };
         let spent = |bill| reviews.tree.reviewed(&reviews.session, bill);
         let keep = reviews.session_dir.as_ref().map(|dir| dir.join(KEPT_DIR));
@@ -314,14 +318,14 @@ impl Gate {
         }
     }
 
-    /// What the reviewer is shown of `line`, or `None` when it does not fit.
+    /// What the reviewer is shown of `line`, or why it cannot be shown.
     async fn shown(
         &self,
         asked: &Asked<'_>,
         line: &str,
         what: &ToReview,
         reviewing: &Reviewing,
-    ) -> Option<ReviewRequest> {
+    ) -> std::result::Result<ReviewRequest, &'static str> {
         let around = &asked.around;
         let posture = &self.reviews.posture;
         let files = if reviewing.auto.context == ReviewContext::Scripts {
@@ -335,6 +339,12 @@ impl Gate {
         })
         .await
         .unwrap_or_default();
+        let redaction = &self.desk.redaction;
+        if scripts.iter().any(|script| {
+            takes_more_than_a_word(&script.text, &redaction.redact_text(&script.text))
+        }) {
+            return Err(WITHHELD);
+        }
 
         let mut facts = Vec::new();
         if let Some(paths) = &what.edits
@@ -345,16 +355,18 @@ impl Gate {
                 .map(|path| shown_path(path, &around.checkout))
                 .collect();
             facts.push(format!(
-                "No checkpoint is known to hold {}, so a change there may not be undone.",
-                paths.join(", ")
+                "No checkpoint is known to hold these files, so a change there may not be \
+                 undone. Their names, as the agent wrote them: {}.",
+                as_written(&paths)
             ));
         }
         if let Some(shell) = &around.shell
             && !shell.changed.is_empty()
         {
             facts.push(format!(
-                "Earlier commands in the same shell changed {}.",
-                shell.changed.join(", ")
+                "Earlier commands in the same shell changed things, named here as the agent \
+                 wrote them: {}.",
+                as_written(&shell.changed)
             ));
         }
         if posture.sandboxed {
@@ -362,9 +374,12 @@ impl Gate {
                 .hosts
                 .iter()
                 .filter(|host| !reachable(&posture.network, host));
-            facts.extend(
-                unlisted.map(|host| format!("The host {host} is not in the sandbox's list.")),
-            );
+            facts.extend(unlisted.map(|host| {
+                format!(
+                    "A host is not in the sandbox's list. Its name, as the agent wrote it: {}.",
+                    as_written(std::slice::from_ref(host))
+                )
+            }));
         }
 
         let mut place = ReviewPlace::default();
@@ -411,6 +426,7 @@ impl Gate {
             reviewing.judges.in_use().window(),
             &self.desk.redaction,
         )
+        .ok_or("the line is too long for the reviewer to read")
     }
 
     fn record(
@@ -443,6 +459,43 @@ impl Gate {
     }
 }
 
+const WITHHELD: &str =
+    "part of it is withheld as a secret, so the reviewer cannot see what it runs";
+
+/// Whether redacting `text` to `shown` took out more than one word of a command
+/// could hold.
+fn takes_more_than_a_word(text: &str, shown: &str) -> bool {
+    if text == shown {
+        return false;
+    }
+    // A redactor may say at the end how much it took, in a line of its own.
+    let shown = match shown.rsplit_once('\n') {
+        Some((kept, notice))
+            if notice.starts_with("[redacted ") && notice.ends_with("secret(s)]") =>
+        {
+            kept
+        }
+        _ => shown,
+    };
+    let structure = |text: &str| {
+        text.chars()
+            .filter(|letter| letter.is_whitespace() || ";|&()<>`$".contains(*letter))
+            .collect::<String>()
+    };
+    structure(text) != structure(shown)
+}
+
+/// Whether an agent works outside the owner's checkout. That is told by where the
+/// agent works, not by the directory of one call: a repository nested in the owner's
+/// files is still the owner's.
+fn in_its_own_checkout(around: &Surroundings) -> bool {
+    let own = &around.workspace;
+    around
+        .owners
+        .as_ref()
+        .is_some_and(|owners| !own.as_os_str().is_empty() && !own.starts_with(owners))
+}
+
 /// What the model is told about a line it may find another way around.
 fn held_back(reason: &str, unreadable: bool) -> Refusal {
     let reason = reason.trim().trim_end_matches('.');
@@ -464,6 +517,15 @@ fn held_back(reason: &str, unreadable: bool) -> Refusal {
         unanswered: false,
         by_owner: false,
     }
+}
+
+/// Names the agent chose, each between quotes, so that none reads as part of the
+/// sentence around it.
+fn as_written(names: &[String]) -> String {
+    let quoted = names
+        .iter()
+        .map(|name| serde_json::Value::from(name.as_str()).to_string());
+    quoted.collect::<Vec<_>>().join(", ")
 }
 
 fn shown_path(path: &Path, project: &Path) -> String {

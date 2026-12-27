@@ -309,6 +309,9 @@ pub enum ModelListFormat {
 pub struct ListedModel {
     /// The id a request names the model by.
     pub id: String,
+    /// What the endpoint calls the model where a person reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The most tokens a conversation may hold.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
@@ -343,6 +346,7 @@ impl ListedModel {
     }
 
     with_fields!(
+        with_name => name: Option<String>,
         with_context_window => context_window: Option<u64>,
         with_max_output_tokens => max_output_tokens: Option<u64>,
         with_efforts => efforts: Option<Vec<ReasoningEffort>>,

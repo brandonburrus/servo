@@ -550,6 +550,7 @@ fn served_by_omits_what_the_endpoint_did_not_say() {
         model: Some("gpt-5-2025-08-07".to_owned()),
         system_fingerprint: None,
         service_tier: Some("default".to_owned()),
+        routed: None,
     };
     let json = serde_json::to_value(&served).unwrap();
     assert_eq!(
@@ -564,11 +565,24 @@ fn served_by_omits_what_the_endpoint_did_not_say() {
 }
 
 #[test]
+fn served_by_says_what_a_router_chose() {
+    let routed = Routed::new("Fusion", vec!["small".to_owned(), "large".to_owned()]);
+    let served = ServedBy::default().with_routed(Some(routed));
+    let json = serde_json::to_value(&served).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"routed": {"router": "Fusion", "models": ["small", "large"]}})
+    );
+    assert_eq!(serde_json::from_value::<ServedBy>(json).unwrap(), served);
+}
+
+#[test]
 fn a_served_delta_is_its_own_kind() {
     let delta = ModelDelta::Served(ServedBy {
         model: Some("m".to_owned()),
         system_fingerprint: Some("fp_1".to_owned()),
         service_tier: None,
+        routed: None,
     });
     let json = serde_json::to_value(&delta).unwrap();
     assert_eq!(
