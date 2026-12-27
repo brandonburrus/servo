@@ -333,7 +333,7 @@ fn below(cwd: &Path, root: &Path) -> Option<PathBuf> {
 
 /// Make `folder` in the worktree at `root`. One that held only what git ignores is not in
 /// the commit.
-fn make_below(folder: &Path, root: &Path) {
+pub(crate) fn make_below(folder: &Path, root: &Path) {
     // Not through a link, which could lead anywhere.
     let mut at = root.to_path_buf();
     for part in folder.strip_prefix(root).into_iter().flatten() {

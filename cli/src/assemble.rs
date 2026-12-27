@@ -41,6 +41,7 @@ use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::plan::SharedPermissions;
+use crate::plan::{Handlers, RunHooks};
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::verbs::Load;
@@ -1005,6 +1006,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
     let sandbox: RunSandbox = Arc::new(Mutex::new(prepared.config.sandbox.clone()));
+    let run_hooks = RunHooks::default();
     let mut warnings = Vec::new();
     let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) = telemetry_cell.resolve_with_boundary(
@@ -1134,6 +1136,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         Arc::clone(&headless),
         Arc::clone(&permissions),
         Arc::clone(&sandbox),
+        run_hooks.clone(),
     );
     // After the children have theirs: only this session answers in the schema.
     if let Some(schema) = output_schema {
@@ -1166,6 +1169,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         permissions: SharedPermissions {
             held: Arc::clone(&permissions),
             own: true,
+            hooks: run_hooks,
         },
         sandbox,
         place,
@@ -1339,6 +1343,17 @@ impl CliRefresher {
             &self.overrides,
         )
         .map_err(|fail| Error::Other(fail.message()))
+        .map(|mut prepared| {
+            // A session another one started stays in the run's sandbox.
+            if !self.permissions.own {
+                prepared.config.sandbox = self
+                    .sandbox
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+            }
+            prepared
+        })
     }
 
     /// [`prepare`](Self::prepare) with the plugins the session has, registered again. What
@@ -1446,6 +1461,14 @@ impl SessionRefresher for CliRefresher {
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
         let prices = prepared.config.price_table();
+        let mut hooks = prepared.plugins.session_hooks(self.role.held());
+        let mut hook_timeouts =
+            effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
+        let run_hooks = self.permissions.hooks.clone();
+        if !own {
+            run_hooks.hold(&mut hooks, &mut hook_timeouts);
+        }
+        let handlers = Handlers::of(&hooks, &hook_timeouts);
         let review = self
             .permissions
             .own
@@ -1474,6 +1497,7 @@ impl SessionRefresher for CliRefresher {
             let tree = &hosting.place().tree;
             tree.configure(hosting.id(), spend_cap, prices);
             if own {
+                run_hooks.set(handlers);
                 tree.watch_statuses(statuses);
                 *headless
                     .lock()
@@ -1488,8 +1512,8 @@ impl SessionRefresher for CliRefresher {
             provider: wired.provider,
             reasoning: wired.reasoning,
             shell: wired.shell,
-            hooks: prepared.plugins.session_hooks(self.role.held()),
-            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+            hooks,
+            hook_timeouts,
             plugins: prepared.plugins.refs(),
             context_policy: prepared.plugins.context_policy(),
             providers: Some(Arc::new(wired.providers)),
