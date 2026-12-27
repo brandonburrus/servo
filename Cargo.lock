@@ -4288,6 +4288,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-web"
+version = "0.18.1"
+
+[[package]]
 name = "servo-agent-plugin-workflows"
 version = "0.18.1"
 

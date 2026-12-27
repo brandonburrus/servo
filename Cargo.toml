@@ -25,6 +25,7 @@ members = [
   "plugins/skills",
   "plugins/tui",
   "plugins/voice",
+  "plugins/web",
   "plugins/workflows",
   "plugins/worktree",
   "sdk",
