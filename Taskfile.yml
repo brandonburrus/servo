@@ -257,6 +257,12 @@ tasks:
       - cargo build --workspace --profile dist --locked
       - python3 scripts/tui-bench.py --binary target/dist/servo {{.CLI_ARGS}}
 
+  bench:forks:
+    desc: 'Measure forking, recording a turn, and taking work back in a large repository (task bench:forks -- --json FILE)'
+    cmds:
+      - cargo build -p servo-agent --bin servo --profile dist --locked
+      - python3 scripts/fork-bench.py --binary target/dist/servo {{.CLI_ARGS}}
+
   deny:
     desc: Check advisories, licenses, and dependency sources
     cmds:
