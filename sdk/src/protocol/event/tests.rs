@@ -1491,3 +1491,18 @@ fn a_time_limit_wake_trigger_keeps_its_wire_shape() {
     );
     assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"wake_time"}"#).is_err());
 }
+
+#[test]
+fn an_output_wake_trigger_keeps_its_wire_shape() {
+    let trigger = WakeTrigger::JobOutput {
+        job: "3".to_owned(),
+    };
+    let written = r#"{"kind":"job_output","job":"3"}"#;
+    assert_eq!(serde_json::to_string(&trigger).unwrap(), written);
+    assert_eq!(
+        serde_json::from_str::<WakeTrigger>(written).unwrap(),
+        trigger
+    );
+    assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"job_output"}"#).is_err());
+    assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"job_output","job":3}"#).is_err());
+}

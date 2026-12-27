@@ -1,6 +1,7 @@
 //! The core-owned `wake` command: have this session woken when its background jobs or
 //! agents end.
 
+use std::io::BufRead as _;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -10,15 +11,19 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt as _;
 
-use crate::background::describe_status;
+use crate::background::{describe_status, line_has};
 
 const NAME: &str = "wake";
 /// The commands that start something to wait for. A session has `wake` when it has one.
 const STARTS_JOBS: [&str; 2] = ["job", "agent"];
 const SUMMARY: &str = "Use when you have to wait for background jobs or agents: arms a wake and \
      returns, so you can safely end your turn and be woken when they end (prefer it over `sleep`).";
-const USAGE: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]";
+const USAGE: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]
+       wake <id> --on-output TEXT [--within TIME]";
+/// The longest line `wake` prints of a log that has the text already.
+const LONGEST_LINE: usize = 500;
 const HELP: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]
+       wake <id> --on-output TEXT [--within TIME]
 
 Have this session woken when background jobs or agents end. Prefer it over `sleep`
 whenever you have to wait.
@@ -39,6 +44,11 @@ Options:
   --only agents|commands   narrow all or any to one kind; not with an id
   --within TIME            also wake after TIME, such as 90s, 20m, or 1h, if the wake
                            has not fired by then; nothing is stopped
+  --on-output TEXT         wake when a line of the job's log contains TEXT, or when the
+                           job ends first; takes the id of one command
+
+TEXT is matched exactly and is case-sensitive. A line that is already in the log
+counts: it is printed, and no wake is armed.
 
 A job that has already ended has its status printed, and no wake is armed for it. Each
 ended job wakes you once, however many wakes cover it. A job you stop with `job kill`
@@ -90,9 +100,21 @@ impl Command for Wake {
                 return Ok(2);
             }
         };
+        if let Some(problem) = not_a_command(session.as_ref(), &request) {
+            say(io.stderr(), &format!("wake: {}\n{USAGE}", redact(&problem))).await;
+            return Ok(2);
+        }
+        if let Some(line) = already_printed(session.as_ref(), &request) {
+            say(io.stdout(), &line).await;
+            return Ok(0);
+        }
+        let truncated = past_its_cap(session.as_ref(), &request);
         match arm(session.as_ref(), request).await {
             Ok(said) => {
                 say(io.stdout(), &redact(&said)).await;
+                if let Some(warning) = truncated {
+                    say(io.stderr(), &warning).await;
+                }
                 Ok(0)
             }
             Err(error) => {
@@ -109,6 +131,72 @@ impl Command for Wake {
 
 async fn say<W: tokio::io::AsyncWrite + Unpin + ?Sized>(writer: &mut W, message: &str) {
     let _ = writer.write_all(format!("{message}\n").as_bytes()).await;
+}
+
+/// The job that `--on-output` names, when the request has one and the host holds it.
+fn watched(session: &dyn SessionOps, request: &WakeRequest) -> Option<BackgroundEntry> {
+    request.output.as_ref()?;
+    let BackgroundWake::Jobs(ids) = &request.on else {
+        return None;
+    };
+    let id = ids.first()?;
+    session
+        .background()?
+        .entries()
+        .into_iter()
+        .find(|entry| entry.id == *id)
+}
+
+/// Why `--on-output` cannot be on what it names, when that is an agent.
+fn not_a_command(session: &dyn SessionOps, request: &WakeRequest) -> Option<String> {
+    let entry = watched(session, request)?;
+    (entry.kind == BackgroundKind::Agent).then(|| {
+        format!(
+            "--on-output reads a command's log, and {} is an agent",
+            entry.id
+        )
+    })
+}
+
+/// The first line of the log that has the text, redacted and cut, when one does.
+fn already_printed(session: &dyn SessionOps, request: &WakeRequest) -> Option<String> {
+    let text = request.output.as_deref()?;
+    let BackgroundEntryState::Command(status) = watched(session, request)?.state else {
+        return None;
+    };
+    let mut log = std::io::BufReader::new(std::fs::File::open(status.log).ok()?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if log.read_until(b'\n', &mut line).ok()? == 0 {
+            return None;
+        }
+        let read = String::from_utf8_lossy(&line);
+        // A line that is still being written is the watcher's to see.
+        if !read.ends_with('\n') && status.state.is_running() {
+            return None;
+        }
+        let redact = |line: &str| session.redact_text(line);
+        if line_has(&read, text, redact) {
+            let shown = redact(&without_escapes(&read));
+            return Some(shown.trim_end().chars().take(LONGEST_LINE).collect());
+        }
+    }
+}
+
+/// What to say when the log has grown past what is kept of it.
+fn past_its_cap(session: &dyn SessionOps, request: &WakeRequest) -> Option<String> {
+    let entry = watched(session, request)?;
+    let BackgroundEntryState::Command(status) = &entry.state else {
+        return None;
+    };
+    (status.truncated && status.is_running()).then(|| {
+        format!(
+            "wake: the log of job {} is past its size cap, so later output is not kept and only \
+             the job's end can fire this wake",
+            entry.id
+        )
+    })
 }
 
 /// A time as `--within` takes it: a whole number of seconds, minutes, or hours.
@@ -129,9 +217,25 @@ fn time(value: &str) -> Option<Duration> {
 fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
     let mut only = None;
     let mut within = None;
+    let mut output: Option<String> = None;
     let mut words: Vec<&str> = Vec::new();
     let mut rest = argv.iter();
     while let Some(token) = rest.next() {
+        let sought = match token.strip_prefix("--on-output") {
+            // The next word is the text, also when it begins with a dash.
+            Some("") => Some(rest.next().map(String::as_str).unwrap_or_default()),
+            Some(joined) => joined.strip_prefix('='),
+            None => None,
+        };
+        if let Some(text) = sought {
+            if text.is_empty() {
+                return Err("--on-output takes the text to wait for".to_owned());
+            }
+            if output.replace(text.to_owned()).is_some() {
+                return Err("--on-output was given twice".to_owned());
+            }
+            continue;
+        }
         let timed = match token.strip_prefix("--within") {
             Some("") => Some(rest.next().map(String::as_str).unwrap_or_default()),
             Some(joined) => joined.strip_prefix('='),
@@ -167,7 +271,9 @@ fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
             return Err("--only was given twice".to_owned());
         }
     }
+    const ONE: &str = "--on-output takes the id of one command";
     let every = match words.as_slice() {
+        [] | ["all"] | ["any"] if output.is_some() => return Err(ONE.to_owned()),
         [] | ["all"] => true,
         ["any"] => false,
         ids => {
@@ -183,7 +289,12 @@ fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
                     unique.push((*id).to_owned());
                 }
             }
-            return Ok(WakeRequest::new(BackgroundWake::Jobs(unique)).with_within(within));
+            if output.is_some() && unique.len() > 1 {
+                return Err(ONE.to_owned());
+            }
+            return Ok(WakeRequest::new(BackgroundWake::Jobs(unique))
+                .with_within(within)
+                .with_output(output));
         }
     };
     let on = match (every, only) {

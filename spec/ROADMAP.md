@@ -112,7 +112,6 @@ Every open feature, by priority, with deferred ones last:
 | [F23](roadmap/open/e02-cli.md) | Session library | P2 | M12 | `F19`, `F37`, `F139` |
 | [F26](roadmap/open/e03-tui.md) | Interactive inspection and controls | P2 | M12 |  |
 | [F135](roadmap/open/e02-cli.md) | Storage and memory limits | P2 | M12 |  |
-| [F187](roadmap/open/e04-execution.md) | Wakes | P2 | M12 | `F33`, `F54` |
 | [F61](roadmap/open/e06-evals.md) | Acceptance and transport coverage | P2 | M13 |  |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F64](roadmap/open/e06-evals.md) | Performance evidence | P2 | M13 |  |
@@ -178,7 +177,7 @@ Each count links to the file that holds those features:
 | E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [29](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [6](roadmap/open/e02-cli.md) | [19](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [3](roadmap/open/e03-tui.md) | [25](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [7](roadmap/open/e04-execution.md) | [9](roadmap/delivered/e04-execution.md) |
+| E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [10](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [16](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [4](roadmap/open/e06-evals.md) | [1](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |

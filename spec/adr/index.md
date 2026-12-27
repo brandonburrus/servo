@@ -114,4 +114,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |
 | 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Proposed, amends 0043 | 2026-12-26 |
 | 0107 | [The title line and the status line are made of templates](0107-lines-are-templates.md) | Accepted | 2026-12-26 |
-| 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Proposed, amends 0036, 0056 | 2026-12-26 |
+| 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Accepted, amends 0036, 0056 | 2026-12-26 |

@@ -1650,6 +1650,9 @@ fn wake_caption(trigger: &WakeTrigger) -> String {
         WakeTrigger::WakeTime { count } => {
             format!("Servo activated with {} still running", jobs(*count))
         }
+        WakeTrigger::JobOutput { job } => {
+            format!("Servo activated from the output of background job {job}")
+        }
         _ => "Servo activated".to_owned(),
     }
 }
@@ -1661,6 +1664,9 @@ fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
         WakeTrigger::BackgroundJobs { count } => Some(format!("{} completed", jobs(*count))),
         WakeTrigger::Agents { .. } => None,
         WakeTrigger::WakeTime { count } => Some(format!("{} still running", jobs(*count))),
+        WakeTrigger::JobOutput { job } => {
+            Some(format!("Background job {job} printed the text waited for"))
+        }
         _ => Some("Background work ended".to_owned()),
     }
 }

@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [Wakes](tech/wakes.md) are delivered (`F187`): one `wake` command for jobs and agents, a job's end told once, `job start --wake`
+  and `--exclude`, and `wake --within` and `--on-output`. `job wake` and `agent wake` name the line to run in their place.
 - Designed [wakes](tech/wakes.md) (`F187`, [ADR-0111](adr/0111-waiting-is-a-command-of-its-own.md)) after a session was woken three
   times for nothing. The owner approved one `wake` command in place of `job wake` and `agent wake`, with `--within` and
   `--on-output`, and `job start` with `--wake` and `--exclude`. The two faults behind it come first (`S884`, `S885`). A review against

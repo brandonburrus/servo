@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0111: Waiting is a command of its own, and a job's end is told once"
 description: One core command, wake, waits for background commands and agents in place of job wake and agent wake; a job's end reaches the model once, and not at all when the model stopped it.
 tags: [spec, adr, jobs, agents]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 ---
 
 # ADR-0111: Waiting is a command of its own, and a job's end is told once
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-26
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0036](0036-session-owned-background-jobs.md), [ADR-0056](0056-subagents-are-background-jobs.md)

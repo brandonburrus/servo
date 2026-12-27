@@ -140,16 +140,26 @@ pub struct WakeRequest {
     /// Also wake after this long, naming what still runs, if the wake has not fired
     /// by then. Nothing is stopped.
     pub within: Option<Duration>,
+    /// Also wake when a line of the job's redacted log has this text. Only for a wake
+    /// on one command.
+    pub output: Option<String>,
 }
 
 impl WakeRequest {
     /// A wake on `on`, with no limit on how long it waits.
     #[must_use]
     pub fn new(on: BackgroundWake) -> Self {
-        Self { on, within: None }
+        Self {
+            on,
+            within: None,
+            output: None,
+        }
     }
 
-    with_fields!(with_within => within: Option<Duration>);
+    with_fields!(
+        with_within => within: Option<Duration>,
+        with_output => output: Option<String>,
+    );
 }
 
 /// Why a wake fired.
@@ -161,6 +171,8 @@ pub enum WakeReason {
     Ended,
     /// The time it was given was up.
     TimeUp(Duration),
+    /// The job named in `still_running` printed the text waited for.
+    Output,
 }
 
 /// What a background job is.
@@ -315,6 +327,13 @@ impl BackgroundWakeEvent {
         match self.why {
             WakeReason::TimeUp(_) => crate::WakeTrigger::WakeTime {
                 count: self.still_running.len(),
+            },
+            WakeReason::Output => crate::WakeTrigger::JobOutput {
+                job: self
+                    .still_running
+                    .first()
+                    .map(|(id, ..)| id.clone())
+                    .unwrap_or_default(),
             },
             WakeReason::Ended => crate::WakeTrigger::BackgroundJobs {
                 count: self.jobs.len() + self.agents.len() + self.also_ended.len(),
@@ -508,6 +527,7 @@ pub trait BackgroundProcesses: Send + Sync {
     /// ids, can do.
     async fn arm(&self, request: &WakeRequest) -> Result<Vec<BackgroundEntry>> {
         if request.within.is_some()
+            || request.output.is_some()
             || matches!(&request.on, BackgroundWake::Jobs(ids) if ids.len() > 1)
         {
             return Err(crate::Error::Invalid(

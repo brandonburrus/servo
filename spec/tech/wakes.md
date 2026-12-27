@@ -1,16 +1,15 @@
 ---
 type: Technical Spec
 title: Wakes
-description: "The planned wake command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once."
+description: "The wake command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once."
 tags: [spec, tech, jobs, agents]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 ---
 
 # Wakes
 
-**Status**: Approved by the owner on 2026-12-26. All but `--on-output`
-is built · **Owner**: @brandonburrus
+**Status**: Delivered · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F187`) · **Decisions**: [ADR-0111](../adr/0111-waiting-is-a-command-of-its-own.md)
 
 A wake starts a new turn when something the session waits for has happened. The model arms one and ends its turn, in place of

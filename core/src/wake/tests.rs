@@ -493,3 +493,135 @@ async fn a_time_that_cannot_be_read_is_refused() {
         assert!(err.starts_with(&format!("wake: {said}\n")), "{err}");
     }
 }
+
+/// What a wake on output is told.
+const PRINTED: &str = "Background job 1 (dev-server) printed the text you waited for. It is \
+     still running.\nUse job logs 1 for the output, then continue.";
+
+/// A job that writes what `script` does and goes on running.
+async fn serving(script: &str) -> Running {
+    Running::start(&[(Some("dev server"), &format!("{script}; exec sleep 30"))]).await
+}
+
+#[tokio::test]
+async fn a_wake_on_output_fires_when_a_line_with_the_text_is_written() {
+    let mut running =
+        serving("sleep 0.3; printf 'listening '; sleep 0.2; printf 'on 3000\\n'").await;
+
+    let (code, out, _) = running.wake("1 --on-output 3000").await;
+
+    assert_eq!((code, out.as_str()), (0, "wake armed for 1\n"));
+    assert_eq!(running.message().await, PRINTED);
+    assert!(!running.background.has_pending_wake());
+    assert_eq!(running.background.active_ids(), ["1"]);
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_line_that_is_in_the_log_already_is_printed_and_arms_nothing() {
+    let running = serving("printf '\\033[32mready\\033[0m on port 80\\n'").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (code, out, _) = running.wake("1 --on-output=ready").await;
+
+    assert_eq!((code, out.as_str()), (0, "ready on port 80\n"));
+    assert!(!running.background.has_pending_wake());
+    // Matching is exact, so another case does not count.
+    assert_eq!(
+        running.wake("1 --on-output Ready").await.1,
+        "wake armed for 1\n"
+    );
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_long_line_is_cut() {
+    let running = serving("printf 'ready%0600d\\n' 0").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (_, out, _) = running.wake("1 --on-output ready").await;
+
+    assert_eq!(out.trim_end().len(), 500);
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_job_that_ends_without_the_text_wakes_as_an_ended_one() {
+    let mut running = Running::start(&[ENDS_SOON]).await;
+    running.wake("1 --on-output ready").await;
+    assert!(running.message().await.contains("ended:\n- 1: exited 0"));
+}
+
+#[tokio::test]
+async fn a_wake_on_output_takes_a_time_limit_too() {
+    let mut running = serving("true").await;
+    running.wake("1 --on-output never --within 1s").await;
+    assert!(
+        running
+            .message()
+            .await
+            .starts_with("1s is up. Still running:\n- 1 (dev-server)")
+    );
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn on_output_takes_one_command_and_some_text() {
+    let running = Running::start(&[]).await;
+    let one = "--on-output takes the id of one command";
+    let text = "--on-output takes the text to wait for";
+    for (line, said) in [
+        ("--on-output x", one),
+        ("all --on-output x", one),
+        ("any --on-output x", one),
+        ("1 2 --on-output x", one),
+        ("1 --on-output", text),
+        ("1 --on-output=", text),
+        (
+            "1 --on-output x --on-output y",
+            "--on-output was given twice",
+        ),
+    ] {
+        let (code, _, err) = running.wake(line).await;
+        assert_eq!(code, 2, "{line}");
+        assert!(err.starts_with(&format!("wake: {said}\n")), "{line}: {err}");
+    }
+    let (code, _, err) = running.wake("7 --on-output x").await;
+    assert_eq!(code, 1, "{err}");
+}
+
+#[test]
+fn a_secret_cannot_be_guessed_from_whether_a_line_matches() {
+    let redact = |line: &str| line.replace("hunter2", "[redacted]");
+    assert!(!super::line_has("key hunter2\n", "hunter", redact));
+    assert!(!super::line_has("key hun\u{1b}[1mter2\n", "hunter", redact));
+    assert!(super::line_has("key hunter2\n", "key", redact));
+}
+
+#[tokio::test]
+async fn a_log_past_its_cap_is_warned_about() {
+    let running = Running::start(&[]).await;
+    running.background.set_log_cap(8);
+    running
+        .add("1", "echo 1234567; echo ready; exec sleep 30", |job| job)
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (code, out, err) = running.wake("1 --on-output ready").await;
+
+    assert_eq!((code, out.as_str()), (0, "wake armed for 1\n"));
+    assert!(err.contains("past its size cap"), "{err}");
+    running.background.stop_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_job_that_has_ended_still_has_its_log_read_first() {
+    let running = Running::start(&[(None, "printf 'ready'")]).await;
+    running.ended("1").await;
+
+    assert_eq!(running.wake("1 --on-output ready").await.1, "ready\n");
+    assert_eq!(
+        running.wake("1 --on-output nothing").await.1,
+        "1 already ended (exited 0); no wake armed\n"
+    );
+}

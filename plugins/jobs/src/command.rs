@@ -35,8 +35,8 @@ Options of start:
                  it is stopped, such as a development server
 
 Without --wake, a job that ends does not wake you. Use `wake` to wait for jobs that are
-already running, and prefer it over `sleep`. If an excluded job ends by itself, the next
-wake says so.
+already running, and prefer it over `sleep`. To wait until a server is ready, use
+`wake <id> --on-output TEXT`. If an excluded job ends by itself, the next wake says so.
 
 Each job writes merged standard output and error to a private log under the session.
 `job logs` reads the last 200 lines by default; `--tail N` reads the last N lines and

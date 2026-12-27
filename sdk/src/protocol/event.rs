@@ -670,6 +670,11 @@ pub enum WakeTrigger {
         /// How many jobs it waited for were still running.
         count: usize,
     },
+    /// A job printed the text a wake waited for.
+    JobOutput {
+        /// The job's id.
+        job: String,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -702,6 +707,12 @@ impl Serialize for WakeTrigger {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "wake_time")?;
                 map.serialize_entry("count", count)?;
+                map.end()
+            }
+            Self::JobOutput { job } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "job_output")?;
+                map.serialize_entry("job", job)?;
                 map.end()
             }
             Self::Unknown { kind, fields } => {
@@ -741,6 +752,13 @@ impl<'de> Deserialize<'de> for WakeTrigger {
                 "wake_time" => Self::WakeTime { count },
                 _ => Self::BackgroundJobs { count },
             });
+        }
+        if kind == "job_output" {
+            let job = map
+                .remove("job")
+                .ok_or_else(|| D::Error::missing_field("job"))?;
+            let job = serde_json::from_value::<String>(job).map_err(D::Error::custom)?;
+            return Ok(Self::JobOutput { job });
         }
         Ok(Self::Unknown {
             kind,

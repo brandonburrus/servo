@@ -21,7 +21,7 @@ use servo_agent_sdk::{
     BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified,
     BackgroundWake, BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild,
     Executor, ExitStatus, FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal,
-    SpawnSpec, WakeReason, WakeRequest,
+    SpawnSpec, WakeReason, WakeRequest, without_escapes,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -62,6 +62,8 @@ struct BackgroundConfig {
 }
 
 struct Job {
+    /// How many bytes of its log are in the file, for a wake that reads it.
+    written: watch::Sender<u64>,
     label: Option<String>,
     excluded: bool,
     status: watch::Sender<BackgroundStatus>,
@@ -73,6 +75,7 @@ impl Job {
     fn new(status: BackgroundStatus, signal: Option<Arc<dyn ProcessSignal>>) -> Self {
         let (sender, _) = watch::channel(status);
         Self {
+            written: watch::Sender::new(0),
             label: None,
             excluded: false,
             status: sender,
@@ -167,6 +170,33 @@ impl WakeState {
         if !news.is_empty() {
             self.send(wake_event(news));
         }
+    }
+
+    /// Say that the job of `output` printed what was waited for, unless its end is
+    /// what there is to tell by now.
+    fn printed(&mut self, output: &Output) -> bool {
+        let id = &output.job.id;
+        if self.told.contains_key(id) {
+            return true;
+        }
+        if !output.status.borrow().is_running() {
+            return false;
+        }
+        let at_work = Duration::from_millis(now_ms().saturating_sub(output.job.started_at_ms));
+        let names = output
+            .job
+            .label
+            .clone()
+            .map(|label| (id.clone(), label))
+            .into_iter()
+            .collect();
+        self.send(
+            BackgroundWakeEvent::new(Vec::new())
+                .with_why(WakeReason::Output)
+                .with_names(names)
+                .with_still_running(vec![(id.clone(), BackgroundKind::Command, at_work)]),
+        );
+        true
     }
 
     /// Say that the time of `deadline` is up, with what has `settled` since it was set.
@@ -271,6 +301,9 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
             .unwrap_or_default();
         format!("- {id}{called}: {}{ran}\n", describe_status(status))
     };
+    if event.why == WakeReason::Output {
+        return printed_prompt(event, &called, line);
+    }
     let time_up = match event.why {
         WakeReason::TimeUp(within) => Some(within),
         _ => None,
@@ -318,6 +351,27 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
         input.push_str("Use job logs <id> for the output, then continue.");
     }
     input.truncate(input.trim_end().len());
+    input
+}
+
+/// What a wake on output says.
+fn printed_prompt(
+    event: &BackgroundWakeEvent,
+    called: &impl Fn(&str) -> String,
+    line: impl Fn(&(String, BackgroundStatus)) -> String,
+) -> String {
+    let Some((id, ..)) = event.still_running.first() else {
+        return String::new();
+    };
+    let mut input = format!(
+        "Background job {id}{} printed the text you waited for. It is still running.\n",
+        called(id)
+    );
+    if !event.also_ended.is_empty() {
+        input.push_str("Excluded jobs that ended too:\n");
+        input.extend(event.also_ended.iter().map(line));
+    }
+    input.push_str(&format!("Use job logs {id} for the output, then continue."));
     input
 }
 
@@ -996,7 +1050,7 @@ impl Background {
                 let handle = tokio::spawn(dispatch_wake(
                     true,
                     vec![target],
-                    None,
+                    Until::default(),
                     Arc::clone(&self.wake),
                 ));
                 state.tasks.push((vec![id.clone()], handle));
@@ -1007,9 +1061,11 @@ impl Background {
             .unwrap_or_else(|e| e.into_inner())
             .insert(id.to_owned(), Arc::clone(&job));
         let sender = job.status.clone();
+        let published = job.written.clone();
         let log_cap = self.log_cap.load(Ordering::Relaxed);
         let log = JobLog {
             file: tokio::fs::File::from_std(log_file),
+            published: published.clone(),
             cap: log_cap,
             written: 0,
             pending: Vec::new(),
@@ -1047,6 +1103,88 @@ impl SettledTarget {
             Self::Command(id, ..) | Self::Agent(id, _) => id,
         }
     }
+}
+
+/// What ends a wake besides the end of its jobs.
+#[derive(Default)]
+struct Until {
+    deadline: Option<Deadline>,
+    output: Option<Output>,
+}
+
+/// A line that a job's log is read for.
+struct Output {
+    text: String,
+    path: PathBuf,
+    written: watch::Receiver<u64>,
+    status: watch::Receiver<BackgroundStatus>,
+    redaction: RedactionBoundary,
+    /// The job, as it stood when the wake was armed.
+    job: BackgroundEntry,
+}
+
+impl Output {
+    fn has_text(&self, line: &[u8]) -> bool {
+        line_has(&String::from_utf8_lossy(line), &self.text, |line| {
+            self.redaction.redact_text(line)
+        })
+    }
+
+    /// Resolve once a finished line of the log has the text. One reader goes through
+    /// the file and then waits for more, so no line falls between reading and
+    /// watching. A job that ends without the text never resolves it: its end is then
+    /// what the wake hears.
+    async fn printed(&mut self) {
+        let Ok(mut file) = tokio::fs::File::open(&self.path).await else {
+            return std::future::pending().await;
+        };
+        let mut buffer = vec![0u8; 8 * 1024];
+        let mut line = Vec::new();
+        let mut read = 0;
+        loop {
+            // Asked first: a job that has ended has written all there will be.
+            let ended = !self.status.borrow_and_update().is_running();
+            let written = *self.written.borrow_and_update();
+            while read < written {
+                let want = buffer.len().min((written - read) as usize);
+                let Ok(count @ 1..) = file.read(&mut buffer[..want]).await else {
+                    break;
+                };
+                read += count as u64;
+                for piece in buffer[..count].split_inclusive(|&byte| byte == b'\n') {
+                    line.extend_from_slice(piece);
+                    if piece.ends_with(b"\n") {
+                        if self.has_text(&line) {
+                            return;
+                        }
+                        line.clear();
+                    }
+                }
+            }
+            if ended {
+                if !line.is_empty() && self.has_text(&line) {
+                    return;
+                }
+                break;
+            }
+            let changed = tokio::select! {
+                changed = self.written.changed() => changed,
+                changed = self.status.changed() => changed,
+            };
+            if changed.is_err() {
+                break;
+            }
+        }
+        std::future::pending().await
+    }
+}
+
+/// Whether `line` of a log has `text`, read as `job logs` shows it: without terminal
+/// escapes, and redacted again, so that it cannot be used to guess a secret.
+pub(crate) fn line_has(line: &str, text: &str, redact: impl Fn(&str) -> String) -> bool {
+    let plain = without_escapes(line);
+    // Redacting is the costly part, and only takes text away.
+    plain.contains(text) && redact(&plain).contains(text)
 }
 
 /// When a wake stops waiting, and what it needs to say then.
@@ -1263,6 +1401,29 @@ impl Background {
         entries
     }
 
+    /// The log to read for `text`, of the one command in `report`.
+    fn output(&self, text: &str, report: &[BackgroundEntry]) -> Option<Output> {
+        let job = report.first()?;
+        let held = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&job.id)
+            .cloned()?;
+        Some(Output {
+            text: text.to_owned(),
+            path: held.status().log,
+            written: held.written.subscribe(),
+            status: held.status.subscribe(),
+            redaction: self
+                .redaction
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            job: job.clone(),
+        })
+    }
+
     /// What to wait on for `entry`.
     fn target(&self, entry: &BackgroundEntry) -> Option<Target> {
         let id = entry.id.clone();
@@ -1284,11 +1445,20 @@ impl Background {
         &self,
         selector: &BackgroundWake,
         within: Option<Duration>,
+        text: Option<&str>,
     ) -> Result<Vec<BackgroundEntry>> {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         if state.listener.is_none() {
             return Err(Error::Invalid(
                 "no session is listening for background wake-ups".to_owned(),
+            ));
+        }
+        if text.is_some()
+            && !matches!(selector, BackgroundWake::Job(_))
+            && !matches!(selector, BackgroundWake::Jobs(ids) if ids.len() == 1)
+        {
+            return Err(Error::Invalid(
+                "a wake on output waits for one command".to_owned(),
             ));
         }
         let plan = self.wake_plan(selector, within.is_some())?;
@@ -1312,6 +1482,7 @@ impl Background {
                     let held = if wait_all { agents } else { Vec::new() };
                     self.agents().wake_on(&held);
                 }
+                let output = text.and_then(|text| self.output(text, &report));
                 let deadline = within.map(|within| Deadline {
                     within,
                     waits_for: report
@@ -1326,7 +1497,7 @@ impl Background {
                 let handle = tokio::spawn(dispatch_wake(
                     wait_all,
                     targets,
-                    deadline,
+                    Until { deadline, output },
                     Arc::clone(&self.wake),
                 ));
                 state.tasks.push((covered, handle));
@@ -1394,9 +1565,13 @@ async fn wait_settled(mut rx: watch::Receiver<BackgroundStatus>) -> BackgroundSt
 async fn dispatch_wake(
     wait_all: bool,
     targets: Vec<Target>,
-    deadline: Option<Deadline>,
+    until: Until,
     wake: Arc<Mutex<WakeState>>,
 ) {
+    let Until {
+        deadline,
+        mut output,
+    } = until;
     let mut waiting: FuturesUnordered<_> = targets.into_iter().map(Target::settle).collect();
     let within = deadline.as_ref().map(|deadline| deadline.within);
     let time_up = async move {
@@ -1407,12 +1582,29 @@ async fn dispatch_wake(
     };
     tokio::pin!(time_up);
     let mut settled = Vec::new();
+    let mut looking = output.is_some();
     // The listener runs under the same lock that installs and clears it, so a
     // session that has cleared its listener is never called after it returned.
     loop {
         tokio::select! {
             // What has ended is heard before the time it did not use.
             biased;
+            () = async {
+                match &mut output {
+                    Some(output) => output.printed().await,
+                    None => std::future::pending().await,
+                }
+            }, if looking => {
+                looking = false;
+                if let Some(output) = &output
+                    && wake
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .printed(output)
+                {
+                    return;
+                }
+            }
             next = waiting.next() => match next {
                 Some(target) if wait_all => settled.push(target),
                 Some(target) => {
@@ -1499,7 +1691,7 @@ impl BackgroundProcesses for Background {
     }
 
     async fn wake(&self, selector: BackgroundWake) -> Result<()> {
-        self.wake_plan_locked(&selector, None).map(|_| ())
+        self.wake_plan_locked(&selector, None, None).map(|_| ())
     }
 
     async fn wake_with_outcome(
@@ -1507,7 +1699,7 @@ impl BackgroundProcesses for Background {
         selector: BackgroundWake,
     ) -> Result<Vec<(String, BackgroundStatus)>> {
         Ok(self
-            .wake_plan_locked(&selector, None)?
+            .wake_plan_locked(&selector, None, None)?
             .into_iter()
             .filter_map(|entry| match entry.state {
                 BackgroundEntryState::Command(status) => Some((entry.id, status)),
@@ -1517,11 +1709,11 @@ impl BackgroundProcesses for Background {
     }
 
     async fn wake_entries(&self, selector: BackgroundWake) -> Result<Vec<BackgroundEntry>> {
-        self.wake_plan_locked(&selector, None)
+        self.wake_plan_locked(&selector, None, None)
     }
 
     async fn arm(&self, request: &WakeRequest) -> Result<Vec<BackgroundEntry>> {
-        self.wake_plan_locked(&request.on, request.within)
+        self.wake_plan_locked(&request.on, request.within, request.output.as_deref())
     }
 
     fn entries(&self) -> Vec<BackgroundEntry> {
@@ -1812,6 +2004,8 @@ impl LogRedaction {
 /// A job's log file: whole lines up to the cap.
 struct JobLog {
     file: tokio::fs::File,
+    /// Told how much of the file a reader can take.
+    published: watch::Sender<u64>,
     cap: u64,
     written: u64,
     /// A line whose end has not arrived.
@@ -1821,7 +2015,19 @@ struct JobLog {
 }
 
 impl JobLog {
-    async fn push(&mut self, mut bytes: &[u8]) {
+    async fn push(&mut self, bytes: &[u8]) {
+        self.take(bytes).await;
+        self.publish().await;
+    }
+
+    /// Say how far the file goes, once what was written has reached it.
+    async fn publish(&mut self) {
+        if *self.published.borrow() != self.written && self.file.flush().await.is_ok() {
+            self.published.send_replace(self.written);
+        }
+    }
+
+    async fn take(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() && !self.stopped {
             let end = bytes.iter().position(|&byte| byte == b'\n');
             let (piece, rest) = bytes.split_at(end.map_or(bytes.len(), |newline| newline + 1));
@@ -1858,6 +2064,7 @@ impl JobLog {
         if !self.pending.is_empty() {
             self.write_pending().await;
         }
+        self.publish().await;
         let _ = self.file.flush().await;
     }
 }
