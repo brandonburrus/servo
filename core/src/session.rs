@@ -4841,6 +4841,10 @@ impl Session {
         // Every run of the call starts from this, and only the last one's report is
         // kept.
         let state = args.shell.as_deref().map(|name| self.shells.state(name));
+        if self.leaves_a_process(&args, state.as_ref()).await {
+            self.finish_tool(unrun_finished(call_id, LEAVES_A_PROCESS.to_owned()));
+            return None;
+        }
         // After the hooks, because one of them may have rewritten the command, and
         // before anything of it starts.
         let mut permitted = match self.permit(&call_id, &args, state.as_ref(), cancel).await {
@@ -4957,6 +4961,22 @@ impl Session {
             .with_unsaved(unsaved)
             .with_replaced(replaced);
         (record, new)
+    }
+
+    /// Whether a call would leave a process running that `job` would have kept track of.
+    /// Without that command there is no better way to run one.
+    async fn leaves_a_process(&self, args: &BashArgs, state: Option<&ShellState>) -> bool {
+        if !args.command.contains('&') && !args.command.contains("nohup") {
+            return false;
+        }
+        let around = self.surroundings(args.dir.as_deref(), args.shell.as_deref().zip(state));
+        if !around.hosted.contains_key(JOB_COMMAND) {
+            return false;
+        }
+        let line = args.command.clone();
+        tokio::task::spawn_blocking(move || crate::permissions::leaves_a_process(&line, &around))
+            .await
+            .unwrap_or(false)
     }
 
     /// Hold a line against the owner's permissions, and ask when they say to.
@@ -5675,6 +5695,14 @@ fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
     }
 }
 
+/// The command that runs others in the background, where a plugin has one.
+const JOB_COMMAND: &str = "job";
+
+/// What the model is told of a call that would leave a process behind.
+const LEAVES_A_PROCESS: &str = "Not run: this would leave a process running that Servo can't track or stop. \
+     Use `job start -- <command>`, or add `wait` if it should finish within this call. For shell \
+     syntax, use `job start -- bash -c '<command>'`.";
+
 /// Whether a call's `shell` is a name a shell can have, or what the model is told.
 fn named_well(args: &BashArgs) -> std::result::Result<(), String> {
     if args.has_valid_shell() {
@@ -6156,6 +6184,10 @@ struct StreamedProse {
     opaque: Option<ProviderOpaque>,
     /// The numbered blocks shown so far.
     numbered: BTreeSet<u32>,
+    /// What the field was given, for reading what comes late beside it.
+    raw: String,
+    /// What came after a tool call took over from words still held back.
+    late: Option<String>,
 }
 
 /// Words and provider data ready to be shown.
@@ -6189,13 +6221,17 @@ impl StreamedProse {
         opaque: Option<&ProviderOpaque>,
         pass: &RedactionPass,
     ) -> Shown {
-    /// What the field was given, for reading what comes late beside it.
-    raw: String,
-    /// What came after a tool call took over from words still held back.
-    late: Option<String>,
         if let Some(opaque) = opaque {
             self.opaque = Some(opaque.clone());
         }
+        if let Some(late) = &mut self.late {
+            late.push_str(fragment);
+            return self
+                .opaque
+                .take()
+                .map(|opaque| (String::new(), Some(opaque)));
+        }
+        self.raw.push_str(fragment);
         if let Some(text) = self.field.push(fragment, pass) {
             return Some((text, self.opaque.take()));
         }
@@ -6226,8 +6262,21 @@ impl StreamedProse {
         if let Some(opaque) = opaque {
             self.opaque = Some(opaque.clone());
         }
+        self.raw.push_str(fragment);
         self.field.pending.push_str(fragment);
         None
+    }
+
+    /// Show the words still held back, because a tool call follows them and is not
+    /// to wait for the end of the reply. Any that come later are shown there.
+    fn settle(&mut self, pass: &RedactionPass) -> Shown {
+        if !self.field.has_pending() {
+            return None;
+        }
+        let shown = self.finish(pass);
+        self.field = StreamedField::default();
+        self.late = Some(String::new());
+        shown
     }
 
     fn finish(&mut self, pass: &RedactionPass) -> Shown {
@@ -6237,17 +6286,23 @@ impl StreamedProse {
             None => self.field.finish(pass),
         };
         match text {
-        if let Some(late) = &mut self.late {
-            late.push_str(fragment);
-            return self
-                .opaque
-                .take()
-                .map(|opaque| (String::new(), Some(opaque)));
-        }
-        self.raw.push_str(fragment);
             Some(text) => Some((text, opaque)),
             None => opaque.map(|opaque| (String::new(), Some(opaque))),
         }
+    }
+
+    /// `late` as it is redacted right after the words before it. `None` where the two
+    /// hold a secret between them, half of which was shown: the committed record has
+    /// the rest, redacted whole.
+    fn beside_what_was_shown(&self, late: &str, pass: &RedactionPass) -> Option<String> {
+        if late.is_empty() {
+            return None;
+        }
+        let mut shown = self.raw.clone();
+        pass.text(&mut shown);
+        let mut whole = format!("{}{late}", self.raw);
+        pass.text(&mut whole);
+        whole.strip_prefix(&shown).map(str::to_owned)
     }
 }
 
@@ -6272,23 +6327,10 @@ impl StreamedReply {
         delta: &ModelDelta,
         pass: &RedactionPass,
     ) -> Vec<TransientPayload> {
-        self.raw.push_str(fragment);
         let mut events = Vec::new();
         match delta {
             ModelDelta::Reasoning(ReasoningDelta {
                 text,
-    /// Show the words still held back, because a tool call follows them and is not
-    /// to wait for the end of the reply. Any that come later are shown there.
-    fn settle(&mut self, pass: &RedactionPass) -> Shown {
-        if !self.field.has_pending() {
-            return None;
-        }
-        let shown = self.finish(pass);
-        self.field = StreamedField::default();
-        self.late = Some(String::new());
-        shown
-    }
-
                 block,
                 opaque,
                 ..
@@ -6296,20 +6338,6 @@ impl StreamedReply {
                 if self.reasoning.returns(*block) {
                     if let Some(opaque) = opaque.clone() {
                         show_thought(req_id, *block, (String::new(), Some(opaque)), &mut events);
-
-    /// `late` as it is redacted right after the words before it. `None` where the two
-    /// hold a secret between them, half of which was shown: the committed record has
-    /// the rest, redacted whole.
-    fn beside_what_was_shown(&self, late: &str, pass: &RedactionPass) -> Option<String> {
-        if late.is_empty() {
-            return None;
-        }
-        let mut shown = self.raw.clone();
-        pass.text(&mut shown);
-        let mut whole = format!("{}{late}", self.raw);
-        pass.text(&mut whole);
-        whole.strip_prefix(&shown).map(str::to_owned)
-    }
                     }
                 } else {
                     if let Some((left, opaque)) = self.reasoning.turn_to(*block) {
@@ -6332,6 +6360,11 @@ impl StreamedReply {
                 if let Some(shown) = self.reasoning.settle(pass) {
                     show_thought(req_id, self.reasoning.block, shown, &mut events);
                 }
+                self.release_deferred_text(req_id, pass, &mut events);
+                if let Some(shown) = self.text.settle(pass) {
+                    show_text(req_id, self.text.block, shown, &mut events);
+                }
+                events.extend(self.tool_calls.push(req_id, delta, pass));
             }
             ModelDelta::Served(_) | ModelDelta::Notice { .. } | ModelDelta::Finish { .. } => {}
             _ => {}
@@ -6365,11 +6398,6 @@ impl StreamedReply {
         req_id: &ReqId,
         pass: &RedactionPass,
         events: &mut Vec<TransientPayload>,
-                self.release_deferred_text(req_id, pass, &mut events);
-                if let Some(shown) = self.text.settle(pass) {
-                    show_text(req_id, self.text.block, shown, &mut events);
-                }
-                events.extend(self.tool_calls.push(req_id, delta, pass));
     ) {
         if self.reasoning.field.has_pending() {
             return;
@@ -6437,39 +6465,6 @@ fn show_text(
 #[derive(Default)]
 struct StreamedToolCalls {
     seen: BTreeMap<u32, ToolCallMeta>,
-}
-
-impl StreamedToolCalls {
-    fn push(
-        &mut self,
-        req_id: &ReqId,
-        delta: &ModelDelta,
-        pass: &RedactionPass,
-    ) -> Option<TransientPayload> {
-        let ModelDelta::ToolCall {
-            index,
-            id,
-            name,
-            opaque,
-            ..
-        } = delta
-        else {
-            return None;
-        };
-        // A legacy decoder reports a cumulative name, so a name partway through
-        // `https://user:secret@host` can look like arbitrary text until `@host`
-        // makes the credential recognizable. Only the fixed supported tool name
-        // streams live; every other name waits for the whole-field-redacted call.
-        if name.as_deref().is_some_and(|name| name != BASH_TOOL_NAME) {
-            return None;
-        }
-        let (prior_id, prior_name, prior_opaque) =
-            self.seen.get(index).cloned().unwrap_or((None, None, None));
-        let id = id.clone();
-        let id_changed = id.is_some() && id != prior_id;
-        let name = name.clone().map(|mut name| {
-            pass.text(&mut name);
-            name
     descriptions: BTreeMap<u32, StreamedDescription>,
 }
 
@@ -6546,6 +6541,45 @@ fn leading_description(raw: &str) -> Leading {
         }
     }
     Leading::Unfinished
+}
+
+impl StreamedToolCalls {
+    fn push(
+        &mut self,
+        req_id: &ReqId,
+        delta: &ModelDelta,
+        pass: &RedactionPass,
+    ) -> Option<TransientPayload> {
+        let ModelDelta::ToolCall {
+            index,
+            id,
+            name,
+            arguments,
+            opaque,
+        } = delta
+        else {
+            return None;
+        };
+        let description = arguments.as_deref().and_then(|fragment| {
+            self.descriptions
+                .entry(*index)
+                .or_insert_with(|| StreamedDescription::Writing(String::new()))
+                .push(fragment, pass)
+        });
+        // A legacy decoder reports a cumulative name, so a name partway through
+        // `https://user:secret@host` can look like arbitrary text until `@host`
+        // makes the credential recognizable. Only the fixed supported tool name
+        // streams live; every other name waits for the whole-field-redacted call.
+        if name.as_deref().is_some_and(|name| name != BASH_TOOL_NAME) {
+            return None;
+        }
+        let (prior_id, prior_name, prior_opaque) =
+            self.seen.get(index).cloned().unwrap_or((None, None, None));
+        let id = id.clone();
+        let id_changed = id.is_some() && id != prior_id;
+        let name = name.clone().map(|mut name| {
+            pass.text(&mut name);
+            name
         });
         let name_changed = name.is_some() && name != prior_name;
         let opaque_changed = opaque.is_some() && *opaque != prior_opaque;
@@ -6559,18 +6593,11 @@ fn leading_description(raw: &str) -> Leading {
                 if name_changed {
                     name.clone()
                 } else {
-            arguments,
                     prior_name
                 },
                 if opaque_changed {
                     opaque.clone()
                 } else {
-        let description = arguments.as_deref().and_then(|fragment| {
-            self.descriptions
-                .entry(*index)
-                .or_insert_with(|| StreamedDescription::Writing(String::new()))
-                .push(fragment, pass)
-        });
                     prior_opaque
                 },
             ),
@@ -6584,6 +6611,23 @@ fn leading_description(raw: &str) -> Leading {
         };
         delta_event(req_id, &metadata)
     }
+
+    /// The part of a call's arguments that has not been shown, redacted.
+    fn rest(&self, index: u32, arguments: &str, pass: &RedactionPass) -> String {
+        let mut whole = arguments.to_owned();
+        pass.arguments(&mut whole);
+        let Some(StreamedDescription::Shown { len, text }) = self.descriptions.get(&index) else {
+            return whole;
+        };
+        if let Some(rest) = whole.strip_prefix(text.as_str()) {
+            return rest.to_owned();
+        }
+        // Arguments that were cut off are redacted as text, which can come out
+        // differently. What was shown stays, and what follows is read by itself.
+        let mut rest = arguments.get(*len..).unwrap_or_default().to_owned();
+        pass.text(&mut rest);
+        rest
+    }
 }
 
 /// The transient deltas for buffered tool calls, redacted as whole fields so a
@@ -6591,6 +6635,7 @@ fn leading_description(raw: &str) -> Leading {
 fn redacted_tool_call_events(
     req_id: &ReqId,
     reply: &Reply,
+    streamed: &StreamedToolCalls,
     pass: &RedactionPass,
 ) -> Vec<TransientPayload> {
     let mut events = Vec::new();
@@ -6615,23 +6660,6 @@ fn redacted_tool_call_events(
     events
 }
 
-
-    /// The part of a call's arguments that has not been shown, redacted.
-    fn rest(&self, index: u32, arguments: &str, pass: &RedactionPass) -> String {
-        let mut whole = arguments.to_owned();
-        pass.arguments(&mut whole);
-        let Some(StreamedDescription::Shown { len, text }) = self.descriptions.get(&index) else {
-            return whole;
-        };
-        if let Some(rest) = whole.strip_prefix(text.as_str()) {
-            return rest.to_owned();
-        }
-        // Arguments that were cut off are redacted as text, which can come out
-        // differently. What was shown stays, and what follows is read by itself.
-        let mut rest = arguments.get(*len..).unwrap_or_default().to_owned();
-        pass.text(&mut rest);
-        rest
-    }
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
     let (block, reasoning, text, tool_call_delta, opaque) = match delta {
         // A delta that carries only structured entries has no thought to draw,
@@ -6639,11 +6667,11 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
         ModelDelta::Reasoning(ReasoningDelta {
             text, opaque: None, ..
         }) if text.is_empty() => return None,
-    streamed: &StreamedToolCalls,
         ModelDelta::Reasoning(ReasoningDelta {
             text,
             block,
             opaque,
+            ..
         }) => (*block, Some(text.clone()), None, None, opaque.clone()),
         // Who served the reply is a fact for the committed record, not something
         // a surface draws as it streams.

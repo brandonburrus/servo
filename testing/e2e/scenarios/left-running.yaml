@@ -1,0 +1,31 @@
+# A call that would leave a process behind is turned down before anything of it runs,
+# and the model is told what to write instead. One that waits is run.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          description: "Start the server"
+          command: "touch started; nohup sleep 30 > server.log 2>&1 &"
+  - assert:
+      last_tool_result: "^Not run: this would leave a process running .*`job start -- <command>`"
+    tool_calls:
+      - name: bash
+        arguments:
+          description: "Start the server"
+          command: "touch started; sleep 30 & sleep 0"
+  - assert:
+      last_tool_result: "^Not run: "
+    tool_calls:
+      - name: bash
+        arguments:
+          description: "Look for what it made, twice at once"
+          command: "ls started 2>/dev/null & echo 'a & b' & wait"
+  - assert:
+      last_tool_result: "(?s)^exit=0[^\\n]*\\na & b\\n?$"
+    text: "nothing was left behind"
+actions:
+  - run: ["run", "--json", "start the server"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0

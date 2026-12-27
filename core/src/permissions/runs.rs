@@ -156,7 +156,22 @@ impl Walker<'_> {
             "builtin" => return self.after(rest, 0, &inner, stdin),
             "eval" => return self.eval(rest, &inner),
             "exec" => self.exec(rest, inner, stdin),
-            "nohup" => self.simple_wrapper(rest, &Grammar::NONE, &inner, stdin),
+            "nohup" => {
+                self.reading.nohup |= self.tracked == 0 && !rest.is_empty();
+                self.simple_wrapper(rest, &Grammar::NONE, &inner, stdin);
+            }
+            "wait" | "pkill" | "killall" => {
+                self.end_background();
+                self.check_builtin(&program, rest, scope);
+            }
+            "kill" => {
+                // Signal 0 only asks whether a process is there, and `-l` lists signals.
+                let first = rest.first().and_then(Word::known);
+                if !matches!(first, Some("-0" | "-l" | "-L")) {
+                    self.end_background();
+                }
+                self.check_builtin(&program, rest, scope);
+            }
             "time" => self.simple_wrapper(rest, &TIME, &inner, stdin),
             "nice" => self.simple_wrapper(rest, &NICE, &inner, stdin),
             "timeout" => self.timeout(rest, &inner, stdin),
@@ -431,7 +446,9 @@ impl Walker<'_> {
         match text.known() {
             Some("-") => {}
             Some(text) => {
+                self.later += 1;
                 self.code(text, scope);
+                self.later -= 1;
             }
             None => self.fail("it evaluates text that is known only when it runs"),
         }
@@ -579,7 +596,9 @@ impl Walker<'_> {
                 if at < rest.len()
                     && let Some(scope) = self.deeper(scope)
                 {
+                    self.tracked += 1;
                     self.run(rest[at..].to_vec(), &scope, &Stdin::Inherited);
+                    self.tracked -= 1;
                 }
             }
             None => {

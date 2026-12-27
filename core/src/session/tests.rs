@@ -9256,6 +9256,89 @@ fn words_after_a_call_are_shown_unless_they_finish_a_secret_from_before_it() {
     }
 }
 
+/// A command called `job`, which is all that has to be there.
+struct Job;
+
+#[async_trait]
+impl servo_agent_sdk::Command for Job {
+    fn spec(&self) -> servo_agent_sdk::CommandSpec {
+        servo_agent_sdk::CommandSpec::new("job", "starts things", "help")
+    }
+
+    async fn invoke(
+        &self,
+        _: servo_agent_sdk::Invocation,
+        _: servo_agent_sdk::CommandIo,
+    ) -> servo_agent_sdk::Result<i32> {
+        Ok(0)
+    }
+}
+
+/// What the model is told of one call of `command`.
+async fn told_of(command: &str, with_job: bool) -> String {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let arguments = serde_json::json!({"description": "Go", "command": command}).to_string();
+    let provider = Plays::new([
+        vec![
+            Ok(ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::from("call_1")),
+                name: Some("bash".to_owned()),
+                arguments: Some(arguments),
+                opaque: None,
+            }),
+            finishing(FinishReason::TOOL_CALLS),
+        ],
+        saying("done", FinishReason::STOP),
+    ]);
+    let mut session = session_with(cwd.path(), &keeps, provider);
+    if with_job {
+        let job = servo_agent_sdk::RegisteredCommand::from_command(
+            "test",
+            0,
+            servo_agent_sdk::Command::spec(&Job),
+            Arc::new(Job),
+        );
+        let dispatcher = crate::dispatch::Dispatcher::start(
+            None,
+            Some(cwd.path().join("bin")),
+            &[job],
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher starts");
+        session.settings.dispatcher = Some(Arc::new(dispatcher));
+    }
+    session
+        .send("go", &CancellationToken::new())
+        .await
+        .expect("the turn runs");
+    keeps
+        .events()
+        .into_iter()
+        .find_map(|event| match event.payload {
+            servo_agent_sdk::EventPayload::ToolFinished { outcome, .. } => {
+                Some(outcome.output_inline)
+            }
+            _ => None,
+        })
+        .expect("the call has a result")
+}
+
+#[tokio::test]
+async fn a_call_that_would_leave_a_process_behind_is_not_run_where_job_can_start_it() {
+    for command in ["nohup true", "touch started; sleep 0 &"] {
+        assert_eq!(told_of(command, true).await, super::LEAVES_A_PROCESS);
+        assert_ne!(told_of(command, false).await, super::LEAVES_A_PROCESS);
+    }
+    assert!(
+        told_of("sleep 0 & wait; echo over", true)
+            .await
+            .contains("over")
+    );
+}
+
 #[tokio::test]
 async fn a_legacy_cumulative_tool_name_does_not_stream_before_whole_field_redaction() {
     let cwd = std::env::temp_dir();
