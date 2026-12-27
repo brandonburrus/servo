@@ -23,7 +23,11 @@ fn the_description_is_shown_while_the_command_is_still_being_written() {
     surface.wait_until_ready();
     surface.type_at("greet them\r");
     surface.wait_for("Greet [redacted] politely");
-    assert_eq!(mock.received(), 1, "the command was already written and run");
+    assert_eq!(
+        mock.received(),
+        1,
+        "the command was already written and run"
+    );
     surface.wait_for("all greeted");
     surface.wait_until_idle();
     assert_eq!(mock.received(), 2);
