@@ -13,7 +13,7 @@ On macOS or Linux:
 curl -fsSL https://getservo.dev/install.sh | sh
 ```
 
-Or with Cargo, which is the way to install until 0.20.0 is out:
+Or build from source using Cargo:
 
 ```sh
 cargo install servo-agent
@@ -29,7 +29,7 @@ Start Servo in a project folder:
 servo
 ```
 
-The first time, it helps you pick a provider, add its API key, and choose a model. Your choices are saved in `~/.servo/config.json`, and `/provider add` adds another provider later.
+The first time, it helps you pick a provider, add its API key, and choose a model. Servo uses your OS Keychain to securely store credentials and has built-in redaction so your keys never reach the model directly.
 
 See [Set Up a Model Provider](https://getservo.dev/docs/setup-provider/) for more.
 
@@ -42,6 +42,9 @@ Servo is designed with three key tenets in mind:
 1. **Simplicity**: Modern LLMs are smart, and less is more. Servo provides a single `bash` tool and a base system prompt under 100 tokens.
 2. **Transparency**: You should be able to see exactly what the model is seeing and doing, down to the low-level API call. Session transcripts and system prompts are completely inspectable at any time.
 3. **Extensibility**: Everything beyond the core loop is a plugin. Even built-in components like the interactive session TUI are registered as plugins and can be disabled.
+
+> [!NOTE]
+> Servo is currently a highly experimental hobbyist project and is subject to breaking changes every release until 1.0, at which point the project will strive to maintain backwards compatibility.
 
 ## License
 
