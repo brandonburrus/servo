@@ -249,7 +249,7 @@ refuses these calls from a page, so a phone that is signed in cannot turn on thi
   project's are part of what its trust covers, so a write keeps the trust as `config.set` does, and only when it was in order before.
 - **A field that is not among the params stays in the file** as it is. A `hash` that no longer fits is refused with
   `changed`, and so is a new one whose name exists there.
-- **The folder joins the [protected paths](executors.md)**, so that no sandboxed command can write the instructions of an agent.
+- **No sandboxed command can write the owner's agents**, since the [sandbox](executors.md) denies writes to the whole Servo home.
 
 ### About Servo
 
