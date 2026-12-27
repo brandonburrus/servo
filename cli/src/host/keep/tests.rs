@@ -196,9 +196,21 @@ fn read(home: &Path) -> HostRecord {
     found.expect("a host holds it")
 }
 
-/// Let the keeper look at least twice, once at what it saw before and once at what is new.
-async fn looks() {
-    tokio::time::sleep(LOOK * 2 + LOOK / 2).await;
+/// Let the keeper look at `session` as it is now, and finish what it does then. Its looks are
+/// counted, since a slow machine makes them take longer than [`LOOK`].
+async fn looks(session: &Still) {
+    let looked = || session.told(|told| told.asked.len());
+    let before = looked();
+    let done = async {
+        // The first may have begun before the change, and the last only says that the one
+        // before it is over.
+        while looked() < before + 3 {
+            tokio::time::sleep(LOOK / 10).await;
+        }
+    };
+    tokio::time::timeout(LOOK * 80, done)
+        .await
+        .expect("it looks again");
 }
 
 /// What the host knows beside its session.
@@ -227,7 +239,7 @@ async fn the_file_says_what_the_session_does_now() {
     ));
 
     // Nothing changed, so it says since when it was so before.
-    looks().await;
+    looks(&session).await;
     assert_eq!(read(home.path()), record());
 
     session.set(|told| {
@@ -236,7 +248,7 @@ async fn the_file_says_what_the_session_does_now() {
         told.surfaces = 1;
         told.title = Some("Use hunter2".to_owned());
     });
-    looks().await;
+    looks(&session).await;
     let working = read(home.path());
     assert_eq!(working.state, HostState::Working);
     assert_eq!(working.agents, 2);
@@ -246,12 +258,12 @@ async fn the_file_says_what_the_session_does_now() {
 
     // Something else that changes does not make the state a new one.
     session.set(|told| told.agents = 0);
-    looks().await;
+    looks(&session).await;
     assert_eq!(read(home.path()).agents, 0);
     assert_eq!(read(home.path()).since, working.since);
 
     session.set(|told| told.waiting = vec![question()]);
-    looks().await;
+    looks(&session).await;
     assert_eq!(read(home.path()).state, HostState::NeedsYou);
     assert_eq!(read(home.path()).line.as_deref(), Some("Which one?"));
 
@@ -260,18 +272,18 @@ async fn the_file_says_what_the_session_does_now() {
         told.waiting.clear();
         told.need = Some(OwnerNeed::Keychain);
     });
-    looks().await;
+    looks(&session).await;
     assert_eq!(read(home.path()).state, HostState::NeedsYou);
     let line = read(home.path()).line;
     assert_eq!(line.as_deref(), Some("Unlock the OS keychain"));
 
     // An agent or a job goes on after the turn that started it.
     session.set(|told| (told.need, told.busy, told.left) = (None, false, true));
-    looks().await;
+    looks(&session).await;
     assert_eq!(read(home.path()).state, HostState::Working);
 
     session.set(|told| told.left = false);
-    looks().await;
+    looks(&session).await;
     assert_eq!(read(home.path()).state, HostState::Idle);
     assert_eq!(read(home.path()).line, None);
     // Only what is new is read each time, however long the session is.
@@ -284,7 +296,7 @@ async fn the_file_says_what_the_session_does_now() {
 
     // A session that is being ended says that it has only once its hooks have run.
     session.set(|told| told.closing = true);
-    looks().await;
+    looks(&session).await;
     assert_eq!(read(home.path()).state, HostState::Ending);
     assert!(!keeping.is_finished());
 
@@ -314,7 +326,7 @@ async fn a_file_that_was_removed_is_not_written_again() {
     let taken = file.lock().expect("one at a time").take();
     taken.expect("it is there").remove().expect("it goes");
     session.set(|told| told.busy = true);
-    looks().await;
+    looks(&session).await;
     session.set(|told| told.ended = true);
     keeping.await.expect("it did not fall over");
     assert_eq!(HostFiles::new(home.path()).find(&id()).expect("read"), None);
@@ -376,7 +388,7 @@ impl Keeping {
             beside(&session),
             Telling::new(Some(notify), of),
         ));
-        looks().await;
+        looks(&session).await;
         Self {
             home,
             session,
@@ -398,7 +410,7 @@ impl Keeping {
                 if done(news.as_ref()) {
                     return news;
                 }
-                looks().await;
+                looks(&self.session).await;
             }
         };
         tokio::time::timeout(LOOK * 80, written)
@@ -434,7 +446,7 @@ async fn the_owner_is_told_of_a_session_that_no_surface_shows() {
     // Work that was over at once is nothing to tell, and what was told stays as it was.
     kept.session
         .says(attention(AttentionKind::Finished, "Finished in 0s"));
-    looks().await;
+    looks(&kept.session).await;
     assert_eq!(kept.shown.all().len(), 1);
     assert_eq!(kept.news(), Some(news));
 
@@ -449,9 +461,9 @@ async fn an_owner_who_has_the_session_open_is_told_nothing() {
     kept.session.set(|told| told.surfaces = 1);
     kept.session
         .says(attention(AttentionKind::Error, "Stopped: error"));
-    looks().await;
+    looks(&kept.session).await;
     kept.session.set(|told| told.surfaces = 0);
-    looks().await;
+    looks(&kept.session).await;
     assert_eq!(kept.shown.all(), [""; 0]);
     assert_eq!(kept.news(), None);
 }
@@ -464,12 +476,12 @@ async fn an_owner_is_told_only_of_what_they_chose() {
     let kept = Keeping::telling(chosen).await;
     kept.session
         .says(attention(AttentionKind::Error, "Stopped: error"));
-    looks().await;
+    looks(&kept.session).await;
     assert_eq!(kept.shown.all(), [""; 0]);
     assert_eq!(kept.news(), None);
     kept.session
         .says(attention(AttentionKind::Finished, "Finished in 0s"));
-    looks().await;
+    looks(&kept.session).await;
     assert_eq!(kept.shown.all(), ["Use [redacted]: Finished in 0s"]);
 }
 
@@ -479,7 +491,7 @@ async fn what_a_session_ends_with_is_told_before_its_process_ends() {
     let kept = Keeping::start().await;
     kept.session
         .says(attention(AttentionKind::NeedsYou, "Needs you: permission"));
-    looks().await;
+    looks(&kept.session).await;
     kept.session
         .says(attention(AttentionKind::Error, "Stopped: error"));
     kept.session.set(|told| told.ended = true);
@@ -599,7 +611,7 @@ async fn how_work_ended_is_kept_only_while_nobody_is_there() {
     kept.session.set(ends);
     kept.session
         .says(attention(AttentionKind::Error, "Stopped: error"));
-    looks().await;
+    looks(&kept.session).await;
     let all = kept.session.told(|told| told.kept.clone());
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].kind, AttentionKind::Error);
@@ -608,8 +620,8 @@ async fn how_work_ended_is_kept_only_while_nobody_is_there() {
     kept.session.set(|told| told.surfaces = 1);
     kept.session
         .says(attention(AttentionKind::Finished, "Finished in 1m"));
-    looks().await;
+    looks(&kept.session).await;
     kept.session.set(|told| told.surfaces = 0);
-    looks().await;
+    looks(&kept.session).await;
     assert_eq!(kept.session.told(|told| told.kept.len()), 1);
 }
