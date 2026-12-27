@@ -8,6 +8,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::agents;
 use crate::manager::{self, Asked, Host, LogSelection, Waits};
+use crate::pages;
 use crate::render::{list_rows, noun, safe_text, status_label_with};
 use crate::settings::Settings;
 
@@ -19,6 +20,8 @@ const HELP: &str = "usage: job start [--name NAME] [--wake | --exclude] -- <comm
        job list [--only agents|commands]
        job logs <id> [--tail LINES] [--from BYTE]
        job kill <id>
+
+Run `job <subcommand> --help` for one of them.
 
 job runs commands as session-owned background jobs. A job outlives the command that
 started it but belongs to this session: when the session ends, its jobs are stopped.
@@ -81,7 +84,10 @@ impl JobCommand {
 #[async_trait]
 impl Command for JobCommand {
     fn spec(&self) -> CommandSpec {
-        CommandSpec::new("job", SUMMARY, HELP)
+        pages::PAGES.into_iter().fold(
+            CommandSpec::new("job", SUMMARY, HELP),
+            |spec, (name, help)| spec.with_subcommand(name, help),
+        )
     }
 
     /// Read with the parser that runs the job, so an entry about the inner
@@ -97,6 +103,9 @@ impl Command for JobCommand {
     /// Only `start` runs something. The other verbs read or stop the session's
     /// own jobs, and a line that is refused prints how the command is used.
     async fn effect(&self, argv: &[String]) -> CommandEffect {
+        if self.spec().subcommand_help(argv).is_some() {
+            return CommandEffect::Session;
+        }
         match argv.first().map(String::as_str) {
             None | Some("--help" | "-h" | "list" | "logs" | "wake" | "kill") => {
                 CommandEffect::Session

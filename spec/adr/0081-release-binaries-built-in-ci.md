@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0088](0088-the-linux-app-is-electron-and-needs-no-server.md)
+**Amended by**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0088](0088-the-linux-app-is-electron-and-needs-no-server.md) · [ADR-0114](0114-crates-are-published-by-the-release-workflow.md)
 **Amends**: [ADR-0014](0014-local-releases-with-the-release-skill.md)
 
 ## Context

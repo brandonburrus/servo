@@ -33,7 +33,7 @@ A plugin is one crate under `plugins/<name>/` that depends only on `servo-agent-
 | `cli/src/plugins/tests.rs` | A test that the build links it |
 | `plugins/tui/src/commands.rs` | A slash command's place in `LISTED`, the order of `/help` and completion. One added to the `tui` or `commands` plugin also needs a place in `OFFERED`, the order `/help <partial>` completes in |
 
-A crate ships unless its manifest sets `publish = []`. Set `publish = true` and stop there: `scripts/publish-plan.py` derives the release set and order, so add no crate name or count to a script, a doc, or the release skill. The first version is published by `/release` like any other.
+A crate ships unless its manifest sets `publish = []`. Set `publish = true` and stop there: `scripts/publish-plan.py` derives the release set and order, so add no crate name or count to a script, a doc, or the release skill. A new crate needs the owner's explicit approval before you add it. The release workflow can only add versions to a crate that exists, so the owner also has to publish a first version by hand and set up trusted publishing: see "New crate" under Recovery in the `release` skill. Say so in the pull request.
 
 ## Document it
 

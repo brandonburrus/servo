@@ -128,10 +128,10 @@ impl Nested {
     /// Which of them `name` run with `argv` is, or neither.
     fn of(name: &str, argv: &[String]) -> Option<Self> {
         let first = argv.first()?;
-        if name == "job" && first == "start" {
+        let help = matches!(&argv[1..], [flag] if flag == "--help" || flag == "-h");
+        if name == "job" && first == "start" && !help {
             return Some(Self::JobStart);
         }
-        let help = matches!(&argv[1..], [flag] if flag == "--help" || flag == "-h");
         if name == "agent" && !help {
             return match first.as_str() {
                 "start" => Some(Self::AgentStart),

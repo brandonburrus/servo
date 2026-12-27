@@ -14,6 +14,7 @@ mod definition;
 mod help;
 mod limits;
 mod mention;
+mod pages;
 mod prompt;
 mod render;
 mod settings;

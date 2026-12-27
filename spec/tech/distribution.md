@@ -36,20 +36,20 @@ reads the variable. A build from source has no mark.
 
 ## How a release is made
 
-The [release skill](../adr/0014-local-releases-with-the-release-skill.md) still makes every release.
+The [release skill](../adr/0014-local-releases-with-the-release-skill.md) makes every release.
 Its second phase, after the release pull request merges:
 
-1. It checks that immutable releases are on and that the crates can be packaged
-   (`scripts/publish-crates.sh --preflight`).
+1. It checks that immutable releases are on, that crates.io knows every crate, and that each compiles
+   from its package (`scripts/publish-crates.sh --preflight`).
 2. It creates the GitHub release as a **draft** on the release commit, then pushes the tag.
 3. The tag starts a workflow (`.github/workflows/release.yml`). Four jobs build one target each and
-   run its `--version`. A last job writes `SHA256SUMS`, attests the five files, and uploads them to
-   the draft.
-4. The skill waits for the workflow, then checks that the draft holds exactly the five files, that
-   each archive matches its checksum, and that each has an attestation for this repository and
-   commit (`scripts/release-assets.py check`).
-5. It publishes the crates.
-6. It publishes the release, which deploys the docs.
+   run its `--version`. The next writes `SHA256SUMS`, attests the five files, and uploads them to
+   the draft. It then checks that the draft holds exactly the five files, that each archive matches its
+   checksum, and that each has an attestation for this repository and commit
+   (`scripts/release-assets.py check`).
+4. The last job publishes the crates (`scripts/publish-crates.sh --ci`), through
+   [trusted publishing](../adr/0114-crates-are-published-by-the-release-workflow.md).
+5. The skill waits for the workflow, then publishes the release, which deploys the docs.
 
 - **Nobody sees a release without its files.** A draft is not public and is never the latest release.
 - **Nothing final happens before the binaries exist.** crates.io versions cannot be taken back, so
@@ -63,8 +63,15 @@ Its second phase, after the release pull request merges:
   number is never published anywhere.
 - **`cargo install` gives the new version some minutes before `servo update` does**, while the
   crates are published one after another.
+- **The crates job runs in the GitHub environment `release`**, whose settings can ask the owner to approve it.
+  crates.io trusts that name and the name of the workflow file, for each crate, and gives the job a token
+  that ends with it. Another place cannot publish without a token of the owner's.
+- **A release candidate publishes its crates too**, as `<version>-rc.<n>`. `cargo install servo-agent` does not pick
+  one unless it is named, and like any version it cannot be taken back.
+- **A new crate** needs the owner's approval and a first version that the owner publishes by hand, since trusted
+  publishing cannot create a crate. The preflight and the crates job stop before any upload when one is missing.
 - **Resuming.** The skill looks at what is there. A public release is complete. A draft without all
-  five files waits for the workflow or runs it again. A draft with them goes on at step 5, which
+  five files waits for the workflow or runs it again. The crates job can be run again, and
   skips crates that are already published. A tag with no release gets a draft, never a public
   release, since an immutable one could not be given files later.
 - **Published files cannot be swapped.** The repository has GitHub's immutable releases turned on,
@@ -277,7 +284,7 @@ never through a setting.
 
 | Area | Cases |
 |---|---|
-| A release | The whole order on a release candidate; a resume at each step, also with a draft that lacks files; the workflow: five files, each checksum, each attestation, each static binary starting in a bare container; a job that fails and is run again; the skill refusing a draft that lacks a file, and publishing with immutable releases off |
+| A release | The whole order on a release candidate; a resume at each step, also with a draft that lacks files; the workflow: five files, each checksum, each attestation, each static binary starting in a bare container; a job that fails and is run again; the workflow refusing to publish crates for a draft that lacks a file; a crate that crates.io does not know; and the skill refusing to publish with immutable releases off |
 | The script | Each of the four targets; Rosetta; `--version` and `--dir`; a wrong checksum; no checksum tool; a folder Cargo installed to; a cut-off script; a folder not on `PATH`; another `servo` first on `PATH`; `dash` and `bash` |
 | `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an open session goes on |
 | Not replaced | The Mac app's copy, through the link in `~/.local/bin`; Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
@@ -291,6 +298,7 @@ never through a setting.
 | CI builds the binaries, from the tag | The owner's choice. A clean machine builds them, and an attestation ties each to its commit |
 | The binaries are built before the crates are published | A crates.io version cannot be taken back. A failed build then costs a version number and nothing else |
 | The release is a draft until its files are checked | `servo update` would otherwise find a version with nothing to download |
+| The workflow publishes the crates | The owner's choice. No crates.io token is stored anywhere, and a release does not depend on one machine |
 | Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |

@@ -581,6 +581,11 @@ fn a_wav_attachment_is_sent_as_input_audio_and_refused_for_a_model_that_takes_no
 }
 
 #[test]
+fn subcommands_print_their_own_help() {
+    servo_agent_e2e::common::run("subcommand-help");
+}
+
+#[test]
 fn background_jobs_start_wake_log_list_and_stop_with_the_session() {
     servo_agent_e2e::common::run("background-jobs");
 }

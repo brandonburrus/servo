@@ -43,6 +43,9 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 | `agent stop <id>...` | Stop agents and everything they started. |
 | `agent transcript <id> [--tail N] [--full]` | Print an agent's messages, its commands with shortened output, and the agents it started, with every line of an entry after its first indented. `--tail` keeps the last `N` entries, and `--full` shortens nothing. |
 
+`agent --help` explains the whole command, and `--help` or `-h` right after a
+subcommand, as in `agent start --help`, prints that subcommand's usage and options.
+
 Without a task argument, `start` and `run` read the task from standard input.
 `start` prints only the ID on standard output and `run` only the answer. Cautions
 and other remarks go to standard error.

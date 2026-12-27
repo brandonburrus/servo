@@ -746,6 +746,48 @@ async fn help_comes_from_the_spec_and_exits_zero() {
     assert_eq!(exit_of(&frames), 0);
 }
 
+/// A command with a subcommand whose help the spec has. Its `invoke` says what it was
+/// given, as `Live`'s does.
+struct Verbs;
+
+#[async_trait::async_trait]
+impl Command for Verbs {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new("verbs", "has a subcommand", "verbs start")
+            .with_subcommand("start", "verbs start <task>")
+    }
+
+    async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        use tokio::io::AsyncWriteExt as _;
+        let line = format!("invoked:{}", invocation.argv.join(" "));
+        io.stdout().write_all(line.as_bytes()).await.unwrap();
+        Ok(0)
+    }
+}
+
+#[tokio::test]
+async fn help_of_a_subcommand_comes_from_the_spec_and_runs_nothing() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Verbs)]);
+    let token = dispatcher.token().to_owned();
+    for flag in ["--help", "-h"] {
+        let frames = call(&dispatcher, "verbs", &["start", flag], &token).await;
+        assert_eq!(exit_of(&frames), 0, "{flag}: {frames:?}");
+        assert_eq!(
+            outputs(&frames),
+            vec![("stdout".to_owned(), "verbs start <task>\n".to_owned())],
+            "{flag}"
+        );
+    }
+    for argv in [&["stop", "--help"][..], &["start", "--", "npm", "--help"]] {
+        let frames = call(&dispatcher, "verbs", argv, &token).await;
+        assert_eq!(
+            stdout_of(&frames),
+            format!("invoked:{}", argv.join(" ")),
+            "the command's own arguments"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_wrong_token_is_refused_with_126() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);

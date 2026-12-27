@@ -6266,6 +6266,14 @@ fn command_finished(invocation: &str, exit_code: i32) -> StreamItem {
 }
 
 #[test]
+fn asking_how_to_start_a_job_starts_none() {
+    for flag in ["--help", "-h"] {
+        let summary = rolled_up(&[("job", &["start", flag], 0)]);
+        assert_eq!((summary.background_jobs, summary.commands), (0, 1));
+    }
+}
+
+#[test]
 fn a_group_counts_only_successful_background_job_starts() {
     let mut app = app();
     app.apply(turn_started("t1"));

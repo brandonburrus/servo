@@ -1,10 +1,10 @@
-name: Release binaries
+name: Release
 
 # The release skill creates a draft release and then pushes its tag. This builds
-# the binaries from that tag and puts them in the draft, which the skill checks and
-# publishes. The same builds run on a release branch, and on a pull request that
-# changes this file or the install script, and upload nothing: a tag is never moved, so a fault is best
-# found before there is one.
+# the binaries from that tag, puts them in the draft, checks it, and publishes the
+# crates. The skill then publishes the release. The same builds run on a release
+# branch, and on a pull request that changes this file or the install script, and
+# upload nothing: a tag is never moved, so a fault is best found before there is one.
 on:
   push:
     tags: ["v*"]
@@ -128,7 +128,7 @@ jobs:
           # The archive is already compressed.
           compression-level: 0
 
-  # The only job that can write, and it compiles nothing.
+  # The only job that can write to the repository, and it compiles nothing.
   upload:
     name: Upload to the draft release
     needs: build
@@ -163,3 +163,41 @@ jobs:
       # `--clobber` lets a run that failed halfway be run again.
       - name: Upload the files
         run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+      # crates.io versions cannot be taken back, so the crates wait for this check.
+      - name: Check the draft
+        run: python3 scripts/release-assets.py check "${GITHUB_REF_NAME#v}" "$(git rev-parse HEAD)"
+
+  # crates.io trusts this file and the `release` environment by name, for every
+  # crate. Renaming either makes it refuse the upload.
+  crates:
+    name: Publish the crates
+    needs: upload
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    # Two versions must not be published at the same time.
+    concurrency:
+      group: crates
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache: false
+      # A token for these crates only, taken back when the job ends.
+      - name: Sign in to crates.io
+        id: crates-io
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # Run again, it goes on at the first crate that is missing.
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+        run: scripts/publish-crates.sh --ci

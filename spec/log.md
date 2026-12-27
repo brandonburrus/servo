@@ -8,6 +8,10 @@
   the place of `ReferenceSource`, and the event log is version 10. Agents have a color role of their own, and pasted text is a gray lavender.
 - In the [completion list](DESIGN.md#completion-list), `Tab` moves, `Enter` takes a name or runs a command, and a whole name that starts a longer one
   keeps the list open, by owner decision.
+- The release workflow publishes the crates, through trusted publishing, which the owner set up on crates.io in place of publishing from their machine
+  (`S890`, [ADR-0114](adr/0114-crates-are-published-by-the-release-workflow.md)). A new crate needs the owner's approval from now on, by owner decision.
+- Every subcommand of `agent`, `job`, and `context` answers `--help` and `-h` with a page of its own (`S891`), as the owner asked after a
+  model ran `agent start --help` and was refused. A plugin gives its own with [`CommandSpec::with_subcommand`](tech/plugin-system.md).
 - `worktree_remove` hooks run outside a session too, for `servo worktree rm` and when a session is deleted (`F174`). A handler there gets
   no `session_id` ([ADR-0113](adr/0113-a-configured-hook-can-run-without-a-session.md)). The owner approved the line that `/sessions` shows when a hook keeps a worktree.
 - [Trust covers whole skills](tech/config.md) (`F177`, [ADR-0105](adr/0105-trust-covers-whole-skills.md)): changing a script or a
@@ -313,7 +317,7 @@
   The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
   the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
 - Built the [install script](tech/distribution.md#the-install-script) (`S711`), and the site and the install page lead with
-  it. A release candidate no longer deploys the site, which would offer the script before a release has files. The README waits for 0.20.0.
+  it. A release candidate no longer deploys the site, which would offer the script before a release has files. The README offers it, and Cargo as the other way.
 - The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
   [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
   names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and

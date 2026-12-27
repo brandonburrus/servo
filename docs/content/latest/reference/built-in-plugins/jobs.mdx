@@ -39,6 +39,9 @@ jobs.
 | `job logs <id> [--tail LINES] [--from BYTE]` | Print the last 200 lines of a log, the last `LINES` lines, or everything from a byte offset. `--tail` and `--from` cannot be combined. |
 | `job kill <id>` | Send `TERM`, wait two seconds, then send `KILL` if the job is still running. It prints the ID and status. A job that has ended is left alone. |
 
+`job --help` explains the whole command, and `--help` or `-h` right after a
+subcommand, as in `job start --help`, prints that subcommand's usage and options.
+
 `job start` runs the exact argv after `--`, without a shell unless the argv names
 one. It runs in the caller's working directory with null standard input, so
 `cd subproject && job start -- npm test` runs the tests in `subproject`. `--name`
