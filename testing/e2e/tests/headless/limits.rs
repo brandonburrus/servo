@@ -190,7 +190,7 @@ fn a_limit_nothing_can_keep_is_refused_before_anything_is_stored() {
         (
             json!({}),
             "--max-cost",
-            "https://getservo.dev/reference/configuration/config-json/#pricing",
+            "https://getservo.dev/reference/configuration/models/#pricing",
         ),
     ] {
         let workspace = Workspace::new();
