@@ -14,7 +14,7 @@ use super::figures::{Figures, Span, Spent, covered, many, money, share, time, to
 use super::message;
 use super::permissions::{asked_because, decided, ran_because, reviewed, who};
 use super::words::{Outcome, asked_reviewer, ended, failure, first, said, told};
-use crate::system_prompt::pieces;
+use crate::prompt::pieces;
 
 /// How many steps a list of the slowest or the most expensive names.
 const TOP: usize = 3;

@@ -12,6 +12,8 @@
   empty conversation has a [tip](DESIGN.md#tips). The title line shows the cost, a turn closes with its own and with the
   lines it changed (`S552`, which completes `F125`), and the `/btw` sidebar stands beside the conversation on a wide
   terminal. The reply preview and the token counts leave the two lines.
+- `/system-prompt` is removed, which the owner asked for. The prompt is the system prompt's step in
+  [`/inspect`](tech/surfaces.md), and `servo session inspect --system-prompt` still prints the sizes of its parts.
 - Reviewed [automations](tech/automations.md) (`F100`) against what has shipped since. The owner approved that one can use the permission mode
   `auto` when its file says so ([ADR-0104](adr/0104-an-automation-can-use-auto.md)), and that a fix which fails its checks goes back to its session
   for two more tries. A run that waits no longer hides the owner's own work, dispatch asks the summarizer, and the spec says where each part lives.
