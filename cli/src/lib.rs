@@ -48,7 +48,9 @@ mod table;
 mod takes;
 mod telemetry;
 mod trust;
+mod uninstall;
 mod unsaved;
+mod update;
 mod usage;
 mod verbs;
 mod version;
@@ -120,6 +122,13 @@ pub fn notify_by_name() {
     host::notify_by_name();
 }
 
+/// Take releases from `base` in place of GitHub, and this build for one of them when
+/// `release` says so. For tests of updating and removing Servo.
+#[doc(hidden)]
+pub fn releases_from(base: String, release: bool) {
+    update::stand_in(base, release);
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let argv0 = args.next();
@@ -186,6 +195,14 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Completions(args) => match completions::run(args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Update(args) => match update::run(&args, needs) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Uninstall(args) => match uninstall::run(&args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

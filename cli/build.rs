@@ -16,6 +16,14 @@ fn main() {
         env::var("TARGET").unwrap_or_default()
     );
 
+    // The release workflow sets it, so that a release binary knows that it is one and may
+    // replace itself. Nothing reads it when servo runs.
+    println!("cargo:rerun-if-env-changed=SERVO_RELEASE_BUILD");
+    println!("cargo:rustc-check-cfg=cfg(servo_release)");
+    if env::var_os("SERVO_RELEASE_BUILD").is_some_and(|value| !value.is_empty()) {
+        println!("cargo:rustc-cfg=servo_release");
+    }
+
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
     embed_docs(&manifest_dir.join("docs"), &out_dir);

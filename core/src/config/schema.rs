@@ -1208,6 +1208,19 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
+const UPDATE: Node = Node::Object(&[entry(
+    "check",
+    UserOnly,
+    Restart,
+    doc(
+        Json("true"),
+        "Look for a newer Servo when a terminal starts, at most once a day, and say so in one \
+         line. It is one request to GitHub, which sends nothing about you or your version. A \
+         Servo built from source never looks.",
+    ),
+    Node::Bool,
+)]);
+
 /// What a storage pass does over the limit, held to
 /// [`OverLimit`](super::OverLimit) by a test.
 pub(super) const OVER_LIMIT: &[&str] = &["trim", "warn"];
@@ -1595,6 +1608,13 @@ const ROOTS: &[Entry] = &[
         NextSession,
         doc(Unset, "The local diagnostic log."),
         LOGGING,
+    ),
+    entry(
+        "update",
+        UserOnly,
+        Restart,
+        doc(Unset, "Looking for newer versions of Servo."),
+        UPDATE,
     ),
     entry(
         "trust",

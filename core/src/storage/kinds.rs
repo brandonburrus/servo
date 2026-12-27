@@ -310,6 +310,16 @@ pub fn space(path: &Path) -> io::Result<u64> {
     Ok(bytes)
 }
 
+/// Remove `path` and everything below it, following no link. Nothing there is success, and
+/// so is a folder that a command made read-only.
+///
+/// # Errors
+///
+/// Something below it cannot be removed.
+pub fn remove(path: &Path) -> io::Result<()> {
+    remove_tree(path)
+}
+
 /// The space the files that the commands of `session` left in its temporary folder take.
 pub(super) fn temporary(session: &Path) -> io::Result<u64> {
     let dir = session.join(SESSION_TMP_DIR);

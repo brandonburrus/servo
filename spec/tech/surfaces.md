@@ -30,8 +30,8 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo web [start] [--port N] [--tailscale[=PORT]]`, `servo web stop`, `servo web status [--json]`, `servo web forget <browser>\|--all` | Planned: serve the [web interface](web.md) on loopback only until `Ctrl+C`, or keep it on with `start`, and print its address and a one-time sign-in link once it listens. Other devices come through Tailscale or SSH. Refused under `SERVO_BASH` |
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
 | `servo --version`, `servo -V` | Print `<version> (<build target>)` from the build itself, before any config or credential is read; needs no command, so a script can probe an install |
-| `servo update [--check] [--version <v>] [--yes] [--json]` | Planned ([distribution and updates](distribution.md#servo-update)): install the newest stable release, or the one named, after checking it. `--check` changes nothing and exits `7` when a newer one exists. An installation by Cargo or from source is left alone, with the command to use. Refused under `SERVO_BASH` |
-| `servo uninstall [--data] [--dry-run] [--yes]` | Planned: remove Servo and the services it installed ([distribution and updates](distribution.md#servo-uninstall)). Refused under `SERVO_BASH` |
+| `servo update [--check] [--version <v>] [--yes] [--json]` | Install the newest stable release, or the one named, after checking it. `--check` changes nothing and exits `7` when a newer one exists ([distribution and updates](distribution.md#servo-update)). An installation by Cargo or from source is left alone, with the command to use. Refused under `SERVO_BASH` |
+| `servo uninstall [--data] [--dry-run] [--yes]` | Remove Servo, and with `--data` what it made in its home and its secrets, after listing both and asking ([distribution and updates](distribution.md#servo-uninstall)). Refused while a session is open, and under `SERVO_BASH` |
 | `servo run [--json] [--no-stream] [--bash-verbosity LEVEL] [--effort LEVEL\|--thinking LEVEL] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]\|--no-session] [--worktree[=NAME]\|--no-worktree] [--approve never\|always] [--permissions all\|auto\|manual] [--on-ask refuse\|fail] [--attach PATH]... [--from NAME] [--max-requests N] [--max-tokens N] [--max-cost USD] [--output-schema FILE\|-] [--name TITLE] <task\|->` | Headless run (see Frontends) |
 | `servo run -d\|--detach [--json]` | Start a run, print its session's ID, and leave it working ([detached sessions](detached-sessions.md#servo-run---detach)). Questions wait as `session.on_ask_detached` says, or for good with `--on-ask wait`. Refused under `SERVO_BASH` |
 | `servo run -r\|--resume [ID] <task\|->` | The ID may also follow a space when a task follows it, and a forgotten task is refused ([starting and resuming](starting-sessions.md#resuming)) |
@@ -212,7 +212,7 @@ desktop and web surfaces reach the slash half through the session connection's
 slash-command operation (`S257`) rather than reimplementing it, so registration
 is the contract and a TUI-only handler is not.
 
-Most operations ship once. `run`, `doctor`, and the planned `update` (`F76`) are command-line
+Most operations ship once. `run`, `doctor`, `update`, and `uninstall` are command-line
 operations with no slash counterpart; `/new` (also `/clear`), `/compact`, `/undo`, `/copy`,
 `/btw`, and `/changelog` are surface commands with no verb, because they act on the open
 conversation or the running surface rather than on stored state. `/theme` is a slash convenience over

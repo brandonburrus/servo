@@ -22,6 +22,7 @@ use super::start::{Asked, Start};
 use crate::args::Resume;
 use crate::manager::{Manager, failed, workspace};
 use crate::sessions::running;
+use crate::update::daily::Daily;
 use crate::{assemble, sessions};
 
 /// How long a host has to answer that a surface leaves.
@@ -63,6 +64,7 @@ pub(crate) struct Hosted {
     pub(super) looked_at: Mutex<Weak<RemoteSession>>,
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
+    newer: Daily,
 }
 
 impl Hosted {
@@ -74,6 +76,7 @@ impl Hosted {
             open: Mutex::default(),
             looked_at: Mutex::default(),
             told: Mutex::default(),
+            newer: Daily::default(),
         }
     }
 
@@ -382,14 +385,17 @@ impl SessionControl for Hosted {
     }
 
     async fn news(&self) -> Vec<String> {
+        let overrides = &self.manager.given().overrides;
+        let newer = self.newer.news(self.hosts.home(), overrides);
         let Some(hosts) = self.hosts.all().await else {
-            return Vec::new();
+            return newer.into_iter().collect();
         };
         let looked_at = self.looked_at.lock();
         let looked_at = looked_at.unwrap_or_else(PoisonError::into_inner).upgrade();
         let looked_at = looked_at.map(|session| session.id());
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        told.look(hosts, looked_at.as_ref())
+        let told = told.look(hosts, looked_at.as_ref());
+        newer.into_iter().chain(told).collect()
     }
 
     async fn waiting(&self) -> usize {

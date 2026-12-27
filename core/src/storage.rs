@@ -32,7 +32,7 @@ pub use deleting::{Contents, Deleting, Going, GoingBranch, GoingRef, GoingWorktr
 use index::Index;
 pub use index::Sizes;
 pub(crate) use index::trimming;
-pub use kinds::{Kinds, space};
+pub use kinds::{Kinds, remove, space};
 pub(crate) use kinds::{OUTPUTS, hold_output_number, output_number};
 use kinds::{empty_temporary, temporary};
 pub(crate) use record::Record;

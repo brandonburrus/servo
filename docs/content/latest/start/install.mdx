@@ -1,6 +1,6 @@
 ---
 title: Installing Servo
-description: "Install the servo binary on macOS or Linux with one command or with Cargo, check that it runs, and update it later."
+description: "Install the servo binary on macOS or Linux with one command or with Cargo, check that it runs, update it, and remove it."
 order: 10
 ---
 
@@ -86,17 +86,21 @@ Pass the same flag when you update, or the next install brings both back.
 
 ## Update Servo
 
-Update Servo the way you installed it. With the script, run it again with the same
-`--dir`, if you gave one:
+Update Servo the way you installed it. If you used the script or
+[a file from a release](#download-a-file-yourself):
 
 ```sh
-curl -fsSL https://getservo.dev/install.sh | sh
+servo update
 ```
+
+It checks the new version before it takes the place of the old one. The terminal
+interface tells you when there is a newer version. It looks once a day, and
+[you can turn that off](/reference/commands/update/#the-daily-check).
 
 With Cargo:
 
 ```sh
-cargo install servo-agent --force
+cargo install servo-agent --locked
 ```
 
 Sessions that are running go on with the version they were started with. If the new version
@@ -105,6 +109,19 @@ cannot open one, it says so and tells you how to
 
 To move from Cargo to the script, run `cargo uninstall servo-agent` first. Your
 settings and sessions stay.
+
+## Remove Servo
+
+```sh
+servo uninstall
+```
+
+It lists what goes and what stays, and asks first. Your config, sessions, and
+secrets stay. To delete those too, use
+[`servo uninstall --data`](/reference/commands/uninstall/#remove-your-data-too).
+
+If Cargo installed Servo, run `cargo uninstall servo-agent` instead. Then delete
+the lines you added to your shell profile, such as the one for completions.
 
 ## Download a file yourself
 

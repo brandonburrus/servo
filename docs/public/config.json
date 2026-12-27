@@ -2316,6 +2316,18 @@
       },
       "type": "object"
     },
+    "update": {
+      "additionalProperties": false,
+      "description": "Looking for newer versions of Servo.",
+      "properties": {
+        "check": {
+          "default": true,
+          "description": "Look for a newer Servo when a terminal starts, at most once a day, and say so in one line. It is one request to GitHub, which sends nothing about you or your version. A Servo built from source never looks.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "voice": {
       "additionalProperties": false,
       "description": "Lets you speak a message.",

@@ -1263,6 +1263,13 @@ impl TrustDenyBehavior {
     }
 }
 
+/// User-only settings for looking for a newer Servo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateConfig {
+    /// `update.check`: whether a terminal looks once a day.
+    pub check: bool,
+}
+
 /// User-only project-trust preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrustConfig {

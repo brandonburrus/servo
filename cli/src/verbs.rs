@@ -59,6 +59,8 @@ pub(crate) enum Denial {
     McpAdmin,
     Voice,
     Completions,
+    Update,
+    Uninstall,
     Undocumented,
 }
 
@@ -191,6 +193,14 @@ impl Denial {
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
                 "ask a person to set up completions in their shell",
+            ),
+            Self::Update => Fail::new(
+                "servo update is not available from a bash tool call",
+                "ask a person to update servo",
+            ),
+            Self::Uninstall => Fail::new(
+                "servo uninstall is not available from a bash tool call",
+                "ask a person to remove servo",
             ),
             Self::Undocumented => Fail::new(
                 "servo help is not available from a bash tool call",
@@ -880,6 +890,48 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[Value::OneOf(completions::SHELLS)], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "update",
+        aliases: &[],
+        topic: HelpTopic::Update,
+        access: denied(Denial::Update),
+        parse: args::update,
+        help: args::UPDATE_HELP,
+        needs: Needs {
+            runtime: true,
+            ..NOTHING
+        },
+        plugin: None,
+        takes: takes(
+            &[],
+            &[
+                switch(&["--check"]),
+                always(&["--version"], Value::Text),
+                switch(&["--yes"]),
+                JSON,
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "uninstall",
+        aliases: &[],
+        topic: HelpTopic::Uninstall,
+        access: denied(Denial::Uninstall),
+        parse: args::uninstall,
+        help: args::UNINSTALL_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(
+            &[],
+            &[
+                switch(&["--data"]),
+                switch(&["--dry-run"]),
+                switch(&["--yes"]),
+            ],
+        ),
     },
     Verb {
         parent: HelpTopic::Root,
