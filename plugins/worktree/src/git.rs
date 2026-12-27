@@ -16,6 +16,7 @@ use std::fs;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::SystemTime;
 use std::time::{Duration, Instant};
@@ -526,6 +527,37 @@ fn run_command_limited(
     })
 }
 
+/// The git to run. The one macOS has in `/usr/bin` only looks up the real one and starts
+/// it, which takes as long again as git does, so there it is looked up once.
+fn program() -> &'static str {
+    static PROGRAM: OnceLock<String> = OnceLock::new();
+    PROGRAM.get_or_init(|| {
+        let found = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|folder| folder.join("git"))
+                .find(|git| git.is_file())
+        });
+        found
+            .filter(|git| cfg!(target_os = "macos") && git == Path::new("/usr/bin/git"))
+            .and_then(|shim| behind(&shim))
+            .unwrap_or_else(|| "git".to_owned())
+    })
+}
+
+/// The git that `shim` starts: git has a copy of itself in the folder of its commands.
+fn behind(shim: &Path) -> Option<String> {
+    let asked = Command::new(shim)
+        .arg("--exec-path")
+        .env_remove("GIT_EXEC_PATH")
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|asked| asked.status.success())?;
+    let folder = String::from_utf8(asked.stdout).ok()?;
+    let git = Path::new(folder.trim_end_matches('\n')).join("git");
+    (git.is_absolute() && git.is_file()).then(|| git.to_str().map(str::to_owned))?
+}
+
 /// What a git invocation runs with besides its arguments.
 #[derive(Clone, Copy, Default)]
 struct With<'a> {
@@ -554,7 +586,7 @@ fn run_git_with(
     args: &[&str],
     with: With<'_>,
 ) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
-    let mut command = Command::new("git");
+    let mut command = Command::new(program());
     command
         .arg("-C")
         .arg(dir)
