@@ -64,10 +64,11 @@ impl SlashCommand for Model {
         match session.set_model(&wanted).await {
             Ok(info) => {
                 let names = names::of(services, &*session).await;
+                let id = format!("{}/{}", info.provider, info.model);
                 services.done();
                 services.notice(
                     NoticeKind::Feedback,
-                    &format!("The model is now {}", names.text(&info.model)),
+                    &format!("The model is now {}", names.text(&id)),
                 );
             }
             // As it was typed, which is what has to change.

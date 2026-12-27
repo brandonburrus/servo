@@ -41,6 +41,8 @@ pub struct Preset {
     /// Whether it is reached through a program that holds a sign-in of its own, so that
     /// a key is optional.
     pub signs_in: bool,
+    /// What a person calls each of its models that no catalog names, by id.
+    pub(crate) model_titles: &'static [(&'static str, &'static str)],
     /// What it calls each version of TypeSafe's Jev it serves over `systemone`, which
     /// all cost [`JEV_PRICE`]. Empty where Jev is not served that way.
     pub(crate) jev: &'static [&'static str],
@@ -73,6 +75,7 @@ const fn hosted(
         chat_cache_key: false,
         session_header: None,
         signs_in: false,
+        model_titles: &[],
         jev: &[],
     }
 }
@@ -259,13 +262,8 @@ pub static PRESETS: &[Preset] = &[
     Preset {
         catalog: Some("github-copilot"),
         signs_in: true,
-        ..hosted(
-            "copilot",
-            "GitHub Copilot",
-            COPILOT_API,
-            "https://github.com",
-            &[],
-        )
+        model_titles: &[("auto", "Auto"), ("fusion", "Fusion")],
+        ..hosted("copilot", "Copilot", COPILOT_API, "https://github.com", &[])
     },
     // It serves only Jev, so it can review commands and not hold a conversation.
     Preset {
