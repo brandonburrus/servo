@@ -189,11 +189,12 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
 
 3. **Create the draft, then push the tag.** Look at what is there first (`gh release view "v$VERSION" --json isDraft,assets`), and make only what is missing. The draft comes first, because the tag starts a workflow that uploads to it.
    - The tag publishes the crates once the binaries pass, so push it only when everything above has passed.
-   - Create the draft from the changelog body with its frontmatter stripped:
+   - Create the draft from the changelog body with its frontmatter stripped, and links within the site made whole, since `/docs/` leads nowhere on GitHub. The site does not show a candidate, so link to its GitHub release instead of `/changelog/#v…-rc-…`:
 
      ```sh
      awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' \
        "docs/content/changelog/$SLUG.md" \
+       | sed 's#](/#](https://getservo.dev/#g' \
        | gh release create "v$VERSION" --draft --target "$RELEASE_COMMIT" --title "$VERSION" --notes-file -
      ```
 

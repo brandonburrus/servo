@@ -536,6 +536,7 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
             all: true,
             running: false,
             archived: false,
+            unreadable: false,
             json: false,
             limit: None
         })
@@ -1256,6 +1257,7 @@ fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
         all: false,
         running: false,
         archived: false,
+        unreadable: false,
         json: false,
         limit: None,
     });
@@ -1266,6 +1268,7 @@ fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
             all: true,
             running: false,
             archived: false,
+            unreadable: false,
             json: true,
             limit: None
         })
@@ -1276,6 +1279,7 @@ fn a_session_with_the_flags_of_ls_lists_as_ls_does() {
             all: true,
             running: false,
             archived: false,
+            unreadable: false,
             json: true,
             limit: None
         })
@@ -1289,6 +1293,7 @@ fn the_running_sessions_are_asked_for_with_and_without_ls() {
             all: false,
             running: true,
             archived: false,
+            unreadable: false,
             json,
             limit: None,
         })
@@ -3684,6 +3689,7 @@ fn a_session_listing_takes_a_limit_of_at_least_one() {
         all: false,
         running: false,
         archived: false,
+        unreadable: false,
         json: false,
         limit: Some(3),
     });
@@ -3910,6 +3916,27 @@ fn sessions_are_archived_and_brought_back_by_their_ids() {
             parsed,
             Command::Session(SessionArgs::Ls { archived: true, .. })
         ));
+    }
+}
+
+#[test]
+fn the_unreadable_sessions_are_asked_for_on_their_own() {
+    for args in [
+        &["session", "ls", "--unreadable"][..],
+        &["session", "--unreadable"],
+        &["session", "ls", "--all", "--unreadable"],
+    ] {
+        assert!(matches!(
+            parse_args(args).unwrap(),
+            Command::Session(SessionArgs::Ls {
+                unreadable: true,
+                ..
+            })
+        ));
+    }
+    for other in ["--running", "--archived"] {
+        let refused = parse_args(&["session", "ls", "--unreadable", other]).expect_err("both");
+        assert!(refused.problem.contains(other), "{}", refused.problem);
     }
 }
 

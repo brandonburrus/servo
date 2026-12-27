@@ -13,7 +13,7 @@
 //! about what exists; reload swaps the whole set at once instead of registering
 //! per turn.
 
-use servo_agent_sdk::{ReasoningBlock, TextBlock};
+use servo_agent_sdk::{ReasoningBlock, TextBlock, grouped, joined};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, RwLock};
@@ -1106,7 +1106,7 @@ fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<Warnin
             held.push((spelling.to_owned(), registered.plugin().to_owned()));
         }
     }
-    let mut warnings = Vec::new();
+    let mut yielded = Vec::new();
     contributions.retain_slash_commands(|registered| {
         let command = registered.item();
         if !command.yields() {
@@ -1115,20 +1115,35 @@ fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<Warnin
         let spellings = std::iter::once(command.name()).chain(command.aliases());
         for spelling in spellings {
             if let Some((_, owner)) = held.iter().find(|(held, _)| held == spelling) {
-                warnings.push(Warning::new(
-                    format!(
-                        "/{spelling} from the {} plugin yields to the {owner} plugin's command \
-                         of that name, so it is not available as a slash command",
-                        registered.plugin()
-                    ),
-                    "rename the conflicting slash command or alias in one of the two plugins",
-                ));
+                let plugins = (registered.plugin().to_owned(), owner.clone());
+                yielded.push((format!("/{spelling}"), plugins));
                 return false;
             }
         }
         true
     });
-    warnings
+    grouped(yielded)
+        .into_iter()
+        .map(|(names, (plugin, owner))| {
+            let (yields, command, it_is, a_command) = match names.len() {
+                1 => ("yields", "command of that name", "it is", "a slash command"),
+                _ => (
+                    "yield",
+                    "commands of those names",
+                    "they are",
+                    "slash commands",
+                ),
+            };
+            Warning::new(
+                format!(
+                    "{} from the {plugin} plugin {yields} to the {owner} plugin's {command}, \
+                     so {it_is} not available as {a_command}",
+                    joined(&names)
+                ),
+                "rename the conflicting slash command or alias in one of the two plugins",
+            )
+        })
+        .collect()
 }
 
 fn check_slash_commands(contributions: &Contributions) -> std::result::Result<(), PluginError> {

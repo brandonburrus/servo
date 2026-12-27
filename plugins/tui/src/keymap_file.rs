@@ -11,6 +11,7 @@
 //! and the action keeps what it had, because a surface that will not open over a
 //! typo is a surface the typo cannot be fixed from.
 
+use servo_agent_sdk::joined;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::ErrorKind;
@@ -110,12 +111,10 @@ struct Override {
 /// whatever order the file wrote them in.
 fn read(contexts: jsonc_parser::JsonObject<'_>, warnings: &mut Vec<Warning>) -> Vec<Override> {
     let mut overrides = Vec::new();
+    let (mut no_context, mut no_action, mut fixed) = (Vec::new(), Vec::new(), Vec::new());
     for (name, value) in sorted(contexts) {
         let Some(context) = Context::from_id(&name) else {
-            warnings.push(warn(
-                format!("{FILE}: {name} is not a context; ignored"),
-                "keep only context names a keybind file supports, or remove the entry",
-            ));
+            no_context.push(name);
             continue;
         };
         let JsonValue::Object(actions) = value else {
@@ -128,17 +127,11 @@ fn read(contexts: jsonc_parser::JsonObject<'_>, warnings: &mut Vec<Warning>) -> 
         for (id, value) in sorted(actions) {
             let label = format!("{name}.{id}");
             let Some(action) = KeyAction::named(context, &id) else {
-                warnings.push(warn(
-                    format!("{FILE}: {label} is not an action; ignored"),
-                    "use an action name the commands list, or remove the entry",
-                ));
+                no_action.push(label);
                 continue;
             };
             if action.def().fixed {
-                warnings.push(warn(
-                    format!("{FILE}: {label} is fixed and cannot be changed"),
-                    "remove the entry; fixed actions keep their keys",
-                ));
+                fixed.push(label);
                 continue;
             }
             let Some((texts, unbinds)) = texts(value, &label, warnings) else {
@@ -165,6 +158,31 @@ fn read(contexts: jsonc_parser::JsonObject<'_>, warnings: &mut Vec<Warning>) -> 
                 keys,
                 unbinds,
             });
+        }
+    }
+    for (names, one, many, hint) in [
+        (
+            no_context,
+            "is not a context; ignored",
+            "are not contexts; ignored",
+            "keep only context names a keybind file supports, or remove the entry",
+        ),
+        (
+            no_action,
+            "is not an action; ignored",
+            "are not actions; ignored",
+            "use an action name the commands list, or remove the entry",
+        ),
+        (
+            fixed,
+            "is fixed and cannot be changed",
+            "are fixed and cannot be changed",
+            "remove the entry; fixed actions keep their keys",
+        ),
+    ] {
+        if !names.is_empty() {
+            let what = if names.len() == 1 { one } else { many };
+            warnings.push(warn(format!("{FILE}: {} {what}", joined(&names)), hint));
         }
     }
     overrides.sort_by_key(|moved| moved.action as usize);

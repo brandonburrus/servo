@@ -794,3 +794,19 @@ fn an_edit_that_would_not_read_back_as_asked_is_refused() {
     assert_eq!(fs::read_to_string(home.join(FILE)).unwrap(), text);
     let _ = fs::remove_dir_all(home);
 }
+
+/// A file made for another version can name many things this one does not have.
+#[test]
+fn names_that_mean_nothing_share_a_warning_for_each_kind() {
+    let (_, warnings) = from_text(
+        r#"{ "a": {}, "b": {}, "prompt": { "c": "alt+j", "d": "alt+k", "e": "alt+l" } }"#,
+    );
+    let said: Vec<_> = warnings.iter().map(|it| &*it.message).collect();
+    assert_eq!(
+        said,
+        [
+            "keybinds.json: a and b are not contexts; ignored",
+            "keybinds.json: prompt.c, prompt.d, and prompt.e are not actions; ignored",
+        ]
+    );
+}

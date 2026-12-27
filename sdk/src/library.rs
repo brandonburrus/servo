@@ -422,7 +422,7 @@ impl FoundSession {
     );
 }
 
-/// A session that a search could not read.
+/// A stored session that could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Skipped {
