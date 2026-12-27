@@ -1612,29 +1612,28 @@ fn the_wake_prompt_says_how_each_job_ended_and_never_guesses_an_unverified_one()
     ] {
         assert!(prompt.contains(line), "{line:?} missing from:\n{prompt}");
     }
-    assert!(prompt.ends_with("Use job list or job logs <id> for details, then continue."));
+    assert!(prompt.ends_with("Use job logs <id> for the output, then continue."));
 }
 
 #[test]
-fn the_wake_prompt_never_points_at_the_log_of_an_agent() {
+fn the_wake_prompt_leaves_agents_to_their_own_answers() {
     let agents = vec![("3".to_owned(), AgentState::Finished)];
     assert_eq!(
-        wake_prompt(&BackgroundWakeEvent::new(Vec::new()).with_agents(agents.clone())),
-        "Background jobs you asked to wake on settled:\n\
-         - agent 3: finished\n\
-         Use job list or agent transcript <id> for details, then continue."
+        wake_prompt(&BackgroundWakeEvent::new(Vec::new()).with_agents(agents)),
+        "Background jobs you asked to wake on ended:\n\
+         Use job logs <id> for the output, then continue."
     );
-    let exited = status(
-        BackgroundState::Exited(ExitStatus::new(Some(0), None)),
-        None,
-    );
-    assert_eq!(
-        wake_prompt(&BackgroundWakeEvent::new(vec![("1".to_owned(), exited)]).with_agents(agents)),
-        "Background jobs you asked to wake on settled:\n\
-         - 1: exited 0\n\
-         - agent 3: finished\n\
-         Use job list for details, job logs <id> for a command, or agent transcript <id> \
-         for an agent, then continue."
+}
+
+#[test]
+fn the_wake_prompt_says_how_long_a_job_ran_and_what_it_is_called() {
+    let ran = status(BackgroundState::Exited(exit_of(0)), None).with_ended_at_ms(Some(425_000));
+    let event = BackgroundWakeEvent::new(vec![("2".to_owned(), ran)])
+        .with_names(vec![("2".to_owned(), "wait; rm -rf".to_owned())]);
+    assert!(
+        wake_prompt(&event).contains("- 2 (wait-rm-rf): exited 0 after 7m\n"),
+        "{}",
+        wake_prompt(&event)
     );
 }
 

@@ -216,7 +216,7 @@ fn an_agent_is_prompted_with_its_instructions_and_what_it_is() {
             assert!(at("You are servo") < at("Report only what you can prove."));
             assert!(at("Report only what you can prove.") < at("Run `<name> --help`"));
             assert!(at("Run `<name> --help`") < at("Your last message is your answer"));
-            assert_eq!(commands, ["context", "job"]);
+            assert_eq!(commands, ["context", "job", "wake"]);
             assert_eq!(notes, Vec::<String>::new());
         },
     );
@@ -236,15 +236,17 @@ fn an_agent_opened_again_keeps_its_grant_and_its_conversation() {
             let (id, _, _, commands) = factory
                 .open_agent(&recorded, None, &["job", "context"])
                 .expect("opened");
-            assert_eq!(commands, ["job"]);
-            recorded.granted = Some(commands);
+            // `wake` goes with `job`, though neither list names it.
+            assert_eq!(commands, ["job", "wake"]);
+            // An agent that was started before `wake` existed has no record of it.
+            recorded.granted = Some(vec!["job".to_owned()]);
             recorded.commands = CommandFilter::All;
 
             let (again, events, _, commands) = factory
                 .open_agent(&recorded, Some(&id), &["job", "context"])
                 .expect("opened again");
             assert_eq!(again, id);
-            assert_eq!(commands, ["job"]);
+            assert_eq!(commands, ["job", "wake"]);
             assert!(
                 events
                     .iter()

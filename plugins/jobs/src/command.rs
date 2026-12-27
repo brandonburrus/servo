@@ -2,8 +2,7 @@
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundKind, BackgroundWake, Command, CommandEffect, CommandIo, CommandSpec, Invocation,
-    Result,
+    BackgroundKind, Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -12,59 +11,55 @@ use crate::manager::{self, Host, LogSelection};
 use crate::render::{list_rows, noun, safe_text, status_label_with};
 use crate::settings::Settings;
 
-const SUMMARY: &str = "Use when work should continue in the background or a previous background \
-     job's status, output, or cleanup is needed; start, list, read logs, wake on, or kill \
-     session jobs, agents included (prefer background jobs over using `sleep`).";
+const SUMMARY: &str = "Use when work should continue in the background, or a background job's \
+     status, output, or cleanup is needed: start, list, read logs of, or kill session jobs, agents \
+     included (wait for them with `wake`, not `sleep`).";
 
 const HELP: &str = "usage: job start [--name NAME] -- <command...>
        job list [--only agents|commands]
        job logs <id> [--tail LINES] [--from BYTE]
-       job wake [all | any | <job-id>] [--only agents|commands]
        job kill <id>
 
-Prefer a job and `job wake` over `sleep` when you have to wait for something.
+job runs commands as session-owned background jobs. A job outlives the command that
+started it but belongs to this session: when the session ends, its jobs are stopped.
 
-job runs commands as session-owned background jobs. A job outlives the command
-that started it but belongs to this session: when the session ends, its jobs are
-stopped. `job start` takes an exact argv after `--`; nothing is run through a shell
-unless you invoke one yourself. It returns the job id as soon as the process is
-started and does not wait for it to finish. `--name` gives the job a label for
-`job list` and is optional.
+`job start` takes an exact argv after `--`; nothing is run through a shell unless you
+invoke one yourself. It prints the job's id as soon as the process is started and does
+not wait for it to finish. Every job gets a new id; ids are never reused.
+
+Options of start:
+  --name NAME    a label for `job list`
+
+A job that ends does not wake you. Use `wake` to wait for jobs that are running, and
+prefer it over `sleep`.
 
 Each job writes merged standard output and error to a private log under the session.
-`job logs` reads the last 200 lines by default; `--tail N` reads the last N lines
-and `--from BYTE` reads from that byte offset onwards. The two flags cannot be
-combined. A `--from` beyond the end of the log is refused with both offsets. The
-log has a size cap and is marked truncated once output past the cap is discarded.
+`job logs` reads the last 200 lines by default; `--tail N` reads the last N lines and
+`--from BYTE` reads from that byte offset onwards. The two flags cannot be combined. A
+`--from` beyond the end of the log is refused with both offsets. The log has a size cap
+and is marked truncated once output past the cap is discarded.
 
-`job list` shows each job's id, name, status, kind, age, and log size. Unverified jobs say
-why they could not be checked; they are not reported as running or stopped. `job
-kill` sends TERM, waits two seconds, then sends KILL to the job's process group; a
-job that already ended is left alone. `job wake` does not block: with no selector or
-`all` it asks the session to wake you when every running job stops, `any` when the
-first one stops, and a job id when that job stops. A job that is already stopped
-returns its final status immediately; a stopped job does not arm a wake. An
-unverified job cannot be woken on. When woken, continue with `job list` and `job
-logs`.
+`job list` shows each job's id, name, status, kind, age, and log size, and whether it has
+a wake armed. Unverified jobs say why they could not be checked; they are not reported
+as running or stopped.
 
-An agent this session started is a job too, numbered with the others. `job list`
-shows its label as its name, the kind `agent`, its state, and its age. `--only agents`
-or `--only commands` narrows `job list`, and `job wake` with `all` or `any`, to one
-kind. An agent reports back when it ends whether or not you arm a wake; a command
-does only when you do. `job kill` on an agent is the same as `agent stop`. An agent
-has a conversation and not a log, so `job logs` refuses one: read it with `agent
-transcript <id>`.
+`job kill` sends TERM, waits two seconds, then sends KILL to the job's process group. A
+job that already ended is left alone.
 
-Commands print job status as `running`, `exited N`, or `killed`, and an agent's as
-its state: `queued`, `running`, `finished`, `failed`, `limited`, `stopped`, or
-`interrupted`. Starting a job with a name that is empty or contains control
-characters, or with bad arguments, is a usage error. An unknown job id or a refusal
-is an ordinary error.";
+An agent this session started is a job too, numbered with the others. `job list` shows
+its label as its name, the kind `agent`, its state, and its age. `job kill` on an agent
+is the same as `agent stop`. An agent has a conversation and not a log, so `job logs`
+refuses one: read it with `agent transcript <id>`.
+
+A job's status is `running`, `exited N`, or `killed`. An agent's is `queued`, `running`,
+`finished`, `failed`, `limited`, `stopped`, or `interrupted`.
+
+Exit codes: 0 on success, 2 for bad usage, 1 for an unknown id, a refusal, or any other
+failure.";
 
 const USAGE: &str = "usage: job start [--name NAME] -- <command...>
        job list [--only agents|commands]
        job logs <id> [--tail LINES] [--from BYTE]
-       job wake [all | any | <job-id>] [--only agents|commands]
        job kill <id>";
 
 /// The model-facing `job` command.
@@ -164,10 +159,6 @@ impl Command for JobCommand {
                     Err(error) => Err(error),
                 }
             }
-            Request::Wake { selector } => match manager::wake(&host, selector).await {
-                Ok(outcome) => Ok(wake_output(outcome, &redact)),
-                Err(error) => Err(error),
-            },
             Request::Kill { id } => match agents::stop(session.as_ref(), &id).await {
                 Ok(Some(agent)) => Ok(format!(
                     "{} (the same as agent stop {})\n",
@@ -175,7 +166,11 @@ impl Command for JobCommand {
                     safe_text(&agent.id, &redact)
                 )),
                 Ok(None) => match manager::kill(&host, &id, invocation.call_id.as_ref()).await {
-                    Ok(record) => Ok(format!("{}\n", status_label_with(&record, &redact))),
+                    Ok(record) => Ok(format!(
+                        "{}: {}\n",
+                        safe_text(&record.id, &redact),
+                        status_label_with(&record, &redact)
+                    )),
                     Err(error) => Err(error),
                 },
                 Err(error) => Err(error),
@@ -197,73 +192,6 @@ impl Command for JobCommand {
     }
 }
 
-fn wake_output(
-    outcome: manager::WakeOutcome,
-    redact: &(dyn Fn(&str) -> String + Send + Sync),
-) -> String {
-    let mut out = String::new();
-    match outcome {
-        manager::WakeOutcome::Armed {
-            jobs,
-            agents,
-            settled,
-            unverified,
-        } => {
-            let jobs = jobs
-                .iter()
-                .map(|id| safe_text(id, redact))
-                .chain(
-                    agents
-                        .iter()
-                        .map(|id| format!("agent {}", safe_text(id, redact))),
-                )
-                .collect::<Vec<_>>()
-                .join(", ");
-            out.push_str(&format!("wake armed for {jobs}\n"));
-            push_settled(&mut out, &settled, redact);
-            push_unverified(&mut out, &unverified, redact);
-        }
-        manager::WakeOutcome::Settled { jobs, unverified } => {
-            push_settled(&mut out, &jobs, redact);
-            push_unverified(&mut out, &unverified, redact);
-        }
-        manager::WakeOutcome::AgentEnded(state) => out.push_str(&format!("{state}\n")),
-        manager::WakeOutcome::NothingRunning(only) => {
-            out.push_str(&format!("no {} are running\n", noun(only)));
-        }
-    }
-    out
-}
-
-fn push_settled(
-    out: &mut String,
-    jobs: &[manager::Record],
-    redact: &(dyn Fn(&str) -> String + Send + Sync),
-) {
-    for record in jobs {
-        out.push_str(&status_label_with(record, redact));
-        out.push('\n');
-    }
-}
-
-fn push_unverified(
-    out: &mut String,
-    items: &[servo_agent_sdk::BackgroundUnverified],
-    redact: &(dyn Fn(&str) -> String + Send + Sync),
-) {
-    for item in items {
-        let id = safe_text(&item.id, redact);
-        let reason = safe_text(&item.reason, redact);
-        if reason.is_empty() {
-            out.push_str(&format!("unverified background job {id} was not armed\n"));
-        } else {
-            out.push_str(&format!(
-                "unverified background job {id} was not armed: {reason}\n"
-            ));
-        }
-    }
-}
-
 /// A parsed `job` or `/jobs` request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Request {
@@ -277,9 +205,6 @@ pub(crate) enum Request {
     Logs {
         id: String,
         selection: LogSelection,
-    },
-    Wake {
-        selector: BackgroundWake,
     },
     Kill {
         id: String,
@@ -314,10 +239,14 @@ pub(crate) fn parse_command(argv: &[String]) -> std::result::Result<Request, Str
             let (id, selection) = parse_logs(rest)?;
             Ok(Request::Logs { id, selection })
         }
-        "wake" => {
-            let selector = parse_wake(rest)?;
-            Ok(Request::Wake { selector })
-        }
+        // A conversation from before `wake` was a command has this form in it.
+        "wake" => Err(format!(
+            "job wake is now the wake command; run: {}",
+            std::iter::once("wake")
+                .chain(rest.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )),
         "kill" => Ok(Request::Kill {
             id: parse_kill(rest)?,
         }),
@@ -522,30 +451,6 @@ fn parse_from(value: &str) -> std::result::Result<u64, String> {
     value
         .parse::<u64>()
         .map_err(|_| "--from is too large".to_owned())
-}
-
-fn parse_wake(args: &[String]) -> std::result::Result<BackgroundWake, String> {
-    let (only, rest) = take_only(args)?;
-    let mut selector: Option<BackgroundWake> = None;
-    for token in rest {
-        if token.starts_with('-') {
-            return Err(format!("unknown option {token} for job wake"));
-        }
-        if selector.is_some() {
-            return Err("job wake takes at most one selector".to_owned());
-        }
-        selector = Some(match token.as_str() {
-            "all" => BackgroundWake::All,
-            "any" => BackgroundWake::Any,
-            id => BackgroundWake::Job(id.to_owned()),
-        });
-    }
-    match (selector.unwrap_or(BackgroundWake::All), only) {
-        (selector, None) => Ok(selector),
-        (BackgroundWake::All, Some(kind)) => Ok(BackgroundWake::AllOf(kind)),
-        (BackgroundWake::Any, Some(kind)) => Ok(BackgroundWake::AnyOf(kind)),
-        _ => Err("--only goes with all or any, not with a job id".to_owned()),
-    }
 }
 
 fn parse_kill(args: &[String]) -> std::result::Result<String, String> {

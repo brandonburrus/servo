@@ -1160,7 +1160,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
 
 /// `label` as a name in Servo's own message, or above a command the owner is asked to
 /// allow. A model chose it, so it may not be a sentence there.
-fn name(label: &str) -> String {
+pub(crate) fn name(label: &str) -> String {
     const LONGEST: usize = 40;
     let mut name = String::new();
     for letter in label.chars().take(LONGEST) {

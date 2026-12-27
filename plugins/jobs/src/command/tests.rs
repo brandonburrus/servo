@@ -102,49 +102,12 @@ async fn list_shows_commands_and_agents_by_number_or_one_kind() {
 async fn an_unknown_kind_is_a_usage_error() {
     let temp = tempfile::tempdir().unwrap();
     let (session, _) = StubSession::new(temp.path());
-    for argv in [
-        &["list", "--only", "jobs"][..],
-        &["list", "--only"],
-        &["wake", "--only="],
-        &["wake", "1", "--only", "agents"],
-    ] {
+    for argv in [&["list", "--only", "jobs"][..], &["list", "--only"]] {
         let (code, out, err) = job(&session, temp.path(), argv).await;
         assert_eq!((code, out.as_str()), (2, ""), "{argv:?}");
         assert!(err.starts_with("job: --only "), "{err}");
         assert!(err.contains("usage: job start"), "{err}");
     }
-}
-
-#[tokio::test]
-async fn wake_names_the_agents_it_armed() {
-    let temp = tempfile::tempdir().unwrap();
-    let (session, fake) = StubSession::new(temp.path());
-    let run = |argv: &'static [&'static str]| job(&session, temp.path(), argv);
-    run(&["start", "--", "serve"]).await;
-    assert_eq!(
-        run(&["wake", "--only", "agents"]).await.1,
-        "no agents are running\n"
-    );
-    fake.put_agent("parser", AgentState::Running);
-    fake.put_agent("docs", AgentState::Limited);
-
-    assert_eq!(run(&["wake"]).await.1, "wake armed for 1, agent 2\n");
-    assert_eq!(
-        run(&["wake", "any", "--only", "agents"]).await.1,
-        "wake armed for agent 2\n"
-    );
-    assert_eq!(
-        run(&["wake", "all", "--only", "commands"]).await.1,
-        "wake armed for 1\n"
-    );
-    assert_eq!(run(&["wake", "2"]).await.1, "wake armed for agent 2\n");
-    assert_eq!(
-        run(&["wake", "3"]).await,
-        (0, "limited\n".to_owned(), String::new())
-    );
-    let (code, _, err) = run(&["wake", "9"]).await;
-    assert_eq!(code, 1);
-    assert_eq!(err, "job: Invalid: unknown background job 9\n");
 }
 
 #[tokio::test]
@@ -169,7 +132,7 @@ async fn kill_stops_an_agent_through_its_handle_and_a_command_through_the_host()
         "finished (the same as agent stop 3)\n"
     );
     assert!(fake.killed.lock().unwrap().is_empty());
-    assert_eq!(run(&["kill", "2"]).await.1, "killed\n");
+    assert_eq!(run(&["kill", "2"]).await.1, "2: killed\n");
     assert_eq!(*fake.killed.lock().unwrap(), ["2"]);
 
     let (code, out, err) = run(&["kill", "9"]).await;
@@ -215,12 +178,15 @@ fn a_read_only_session_is_offered_the_command() {
     let command = JobCommand::new(Settings { max_log_bytes: 1 });
     assert!(command.honors_read_only());
     let spec = command.spec();
+    let help = spec.help.split_whitespace().collect::<Vec<_>>().join(" ");
     for told in [
         "--only agents|commands",
         "agent stop",
-        "agent\ntranscript <id>",
+        "agent transcript <id>",
+        "Use `wake` to wait for jobs that are running",
+        "whether it has a wake armed",
     ] {
-        assert!(spec.help.contains(told), "{told}");
+        assert!(help.contains(told), "{told}");
     }
 }
 
@@ -395,49 +361,6 @@ async fn a_job_is_started_for_the_call_that_asked() {
 }
 
 #[test]
-fn wake_output_reports_armed_settled_and_unverified_without_false_claims() {
-    let mut exited = crate::manager::Record {
-        id: "2".to_owned(),
-        name: None,
-        argv: Vec::new(),
-        started_at_ms: 0,
-        ended_at_ms: Some(1),
-        status: crate::manager::JobStatus::Exited,
-        truncated: false,
-        exit_code: Some(0),
-        signal: None,
-        unverified: None,
-    };
-    let redact = |text: &str| text.replace("secret", "[redacted]");
-    let outcome = manager::WakeOutcome::Armed {
-        jobs: vec!["1".to_owned()],
-        agents: vec!["4".to_owned()],
-        settled: vec![exited.clone()],
-        unverified: vec![servo_agent_sdk::BackgroundUnverified::new(
-            "3",
-            "secret\nwhy",
-        )],
-    };
-    assert_eq!(
-        wake_output(outcome, &redact),
-        "wake armed for 1, agent 4\nexited 0\nunverified background job 3 was not armed: [redacted] why\n"
-    );
-    exited.unverified = Some("token=secret".to_owned());
-    let outcome = manager::WakeOutcome::Settled {
-        jobs: vec![exited],
-        unverified: Vec::new(),
-    };
-    assert_eq!(
-        wake_output(outcome, &redact),
-        "unverified: token=[redacted]\n"
-    );
-    assert_eq!(
-        wake_output(manager::WakeOutcome::NothingRunning(None), &redact),
-        "no background jobs are running\n"
-    );
-}
-
-#[test]
 fn list_takes_one_kind_and_nothing_else() {
     let agents = Some(BackgroundKind::Agent);
     let commands = Some(BackgroundKind::Command);
@@ -523,71 +446,6 @@ fn logs_refuses_bad_or_conflicting_arguments() {
 }
 
 #[test]
-fn wake_defaults_to_all_and_accepts_any_or_one_job_id() {
-    assert_eq!(
-        parse(&["wake"]).unwrap(),
-        Request::Wake {
-            selector: BackgroundWake::All
-        }
-    );
-    assert_eq!(
-        parse(&["wake", "all"]).unwrap(),
-        Request::Wake {
-            selector: BackgroundWake::All
-        }
-    );
-    assert_eq!(
-        parse(&["wake", "any"]).unwrap(),
-        Request::Wake {
-            selector: BackgroundWake::Any
-        }
-    );
-    assert_eq!(
-        parse(&["wake", "1"]).unwrap(),
-        Request::Wake {
-            selector: BackgroundWake::Job("1".to_owned())
-        }
-    );
-}
-
-#[test]
-fn wake_narrows_all_and_any_to_one_kind_on_either_side_of_the_selector() {
-    let selector = |args: &[&str]| match parse(args).unwrap() {
-        Request::Wake { selector } => selector,
-        other => panic!("expected a wake, got {other:?}"),
-    };
-    let agents = BackgroundKind::Agent;
-    let commands = BackgroundKind::Command;
-    assert_eq!(
-        selector(&["wake", "--only", "agents"]),
-        BackgroundWake::AllOf(agents)
-    );
-    assert_eq!(
-        selector(&["wake", "--only", "commands", "all"]),
-        BackgroundWake::AllOf(commands)
-    );
-    assert_eq!(
-        selector(&["wake", "any", "--only=agents"]),
-        BackgroundWake::AnyOf(agents)
-    );
-}
-
-#[test]
-fn wake_refuses_extra_selectors_and_options() {
-    for bad in [
-        vec!["wake", "1", "2"],
-        vec!["wake", "all", "1"],
-        vec!["wake", "--bogus"],
-        vec!["wake", "--timeout", "1"],
-        vec!["wake", "1", "--only", "commands"],
-        vec!["wake", "--only", "agents", "1"],
-        vec!["wake", "any", "--only", "1"],
-    ] {
-        assert!(parse(&bad).is_err(), "{bad:?}");
-    }
-}
-
-#[test]
 fn kill_takes_exactly_one_id() {
     assert_eq!(
         parse(&["kill", "1"]).unwrap(),
@@ -618,4 +476,40 @@ fn slash_shows_the_jobs_by_default_and_never_starts() {
     assert!(parse_slash_tokens(&["start", "--", "echo"]).is_err());
     assert!(parse_slash_tokens(&["list", "extra"]).is_err());
     assert!(parse_slash_tokens(&["bogus"]).is_err());
+}
+
+#[test]
+fn the_old_wake_form_is_refused_with_the_line_to_run_instead() {
+    for (argv, instead) in [
+        (&["wake"][..], "wake"),
+        (&["wake", "2"], "wake 2"),
+        (
+            &["wake", "any", "--only", "agents"],
+            "wake any --only agents",
+        ),
+    ] {
+        assert_eq!(
+            parse(argv).unwrap_err(),
+            format!("job wake is now the wake command; run: {instead}")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_list_says_which_jobs_and_agents_a_wake_covers() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    let run = |argv: &'static [&'static str]| job(&session, temp.path(), argv);
+    run(&["start", "--", "serve"]).await;
+    run(&["start", "--", "serve"]).await;
+    fake.put_agent("docs", AgentState::Running);
+    *fake.armed.lock().unwrap() = vec!["1".to_owned(), "3".to_owned()];
+
+    let listed = run(&["list"]).await.1;
+
+    let armed: Vec<bool> = listed
+        .lines()
+        .map(|line| line.ends_with("\twake armed"))
+        .collect();
+    assert_eq!(armed, [true, false, true], "{listed}");
 }

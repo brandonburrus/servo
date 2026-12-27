@@ -1347,15 +1347,13 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 job start [--name N] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
 job list [--only agents|commands]     id, name, status, kind, age, log size, truncated/unverified notes
 job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
-job wake [all | any | <job-id>] [--only agents|commands]   arm a non-blocking wake; prints armed or final status
 job kill <id>                         SIGTERM group, configured grace, then SIGKILL; stops an agent as `agent stop` does
 ```
 
 Planned (`F166`): `job start --port N`, up to 4 times, lets the job listen on that port of this computer once
 the owner allowed it ([executors](executors.md#listening-on-this-computer)).
 
-Planned (`F187`): a command of its own, [`wake`](wakes.md), replaces `job wake`, and `job start` gets
-`--wake` and `--exclude`.
+Waiting for a job is a command of core, [`wake`](wakes.md). Planned (`F187`): `job start` gets `--wake` and `--exclude`.
 
 - The host background service, not the plugin, spawns through the session's selected
   executor after awaiting its prepare hook, with the session environment and
@@ -1370,7 +1368,7 @@ Planned (`F187`): a command of its own, [`wake`](wakes.md), replaces `job wake`,
   characters with a usage error; an unknown job id or an ID/log/guard collision is an
   ordinary error. It prints only the job id.
 - `job list` prints TSV rows (`id`, `name`, `status`, `kind`, `age`, `N bytes`) or
-  `no background jobs`. An unnamed job shows `-`; a truncated or unverified job adds a
+  `no background jobs`. A row that a wake covers ends with `wake armed`. An unnamed job shows `-`; a truncated or unverified job adds a
   note with the unverified reason. An agent's row has its label, its state, and the kind
   `agent`, and ends at its age, because it has no log. `job logs` refuses an agent and names
   `agent transcript`.
@@ -1380,22 +1378,9 @@ Planned (`F187`): a command of its own, [`wake`](wakes.md), replaces `job wake`,
   applied. The log on disk was already redacted as it was written
   ([ADR-0057](../adr/0057-redact-job-logs-as-written.md)): it holds only what the
   pass released, or the command's own bytes when no redactor is installed.
-- `job wake` does not block: it arms a watch on running jobs and prints `wake armed
-  for <ids>`. No selector or `all` selects every running job, `any` selects the first
-  to settle, and a job id selects that job. An already terminal job id prints its
-  final status without arming, and no matching running jobs prints `no background
-  jobs are running`. It refuses an unverified job id rather than claiming its
-  outcome; `all` and `any` skip unverified jobs when a verified job runs and refuse
-  when none is verified. When the selected jobs settle, the session's wake listener
-  receives their statuses (an unverified settlement is reported as unverified; agents alone
-  send none, because [their answers](subagents.md#results) start the turn) and
-  the host wakes the model with a developer message carrying a `WakeTrigger`
-  telling it to continue with `job list` and `job logs`, or `agent transcript` for an
-  agent; a wake waits behind a
-  running turn and is dropped when the listener clears. The host service and SDK keep a blocking `wait` for callers that
-  need one. `job kill` leaves a terminal job unchanged.
-- The end of a job is told once, however many wakes cover it, and a job that the model stops with `job kill` wakes
-  nobody ([wakes](wakes.md#when-it-fires)).
+- `job wake` is refused with exit `2` and names the [`wake`](wakes.md) line to run. `job kill` prints the job's ID and
+  status, leaves a terminal job unchanged, and wakes nobody when the model runs it. The host service and SDK keep a
+  blocking `wait` for callers that need one.
 - Job logs are capped at `jobs.max_log_bytes` (default 50 MiB). Past the cap, output
   is discarded and the job is marked `truncated`.
 - A stale `running` record whose guard remains with an unverified host process is

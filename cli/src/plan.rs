@@ -157,9 +157,20 @@ impl Role {
     /// whose prompt was copied gets the others as refusals, because its prompt lists
     /// them.
     fn commands(&self, offered: Vec<RegisteredCommand>, read_only: bool) -> Vec<RegisteredCommand> {
+        // `wake` goes with what it waits for, whatever a list of commands or an older
+        // record of a grant says about it.
+        let waits = servo_agent_core::has_something_to_wake_on(
+            offered
+                .iter()
+                .map(|registered| registered.spec().name.as_str())
+                .filter(|name| self.keeps(name)),
+        );
         offered
             .into_iter()
-            .filter(|registered| self.keeps(&registered.spec().name))
+            .filter(|registered| match registered.spec().name.as_str() {
+                "wake" => waits,
+                name => self.keeps(name),
+            })
             .filter_map(|registered| {
                 let why = if registered.requires_owner() && !self.owner() {
                     "refused, because nobody can answer a question here"

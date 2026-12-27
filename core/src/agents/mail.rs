@@ -171,6 +171,11 @@ impl Mail {
         drop(Posted(doorbell.filter(|doorbell| doorbell.hold())));
     }
 
+    /// Whether agent `id` is one that answers wait for.
+    pub(crate) fn waits_on(&self, id: &str) -> bool {
+        self.held().until.contains(id)
+    }
+
     /// Leave a line for the next time the session asks the model.
     pub(crate) fn note(&self, note: impl Into<String>) {
         self.held().notes.push(note.into());

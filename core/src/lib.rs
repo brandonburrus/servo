@@ -71,6 +71,7 @@ mod title;
 mod titler;
 mod tree;
 mod trust;
+mod wake;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
@@ -186,3 +187,4 @@ pub use trust::{
     ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, Standing,
     TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };
+pub use wake::has_something_to_wake_on;

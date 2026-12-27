@@ -73,16 +73,15 @@ An agent is a job, so everything that works on a job works on an agent:
   never two things. An agent started by agent 3 is `3.1` to anyone above agent 3, and `1`
   to agent 3 itself.
 - **`job list`** shows both, with a kind column. `--only agents` and `--only commands`
-  narrow it. `job wake` takes the same flag with `all` and `any`.
+  narrow it. [`wake`](wakes.md) takes the same flag with `all` and `any`.
 - **`job kill <id>`** on an agent is `agent stop <id>`.
 - **`job logs <id>`** on an agent is refused and names `agent transcript <id>`, because an
   agent has a conversation and not an output stream.
 - **Session end** stops both.
 
-The one difference is delivery. A command reports back only if the model armed `job wake`.
-An agent always reports back, so a wake on agents sends no message of its own. It decides
-which of them have to end before an answer starts a turn ([results](#results)). A
-`job wake all` that selects commands as well reports everything it selected, as before.
+The one difference is delivery. A command reports back only if the model armed a [wake](wakes.md). An agent always
+reports back, so a wake on agents decides only which of them have to end before an answer starts a turn
+([results](#results)).
 
 A command that an agent leaves running stops when the agent ends, because a session's jobs
 end with it. `agent --help` says so, since a server an agent starts for its parent would
@@ -95,7 +94,6 @@ agent start [options] "<task>"     start an agent in the background, print its I
 agent run   [options] "<task>"     start one, wait, and print its answer
 agent list  [--all] [--json]       this session's agents; --all adds agents below them
 agent send  <id> "<message>"       redirect a running agent, or continue one that ended
-agent wake  [all | any | <id>]     say which agents to wait for; does not block
 agent stop  <id>...                stop agents and everything they started
 agent transcript <id> [--tail N] [--full]
 ```
@@ -118,18 +116,15 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
 - **`agent run` pauses the shell's timeout** while it waits, as `ask-user` does. When the
   call is interrupted, the agent it waits on stops.
 - **`agent start` returns at once**, also when the agent has to queue.
-- **`agent wake` is `job wake --only agents`** without the `jobs` plugin. It prints
-  `wake armed for agent 1, agent 2`, `no agents are running`, or the state of an agent that
-  has ended. An agent below the caller's own is refused, because it answers the agent that
-  started it. Nothing arms it but a call: without one, each answer starts a turn.
-  The planned [`wake`](wakes.md) (`F187`) replaces it.
+- **Waiting is [`wake`](wakes.md)**, a command of core, so it works without the `jobs` plugin. `agent wake` is refused
+  with exit `2` and names the line to run.
 - **The command's summary and help say what agents do and never when to use one.** How to wait
-  for one is the exception: both prefer `agent wake` over `sleep`, as `job` does, because a
+  for one is the exception: both say to wait with `wake` and not `sleep`, as `job` does, because a
   session that sleeps holds its turn open for nothing. Both also prefer `start` over `run` for
   most uses, and keep `run` for piping the answer into another command.
 - **An ID reaches only the caller's own agents** and those below them. Any other ID is
   unknown.
-- **In the permission mode `manual`**, `list`, `transcript`, `wake`, and `stop` only touch the
+- **In the permission mode `manual`**, `list`, `transcript`, and `stop` only touch the
   session and run without a question. `start`, `run`, and `send` ask, as any command that acts does
   ([permissions](permissions.md#how-a-command-is-decided)).
 - `servo` verbs and these commands do not overlap: `agent` exists only inside a session.
@@ -140,7 +135,7 @@ failure. `agent run` also exits `1` when its agent failed or someone else stoppe
 |---|---|---|
 | `queued` | Waiting for a slot | Added to its task |
 | `running` | Anything that is not one of the states below | Reaches its next model request |
-| `finished` | Its last turn completed, or a hook ended it on purpose, and it has no live agent, no armed `job wake`, and no result it has not read | Starts a new turn, as in each state below unless it says otherwise |
+| `finished` | Its last turn completed, or a hook ended it on purpose, and it has no live agent, no armed wake, and no result it has not read | Starts a new turn, as in each state below unless it says otherwise |
 | `failed` | A turn ended on an error or a hook fault | |
 | `limited` | A limit stopped it, a budget's or another plugin's | Refused while the limit still holds |
 | `stopped` | Stopped by the parent or the owner | |
@@ -204,7 +199,7 @@ When an agent leaves `running` for any other state, its parent is told, once per
   and the agent's last message in full up to the inline limit for command output. A longer
   answer is shortened and the whole text saved under the parent's `outputs/`.
 - **When:** at the parent's next model request if a turn is running, otherwise as a new
-  turn. Results that are ready together arrive in one message. After `agent wake`, no answer
+  turn. Results that are ready together arrive in one message. After a [wake](wakes.md#when-it-fires), no answer
   starts a turn before the agents it named have ended: all that were live, or the one with
   the ID. One that ends without an answer of its own, because it was stopped, counts as
   ended. The last call decides, `any` lifts the wait, and a turn that is running reads what
@@ -616,7 +611,7 @@ test for `F54`.
 | Area | Cases |
 |---|---|
 | Running | Start two and get both results; `run` past the shell timeout; `send` while running and after finishing; stop, including agents below it |
-| Jobs | One ID space; `--only` on `list` and `wake`; `job kill` on an agent; `jobs` disabled |
+| Jobs | One ID space; `--only` on `job list` and `wake`; `job kill` on an agent; `jobs` disabled |
 | Delivery | During a turn, while idle, several at once, a long answer, a headless run that waits, and an agent that must read its last child's result before it finishes |
 | Limits | The caution at five; the ninth queues; depth refused and the command hidden; agents waiting on agents at a full cap still finish |
 | Budgets | A shared limit stops the tree; `requests` exact with eight in parallel; an agent's own limit; totals after a restart; `budgeting` disabled |

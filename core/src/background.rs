@@ -60,6 +60,7 @@ struct BackgroundConfig {
 }
 
 struct Job {
+    label: Option<String>,
     status: watch::Sender<BackgroundStatus>,
     signal: Option<Arc<dyn ProcessSignal>>,
     kill: AsyncMutex<()>,
@@ -69,6 +70,7 @@ impl Job {
     fn new(status: BackgroundStatus, signal: Option<Arc<dyn ProcessSignal>>) -> Self {
         let (sender, _) = watch::channel(status);
         Self {
+            label: None,
             status: sender,
             signal,
             kill: AsyncMutex::new(()),
@@ -107,7 +109,8 @@ enum Told {
 #[derive(Default)]
 struct WakeState {
     listener: Option<BackgroundWakeListener>,
-    tasks: Vec<JoinHandle<()>>,
+    /// The pending wakes, each with the ids of the commands it waits for.
+    tasks: Vec<(Vec<String>, JoinHandle<()>)>,
     /// The jobs whose end nobody is owed a word about. Ids are never reused.
     told: BTreeMap<String, Told>,
 }
@@ -124,7 +127,16 @@ impl WakeState {
 
     /// Whether the model stopped the job that `target` is.
     fn stopped(&self, target: &SettledTarget) -> bool {
-        matches!(target, SettledTarget::Command(id, _) if self.told.get(id) == Some(&Told::Stopped))
+        matches!(target, SettledTarget::Command(id, ..) if self.told.get(id) == Some(&Told::Stopped))
+    }
+
+    /// Whether a pending wake still has something to say about command `id`.
+    fn covers(&self, id: &str) -> bool {
+        !self.told.contains_key(id)
+            && self
+                .tasks
+                .iter()
+                .any(|(ids, task)| !task.is_finished() && ids.iter().any(|held| held == id))
     }
 
     /// Send the listener what of `settled` has not been told.
@@ -132,9 +144,10 @@ impl WakeState {
         let Some(listener) = self.listener.clone() else {
             return;
         };
+        // An agent's answer reaches the session by itself, so a wake does not tell of it.
         settled.retain(|target| match target {
-            SettledTarget::Command(id, _) => self.mark(id, Told::Reported),
-            SettledTarget::Agent(..) => true,
+            SettledTarget::Command(id, ..) => self.mark(id, Told::Reported),
+            SettledTarget::Agent(..) => false,
         });
         if !settled.is_empty() {
             listener(wake_event(settled));
@@ -142,35 +155,52 @@ impl WakeState {
     }
 
     fn call_off(&mut self) {
-        for task in self.tasks.drain(..) {
+        for (_, task) in self.tasks.drain(..) {
             task.abort();
         }
     }
 }
 
 /// The developer message input a background wake sends the model.
+///
+/// It has only what Servo knows about each job. No line of a job's output is in it,
+/// which would arrive with more authority than it has.
 #[must_use]
 pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
-    let mut input = String::from("Background jobs you asked to wake on settled:\n");
+    let mut input = String::from("Background jobs you asked to wake on ended:\n");
     for (id, status) in &event.jobs {
-        input.push_str(&format!("- {id}: {}\n", describe_status(status)));
+        let called = event
+            .names
+            .iter()
+            .find(|(named, _)| named == id)
+            // A model chose it, so it may not be a sentence in Servo's own message.
+            .map(|(_, name)| format!(" ({})", crate::agents::name(name)))
+            .unwrap_or_default();
+        let ran = status
+            .ended_at_ms
+            .filter(|_| status.unverified.is_none())
+            .map(|ended| format!(" after {}", age(ended.saturating_sub(status.started_at_ms))))
+            .unwrap_or_default();
+        input.push_str(&format!(
+            "- {id}{called}: {}{ran}\n",
+            describe_status(status)
+        ));
     }
-    for (id, state) in &event.agents {
-        input.push_str(&format!("- agent {id}: {state}\n"));
-    }
-    // An agent has no log, so `job logs` would refuse the id this names.
-    input.push_str(match (event.jobs.is_empty(), event.agents.is_empty()) {
-        (_, true) => "Use job list or job logs <id> for details, then continue.",
-        (true, false) => "Use job list or agent transcript <id> for details, then continue.",
-        (false, false) => {
-            "Use job list for details, job logs <id> for a command, or agent transcript <id> \
-             for an agent, then continue."
-        }
-    });
+    input.push_str("Use job logs <id> for the output, then continue.");
     input
 }
 
-fn describe_status(status: &BackgroundStatus) -> String {
+/// A time as its largest whole unit, as `job list` shows an age.
+fn age(millis: u64) -> String {
+    match millis / 1000 {
+        seconds @ 0..=59 => format!("{seconds}s"),
+        seconds @ 60..=3599 => format!("{}m", seconds / 60),
+        seconds @ 3600..=86_399 => format!("{}h", seconds / 3600),
+        seconds => format!("{}d", seconds / 86_400),
+    }
+}
+
+pub(crate) fn describe_status(status: &BackgroundStatus) -> String {
     if let Some(reason) = &status.unverified {
         return format!("unverified: {reason}");
     }
@@ -786,7 +816,10 @@ impl Background {
         let signal = child.signal_handle();
         let output = child.output();
         let status = BackgroundStatus::new(BackgroundState::Running, log_path, now_ms());
-        let job = Arc::new(Job::new(status.clone(), signal.clone()));
+        let job = Arc::new(Job {
+            label: job.label.clone(),
+            ..Job::new(status.clone(), signal.clone())
+        });
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -816,20 +849,22 @@ impl Background {
 
 /// One thing a wake waits for.
 enum Target {
-    Command(String, watch::Receiver<BackgroundStatus>),
+    Command(String, Option<String>, watch::Receiver<BackgroundStatus>),
     Agent(String, watch::Receiver<AgentState>),
 }
 
 /// How a target settled.
 enum SettledTarget {
-    Command(String, BackgroundStatus),
+    Command(String, Option<String>, BackgroundStatus),
     Agent(String, AgentState),
 }
 
 impl Target {
     async fn settle(self) -> SettledTarget {
         match self {
-            Self::Command(id, rx) => SettledTarget::Command(id, wait_settled(rx).await),
+            Self::Command(id, label, rx) => {
+                SettledTarget::Command(id, label, wait_settled(rx).await)
+            }
             Self::Agent(id, mut rx) => {
                 let state = rx
                     .wait_for(|state| !state.is_live())
@@ -841,47 +876,54 @@ impl Target {
     }
 }
 
-/// The ids of `targets` when every one is an agent.
-fn only_agents(targets: &[Target]) -> Option<Vec<String>> {
-    targets
-        .iter()
-        .map(|target| match target {
-            Target::Agent(id, _) => Some(id.clone()),
-            Target::Command(..) => None,
-        })
-        .collect()
+/// The ids of the agents among `targets`, and of the commands.
+fn part(targets: &[Target]) -> (Vec<String>, Vec<String>) {
+    let mut agents = Vec::new();
+    let mut commands = Vec::new();
+    for target in targets {
+        match target {
+            Target::Agent(id, _) => agents.push(id.clone()),
+            Target::Command(id, ..) => commands.push(id.clone()),
+        }
+    }
+    (agents, commands)
 }
 
 fn wake_event(settled: Vec<SettledTarget>) -> BackgroundWakeEvent {
     let mut jobs = Vec::new();
     let mut agents = Vec::new();
+    let mut names = Vec::new();
     for target in settled {
         match target {
-            SettledTarget::Command(id, status) => jobs.push((id, status)),
+            SettledTarget::Command(id, label, status) => {
+                names.extend(label.map(|label| (id.clone(), label)));
+                jobs.push((id, status));
+            }
             SettledTarget::Agent(id, state) => agents.push((id, state)),
         }
     }
-    BackgroundWakeEvent::new(jobs).with_agents(agents)
+    BackgroundWakeEvent::new(jobs)
+        .with_agents(agents)
+        .with_names(names)
 }
 
 enum WakePlan {
-    /// A job that has ended. The caller says how, so no wake tells of it.
-    Settled {
-        id: String,
-        report: Vec<BackgroundEntry>,
-    },
     Watched {
         wait_all: bool,
         targets: Vec<Target>,
+        /// The jobs that have ended. The caller says how, so no wake tells of them.
+        ended: Vec<String>,
         report: Vec<BackgroundEntry>,
     },
     /// Only agents, whose answers start a turn by themselves. The ones in `until` have
     /// to end before any does.
     Answers {
         until: Vec<String>,
+        ended: Vec<String>,
         report: Vec<BackgroundEntry>,
     },
     Nothing {
+        ended: Vec<String>,
         report: Vec<BackgroundEntry>,
     },
 }
@@ -900,7 +942,8 @@ fn in_order(entries: &mut [BackgroundEntry]) {
 impl Background {
     fn wake_plan(&self, selector: &BackgroundWake) -> Result<WakePlan> {
         let (kind, wait_all) = match selector {
-            BackgroundWake::Job(id) => return self.wake_plan_for(id),
+            BackgroundWake::Job(id) => return self.wake_plan_for(std::slice::from_ref(id)),
+            BackgroundWake::Jobs(ids) => return self.wake_plan_for(ids),
             BackgroundWake::All => (None, true),
             BackgroundWake::Any => (None, false),
             BackgroundWake::AllOf(kind) => (Some(*kind), true),
@@ -913,7 +956,7 @@ impl Background {
         };
         let mut targets = Vec::new();
         let mut report = Vec::new();
-        for entry in self.entries() {
+        for entry in self.listed(&self.agents()) {
             if kind.is_some_and(|kind| kind != entry.kind) {
                 continue;
             }
@@ -931,57 +974,83 @@ impl Background {
             }
             report.push(entry);
         }
-        if targets.is_empty() {
-            return Ok(WakePlan::Nothing { report });
-        }
-        if let Some(until) = only_agents(&targets) {
-            return Ok(WakePlan::Answers {
-                until: if wait_all { until } else { Vec::new() },
-                report,
-            });
-        }
-        Ok(WakePlan::Watched {
-            wait_all,
-            targets,
-            report,
-        })
+        Ok(self.plan(wait_all, targets, Vec::new(), report))
     }
 
-    fn wake_plan_for(&self, id: &str) -> Result<WakePlan> {
-        let Some(entry) = self.entries().into_iter().find(|entry| entry.id == id) else {
-            return Err(Error::Invalid(format!("background job {id} is unknown")));
-        };
-        if let BackgroundEntryState::Command(status) = &entry.state
-            && let Some(reason) = &status.unverified
-        {
-            return Err(Error::Process(format!(
-                "background job {id} is unverified and cannot be woken on: {reason}"
-            )));
+    /// The plan for the jobs `ids` name, which all have to be ones a wake can be on.
+    fn wake_plan_for(&self, ids: &[String]) -> Result<WakePlan> {
+        let entries = self.listed(&self.agents());
+        let mut targets = Vec::new();
+        let mut ended = Vec::new();
+        let mut report: Vec<BackgroundEntry> = Vec::new();
+        for id in ids {
+            if report.iter().any(|entry| entry.id == *id) {
+                continue;
+            }
+            let Some(entry) = entries.iter().find(|entry| entry.id == *id) else {
+                // A job of an earlier run of the session has left its log and nothing
+                // else. It has ended, so there is nothing to report or to wait for.
+                if safe_id(id) && self.log_path(id).is_file() {
+                    continue;
+                }
+                return Err(Error::Invalid(format!("background job {id} is unknown")));
+            };
+            if let BackgroundEntryState::Command(status) = &entry.state
+                && let Some(reason) = &status.unverified
+            {
+                return Err(Error::Process(format!(
+                    "background job {id} is unverified and cannot be woken on: {reason}"
+                )));
+            }
+            if entry.is_running() {
+                targets.extend(self.target(entry));
+            } else if entry.kind == BackgroundKind::Command {
+                ended.push(id.clone());
+            }
+            report.push(entry.clone());
         }
-        if entry.kind == BackgroundKind::Agent {
-            // Nothing is left to wait for when it has ended: its answer is on its way.
-            let running = entry.is_running();
-            return Ok(match running {
-                true => WakePlan::Answers {
-                    until: vec![id.to_owned()],
-                    report: vec![entry],
-                },
-                false => WakePlan::Nothing {
-                    report: vec![entry],
-                },
-            });
+        Ok(self.plan(true, targets, ended, report))
+    }
+
+    fn plan(
+        &self,
+        wait_all: bool,
+        targets: Vec<Target>,
+        ended: Vec<String>,
+        report: Vec<BackgroundEntry>,
+    ) -> WakePlan {
+        if targets.is_empty() {
+            return WakePlan::Nothing { ended, report };
         }
-        if !entry.is_running() {
-            return Ok(WakePlan::Settled {
-                id: id.to_owned(),
-                report: vec![entry],
-            });
+        let (agents, commands) = part(&targets);
+        if commands.is_empty() {
+            return WakePlan::Answers {
+                until: if wait_all { agents } else { Vec::new() },
+                ended,
+                report,
+            };
         }
-        Ok(WakePlan::Watched {
-            wait_all: true,
-            targets: self.target(&entry).into_iter().collect(),
-            report: vec![entry],
-        })
+        WakePlan::Watched {
+            wait_all,
+            targets,
+            ended,
+            report,
+        }
+    }
+
+    /// The jobs and agents, without saying which a wake covers. Planning a wake reads
+    /// this while it holds the wake lock.
+    fn listed(&self, agents: &AgentTable) -> Vec<BackgroundEntry> {
+        let mut entries: Vec<BackgroundEntry> = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, job)| BackgroundEntry::command(id.clone(), job.status()))
+            .collect();
+        entries.extend(agents.entries());
+        in_order(&mut entries);
+        entries
     }
 
     /// What to wait on for `entry`.
@@ -997,7 +1066,7 @@ impl Background {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(&id)
-                .map(|job| Target::Command(id, job.status.subscribe())),
+                .map(|job| Target::Command(id, job.label.clone(), job.status.subscribe())),
         }
     }
 
@@ -1008,26 +1077,37 @@ impl Background {
                 "no session is listening for background wake-ups".to_owned(),
             ));
         }
-        match self.wake_plan(selector)? {
-            WakePlan::Settled { id, report } => {
-                state.mark(&id, Told::Reported);
-                Ok(report)
-            }
+        let plan = self.wake_plan(selector)?;
+        let (WakePlan::Watched { ended, .. }
+        | WakePlan::Answers { ended, .. }
+        | WakePlan::Nothing { ended, .. }) = &plan;
+        for id in ended {
+            state.mark(id, Told::Reported);
+        }
+        match plan {
             WakePlan::Watched {
                 wait_all,
                 targets,
                 report,
+                ..
             } => {
-                state.tasks.retain(|task| !task.is_finished());
+                let (agents, commands) = part(&targets);
+                // The answers wait for the last agent and never for a command, which may
+                // not end. A wake for the first of them holds none.
+                if !agents.is_empty() {
+                    let held = if wait_all { agents } else { Vec::new() };
+                    self.agents().wake_on(&held);
+                }
+                state.tasks.retain(|(_, task)| !task.is_finished());
                 let handle = tokio::spawn(dispatch_wake(wait_all, targets, Arc::clone(&self.wake)));
-                state.tasks.push(handle);
+                state.tasks.push((commands, handle));
                 Ok(report)
             }
-            WakePlan::Answers { until, report } => {
+            WakePlan::Answers { until, report, .. } => {
                 self.agents().wake_on(&until);
                 Ok(report)
             }
-            WakePlan::Nothing { report } => Ok(report),
+            WakePlan::Nothing { report, .. } => Ok(report),
         }
     }
 
@@ -1056,7 +1136,7 @@ impl Background {
     #[must_use]
     pub fn has_pending_wake(&self) -> bool {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
-        state.tasks.retain(|task| !task.is_finished());
+        state.tasks.retain(|(_, task)| !task.is_finished());
         !state.tasks.is_empty()
     }
 }
@@ -1064,7 +1144,7 @@ impl Background {
 impl Drop for Background {
     fn drop(&mut self) {
         let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
-        for task in &state.tasks {
+        for (_, task) in &state.tasks {
             task.abort();
         }
     }
@@ -1187,15 +1267,15 @@ impl BackgroundProcesses for Background {
     }
 
     fn entries(&self) -> Vec<BackgroundEntry> {
-        let mut entries: Vec<BackgroundEntry> = self
-            .jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|(id, job)| BackgroundEntry::command(id.clone(), job.status()))
-            .collect();
-        entries.extend(self.agents().entries());
-        in_order(&mut entries);
+        let agents = self.agents();
+        let mut entries = self.listed(&agents);
+        let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in &mut entries {
+            entry.wake_armed = match entry.kind {
+                BackgroundKind::Agent => entry.is_running() && agents.mail().waits_on(&entry.id),
+                _ => state.covers(&entry.id),
+            };
+        }
         entries
     }
 

@@ -123,6 +123,9 @@ pub enum BackgroundWake {
     Any,
     /// Wait until this one job settles.
     Job(String),
+    /// Wait until all of these jobs settle. Nothing is armed when one of them is unknown
+    /// or unverified.
+    Jobs(Vec<String>),
     /// Wait until every running job of one kind settles.
     AllOf(BackgroundKind),
     /// Wait until any running job of one kind settles.
@@ -173,6 +176,8 @@ pub struct BackgroundEntry {
     pub ended_at_ms: Option<u64>,
     /// What a list says about it besides, such as that an agent is read-only.
     pub note: Option<String>,
+    /// Whether a wake that is still pending covers it.
+    pub wake_armed: bool,
 }
 
 impl BackgroundEntry {
@@ -187,6 +192,7 @@ impl BackgroundEntry {
             ended_at_ms: status.ended_at_ms,
             state: BackgroundEntryState::Command(status),
             note: None,
+            wake_armed: false,
         }
     }
 
@@ -207,12 +213,19 @@ impl BackgroundEntry {
             started_at_ms,
             ended_at_ms,
             note: None,
+            wake_armed: false,
         }
     }
 
     #[must_use]
     pub fn with_note(mut self, note: Option<String>) -> Self {
         self.note = note;
+        self
+    }
+
+    #[must_use]
+    pub fn with_wake_armed(mut self, wake_armed: bool) -> Self {
+        self.wake_armed = wake_armed;
         self
     }
 
@@ -237,6 +250,8 @@ pub struct BackgroundWakeEvent {
     pub jobs: Vec<(String, BackgroundStatus)>,
     /// The agents among what settled, ordered by id.
     pub agents: Vec<(String, AgentState)>,
+    /// What the jobs that were given a name are called, under their ids.
+    pub names: Vec<(String, String)>,
 }
 
 impl BackgroundWakeEvent {
@@ -254,11 +269,13 @@ impl BackgroundWakeEvent {
         Self {
             jobs,
             agents: Vec::new(),
+            names: Vec::new(),
         }
     }
 
     with_fields!(
         with_agents => agents: Vec<(String, AgentState)>,
+        with_names => names: Vec<(String, String)>,
     );
 }
 
@@ -276,6 +293,8 @@ pub struct BackgroundStart {
     /// The `bash` call that asked for it. A file the owner allowed for that call
     /// is allowed for the job too.
     pub origin: Option<crate::CallId>,
+    /// What the job is called, which a wake shows beside its id.
+    pub label: Option<String>,
 }
 
 impl BackgroundStart {
@@ -287,10 +306,14 @@ impl BackgroundStart {
             argv,
             cwd: cwd.into(),
             origin: None,
+            label: None,
         }
     }
 
-    with_fields!(with_origin => origin: Option<crate::CallId>);
+    with_fields!(
+        with_origin => origin: Option<crate::CallId>,
+        with_label => label: Option<String>,
+    );
 }
 
 /// One background job to stop, and who asks.
