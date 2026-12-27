@@ -322,7 +322,7 @@ The page has these in addition to the standard's messages:
   - It cannot answer a question, change a mode, or reach a session that is not in the same project.
 - **The model does not see a panel's buttons.** What it should be able to do is a command of the
   plugin, as everything else is. `canvas read` gives it the text.
-- **[External plugins](protocols.md#external-plugin-protocol)** (`F53`) get the same, with
+- **[External plugins](protocols.md#external-plugin-protocol)** (`F53`, deferred) get the same, with
   `canvas.call` and `canvas.push` in their protocol, once they exist. Their approval then covers it.
 
 ## How it fits together

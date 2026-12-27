@@ -34,7 +34,7 @@ not depend on GitHub to send an ordinary line.
 ## Decision
 
 **A removable plugin owns the reference.** The `github` plugin (`F95`) contributes a
-reference source to the composer, the `github.references` prompt block, and nothing else.
+name source for `#`, the `github.references` prompt block, and nothing else.
 Without it, or in a workspace with no known GitHub repository, `#123` is plain words: no
 completion list, no block, no prompt text.
 
@@ -126,7 +126,7 @@ promises a project may only tighten what reaches the model.
   gate and its fixed read-only `gh` calls are part of the security posture.
 - **Harder**: a logged-out `gh`, an offline network, or a rate limit leaves the
   reference as typed with a warning rather than its text.
-- **Harder**: trust's narrowing gains a variant, and the SDK gains a `ReferenceSource`
+- **Harder**: trust's narrowing gains a variant, and the SDK gains a `NameSource`
   contribution and a kind of completion on the session connection.
 - **Harder**: a fetched body can argue for a command. The reviewer sees only the typed
   text, as it does for a mention, so that boundary is no stronger than before.
