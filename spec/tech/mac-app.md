@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Only the sign-in to GitHub, marked *Proposed*, waits for the owner. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
@@ -137,7 +137,7 @@ A session whose branch has a pull request on GitHub shows that at the left of it
 state: draft, open, merged, and closed. The newest one counts when a branch has several. The number and state are on
 [the session's card](#a-card-about-a-session).
 
-*Proposed*: Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted projects only, once the owner has
+Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted projects only, once the owner has
 [signed in](github.md#signing-in). Signing in is a choice, on the [first start](#how-it-looks-and-moves) or later in the settings.
 
 - **Without it nothing about pull requests is shown**: no icon, no filter, and no order by them. `Create from…` has `Sign in to
@@ -231,7 +231,7 @@ How these pages work:
 - **The trust page lists what the folder brings**: its `.servo.json` and what that changes, MCP servers, skills, and agents.
 - **Providers whose key is in the shell, or that answer on this Mac, come first** and say so. A key can also be pasted. The app
   checks it with a request that costs nothing, and lists the models that the provider answers with.
-- *Proposed*: **the last step offers GitHub**, with `Sign in to GitHub…` and `Not now` side by side as equals. It says what signing in
+- **The last step offers GitHub**, with `Sign in to GitHub…` and `Not now` side by side as equals. It says what signing in
   is for and that Servo can only read. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
   says who is signed in, and whether Servo can see the chosen folder's repository. If not, `Choose repositories…` opens
   GitHub. `Start` works either way. The step is left out when `gh` is signed in already.
@@ -432,7 +432,7 @@ The pages:
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | Yes, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
-| [GitHub](#github) (*proposed*) | Signing in and out, and which workspaces' repositories Servo can see | No |
+| [GitHub](#github) | Signing in and out, and which workspaces' repositories Servo can see | No |
 | Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | Only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | Only lower |
 | Agents | [The owner's agents](#agents), and how many run and how deep | On the workspace's page |
@@ -468,7 +468,7 @@ sessions until one is started there. It deletes nothing.
 
 ### GitHub
 
-*Proposed*. Signed out, the page says what signing in is for and has `Sign in…`, with the code and `Copy and open GitHub` as on the
+Signed out, the page says what signing in is for and has `Sign in…`, with the code and `Copy and open GitHub` as on the
 first start. Signed in, it has:
 
 - **The account, with `Sign out`**, and that Servo can read pull requests and issues and change nothing. When Servo uses the login of

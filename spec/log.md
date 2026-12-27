@@ -4,7 +4,7 @@
 
 - The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
   An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
-- Proposed in its place, as the owner asked: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and
+- In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and
   kept in the keychain, with a settings page. The owner chose a GitHub App that can only read over an OAuth app ([ADR-0110](adr/0110-servo-signs-in-to-github.md), `S882`, `S883`).
 
 ## 2026-12-26

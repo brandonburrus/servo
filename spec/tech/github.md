@@ -9,7 +9,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 # GitHub references
 
-**Status**: Approved by the owner on 2026-12-25. [Signing in](#signing-in), marked *Proposed*, waits for the owner. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F95`) · **Decisions**: [ADR-0099](../adr/0099-github-references-resolve-through-gh.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 A GitHub reference names a repository issue or pull request by its number: `#123` typed in
@@ -31,13 +31,12 @@ executor and the [command permissions](permissions.md) as any command is.
 - One model-facing tool: the plugin adds no command.
 - The loop is fixed. A reference resolves as a turn starts, before the message is recorded, where the
   session [reads the files a message names](sessions.md#names-in-a-message).
-- **Auth is `gh`'s, used from the host.** Servo stores no GitHub token and reads no keychain
-  entry for GitHub. The plugin runs `gh` from the host, outside the executor, with the login
-  `gh` already holds. That login is not readable by sandboxed commands, so the plugin is the
-  one host-side path that uses it; an MCP server is the same kind of host-side program
-  ([executors](executors.md)). *Proposed*: a [sign-in of Servo's own](#signing-in) comes before `gh`, so `gh` is not needed.
+- **Auth is used from the host.** It is the owner's [sign-in](#signing-in), and `gh`'s login where there is none, for which the
+  plugin runs `gh` from the host, outside the executor. No sandboxed command can read either one, so the plugin is the
+  one host-side path that uses them; an MCP server is the same kind of host-side program
+  ([executors](executors.md)).
 - **A trusted project only.** A remote is project content a clone controls, and it decides
-  which repository receives the owner's `gh` queries. The plugin is active only in a project
+  which repository is asked about with the owner's login. The plugin is active only in a project
   trusted for its current content; an untrusted project, or one whose trust was declined,
   leaves it silently inactive.
 - Everything is removable: without the plugin there is no completion list, no resolution,
@@ -109,7 +108,7 @@ finding a repository is not an error and warns nothing.
 
 ## Signing in
 
-*Proposed*, asked for by the owner, since not everybody has `gh`. They chose a GitHub App that can only read. The rest of this section waits for them. The owner can sign in to GitHub from the [Mac
+Not everybody has `gh`, so the owner can sign in to GitHub from the [Mac
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
 
 **Which login is used.** For `github.com` it is Servo's own sign-in, and `gh`'s login where there is none. For any other host it is `gh`'s, as
@@ -189,7 +188,7 @@ reference in the middle of a line or a second one opens the list for its own wor
 
 For the [Mac app](mac-app.md#pull-requests). The plugin reads `repos/<owner>/<name>/pulls` with `state=all`,
 `sort=updated`, `direction=desc`, and `per_page=100`, under the rules of the completion list: from the host, for a trusted
-project only, and 5 minutes in memory. *Proposed*: with the [sign-in](#signing-in), or with `gh` where there is none. It keeps those whose head is a branch of this repository, by the branch's name, and
+project only, and 5 minutes in memory. It asks with the [sign-in](#signing-in), or with `gh` where there is none. It keeps those whose head is a branch of this repository, by the branch's name, and
 of each its number, title, address, and whether it is a draft, open, merged, or closed. A branch whose pull request is
 older than those 100 shows none.
 

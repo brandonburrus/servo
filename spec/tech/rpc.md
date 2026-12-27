@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # servo rpc
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Only `github.*` and what it adds to `workspaces.pulls`, marked *Proposed*, wait for the owner. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F157`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 The [session connection](protocols.md#session-connection) lets another process drive one session. An
@@ -167,7 +167,7 @@ A workspace is such a `root` with what the owner calls it.
   `sessions.make_project` refuses.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
-  the plugin is inactive there. *Proposed*: the answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
+  the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
   `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
 - **They are kept in `~/.servo/workspaces.json`**, by root, as `grants.json` is. `icon` and `color` are
   names from fixed lists. An unknown one is shown as the default and kept as it is.
@@ -237,7 +237,7 @@ refuses these calls from a page, so a phone that is signed in cannot turn on thi
 
 ### About GitHub
 
-*Proposed.* [Signing in](github.md#signing-in) from an app. Each is refused with `not_available` when the `github` plugin is off.
+[Signing in](github.md#signing-in) from an app. Each is refused with `not_available` when the `github` plugin is off.
 
 | Method | Params | Answer |
 |---|---|---|
