@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Linux app
-description: "The planned Linux app: the page of the web interface in an Electron window that starts servo rpc by itself, with notifications, a .deb package, updates, and later the browser canvas."
+description: "The planned Linux app: the page of the web interface in an Electron window that starts servo rpc by itself, with notifications, a .deb package, and updates."
 tags: [spec, tech, desktop, web, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -10,14 +10,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Linux app
 
 **Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F160`, `F167`) · **Decisions**: [ADR-0088](../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F160`) · **Decisions**: [ADR-0088](../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 The [web interface](web.md) in a window of its own: an entry in the menu, notifications that open the
 right session, files that can be dropped in, and nothing to start or sign in to first.
 
 It is the same page, built once. This document has only what the app adds. The owner chose Electron, a
-`.deb` package without a signature, what a notification can do, and that the browser canvas comes as a
-second step.
+`.deb` package without a signature, what a notification can do, and that the [browser canvas](browser.md)
+is only in the Mac app.
 
 ## How it is connected
 
@@ -202,21 +202,6 @@ a new one comes about every two months. The app uses the newest or the one befor
 once a day for a new version with security fixes and tells the owner, since only a release of Servo
 brings it to anyone. A release fails when its Electron is no longer maintained.
 
-## The browser canvas
-
-`F167`, after the app and after the [browser canvas](browser.md) of the Mac app. The plugin with all
-the rules is the same. The app does the part that the Mac app does:
-
-- **A tab is a view of its own** in the window, with Chromium's developer protocol through Electron
-  and without a port.
-- **Each profile has its own store and its own proxy**, as [there](browser.md#how-it-is-held-to-this),
-  with the exception for this computer taken away.
-- **Sign-ins last until the app ends**, until `F39`. Without a sandbox a command could read them
-  from the disk, so they are not written there. After that they are kept as on the Mac, encrypted
-  with a key in the desktop's keyring, which Electron does only when a switch of the build is on.
-- **Nothing is downloaded for it**, and Chromium is updated with the app. The mark for an old one
-  counts from the date of the Electron version.
-
 ## Failure modes
 
 | What happens | What is seen |
@@ -256,7 +241,6 @@ app's connection.
 | Updating | From the version before, and from a candidate to its release; a wrong checksum; an older version and another package in the release; the program started with an argument; `servo` started through `pkexec`; a refused password; no `pkexec`; a proxy; a new window before the restart; sessions that work go on |
 | Servo inside | Another `servo` on `PATH`, older and newer; a login shell that hangs |
 | Input | Chinese and Japanese input, on Wayland as well; two screens with different scales; a screen reader (Orca) |
-| Browser canvas | The table of the [browser canvas](browser.md#testing), with this app; nothing of a sign-in on the disk |
 
 ## Decisions
 
@@ -266,12 +250,12 @@ app's connection.
 | The app starts `servo rpc`, and no server | A port and a sign-in protect against others who can reach the page. Here nobody can |
 | A `.deb` from the release, and nothing else | The owner's choice. An installed package can bring the rule that Chromium's sandbox needs on Ubuntu. An `.rpm` and a repository would need a key that somebody keeps |
 | `No` and `Open` in a notification | The owner's choice. Refusing is safe without seeing the command, and approving is not |
-| The browser canvas as a second step | The owner's choice. The window is of use without it |
 | The part that runs as `root` takes nothing from the owner's side | A file could be swapped between the check and the installation, and a version could be one with a known fault |
 | The last window ends the app | Sessions do not need it, and there is no place on GNOME to show that it still runs |
 
 ## Out of scope
 
+- **The [browser canvas](browser.md)**, which is a part of the Mac app ([ADR-0112](../adr/0112-the-browser-is-a-part-of-the-mac-app.md)).
 - **`.rpm`, AppImage, Flatpak, Snap, and the AUR**, and a package repository. Fedora, Arch, and
   others have the terminal and [`servo web`](web.md).
 - **Starting at login, a global shortcut, and a quick window.** On Wayland a program may ask for a

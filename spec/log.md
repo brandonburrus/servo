@@ -4,6 +4,19 @@
 
 - [Trust covers whole skills](tech/config.md) (`F177`, [ADR-0105](adr/0105-trust-covers-whole-skills.md)): changing a script or a
   reference of a project's skill asks for trust again, as changing its `SKILL.md` did.
+- The [browser canvas](tech/browser.md) is a part of the Mac app only, by owner decision
+  ([ADR-0112](adr/0112-the-browser-is-a-part-of-the-mac-app.md)): no plugin or crate, nothing in the terminal, and no Linux
+  version (`F167` and `S756` are dropped). Only sessions that were started or resumed in the app have the `browser` command.
+- New standing rules, by owner decision. Anything may break until 1.0, and semver holds from then on
+  ([versioning](tech/quality.md)). Contracts no longer need the owner's review. Interface changes to the terminal, the Mac app, or the
+  web interface do, with an approved mock when they are large.
+- Two names for two things, as the owner set them: [harness plugins](tech/plugin-system.md) extend Servo, and
+  [Agent Plugins](tech/agent-plugins.md) are the ones made for coding agents, which the spec called plugin packages.
+- [`servo update`](tech/distribution.md#servo-update), the [daily check](tech/distribution.md#the-daily-check) with `update.check`, and
+  [`servo uninstall`](tech/distribution.md#servo-uninstall) exist (`F76`, `F173`). Uninstall warns of open sessions and stops them after a
+  yes, as the owner chose over refusing. It leaves exported sessions, which it cannot tell from the owner's files.
+- The owner raised the limit of a [release archive](tech/distribution.md) from 20 to 30 MiB, and release binaries are built for size,
+  since 0.18.1 was over the old limit and did not build on a Mac in 10 minutes. The owner allowed those build jobs 15 minutes.
 - An agent's session that somebody opens directly is held to the permissions above it, and a running agent's sandbox follows a
   changed file entry from its next command, as the owner asked ([permissions](tech/permissions.md#questions-from-agents)).
 - A bare `http` or `https` address in a reply is a [link](DESIGN.md) too, not only a Markdown link (`S615`).
@@ -126,7 +139,7 @@
 - Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
   [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
   instead. `M19` is now packages and editors.
-- Designed [plugin packages](tech/plugin-packages.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
+- Designed [plugin packages](tech/agent-plugins.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
   owner: how they are installed, pinned, approved, updated after a delay, and run. After a review the owner also approved that
   each variable of the environment is granted on its own, and that a package's MCP servers start in its folder and not in the project.
 - Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F184`), which such packages expect. The owner approved
@@ -288,6 +301,11 @@
 
 ## 2026-12-25
 
+- Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
+  The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
+  the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
+- Built the [install script](tech/distribution.md#the-install-script) (`S711`), and the site and the install page lead with
+  it. A release candidate no longer deploys the site, which would offer the script before a release has files. The README waits for 0.20.0.
 - The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
   [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
   names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and

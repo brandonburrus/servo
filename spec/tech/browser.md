@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Browser canvas
-description: "The planned browser canvas: embedded Chromium in the Mac app that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered."
+description: "The planned browser canvas: a part of the Mac app only, embedded Chromium that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered."
 tags: [spec, tech, desktop, browser, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,16 +9,20 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Browser canvas
 
-**Status**: Approved by the owner on 2026-12-24, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F164`, `F166`) · **Decisions**: [ADR-0086](../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)
+**Status**: Approved by the owner on 2026-12-24, and that it is a part of the Mac app only on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F164`, `F166`) · **Decisions**: [ADR-0086](../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md), [ADR-0112](../adr/0112-the-browser-is-a-part-of-the-mac-app.md)
 
 The model changes a web page and cannot see what came of it. With this it opens the page, clicks
 through it, reads the errors, and the owner watches, or takes the mouse. It is a [canvas](canvases.md)
 like the others: a tab beside the conversation, with [notes](canvases.md#notes).
 
-It is Chromium, drawn as a real view in the Mac app. The owner chose the engine, that a session's own
-servers open freely and other sites ask, what stays with the owner on any site, the command, and that
-the web interface shows only what was done.
+It is Chromium, drawn as a real view, and it is **a part of the [Mac app](mac-app.md)**: no plugin and no crate of
+its own, and nothing for it in the terminal or the [Linux app](linux-app.md). In the terminal the owner can install a
+command line browser for the model, such as Vercel's
+[agent-browser](https://github.com/vercel-labs/agent-browser). Servo adds nothing for that.
+
+The owner chose the engine, that a session's own servers open freely and other sites ask, what stays
+with the owner on any site, the command, and that the web interface shows only what was done.
 
 ## What the owner sees
 
@@ -37,15 +41,15 @@ the web interface shows only what was done.
 ```
 
 - **The bottom line says what the model did last**, and the place it clicked is marked for a moment.
-- **The conversation has the same steps** as commands, folded, in every surface. The web interface and
-  the terminal show those and no picture.
+- **The conversation has the same steps** as commands, folded, in every surface that opens the
+  session, as for any command. Only the Mac app has the tab.
 - **`+` opens one for the owner.** A tab that the owner opened belongs to the owner: the model cannot
   see it until `Share with Servo` is pressed.
 - **An out-of-date Chromium has a mark**, with its age and a button that updates it.
 
 ## The `browser` command
 
-One line in the model's prompt, from a plugin of its own, `browser`.
+One line in the model's prompt, in the [sessions that have it](#which-sessions-have-it).
 
 ```text
 browser open <address> [--new]        open in this tab, or a new one
@@ -88,22 +92,25 @@ browser hand-over <why>               let the owner do something, and wait
   address or text in a variable has to be written out for that reason.
 - **Agents do not have it** in the first version.
 
-### Where it runs
+### Which sessions have it
 
-**The Mac app has the browser, and the session does not have to be started there.** When the model
-runs `browser open` in a session that is open in a terminal, the Mac app [opens that
-session](canvases.md#between-a-session-and-a-surface) too, as a preview, and shows the tab in it.
-When no app runs, the command fails at once:
+**A session has the command when it was started or resumed in the Mac app.** The prompt is made then, and does not
+change by itself. In any other session the command does not exist, and the prompt does not name it. A session
+that was started in a terminal and is opened in the app gets it with `/reload`.
 
-```
-$ browser open localhost:5173
-Error: the browser is in the Servo app for Mac, which is not running.
-Hint: ask the owner to open it.
-```
+- **It works while the app runs.** When the app does not have the session open, it [opens
+  it](canvases.md#between-a-session-and-a-surface) as a preview. When the app does not run, the command fails at once:
+
+  ```
+  $ browser open localhost:5173
+  Error: the browser is in the Servo app for Mac, which is not running.
+  Hint: ask the owner to open it.
+  ```
 
 - **With two apps**, the one that last had the session in view keeps its tabs until it leaves.
-- **Automations and `servo run --detach`** can use it under the same condition. A plain `servo run`
-  cannot, because nothing can connect to it.
+- **`servo run` and automations do not have it**, because no app starts them.
+- **A setting of the app turns it off.** Without the [`canvas` plugin](canvases.md), which carries the command to the app,
+  it is not there either.
 
 ## Which sites
 
@@ -145,8 +152,8 @@ only what happens there.
 - **The owner goes anywhere** in a tab without being asked. When the tab ends up at a site that is not
   allowed, the model can neither see nor use it until that is answered.
 - **While nobody is there** it follows
-  [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached). An automation that
-  should not wait needs its sites in config.
+  [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached). A session that should
+  not wait needs its sites in config.
 - **A site inside a page**, such as a sign-in in a frame, is left out of what the model reads and can
   click unless it is allowed as well.
 
@@ -237,16 +244,21 @@ its own.
 ## How it is held to this
 
 ```
-model -- bash -- browser plugin -- session connection -- Mac app -- Chromium
-                                                             |
-                                          servo rpc: a proxy for each profile -- network
+model -- bash -- session's host -- session connection -- Mac app -- Chromium
+                                                            |
+                                         servo rpc: a proxy for each profile -- network
 ```
 
-- **The plugin has all the logic**: names for elements, reading, waiting, sites, and what is refused.
-  It speaks Chromium's own developer protocol (CDP) through the app, which passes it on to the tab. So
-  it can be tested against an ordinary Chromium without the app, and the Linux app gets it whole.
+- **The app has all the logic**: names for elements, reading, waiting, and what is refused. It speaks Chromium's own
+  developer protocol (CDP). This part is a Swift package of its own, so it can be tested against an ordinary Chromium
+  without the app's window.
+- **The session's host passes the command on** and gives its answer back, through the [`canvas` plugin](canvases.md). It
+  checks that [the model's own line](permissions.md#how-a-command-is-decided) made the call, and redacts the answer.
+- **The host asks the owner and keeps the answers.** The app says which site, script, or file it is about. The host
+  knows the config, the earlier answers, the files that the model may read, and the ports of the session's jobs, and
+  follows the rules for when nobody is there.
 - **The model never sends CDP.** It is as strong as the owner's own hands: it reads local files, for
-  one. The app has a list of the calls that it passes on.
+  one.
 - **No port is opened for it.** The app talks to Chromium in its own process.
 - **A proxy in `servo rpc` holds the network to the rules.** Chromium sends everything through it,
   and only Chromium has its password. By default Chromium goes around a proxy for this computer, so
@@ -256,21 +268,22 @@ model -- bash -- browser plugin -- session connection -- Mac app -- Chromium
 - **Each profile has a proxy** with an address and a password of its own: one for each project's other
   sites, and one for each of a session's own servers, with the sites that its pages may load from. So
   the proxy knows by the password whose request it is, and never has to take a page's word. The
-  plugin sends the lists, and again when one changes.
-- **Two checks agree on a site**: the plugin before each step and each change of address, and the
+  app sends the lists, and again when one changes.
+- **Two checks agree on a site**: the app before each step and each change of address, and the
   proxy for each connection.
 - **Direct connections (WebRTC)** are limited to what goes through the proxy.
 
 | New | Holds | Answer |
 |---|---|---|
-| `browser.tab`, from the host | `action` (`open`, `close`, `show`), `tab?`, `profile` (`own` or `web`), `server?` (with `own`), `address?` | `tab` |
-| `browser.cdp`, from the host | `tab`, `method`, `params` | What Chromium says |
-| `browser.cdp_event`, from the app | `tab`, `method`, `params` | None |
-| `browser.control`, from both | `tab`, `who` (`owner` or `model`), `why?` | `{}` |
+| `browser.run`, from the host | `args`, `cwd` | `exit`, `stdout`, `stderr`, `pictures` |
+| `browser.cancel`, from the host | Which `browser.run`. Sent when the command is interrupted or runs out of time | `{}` |
+| `browser.session`, from the host | `servers`: the ports that jobs of this session may listen on, with the job. `sites`: what config and earlier answers say. Sent when the app opens the session, and when either changes | None |
+| `browser.ask`, from the app | `kind` (`site`, `load`, `eval`, `upload`, or `download`), `tab`, and what it is about: the address, the script, or the files | `allow`, and for a site how long. `refused` with the reason when a rule settles it |
 | `browser.proxy`, of [`servo rpc`](rpc.md) | `project`, `session?`, `server?`, `profile`, `allow`, `ports` | `address`, `password` |
 | A question of the kind `site` | The site, the whole address, and why it is asked | One of the choices. [`ask_site`](canvases.md#between-a-session-and-a-surface) |
 
-The first four are calls of the [session connection](protocols.md#session-connection). In the sandbox,
+The first four are calls of the [session connection](protocols.md#session-connection). The app can already
+answer the owner's questions there, so they give it no new power. In the sandbox,
 `~/.servo/browser` and `~/.servo/grants.json` can be neither read nor written.
 
 ### Pictures for the model
@@ -367,12 +380,13 @@ At most 8 tabs are open for each session.
 
 ## Testing
 
-The plugin runs against an ordinary Chromium with a scripted model and local test sites. The app's own
-part is tested in the app.
+The part of the app that has the logic runs against an ordinary Chromium with local test sites. The path from the
+model's command to it is tested with a scripted model and a stand-in for the app. The rest is tested in the app.
 
 | Area | Cases |
 |---|---|
 | Journey | A dev server started in the sandbox, opened, a form filled in and sent, an error found in the console, fixed, and seen to be gone |
+| Which sessions | Started in the app, in a terminal, by `servo run`, and by an automation; opened in the app afterwards, before and after `/reload`; opened in a terminal later, with the app running and not; turned off in the app; without the `canvas` plugin |
 | Reading | Frames, shadow DOM, a list of 10,000, a menu, a dialog, a canvas element, another script than Latin; cut and gone on; a stale name; text that tells the model what to do, and that it is marked |
 | Input | Each step on ordinary, covered, disabled, moving, and hidden elements; a page that listens for real input; an editor that is not a field |
 | Sites | Each row, and each answer, in every permission mode; `browser` from a script, a job, and a line that cannot be read; a rule, a hook, and a reviewer that allow; redirects by server, script, form, and meta; a click that opens a window; a name that leads to a private address, and one that changes; another session's server; Servo's own port; `file:` by each way in; a frame of another site; nobody there; the config of a project that allows |
@@ -391,11 +405,12 @@ part is tested in the app.
 | Inside the app if it cannot be kept beside it | The owner's choice. It is how such apps are usually made |
 | The session's own servers open, every other site asks | The owner's choice. An address alone can carry the owner's code away |
 | Passwords, files, and scripts stay with the owner | The owner's choice. The rest can be done without asking, or nothing would get done |
-| Two commands, `canvas` and `browser` | The owner's choice. Each can be removed, and rules can name them |
+| Two commands, `canvas` and `browser` | The owner's choice. Each can be turned off, and rules can name them |
 | Only the steps are shown on the web | The owner's choice |
 | The owner's tabs are not shared by themselves | Opening one to look something up is not a decision to show it |
 | Text of the page, with short names | It costs a small part of the HTML, and names are what a click needs |
-| The logic is in a plugin and not in the app | One place for the rules, tested without a Mac app, and there for Linux |
+| A part of the Mac app only, with no plugin | The owner's choice. Someone in a terminal can use a command line browser, so a plugin would serve the app alone |
+| The host asks and keeps the answers | Config, grants, and the rules for when nobody is there are already in it |
 | A proxy in place of Chromium's own hooks | The hooks do not see every socket and worker |
 | A profile for each project, and one for each of a session's own servers | A sign-in lasts, and stays with the work that it is for. What a server left behind does not |
 | Only the model's own line can use it | A package in the sandbox could otherwise act on the owner's sites |
@@ -405,7 +420,6 @@ part is tested in the app.
 
 - **The owner's own browser**, with its sign-ins and tabs.
 - **A browser in the web interface**, and a live picture of one.
-- **Running it without an app.** The [Linux app](linux-app.md#the-browser-canvas) gets it as a
-  second step (`F167`).
+- **A browser in the terminal or the Linux app**, and support for a command line browser.
 - **Recording and replaying steps**, and making tests from them. The model can write a test.
 - **Other engines.**

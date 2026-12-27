@@ -1,18 +1,19 @@
 ---
 type: Technical Spec
-title: Plugin packages
-description: "The planned plugin packages: installing plugins made for other agents, in the Agent Plugins format and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
+title: Agent Plugins
+description: "The planned support for Agent Plugins: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
 tags: [spec, tech, plugins, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 ---
 
-# Plugin packages
+# Agent Plugins
 
 **Status**: Approved by the owner on 2026-12-26, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F183`) · **Decisions**: [ADR-0103](../adr/0103-packages-in-the-formats-of-other-agents.md)
 
-A package is a folder of skills, MCP servers, hooks, agents, and commands that somebody published for a coding agent. Servo
+An **Agent Plugin** is a folder of skills, MCP servers, hooks, agents, and commands that somebody published for a coding agent, in one of the
+two formats below. It is not a [harness plugin](plugin-system.md), which extends Servo itself. This document calls an Agent Plugin a *package*. Servo
 installs one from a git repository or a folder, shows what it would run, and loads the parts it knows. It defines no format of
 its own.
 
@@ -20,7 +21,7 @@ its own.
 
 | Format | Manifest | Parts |
 |---|---|---|
-| [Agent Plugins](https://agent-plugins.org/specification) 1.0.0 and 1.1.0 | `plugin.json` in the root, with a `$schema` of that standard | `skills/`, `mcp.json`, `hooks.json` |
+| [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec) 1.0.0 and 1.1.0 | `plugin.json` in the root, with a `$schema` of that standard | `skills/`, `mcp.json`, `hooks.json` |
 | Claude Code | `.claude-plugin/plugin.json`, or the plugin's entry in a list | `skills/`, `.mcp.json`, `hooks/hooks.json`, `agents/`, `commands/`, and the paths that the manifest gives for them |
 
 - **The first that is there is read, in this order, and only that one.** A root `plugin.json` of an unknown version of the standard

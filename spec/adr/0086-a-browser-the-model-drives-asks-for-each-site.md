@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0112](0112-the-browser-is-a-part-of-the-mac-app.md)
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0015](0015-macos-containment-policy-and-egress.md)
 
 ## Context

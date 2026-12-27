@@ -5,7 +5,7 @@ description: This skill should be used when changing anything under Servo's spec
 
 ## Purpose
 
-Change the spec so that every place stating a fact agrees, the IDs are free, and the owner has approved each contract. The deliverable is a spec edit that passes `task spec:check`.
+Change the spec so that every place stating a fact agrees, the IDs are free, and the owner has approved each interface change. The deliverable is a spec edit that passes `task spec:check`.
 
 ## Where a fact lives
 
@@ -22,7 +22,7 @@ State it once, in its owner, and link to it from the others.
 
 ## Rules
 
-- **The owner approves contracts before they are written as settled**: commands, flags, config keys, wire types, events, and trait signatures. Show the proposed shape in chat, with an example of its use. Mark a drafted design as planned until they approve it.
+- **The owner approves interface changes, not contracts.** What a person sees and does in the terminal, the Mac app, or the web app goes to them before it is written as settled, as a mock when the change is large. Commands, flags, config keys, wire types, events, and trait signatures need no review. Mark a design as planned until it is built.
 - **An accepted ADR is immutable**, its **Status** and **Amended by** headers aside. A changed decision gets a new ADR that amends or supersedes the old one.
 - **The topic spec describes the present.** Rewrite the stale sentence. Do not add "previously" or "now": the log and the ADR hold the history.
 - **Do not read `spec/roadmap/delivered/` through.** It is evidence for finished work. Find an ID with `grep -rnE '\*\*F49\b' spec/roadmap`.
@@ -67,7 +67,7 @@ If a branch is ahead of `main`, look at what it adds (`git diff --stat origin/ma
 
 ### Draft a topic spec
 
-Before asking for approval, have a subagent that did not write the draft check it against the code on `main`, and its security if it touches permissions, secrets, or the network. Drafts written from memory of the code have named things that do not exist.
+Before it is final, have a subagent that did not write the draft check it against the code on `main`, and its security if it touches permissions, secrets, or the network. Drafts written from memory of the code have named things that do not exist.
 
 ### Finish every edit
 

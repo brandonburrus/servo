@@ -12,6 +12,11 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0002](../adr/0002-compile-time-plugins-then-jsonrpc.md), [ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)
 
+These are Servo's **harness plugins**: they extend the harness itself, are written against the SDK, and are compiled in, or
+one day [run as programs of their own](protocols.md#external-plugin-protocol). In the spec and the code "plugin" alone means one of these.
+[Agent Plugins](agent-plugins.md) are something else: folders of skills, MCP servers, and hooks in Claude Code's plugin format or the
+[Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec).
+
 This document defines the plugin half of `servo-agent-sdk`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
 
 ## Lifecycle
@@ -712,7 +717,7 @@ pub struct FrontendStart {
     as a developer message after the message. A note holds no words of a model or a definition.
 
   The owner approved the contract on 2026-12-26, before `mcp` used `ReferenceSource`. It takes that trait's place.
-  How MCP resources move to it, with blocks and attributes of their own, is reviewed with the owner before it is built:
+  How MCP resources move to it, with blocks and attributes of their own, is planned:
 
   ```rust
   pub enum NameSign { At, Hash }                 // the character a name starts with
@@ -1333,8 +1338,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `budgeting` | servo-agent-plugin-budgeting | `ModelResponse` reply recorder always, plus `TurnStart`/`ModelRequest` gates when a `budgeting.limits` key is set or the run has limits of its own, and in every session another one started (`Registry::in_children`), because a limit above it can come with a reload; the gates judge requests, tokens, and cost from the account the host keeps for the tree (`SessionCtx::spending`), and `Registry::limit_spending` tells the host what the config sets; none touches a tool result or the transcript, so the model is never told its budget. A public `usage` module (`Query`, `Scope`, `SessionSource`, `Day`, `report`, `Tally`, and the `Report`/`Row`/`Figures` types with typed accessors they return, rendered as text or JSON) that `servo usage` calls with the stored sessions' log paths and the configured `PriceTable` (the catalog included); `Query::cache_visible` is false for a bash tool call, which strips the cache counts from every request before it is tallied, so the report shows none and prices all input at the input rate; it reads the logs through the same reader the budget is rebuilt with and depends on nothing but the SDK |
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
 | `reviewer` | servo-agent-plugin-reviewer | The questions and the verdict of the `auto` permission mode ([auto permissions](auto-permissions.md)) |
-| `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)) |
-| `browser` (planned, `F164`) | servo-agent-plugin-browser | `browser` command, which drives the Chromium of the Mac app ([browser canvas](browser.md)) |
+| `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)). With `F164` it also carries the `browser` command to the Mac app, which has the browser ([browser canvas](browser.md#how-it-is-held-to-this)) |
 | `acp` (planned, `F73`) | servo-agent-plugin-acp | A frontend that speaks the Agent Client Protocol |
 | `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
 | `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
@@ -1544,5 +1548,5 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
 ## Compatibility rules
 
 - `servo-agent-sdk` follows semver. `api_version` in the manifest must fall within the host's supported range (`MIN_API_VERSION..=API_VERSION`), or startup fails naming the plugin.
-- Within a published major version, changes are additive only: new hook points, new optional trait methods with defaults, and new fields and variants on the open types.
+- Until 1.0 any release may break the SDK and the protocols, and its changelog marks each break. From 1.0, changes within a major version are additive only: new hook points, new optional trait methods with defaults, and new fields and variants on the open types.
 - Every public SDK struct with public fields and every public enum is `#[non_exhaustive]`. A struct a plugin or host builds has `new(required fields)` or `Default`, then `with_<field>` setters; the declarations on this page omit the attribute. The JSON-RPC envelopes, `HostPort`, and the palette enums stay closed. `scripts/check-sdk-non-exhaustive.py`, run by `task invariants`, holds the rule and names each exception ([ADR-0052](../adr/0052-sdk-contract-shape.md)).

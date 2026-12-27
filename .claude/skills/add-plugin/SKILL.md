@@ -1,6 +1,6 @@
 ---
 name: add-plugin
-description: Use when adding a new built-in Servo plugin, moving a feature out of core, the CLI, or the terminal crate into its own plugin crate, or renaming or removing a shipped plugin. Also use when asked what a new plugin crate has to touch, or when a plugin builds but is missing from help, docs, or a release.
+description: Use when adding a new built-in Servo plugin (a harness plugin, not an Agent Plugin), moving a feature out of core, the CLI, or the terminal crate into its own plugin crate, or renaming or removing a shipped plugin. Also use when asked what a new plugin crate has to touch, or when a plugin builds but is missing from help, docs, or a release.
 ---
 
 # Add a plugin
@@ -9,8 +9,8 @@ A plugin is one crate under `plugins/<name>/` that depends only on `servo-agent-
 
 ## Before writing code
 
-1. **Agree the contract with the owner.** List the plugin id, commands, slash commands, config keys, hooks, events, and any new SDK item, and get a yes before implementing. If a command would trouble the agent or expose secrets, decide how agent bash calls are refused.
-2. **Decide where the logic belongs.** A plugin adds commands, hooks, providers, executors, context policies, and frontends. It does not run its own loop, mutate conversation directly, or define a model-facing tool. A missing seam is an additive SDK change, not a dependency on core.
+1. **Settle the contract.** Write the plugin id, commands, slash commands, config keys, hooks, events, and any new SDK item into the spec. They need no review, but what the plugin shows in the TUI or an app does: get the owner's yes first, on a mock when it is large. If a command would trouble the agent or expose secrets, decide how agent bash calls are refused.
+2. **Decide where the logic belongs.** A plugin adds commands, hooks, providers, executors, context policies, and frontends. It does not run its own loop, mutate conversation directly, or define a model-facing tool. A missing seam is an SDK change, not a dependency on core.
 3. **Write the ADR and the roadmap entry.** Use the `edit-spec` skill, and the `sync-main` skill right before opening the PR: `main` often takes an ADR number or an ID while a branch is open.
 
 ## The crate
@@ -54,4 +54,4 @@ A crate ships unless its manifest sets `publish = []`. Set `publish = true` and 
 
 ## Removing or renaming one
 
-Work through the same tables in reverse. The published crate and its versions stay on crates.io, and a stored session or a user's config may still name the old id, so agree with the owner on what an old id does before changing it.
+Work through the same tables in reverse. The published crate and its versions stay on crates.io, and a stored session or a user's config may still name the old id, so decide what an old id does and say so in the spec. Before 1.0 it may simply stop working.

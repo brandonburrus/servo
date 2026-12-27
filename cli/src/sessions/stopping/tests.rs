@@ -305,3 +305,51 @@ fn a_host_of_another_protocol_is_ended() {
         },
     );
 }
+
+/// A process that has `session` open, and ignores the signal that asks it to end.
+fn stuck(stopping: &Stopping, session: &str) -> Bystander {
+    let lock = stopping.store.root().join(session);
+    let lock = lock.join(servo_agent_sdk::LOCK_FILE);
+    let mut lock = std::fs::File::create(lock).expect("its lock");
+    lock.lock().expect("held");
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "trap '' TERM; echo ready; exec sleep 60"]);
+    command.stdin(lock.try_clone().expect("the lock"));
+    command.stdout(std::process::Stdio::piped());
+    let mut stuck = Bystander(command.spawn().expect("it starts"));
+    let said = stuck.0.stdout.take().expect("its output");
+    let ready = BufReader::new(said).lines().next().expect("a line");
+    assert_eq!(ready.expect("text"), "ready");
+    writeln!(lock, "{}", stuck.0.id()).expect("its number");
+    stuck
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_that_does_not_let_go_of_its_session_is_killed() {
+    let root = tempfile::tempdir().expect("a folder");
+    store_session(root.path(), STORED, "/elsewhere");
+    let mut stopping = stopping(root.path());
+    stopping.patience = Duration::from_millis(100);
+    let mut stuck = stuck(&stopping, STORED);
+    let open = stopping.open().expect("what is open");
+    assert_eq!((open.len(), open.hosts.len()), (1, 0));
+    let mut lines = Vec::new();
+    let mut said = |line| {
+        lines.push(line);
+        Ok(())
+    };
+    let ended = stopping.end_held(&mut said).await;
+    ended.expect("it is killed");
+    let killed = format!("Killed {STORED}, which had not ended after 0.1 seconds.");
+    assert_eq!(lines, [killed]);
+    let status = stuck.0.wait().expect("it is ours");
+    assert!(!status.success());
+    assert_eq!(stopping.open().expect("what is open").len(), 0);
+}
+
+#[test]
+fn a_number_that_is_no_single_other_process_is_never_signalled() {
+    for pid in [0, 1, std::process::id(), u32::MAX, 1 << 31] {
+        assert_eq!(other_process(pid), None, "{pid}");
+    }
+}
