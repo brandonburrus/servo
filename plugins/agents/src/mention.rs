@@ -102,7 +102,7 @@ impl NameSource for Mentions {
 
     async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<String> {
         let mut note = NOTE_HEADER.to_owned();
-        for name in names(line) {
+        for (name, times) in names(line) {
             let working = working(session.as_ref(), name).await.unwrap_or_default();
             let ids: Vec<&str> = working.iter().map(|info| info.id.as_str()).collect();
             let said = match (ids.as_slice(), self.hindrance(name)) {
@@ -120,6 +120,13 @@ impl NameSource for Mentions {
                 ),
             };
             note.push_str(&format!("\n- @{name}: {said}"));
+            if times > 1 && self.hindrance(name).is_none() {
+                note.push_str(&format!(
+                    " It is named {times} times, because the owner wants {times} separate \
+                     agents of it, each with its own part. Start each new one with: agent start \
+                     --agent {name} \"<task>\""
+                ));
+            }
         }
         Some(note)
     }
@@ -129,12 +136,12 @@ impl NameSource for Mentions {
         line: &NamedLine,
         session: Arc<dyn SessionOps>,
     ) -> Result<Option<DirectLine>> {
-        let [name] = names(line)[..] else {
+        // With a second name, also of the same agent, the words are not all for one.
+        let [named] = line.names.as_slice() else {
             return Ok(None);
         };
-        let words = line.names.first().map_or("", |first| {
-            line.text.get(first.range.end..).unwrap_or_default().trim()
-        });
+        let name = named.name.as_str();
+        let words = line.text.get(named.range.end..).unwrap_or_default().trim();
         if words.is_empty() {
             return Err(Error::Invalid(format!("Say what {name} should do")));
         }
@@ -142,12 +149,13 @@ impl NameSource for Mentions {
     }
 }
 
-/// The agents `line` names, each once, in the order they come.
-fn names(line: &NamedLine) -> Vec<&str> {
-    let mut names: Vec<&str> = Vec::new();
+/// The agents `line` names, each once, in the order they come, with how often it does.
+fn names(line: &NamedLine) -> Vec<(&str, usize)> {
+    let mut names: Vec<(&str, usize)> = Vec::new();
     for held in &line.names {
-        if !names.contains(&held.name.as_str()) {
-            names.push(&held.name);
+        match names.iter_mut().find(|(name, _)| *name == held.name) {
+            Some((_, times)) => *times += 1,
+            None => names.push((&held.name, 1)),
         }
     }
     names

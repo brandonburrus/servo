@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- A line that names the same agent twice goes to the main session, which starts two, as the owner expected when trying it
+  ([which lines go direct](tech/agent-mentions.md#which-lines-go-direct)). `/inspect` shows the note about the agents with the message it is for.
 - `@reviewer <task>` in the prompt field starts or messages an agent ([agent mentions](tech/agent-mentions.md), `F178`). `NameSource` takes
   the place of `ReferenceSource`, the event log is version 10, and the session protocol version 3. Agents have a color role of their own, and
   pasted text is a gray lavender, as the owner chose from a mock.

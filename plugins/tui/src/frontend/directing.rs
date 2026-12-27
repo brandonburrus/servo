@@ -1,5 +1,5 @@
 //! Asking the session whether an agent takes a line, which it does when the line starts with the
-//! agent's name and names no other.
+//! agent's name and names none after it.
 //!
 //! The session knows the agents and this surface may not, so it is asked about each line that
 //! starts with a name. What it does not give to an agent is sent as any other line is.

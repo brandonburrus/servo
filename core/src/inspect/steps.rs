@@ -303,8 +303,21 @@ impl Reader<'_> {
                     self.merge(queued, step);
                 }
             }
-            EventPayload::DeveloperMessage { content, .. } => {
-                self.head(content, &event);
+            EventPayload::DeveloperMessage { content, quiet, .. } => {
+                // What the model is told beside a message is a part of it, and the step
+                // keeps the words of whoever wrote that.
+                let beside = self.steps.last().is_some_and(|step| {
+                    step.kind == StepKind::Message
+                        && step
+                            .events
+                            .iter()
+                            .any(|event| matches!(&event.payload, EventPayload::UserMessage { .. }))
+                });
+                if *quiet && beside {
+                    self.note(self.steps.len() - 1, &event);
+                } else {
+                    self.head(content, &event);
+                }
             }
             EventPayload::AgentDirections { content, .. } => {
                 self.head(&words(content), &event);

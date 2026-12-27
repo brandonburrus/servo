@@ -27,6 +27,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 | `@reviewer check @src/parser.rs` | Direct, since only one *agent* is named. The path stays in the task as typed |
 | `fix the parser, then have @reviewer check it` | To the main session, which starts the reviewer when the fix is done |
 | `@reviewer check the parser and @tester run the tests` | To the main session, which gives each agent its part |
+| `@reviewer check the parser @reviewer check the lexer` | To the main session, which starts two reviewers |
 | `@./reviewer is out of date` | The file `reviewer`, never the agent |
 
 ## Which lines go direct
@@ -34,7 +35,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 A line goes **direct** to an agent when both hold:
 
 1. It starts with an agent mention, blanks aside.
-2. That is the only agent mention in it. Files do not count. The same agent named twice does.
+2. That is the only agent mention in it. Files do not count. A second mention of the same agent does.
 
 **Every other line that mentions an agent goes to the main session**, which starts or messages the
 agents. In a line with several mentions, or one in the middle, Servo cannot tell which words are
@@ -101,6 +102,8 @@ The owner's message names these agents. Give each the part of the message meant 
 - It holds only definition names, IDs, and states, and no words from a definition or a model.
 - It is written when the message is delivered, right after it, also when it joins a running turn. So a
   line that waited names what is running then, and a line that was taken back leaves no note.
+- An agent that the line names more than once has one line in the note, which also says how often, and that the owner
+  wants that many separate agents.
 - A queued agent counts as running. With several, the line lists each ID. A definition that cannot start
   because its model is unknown says so.
 - The agents the model starts are its own. They follow every rule of the
@@ -176,7 +179,7 @@ acceptance test for `F178`. The terminal in them is a client of a session in ano
 
 | Decision | Why |
 |---|---|
-| Only a line that starts with an agent and names no other goes direct | In any other line it is unclear which words are meant for which agent |
+| Only a line that starts with an agent and has no other agent mention goes direct | In any other line it is unclear which words are meant for which agent. That includes the same agent twice, where the owner expects two agents |
 | Files do not count as a second mention | Only one agent is named, so all the words are for it |
 | One running agent is messaged, not started again, and with two or more the main session decides | The owner is most often steering the agent at work, and Servo should not guess between two |
 | The agent wins over a file of its name | Few files have such a name, and `@./name` still reaches them |

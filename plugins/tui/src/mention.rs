@@ -125,9 +125,10 @@ pub(crate) fn goes(
     working: &BTreeMap<String, String>,
 ) -> Option<(Goes, bool)> {
     let named = agents(draft, known);
+    // The same agent twice is two of them: the words are not all for one.
     let (first, name) = named.first()?;
     let leads = draft.text[..first.start].trim().is_empty();
-    if !leads || named.iter().any(|(_, other)| other != name) {
+    if !leads || named.len() > 1 {
         return Some((Goes::Session, true));
     }
     let says = !draft.text[first.end..].trim().is_empty();

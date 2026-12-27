@@ -336,7 +336,7 @@ In the terminal's prompt, `@` and the name of a definition mean that agent:
 @reviewer check the parser
 ```
 
-A line that starts with one agent and names no other goes to the agent, without a request
+A line that starts with an agent and has no second mention goes to the agent, without a request
 to your session's model:
 
 | Agents of that definition that this session started | What happens |
@@ -355,7 +355,8 @@ to your session's model:
 - The session's model learns of it at its next request. Servo says which agent was started or messaged, and your
   line follows as your own words.
 
-Any other line that names agents goes to your session as you typed it. The model also gets a note from Servo with
+Any other line that names agents goes to your session as you typed it. That includes a line with the same agent twice:
+`@reviewer check the parser @reviewer check the lexer` asks for two reviewers. The model also gets a note from Servo with
 each agent the line names, the IDs of those running when the message is read, and the command that starts or messages it.
 
 The name has to match in full and in the same case. Punctuation that ends the word is left out, so

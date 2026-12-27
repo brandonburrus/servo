@@ -93,9 +93,11 @@ async fn with_two_at_work_or_two_named_the_session_decides() {
     let named = direct(&session, "@reviewer look and @tester run").await;
     assert_eq!(named.unwrap(), None);
     assert!(session.started_agents().is_empty());
-    let twice = direct(&session, "@reviewer look, @reviewer").await.unwrap();
-    assert!(twice.is_some_and(|taken| taken.started));
+    let twice = direct(&session, "@reviewer look @reviewer run").await;
+    assert_eq!(twice.unwrap(), None, "the same one twice is two");
+    assert!(session.started_agents().is_empty());
 
+    direct(&session, "@reviewer look").await.unwrap();
     let source = mentions(vec![definition("reviewer")]);
     let mut start = source.agents.defined("reviewer", None).unwrap();
     start.task = "more".to_owned();
@@ -144,13 +146,15 @@ async fn the_note_says_what_is_at_work_and_nothing_a_definition_wrote() {
         spec.task = "secret task".to_owned();
         session.start_child(spec).await.unwrap();
     }
-    let text = "ask @reviewer, @idle @busy @lost and @reviewer";
+    let text = "ask @reviewer, @idle @busy @lost @lost and @reviewer";
     let note = source.note(&line(text), Arc::new(session)).await.unwrap();
     assert_eq!(
         note,
         "The owner's message names these agents. Give each the part of the message meant for \
          it, when that part is due.\n\
-         - @reviewer: agent 1 is running. Message it with: agent send 1 \"<message>\"\n\
+         - @reviewer: agent 1 is running. Message it with: agent send 1 \"<message>\" \
+         It is named 2 times, because the owner wants 2 separate agents of it, each with its \
+         own part. Start each new one with: agent start --agent reviewer \"<task>\"\n\
          - @idle: none is running. Start one with: agent start --agent idle \"<task>\"\n\
          - @busy: agents 2 and 3 are running. Message one with: agent send <id> \"<message>\"\n\
          - @lost: none is running, and none can start: its definition asks for a model that \

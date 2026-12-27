@@ -77,12 +77,18 @@ working, it gets your words as a message instead. The words before the send arro
 which of the two happens before you press `Enter`. Your session goes on with what it was
 doing, and learns about the agent the next time it asks the model.
 
-The line goes straight to the agent only when it starts with the agent's name and names no
-other agent. Anything else is a request to your session, which starts or messages the agents
+The line goes straight to the agent only when it starts with the agent's name and has no
+second mention, of another agent or of the same one. Anything else is a request to your session, which starts or messages the agents
 when their part is due:
 
 <Prompt>
   Fix the parser, then have @reviewer check it and @tester run the tests
+</Prompt>
+
+To start two agents of one kind, name it twice:
+
+<Prompt>
+  @reviewer Check the parser @reviewer Check the lexer
 </Prompt>
 
 The answer arrives in your conversation like any other. Options go before the task, such

@@ -440,6 +440,8 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
                 said.title = format!("From {}", display_safe(from));
                 said.mark = BrowserCell::new("◆", Role::Steer);
             }
+            // What goes to the model beside a message does not make it Servo's.
+            EventPayload::DeveloperMessage { quiet: true, .. } if said.yours => {}
             EventPayload::DeveloperMessage { .. } => {
                 "Servo told the agent".clone_into(&mut said.title);
                 said.mark = BrowserCell::new("↵", Role::Dim);

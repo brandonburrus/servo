@@ -289,13 +289,12 @@ fn a_line_that_no_agent_can_have_stays_in_the_field() {
 }
 
 /// A mention in the middle, or a second agent, leaves the line to the session's model, which
-/// is told who the agents are. The same agent twice is one.
+/// is told who the agents are.
 #[test]
 fn any_other_line_that_names_agents_goes_to_the_session_with_a_note() {
     let desk = Desk::new(vec![
         to("fix the parser", says("I will")),
         to("each do a part", says("they will")),
-        to("look twice", never()),
     ]);
     let mut surface = desk.open();
     surface.type_at("fix the parser, then have @reviewer check it");
@@ -321,10 +320,41 @@ fn any_other_line_that_names_agents_goes_to_the_session_with_a_note() {
     assert!(note.contains(reviewer), "{note}");
     assert!(note.contains("- @tester: none is running."), "{note}");
     assert_eq!(desk.directed(), Vec::<Value>::new());
+}
 
-    surface.wait_until_idle();
-    surface.type_at("@reviewer look twice, @reviewer\r");
-    surface.wait_for("Started agent 1 (reviewer)");
+/// Two mentions are two agents, of one definition or of two: the session starts both, each
+/// with its own part.
+#[test]
+fn a_line_with_two_mentions_starts_two_agents() {
+    for second in ["reviewer", "tester"] {
+        let line = format!("@reviewer read the parser @{second} read the lexer");
+        let start = format!(
+            "agent start --agent reviewer 'part one' && agent start --agent {second} 'part two'"
+        );
+        let desk = Desk::new(vec![
+            to("read the parser", runs(&start)),
+            to("read the parser", says("both are at work")),
+            to("part one", never()),
+            to("part two", never()),
+        ]);
+        let mut surface = desk.open();
+        surface.type_at(&line);
+        surface.wait_for("Main session");
+        surface.type_at("\r");
+        surface.wait_for("both are at work");
+        let request = &desk.mock.requests_to("read the parser")[0];
+        assert_eq!(told(request, "user"), [line.as_str()]);
+        let twice = all(request, "developer").contains("It is named 2 times");
+        assert_eq!(twice, second == "reviewer");
+        desk.asked(&surface, "part one", 1);
+        desk.asked(&surface, "part two", 1);
+        assert_eq!(desk.directed(), Vec::<Value>::new());
+
+        surface.type_at("/inspect\r");
+        surface.wait_for("Whole session");
+        surface.wait_for("\u{25c6} @reviewer read the parser");
+        assert!(!surface.screen.text().contains("The owner's message"));
+    }
 }
 
 /// The note says what runs when the model reads the message, not when it was typed, and one

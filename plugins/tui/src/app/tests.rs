@@ -10211,7 +10211,7 @@ fn the_field_says_where_a_line_that_names_an_agent_goes() {
     };
     assert_eq!(goes("@reviewer look"), "Start reviewer");
     assert_eq!(goes("  @reviewer, look"), "Start reviewer");
-    assert_eq!(goes("@reviewer ask @reviewer"), "Start reviewer");
+    assert_eq!(goes("@reviewer look @reviewer run"), "Main session");
     assert_eq!(goes("@reviewer read @src/x.rs"), "Start reviewer");
     assert_eq!(goes("ask @reviewer to look"), "Main session");
     assert_eq!(goes("@reviewer then @explorer"), "Main session");
@@ -10253,6 +10253,9 @@ fn a_whole_agent_name_is_marked_as_one() {
     let at = |start, end, role| vec![(std::ops::Range { start, end }, role)];
     assert_eq!(marks("@review")[..], at(0, 7, Role::Steer)[..]);
     assert_eq!(marks("@reviewer look")[0], at(0, 9, Role::Agent)[0]);
+    let mut twice = at(0, 9, Role::Agent);
+    twice.extend(at(15, 24, Role::Agent));
+    assert_eq!(marks("@reviewer look @reviewer run")[..2], twice[..]);
 }
 
 /// With nothing to do for the agent the line stays, and says what it lacks until it is
@@ -10291,7 +10294,7 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
         typed: None,
         msg_id: MsgId::from("m_1".to_owned()),
         content: vec![ContentPart::Text {
-            text: "ask @reviewer and @explorer, not @src".to_owned(),
+            text: "@reviewer look @reviewer run and @explorer, not @src".to_owned(),
         }],
         steered: false,
         queue_id: None,
@@ -10308,7 +10311,7 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
         panic!("the message is last");
     };
     let named: Vec<&str> = agents.iter().map(|at| &text[at.clone()]).collect();
-    assert_eq!(named, ["@reviewer", "@explorer,"]);
+    assert_eq!(named, ["@reviewer", "@reviewer", "@explorer,"]);
 }
 
 /// The command that told an agent something says so itself.
