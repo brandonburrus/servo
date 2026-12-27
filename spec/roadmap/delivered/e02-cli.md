@@ -131,3 +131,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S567** — Show what is stored by kind and trim it on request with `servo storage` and `/storage`, with worktrees listed apart, and protect a session with `/sessions keep`.
   - [x] **S568** — Limit an open session's own extras, empty temporary folders, cap every log, stop writing extras while the disk is nearly full, and store only what differs in a changed request.
   - [x] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
+- [x] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/plugin-system.md), [ADR-0113](../../adr/0113-a-configured-hook-can-run-without-a-session.md), [code](../../../cli/src/bare_hooks.rs), [E2E](../../../testing/e2e/tests/worktree.rs))
+  - [x] **S795** — Run `worktree_remove` hooks for `servo worktree rm` and for the worktree of a deleted session, with no session ID, naming a hook that fails and keeping the worktree when one blocks.

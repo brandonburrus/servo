@@ -99,6 +99,7 @@ The published file describes the latest release.
 | `voice` | Yes | object | `language: "en"`, `record: "toggle"`; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
+| `update` | Yes | object | `check: true` |
 | `session` | `on_disconnect` and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
 | `experimental` | Yes | object | none; nothing in it is read |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
@@ -1533,6 +1534,19 @@ each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 
 {/* /config */}
 
+## `update`
+
+{/* config:update */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `check` | Yes | boolean | `true` | Look for a newer Servo when a terminal starts, at most once a day, and say so in one line. It is one request to GitHub, which sends nothing about you or your version. A Servo built from source never looks. | restart |
+
+{/* /config */}
+
+A newer version is said once a day at most, in the terminal and not in the
+conversation. [`servo update`](/reference/commands/update/) installs it.
+
 ## `session`
 
 {/* config:session */}
@@ -1604,7 +1618,7 @@ The notice names a long list of keys in short, as
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
 (version 2, canonical project roots paired with a content digest of the project's
-`.servo.json`, `SKILL.md`, and agent definition files, plus an optional sorted `approvals` list of
+`.servo.json`, skill, and agent definition files, plus an optional sorted `approvals` list of
 `{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
 with [`servo trust`](/reference/commands/trust/) and
 [`servo mcp approve`](/reference/commands/mcp/). Editing those files invalidates the
@@ -2062,6 +2076,10 @@ left out below except where shown for the host-owned keys they still accept.
   "logging": {
     "level": "info",
     "include_content": false
+  },
+
+  "update": {
+    "check": true
   },
 
   "session": {

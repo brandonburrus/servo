@@ -31,7 +31,7 @@ servers, and hooks, for Claude Code and in the Agent Plugins standard, and Servo
   A commit can be pinned by its whole SHA.
 - **A package's hooks may refuse and never approve**, and its programs get only the variables that the owner granted.
 
-[Plugin packages](../tech/plugin-packages.md) has the contract.
+[Agent Plugins](../tech/agent-plugins.md) has the contract.
 
 ## Alternatives Considered
 

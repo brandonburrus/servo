@@ -25,8 +25,8 @@ browser  <-- WebSocket -->  servo web  <-- the messages of servo rpc -->  a host
 ```
 
 The owner approved the commands, the port, where it can be reached from, how a browser signs in,
-what the first release holds, and the additions to other contracts, as below. A change to one goes
-back to the owner before it is built. How it looks is still open (`S735`).
+what the first release holds, and the additions to other contracts, as below. A change to what
+the owner sees or does goes back to them before it is built. How it looks is still open (`S735`).
 
 ## Commands
 

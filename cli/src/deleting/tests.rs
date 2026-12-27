@@ -97,7 +97,21 @@ impl World {
     }
 
     fn delete(&self, agreed: &Deletion) -> Vec<String> {
+        let gone = self.gone(agreed);
+        assert_eq!((gone.kept, gone.faults), (vec![], vec![]));
+        gone.left
+    }
+
+    fn gone(&self, agreed: &Deletion) -> Gone {
         delete(&self.store, agreed, &Given::default()).expect("deleted")
+    }
+
+    /// Have the owner's config run `script` before a worktree is removed.
+    pub(crate) fn hook(&self, script: &str) {
+        let config = json!({"sandbox": {"mode": "none"}, "hooks": {"handlers": [{
+            "event": "worktree_remove", "type": "command", "command": "/bin/sh",
+            "args": ["-c", script]}]}});
+        fs::write(self.home.join(".servo/config.json"), config.to_string()).expect("config");
     }
 
     pub(crate) fn there(&self, id: &SessionId) -> bool {
@@ -370,6 +384,47 @@ fn what_cannot_be_removed_is_named_and_tried_again() {
     });
 }
 
+#[test]
+fn a_hook_is_asked_about_the_worktree_and_can_keep_it() {
+    in_world(
+        "a_hook_is_asked_about_the_worktree_and_can_keep_it",
+        |world| {
+            let (goes, stays) = (world.worktree("goes"), world.worktree("stays"));
+            world.hook("grep -q stays && { echo a demo runs there >&2; exit 2; }; exit 0");
+
+            let id = world.session("01A", &goes, None, &[]);
+            let seen = world.look(&id);
+            assert_eq!(seen.stays, []);
+            assert_eq!(world.delete(&seen), [""; 0]);
+            assert!(!goes.exists());
+
+            let id = world.session("01B", &stays, None, &[]);
+            let gone = world.gone(&world.look(&id));
+            assert!(!world.there(&id) && stays.exists());
+            let place = stays.strip_prefix(&world.home).expect("in the home");
+            let kept = Kept::new(format!("~/{}", place.display()), "a demo runs there");
+            assert_eq!((gone.left, gone.kept), (vec![], vec![kept]));
+            // It said no for good, so no later start asks it again.
+            world.nothing_is_left_to_do();
+        },
+    );
+}
+
+#[test]
+fn a_worktree_that_a_hook_writes_in_stays() {
+    in_world("a_worktree_that_a_hook_writes_in_stays", |world| {
+        let worktree = world.worktree("limiter");
+        world.hook(&format!("echo d > {}/draft; exit 1", worktree.display()));
+        let id = world.session("01A", &worktree, None, &[]);
+
+        let gone = world.gone(&world.look(&id));
+
+        assert!(worktree.join("draft").exists() && !world.there(&id));
+        assert_eq!(gone.faults.len(), 1, "{gone:?}");
+        world.nothing_is_left_to_do();
+    });
+}
+
 /// To make room, a session goes only when no work of its own would be lost or forgotten.
 #[test]
 fn a_session_that_holds_work_is_not_deleted_for_space() {
@@ -391,6 +446,12 @@ fn a_session_that_holds_work_is_not_deleted_for_space() {
 
             let clean = world.session("clean", &world.worktree("clean"), None, &[]);
             assert!(matches!(plan(&clean), Plan::Goes(going) if going.worktrees.len() == 1));
+            // Nobody waits for a hook here, so what one has a say in stays.
+            let config = world.home.join(".servo/config.json");
+            let before = fs::read(&config).expect("read");
+            world.hook("exit 0");
+            assert!(matches!(plan(&clean), Plan::Goes(going) if going.worktrees.is_empty()));
+            fs::write(&config, before).expect("written");
             // The work of the main checkout is not the session's.
             fs::write(world.project.join("note"), "mine").expect("written");
             let main = world.session("main", &world.project, None, &[]);

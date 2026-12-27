@@ -54,7 +54,7 @@ Do not read `roadmap/delivered/` through: it is evidence for finished work, and 
 - **IDs.** `M`, `E`, `F`, and `S` IDs are unique within their type, not per
   parent. An item keeps its ID when it moves, and retired IDs are never reused:
   `S345` (folded into `S331`); `F63`, `F94`, `F96`, `F98`, `F99`, `S174`,
-  `S301`, `S302`, `S315` to `S317`, `S321`, `S322`, `S334` to `S336`, and `S555` (dropped); `F97` and `S318` (folded into
+  `S301`, `S302`, `S315` to `S317`, `S321`, `S322`, `S334` to `S336`, `S555`, `F167`, and `S756` (dropped); `F97` and `S318` (folded into
   `F54` and `S464`); `F69` (folded into `F66`); and `F30`, `F70`, `S83`, `S190`, `S191`, and `S249` to `S251` (covered by `F136`). `S456`, `S457`, `S465`, and
   `S466` were each issued to two slices; the later slice of each pair was renumbered
   `S469`, `S470`, `S471`, and `S472`. `S478` was also issued twice, and the MCP
@@ -90,13 +90,13 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M10 | Agent visibility | open | none |
 | M11 | Providers | open | `F185` |
 | M12 | Session management | open | none |
-| M13 | Hardening and release | open | `F62`, `F75`, `F76`, `F129` |
+| M13 | Hardening and release | open | `F62`, `F75`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
 | M15 | Automations | open | `F100` |
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165`, `F166` |
-| M18 | Linux app | open | `F160`, `F167` |
-| M19 | Plugin packages and editors | open | `F73`, `F80`, `F184`, `F183` |
+| M18 | Linux app | open | `F160` |
+| M19 | Agent Plugins and editors | open | `F73`, `F80`, `F184`, `F183` |
 | M20 | Workflows and review | open | `F56`, `F58`, `F59`, `F95` |
 | M21 | Platforms | open | `F39`, `F40`, `F130` |
 <!-- /generated:milestones -->
@@ -111,14 +111,10 @@ Every open feature, by priority, with deferred ones last:
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F75](roadmap/open/e10-release.md) | Distribution and first run | P2 | M13 |  |
-| [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75`, `F136` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
-| [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
 | [F178](roadmap/open/e05-plugins.md) | Agent mentions | P3 | M12 | `F54`, `S229` |
-| [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
-| [F177](roadmap/open/e05-plugins.md) | Trust covers whole skills | P3 | M13 | `F37`, `F49` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
@@ -134,10 +130,9 @@ Every open feature, by priority, with deferred ones last:
 | [F164](roadmap/open/e07-desktop.md) | Browser canvas | P3 | M17 | `F68`, `F166` |
 | [F165](roadmap/open/e07-desktop.md) | Panels | P3 | M17 | `F68` |
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
-| [F167](roadmap/open/e07-desktop.md) | Browser canvas on Linux | P3 | M18 | `F160`, `F164` |
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
-| [F183](roadmap/open/e05-plugins.md) | Plugin packages | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
+| [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
 | [F184](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
@@ -170,15 +165,15 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [30](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [4](roadmap/open/e02-cli.md) | [21](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [3](roadmap/open/e02-cli.md) | [22](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [2](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [10](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [16](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [17](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
-| E7 | Desktop App | [9](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
+| E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [5](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [6](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->

@@ -25,6 +25,7 @@ use servo_agent_sdk::{
 use crate::answer::SchemaSource;
 use crate::completions::Shell;
 use crate::style;
+use crate::update::version::Version;
 use crate::verbs;
 
 /// Reads what follows a verb and says what was asked for. Each verb names its
@@ -75,6 +76,8 @@ pub(crate) enum Command {
     Config(ConfigArgs),
     VoiceRm,
     Completions(CompletionsArgs),
+    Update(UpdateArgs),
+    Uninstall(UninstallArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
@@ -759,6 +762,24 @@ pub(crate) struct UsageArgs {
     pub(crate) json: bool,
 }
 
+/// `servo update`: which version to install, and whether to install it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct UpdateArgs {
+    pub(crate) check: bool,
+    /// `None` for the newest release.
+    pub(crate) version: Option<Version>,
+    pub(crate) yes: bool,
+    pub(crate) json: bool,
+}
+
+/// `servo uninstall`: how much to remove.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct UninstallArgs {
+    pub(crate) data: bool,
+    pub(crate) dry_run: bool,
+    pub(crate) yes: bool,
+}
+
 /// `servo storage`: what stored sessions take on disk, and removing some of it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StorageArgs {
@@ -891,6 +912,8 @@ pub(crate) enum HelpTopic {
     Storage,
     StorageTrim,
     Completions,
+    Update,
+    Uninstall,
     Docs,
     Config,
     ConfigGet,
@@ -1474,6 +1497,55 @@ pub(crate) fn storage(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Storage(StorageArgs::Show { json }))
+}
+
+/// `servo update [--check] [--version V] [--yes] [--json]`.
+pub(crate) fn update(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut args = UpdateArgs::default();
+    let parser = &mut *line.parser;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("check") => args.check = true,
+            Long("yes") => args.yes = true,
+            Long("json") => args.json = true,
+            Long("version") => {
+                let value = parser.value()?;
+                let value = value.to_string_lossy();
+                // The tag of a release has the letter.
+                let version = Version::parse(value.strip_prefix('v').unwrap_or(&value));
+                args.version = Some(version.ok_or_else(|| {
+                    Fail::new(
+                        format!("--version {value} is not a version of Servo"),
+                        "write all of it, such as --version 0.20.0 or --version 0.21.0-rc.1",
+                    )
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if args.check && args.version.is_some() {
+        return Err(Fail::new(
+            "--check and --version cannot be used together",
+            "--check only looks for the newest version",
+        ));
+    }
+    Ok(Command::Update(args))
+}
+
+/// `servo uninstall [--data] [--dry-run] [--yes]`.
+pub(crate) fn uninstall(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut args = UninstallArgs::default();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("data") => args.data = true,
+            Long("dry-run") => args.dry_run = true,
+            Long("yes") => args.yes = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Uninstall(args))
 }
 
 /// `servo storage trim [--dry-run] [--yes] [--older-than DAYS] [--session ID] [KIND...]`.
@@ -3779,6 +3851,8 @@ Commands:
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
   completions <shell>    Print a completion script for zsh, bash, or fish
+  update [options]       Install the newest version of Servo
+  uninstall [options]    Remove Servo from this computer
   help [command]         Show this text, or one command's
 
 Options:
@@ -3937,6 +4011,46 @@ Options:
 
 A session that is open, kept with `servo session keep`, or was cut off with commands
 that may still run is left alone. A trimmed session still resumes and forks.
+";
+
+pub(crate) const UPDATE_HELP: &str = "\
+Usage: servo update [options]
+
+Install the newest release of Servo in place of this one. The download comes from
+GitHub, is checked against the release's checksum, and has to start here before it
+takes the place of the old one. Open sessions go on with the version they run.
+
+A servo that Cargo installed or that was built from source is not replaced: the
+command says what to run for it.
+
+Options:
+  --check          Say which version is the newest, and change nothing. Exits 7
+                   when it is newer than this one, and 0 when it is not
+  --version <v>    Install this release, which can be a release candidate. An
+                   older one asks first
+  --yes            Install an older one without asking
+  --json           Write one JSON object instead of the text
+
+Exits 1 when the update did not work, and nothing is changed then. A servo that
+this command does not replace, and a release that does not exist, exit 2.
+";
+
+pub(crate) const UNINSTALL_HELP: &str = "\
+Usage: servo uninstall [options]
+
+Remove Servo from this computer. It lists what goes and what stays, and asks first.
+Your data stays unless you say otherwise: config, sessions, and secrets.
+
+Options:
+  --data       Also delete what Servo made in its home, and the secrets it keeps in
+               the OS keychain. A file it did not make stays, and so does a worktree
+               with work that is saved nowhere else
+  --dry-run    Print the list, and remove nothing
+  --yes        Do not ask
+
+Open sessions are stopped first, whatever they are doing. It says how many there are
+before it asks, and --yes agrees to that too. A servo that Cargo installed or that was
+built from source is left where it is, and the command says how to remove it.
 ";
 
 pub(crate) const RUN_HELP: &str = "\
@@ -4616,8 +4730,7 @@ Usage: servo worktree rm <name|path> [--yes]
 
 Remove a worktree Servo created, after showing what is lost and asking. Its branch
 is kept unless git has merged it. The main checkout, a locked worktree, and one a
-session is open in are never removed. While a `worktree_remove` hook is configured,
-use /worktree rm in a session, which runs it.
+session is open in are never removed. A `worktree_remove` hook can block it.
 Aliases: `remove`, `delete`.
 
 Options:

@@ -6682,6 +6682,7 @@ fn an_edit_may_not_name_a_core_root_as_the_plugin() {
         "experimental",
         "telemetry",
         "logging",
+        "update",
         "trust",
         "permissions",
     ] {

@@ -15,8 +15,8 @@ use super::{
     Backups, Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
     PermissionsConfig, ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel,
     RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig, Sources, StorageConfig,
-    TuiConfig, catalog_cache, env_model, from_override, model, overridden_keys, price_table,
-    read_catalog, read_layers, resolve_file_role, role_error,
+    TuiConfig, UpdateConfig, catalog_cache, env_model, from_override, model, overridden_keys,
+    price_table, read_catalog, read_layers, resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -625,6 +625,12 @@ impl LoadedConfig {
     #[must_use]
     pub fn storage(&self) -> StorageConfig {
         self.settings.session.storage.clone()
+    }
+
+    /// Whether to look for a newer Servo.
+    #[must_use]
+    pub fn update(&self) -> UpdateConfig {
+        self.settings.update
     }
 
     /// The terminal surface settings.

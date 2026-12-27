@@ -410,6 +410,8 @@ fn a_file_that_is_new_since_the_walk_has_the_project_walked_again() {
         ".servo/skills/new/SKILL.md",
         ".agents/skills/new/SKILL.md",
         ".CLAUDE/Skills/new/SKILL.md",
+        ".agents/skills/old/new.sh",
+        ".agents/skills/old/scripts/deep/er/new.sh",
         ".github/agents/new.md",
         "deep/down/.servo.json",
         "deep/down/here/.servo.json",
@@ -418,6 +420,11 @@ fn a_file_that_is_new_since_the_walk_has_the_project_walked_again() {
         let main = checkouts.main();
         let cwd = main.join("deep/down/here");
         fs::create_dir_all(&cwd).expect("a folder to work in");
+        let old = main.join(".agents/skills/old");
+        fs::create_dir_all(old.join("scripts")).expect("folders");
+        fs::write(old.join("SKILL.md"), "a skill").expect("skill");
+        fs::write(old.join("scripts/run.sh"), "a script").expect("script");
+        checkouts.grant(&main);
         let walk = handed(&checkouts, &cwd);
         let (walks, review) = started(&checkouts, &cwd, walk.clone());
         assert_eq!((walks, review.is_trusted()), ((0, 0), true));

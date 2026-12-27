@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
-    CommittedPayload, ElicitationOutcome, ElicitationRequest, FaultPolicy, HookOutcome,
+    CommittedPayload, ElicitationOutcome, ElicitationRequest, FaultPolicy, HandlerCtx, HookOutcome,
     HookPayload, HookPoint, HookRunner, ModelRequestAnswer, ModelRequestInput, ModelResponseAnswer,
     ModelResponseInput, NoticeKind, OutputAnnotation, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndInput, SessionId, SessionStartAnswer, SessionStartInput, StopKind, ToolAfterAnswer,
@@ -33,6 +33,11 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
+
+mod handlers;
+
+use handlers::{Answer, allowed};
+pub use handlers::{HandlerFault, HandlersRun, run_handlers};
 
 /// How long a hook may run before the chain gives up on it.
 ///
@@ -73,6 +78,19 @@ impl Verdict {
     #[must_use]
     pub fn is_stop(&self) -> bool {
         matches!(self, Self::Stop { .. })
+    }
+
+    /// Why the point ended, or was answered, when it was.
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Continue => None,
+            Self::Stop { reason, .. }
+            | Self::Deny { reason, .. }
+            | Self::Allow { reason, .. }
+            | Self::Ask { reason, .. }
+            | Self::Block { reason, .. } => Some(reason),
+        }
     }
 }
 
@@ -520,7 +538,6 @@ impl HookChain {
     /// `hook.completed` and leaves the handler on; a panic or a timeout turns
     /// that one handler off until a reload. Every invocation commits one
     /// `hook.completed` before its verdict is acted on.
-    #[allow(clippy::too_many_lines)]
     pub async fn observe(
         &self,
         payload: HookPayload,
@@ -537,14 +554,11 @@ impl HookChain {
             if off.is_hook_off(&entry.key) || off.is_handler_off(&identity) {
                 continue;
             }
-            let ctx =
-                self.inner
-                    .state
-                    .ctx(&self.inner.session, &self.inner.cwd, entry.plugin.clone());
-            let own = hook.timeout();
-            let timeout = read(&self.inner.timeouts)
-                .get(&entry.plugin)
-                .map_or(own, |cap| own.min(*cap));
+            let state = self.inner.state.clone();
+            let ctx = HandlerCtx::new(&self.inner.cwd)
+                .with_session(self.inner.session.clone())
+                .with_redactor(Arc::new(move |text: &str| state.redact(text)));
+            let timeout = allowed(&*hook, &entry.plugin, &read(&self.inner.timeouts));
             let started = Instant::now();
             let hook_span = self.inner.emitter.start_hook_span(point, &identity);
             let answer = tokio::select! {
@@ -553,104 +567,28 @@ impl HookChain {
                     hook_span.finish("cancelled", false, None);
                     return Verdict::Continue;
                 }
-                answer = tokio::time::timeout(
-                    timeout,
-                    AssertUnwindSafe(hook.call(payload.clone(), &ctx)).catch_unwind(),
-                ) => answer,
+                answer = handlers::ask(&*hook, payload.clone(), &ctx, timeout) => answer,
             };
-            let failed = |label: &str, message: String| {
-                self.complete(point, &identity, label, started, Some(&message), &ctx);
-                message
-            };
-            let outcome = match answer {
-                Ok(Ok(Ok(outcome))) => scrubbed(outcome, &ctx),
-                Ok(Ok(Err(error))) => {
-                    let message = failed("error", format!("the hook raised: {error}"));
-                    hook_span.finish("fault", true, Some(&message));
-                    continue;
-                }
-                Ok(Err(panic)) => {
-                    off.turn_off_handler(&identity);
-                    let message = failed(
-                        "error",
-                        format!("the hook panicked: {}", panic_message(&*panic)),
-                    );
-                    hook_span.finish("fault", true, Some(&message));
-                    continue;
-                }
-                Err(_) => {
-                    off.turn_off_handler(&identity);
-                    let message = failed(
-                        "timeout",
-                        format!("the hook did not answer within {}s", timeout.as_secs_f64()),
-                    );
-                    hook_span.finish("fault", true, Some(&message));
+            let Answer {
+                label,
+                span,
+                verdict,
+            } = match answer {
+                Ok(answer) => answer,
+                Err(fault) => {
+                    if fault.turns_off {
+                        off.turn_off_handler(&identity);
+                    }
+                    let message = Some(fault.message.as_str());
+                    self.complete(point, &identity, fault.label, started, message, &ctx);
+                    hook_span.finish("fault", true, message);
                     continue;
                 }
             };
-            let plugin = identity.clone();
-            let (label, span, reason, verdict) = match outcome {
-                HookOutcome::Continue => ("continued", "continue", None, None),
-                HookOutcome::Stop { reason } if can_stop(point) => (
-                    "stopped",
-                    "stop",
-                    Some(reason.clone()),
-                    Some(Verdict::Stop {
-                        plugin,
-                        reason,
-                        kind: None,
-                        hint: None,
-                    }),
-                ),
-                HookOutcome::Deny { reason }
-                    if matches!(
-                        point,
-                        HookPoint::ToolBefore
-                            | HookPoint::PermissionRequest
-                            | HookPoint::McpElicitation
-                    ) =>
-                {
-                    (
-                        "denied",
-                        "deny",
-                        Some(reason.clone()),
-                        Some(Verdict::Deny { plugin, reason }),
-                    )
-                }
-                HookOutcome::Allow { reason } if point == HookPoint::PermissionRequest => (
-                    "allowed",
-                    "allow",
-                    Some(reason.clone()),
-                    Some(Verdict::Allow { plugin, reason }),
-                ),
-                HookOutcome::Ask { reason }
-                    if matches!(
-                        point,
-                        HookPoint::PermissionRequest | HookPoint::McpElicitation
-                    ) =>
-                {
-                    (
-                        "asked",
-                        "ask",
-                        Some(reason.clone()),
-                        Some(Verdict::Ask { plugin, reason }),
-                    )
-                }
-                HookOutcome::Block { reason } if can_block(point) => (
-                    "denied",
-                    "block",
-                    Some(reason.clone()),
-                    Some(Verdict::Block { plugin, reason }),
-                ),
-                other => {
-                    let message = failed("error", format!("{other:?} is not an answer at {point}"));
-                    hook_span.finish("fault", true, Some(&message));
-                    continue;
-                }
-            };
+            let reason = verdict.reason().map(str::to_owned);
             hook_span.finish(span, false, reason.as_deref());
             self.complete(point, &identity, label, started, reason.as_deref(), &ctx);
-            if let Some(verdict) = verdict {
+            if verdict != Verdict::Continue {
                 return verdict;
             }
         }
@@ -665,7 +603,7 @@ impl HookChain {
         outcome: &str,
         started: Instant,
         reason: Option<&str>,
-        ctx: &SessionCtx,
+        ctx: &HandlerCtx,
     ) {
         self.inner.emitter.commit(CommittedPayload::HookCompleted {
             event: point,
@@ -1130,20 +1068,6 @@ impl std::fmt::Debug for HookChain {
             .field("off", &self.faults().count())
             .finish_non_exhaustive()
     }
-}
-
-/// `outcome` with its reason as anybody may be told it. A verdict's reason is logged, shown,
-/// sent to other processes, and read by the model, so it is scrubbed before it is one.
-fn scrubbed(mut outcome: HookOutcome, ctx: &SessionCtx) -> HookOutcome {
-    if let HookOutcome::Stop { reason }
-    | HookOutcome::Deny { reason }
-    | HookOutcome::Allow { reason }
-    | HookOutcome::Ask { reason }
-    | HookOutcome::Block { reason } = &mut outcome
-    {
-        *reason = ctx.redact(reason);
-    }
-    outcome
 }
 
 /// The chain's maps are only swapped whole, so a panic elsewhere cannot leave

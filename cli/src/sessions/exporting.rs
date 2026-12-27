@@ -15,7 +15,7 @@ use crate::style;
 use crate::table::{printable, printable_json};
 
 /// The folder in Servo's home for what a surface exports.
-const FOLDER: &str = "exports";
+pub(crate) const FOLDER: &str = "exports";
 
 /// How many files of one title there can be.
 const SAME_NAME: usize = 10_000;

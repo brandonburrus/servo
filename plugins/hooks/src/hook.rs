@@ -8,8 +8,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HookOutcome, HookPayload,
-    HookPoint, Result, SecretsHandle, SessionCtx,
+    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HandlerCtx, HookOutcome,
+    HookPayload, HookPoint, Result, SecretsHandle,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -75,7 +75,7 @@ impl ConfiguredHandler {
         }
     }
 
-    async fn invoke(&self, payload: &HookPayload, ctx: &SessionCtx) -> Result<Invocation> {
+    async fn invoke(&self, payload: &HookPayload, ctx: &HandlerCtx) -> Result<Invocation> {
         let body = wire_payload(payload, ctx);
         match &self.entry.transport {
             Transport::Command { command, args } => {
@@ -262,7 +262,7 @@ impl ConfiguredHook for ConfiguredHandler {
         self.entry.timeout
     }
 
-    async fn call(&self, payload: HookPayload, ctx: &SessionCtx) -> Result<HookOutcome> {
+    async fn call(&self, payload: HookPayload, ctx: &HandlerCtx) -> Result<HookOutcome> {
         if let Some(matcher) = &self.entry.matcher
             && !matcher.is_match(&ctx.redact(&payload.subject()))
         {
@@ -301,7 +301,7 @@ fn block_capable(point: HookPoint) -> bool {
     )
 }
 
-fn parse_response(bytes: &[u8], point: HookPoint, ctx: &SessionCtx) -> Result<Option<HookOutcome>> {
+fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Option<HookOutcome>> {
     let text = String::from_utf8_lossy(bytes);
     if text.trim().is_empty() {
         return Ok(None);
@@ -449,13 +449,15 @@ async fn resolve_headers(
     Ok(resolved)
 }
 
-fn wire_payload(payload: &HookPayload, ctx: &SessionCtx) -> Value {
+fn wire_payload(payload: &HookPayload, ctx: &HandlerCtx) -> Value {
     let mut map = match serde_json::to_value(payload) {
         Ok(Value::Object(map)) => map,
         _ => Map::new(),
     };
     map.insert("hook_event_name".into(), json!(payload.point.as_str()));
-    map.insert("session_id".into(), json!(ctx.session_id().to_string()));
+    if let Some(session) = ctx.session_id() {
+        map.insert("session_id".into(), json!(session.to_string()));
+    }
     if !map.contains_key("cwd") {
         map.insert("cwd".into(), json!(ctx.cwd().to_string_lossy()));
     }
@@ -488,7 +490,7 @@ fn wire_payload(payload: &HookPayload, ctx: &SessionCtx) -> Value {
     Value::Object(redacted)
 }
 
-fn redact_value(value: &Value, ctx: &SessionCtx) -> Value {
+fn redact_value(value: &Value, ctx: &HandlerCtx) -> Value {
     match value {
         Value::String(text) => Value::String(ctx.redact(text)),
         Value::Array(items) => {
@@ -503,7 +505,7 @@ fn redact_value(value: &Value, ctx: &SessionCtx) -> Value {
     }
 }
 
-fn bounded_reason(stderr: &str, ctx: &SessionCtx) -> String {
+fn bounded_reason(stderr: &str, ctx: &HandlerCtx) -> String {
     let redacted = ctx.redact(stderr.trim());
     if redacted.len() <= REASON_CAP {
         return redacted;

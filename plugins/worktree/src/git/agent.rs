@@ -1527,14 +1527,18 @@ impl<'a> Tree<'a> {
             .iter()
             .map(|file| (*file, committed_as(&self.repo.dir, file)))
             .collect();
-        let mut args = vec!["ls-tree", "-z", "--name-only", &self.held.start, "--"];
-        args.extend(
-            needed
-                .iter()
-                .flat_map(|(_, paths)| paths.iter().map(String::as_str)),
-        );
-        let listed = self.repo.git(&args)?;
-        let there: BTreeSet<&str> = listed.split('\0').collect();
+        let paths: Vec<&str> = needed
+            .iter()
+            .flat_map(|(_, paths)| paths.iter().map(String::as_str))
+            .collect();
+        let mut there = BTreeSet::new();
+        // A few at a time, because a system limits how long one command line may be.
+        for some in paths.chunks(500) {
+            let mut args = vec!["ls-tree", "-z", "--name-only", &self.held.start, "--"];
+            args.extend(some);
+            let listed = self.repo.git(&args)?;
+            there.extend(listed.split('\0').map(str::to_owned));
+        }
         Ok(needed
             .iter()
             .filter(|(_, paths)| !paths.iter().all(|path| there.contains(path.as_str())))

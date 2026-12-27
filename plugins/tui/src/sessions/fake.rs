@@ -28,6 +28,8 @@ pub(crate) struct FakeLibrary {
     /// What is said to go with a session, and what is left of it once it is deleted.
     pub(crate) goes: Mutex<Option<Deletion>>,
     pub(crate) left: Mutex<Vec<String>>,
+    /// The worktrees a hook keeps.
+    pub(crate) hooked: Mutex<Vec<servo_agent_sdk::Kept>>,
     /// The ones that run and can be looked at, and the logs of the ones that do not.
     pub(crate) trees: Mutex<HashMap<SessionId, Arc<FakeTree>>>,
     pub(crate) logs: Mutex<HashMap<SessionId, Vec<Event>>>,
@@ -140,7 +142,8 @@ impl SessionLibrary for FakeLibrary {
         let mut stored = self.stored.lock().expect("not poisoned");
         stored.retain(|meta| meta.id != deletion.id);
         let left = self.left.lock().expect("not poisoned").clone();
-        Ok(Deleted::new(left))
+        let kept = self.hooked.lock().expect("not poisoned").clone();
+        Ok(Deleted::new(left).with_kept(kept))
     }
 
     async fn stop(&self, id: &SessionId) -> Result<()> {

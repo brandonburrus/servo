@@ -17,7 +17,6 @@ These are the three ways to attach one while writing a prompt, and the placehold
 what the next message carries. In a terminal that can, a sent image is also drawn in the transcript.
 
 The owner approved the key, the path rule, the placeholders, and the SDK and connection additions below.
-A change to one goes back to the owner before it is built.
 
 ## What can be attached
 
