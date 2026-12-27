@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="152 152 720 720">
-  <g fill="none" stroke="currentColor" stroke-width="54" stroke-linecap="round">
-    <path d="M574 512L825 512 M684.36 656.63L751.77 713.19 M551.07 733.58L566.35 820.24 M481 565.69L355.5 783.07 M300.57 588.95L217.88 619.05 M300.57 435.05L217.88 404.95 M481 458.31L355.5 240.93 M551.07 290.42L566.35 203.76 M684.36 367.37L751.77 310.81"/>
-    <circle cx="512" cy="512" r="225"/>
-    <circle cx="512" cy="512" r="62"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round">
+    <path d="M10 10L18.875 10 M14.884 14.098L16.799 15.705 M11.107 16.278L11.541 18.74 M10 10L5.563 17.686 M4.009 12.18L1.66 13.035 M4.009 7.82L1.66 6.965 M10 10L5.562 2.314 M11.107 3.722L11.541 1.26 M14.884 5.902L16.799 4.295"/>
+    <circle cx="10" cy="10" r="6.375"/>
+    <circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/>
   </g>
 </svg>
