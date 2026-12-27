@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-27
+
+### Changed
+
+- **Breaking: edits steering later runs are reviewed.** In `auto` mode, edits
+  to CI workflows, skills, and agent definitions — the `workflows` and `actions`
+  folders of `.github`, the `skills` and `agents` folders of `.claude`,
+  `.servo`, `.agents`, `.pi`, `.codex`, `.gemini`, `.copilot`, `.cursor`,
+  `.circleci`, `.buildkite`, and files such as `.gitlab-ci.yml` or
+  `.travis.yml` — are reviewed like any other edit, and so is moving, copying
+  over, or removing a folder that holds them.
+- **A hidden secret wider than a word asks you.** When hiding a secret would
+  take out more than one word of a command or script, such as a block over
+  several lines, the reviewer is not shown it and Servo asks you instead.
+- **Breaking: an agent works where you do.** An agent in a worktree starts in
+  the folder of that worktree that matches the folder you work in, and the
+  sandbox lets it write that folder and no more of the worktree than your
+  sandbox allows of the checkout. It runs the hooks of the session that
+  started it; handlers that only the folder it works in names do not run for
+  it.
+- **Breaking: no worktree through a link.** A worktree below `worktree.root`
+  or inside the checkout whose path goes through a symbolic link is refused,
+  naming the link and stopping. `worktree.root` is a personal setting now, so
+  a project's `.servo.json` can no longer set it.
+- **A finished command's token stops working.** The token of a call, job, or
+  `!` command that has ended is refused by `session.rename` and
+  `permissions.inherit`.
+- **`--help` goes through the permission check.** An agent's `--help` or `-h`
+  invocation is checked like any other, instead of skipping the check.
+- **A read-only command's options must come first.** `uniq` with an option
+  after the file it reads, as in `uniq a -c`, is no longer treated as
+  read-only on its own and is reviewed.
+- **Endpoint variables stay on your provider.** `SERVO_BASE_URL` and
+  `SERVO_API_KEY_ENV` apply to the provider of your own default model — the one
+  `SERVO_MODEL`, `-m`, `-c model.default`, or your user config names — and a
+  project's choice of model no longer moves them. `servo provider show` prints
+  the address or key source the variable sets and names the variable.
+- **A provider on your machine is reached directly.** Requests to `localhost`
+  and loopback addresses skip the proxy variables.
+- **`servo run` refuses `SERVO_MODELS_DEV_URL` too.** A run started by the
+  agent's bash tool refuses that variable along with the others that would
+  redirect it.
+- **A full connection list lets a silent one go.** With 64 connections open, a
+  new one takes the place of the connection that has gone longest without
+  sending its request line, and is closed without a frame only when all 64
+  have sent theirs.
+
+### Fixed
+
+- **A runaway provider reply is cut off.** Servo refuses a reply holding more
+  than 16 MiB of text, thinking, tool calls, and their data, more than 256
+  tool calls, a streamed reply that has sent more than 256 MiB, and a whole
+  reply longer than 16 MiB, and reads at most 1 MiB of an error body. Each
+  error says what was too much.
+- **A generated title is redacted.** The title from the summarizer is redacted
+  as a whole before it is cut to length, so a secret spanning the cut no longer
+  shows in part.
+- **An agent's nested edits are reviewed.** An agent that works in the checkout
+  rather than a worktree of its own no longer skips the review when the
+  repository is nested inside yours.
+- **Committing an agent's work has a time limit.** Each git command that
+  commits what an agent left uncommitted gets 120 seconds, so a stuck git no
+  longer holds up the agent's end, `agent stop`, or quit.
+- **Provider errors drop control characters.** A message from a provider is
+  cleared of control and bidirectional characters before its secrets are hidden
+  and before it is shown.
+- **Agent transcripts fence continuation lines.** Every line of an entry after
+  its first is indented, so text in an entry cannot read as another entry.
+- **A catalog provider on a loopback address is local.** `/provider add` treats
+  any `localhost` name or loopback address as a local provider, as it did
+  `localhost`, `127.0.0.1`, and `[::1]`.
+
+### Security
+
+- **Command names fold case as the file system does.** On macOS and Windows,
+  command names are compared in the full case fold the file system uses, so a
+  name holding a character such as `ß` or `ſ` matches the rule written for the
+  name it runs as.
+- **A question can't hide text.** A question, its title, and its choices that
+  hold control or invisible characters are refused, so what you read is all
+  there is to answer.
+- **Servo reads git's files without following links.** Git's own files in a
+  worktree are read only when they are plain files, and the sandbox no longer
+  lets a command write the lock file of a linked worktree.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added
@@ -1849,7 +1934,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/brandonburrus/servo/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/brandonburrus/servo/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/brandonburrus/servo/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/brandonburrus/servo/compare/v0.15.0...v0.16.0
