@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # servo rpc
 
-**Status**: Approved by the owner on 2026-12-24. What is marked *Proposed* waits for the owner. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Only `github.*` and what it adds to `workspaces.pulls`, marked *Proposed*, wait for the owner. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F157`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 The [session connection](protocols.md#session-connection) lets another process drive one session. An
@@ -120,7 +120,7 @@ with the reply in `answers`:
 | `stop_old` | A host too old to talk to, its version, and what it is doing | `stop_old`: `true` |
 | `locked` | The process that holds the session, when it is not a host | None |
 
-*Proposed*, for the [Mac app](mac-app.md):
+For the [Mac app](mac-app.md):
 
 - **`new` takes `chat: true`** in place of `cwd`, for a session [in a folder of its
   own](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md). A row of `sessions.list` says
@@ -155,7 +155,7 @@ with the reply in `answers`:
 
 ### About workspaces
 
-*Proposed.* A workspace is such a `root` with what the owner calls it.
+A workspace is such a `root` with what the owner calls it.
 
 | Method | Params | Answer |
 |---|---|---|
@@ -167,7 +167,8 @@ with the reply in `answers`:
   `sessions.make_project` refuses.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
-  the plugin is inactive there.
+  the plugin is inactive there. *Proposed*: the answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
+  `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
 - **They are kept in `~/.servo/workspaces.json`**, by root, as `grants.json` is. `icon` and `color` are
   names from fixed lists. An unknown one is shown as the default and kept as it is.
 - **The file joins the [protected paths](executors.md)**, so that no sandboxed command can give a folder
@@ -176,7 +177,7 @@ with the reply in `answers`:
 
 ### About files
 
-*Proposed.* These read a workspace for the owner, also before a session exists. They ask no trust,
+These read a workspace for the owner, also before a session exists. They ask no trust,
 because nothing of the project runs or reaches a model.
 
 | Method | Params | Answer |
@@ -201,7 +202,7 @@ because nothing of the project runs or reaches a model.
 
 ### About a session's records
 
-*Proposed.* What [`/inspect`](surfaces.md) shows, for a session that runs and for one that is stored.
+What [`/inspect`](surfaces.md) shows, for a session that runs and for one that is stored.
 It starts no host.
 
 | Method | Params | Answer |
@@ -216,7 +217,7 @@ closes none.
 
 ### Voice
 
-*Proposed.* [Voice input](voice.md) for a surface that is not the terminal. It belongs to this process
+[Voice input](voice.md) for a surface that is not the terminal. It belongs to this process
 and to no session.
 
 | Method | Params | Answer |
@@ -234,9 +235,23 @@ had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](
 refuses these calls from a page, so a phone that is signed in cannot turn on this machine's microphone.
 `voice.start` is for a person's click or key only.
 
+### About GitHub
+
+*Proposed.* [Signing in](github.md#signing-in) from an app. Each is refused with `not_available` when the `github` plugin is off.
+
+| Method | Params | Answer |
+|---|---|---|
+| `github.status` | none | `via`: `servo`, `gh`, or `none`; the `login` when there is one; and `choose_url`, where the owner picks repositories |
+| `github.sign_in` | none | `code`, `url`, and `expires_at`. The app shows the code and opens `url`. A second call ends the first |
+| `github.cancel`, `github.sign_out` | none | `{}` |
+
+- **`github.signed_in`** follows a sign-in, with the `login`, or with `failed`: `expired`, `denied`, or `unreachable`.
+- **`url` is always `https://github.com/login/device`.** Servo refuses any other address from the answer.
+- **No token is in an answer, an event, or a log.**
+
 ### About agents
 
-*Proposed.* The [definitions](subagents.md#definition-files) of the owner and of a project, for a settings page.
+The [definitions](subagents.md#definition-files) of the owner and of a project, for a settings page.
 
 | Method | Params | Answer |
 |---|---|---|
@@ -263,17 +278,17 @@ Each takes `cwd` or `handle` where the answer depends on the project.
 | `usage` | As `servo usage --json` |
 | `storage`, `storage.trim` | As [`servo storage`](storage.md) |
 | `doctor` | As `servo doctor --json` |
-| `changelog` (*proposed*) | The releases up to this version, each with its `version`, `date`, and entries: `kind`, `headline`, `text`, and `breaking` |
+| `changelog` | The releases up to this version, each with its `version`, `date`, and entries: `kind`, `headline`, `text`, and `breaking` |
 
-*Proposed*: **`config.set` and `config.unset` take `scope`**, `user` when left out, or `project` for the `.servo.json` at the
+**`config.set` and `config.unset` take `scope`**, `user` when left out, or `project` for the `.servo.json` at the
 project's root. That one:
 
 - **is refused with `untrusted`** for a project that is not trusted, and with the usual config error for a key that a
   project may not set or a value that is looser than the owner's. Nothing is written then.
 - **keeps the project trusted.** Servo compares the project's digest with the trusted one just before it writes, and
   stores the new digest only when its own change is all that differs. Otherwise the next start asks, as after any edit.
-  This is for an owner who edits in an app. A write by a command in a session still ends trust. It amends
-  [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md), so it gets an ADR once the owner agrees.
+  This is for an owner who edits in an app. A write by a command in a session still ends trust
+  ([ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md)).
 - **approves an MCP server** that it adds or changes, for that exact definition.
 
 ## The conversation as blocks
@@ -345,8 +360,8 @@ shows the same conversation.
 | `blob.read` | An attached file or an image, to show it |
 | `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |
 | `send_id?` in `send` and `steer` | An ID the client made, kept in the log. A second message with it is not sent, and gets the answer of the first |
-| `excerpts?` in `send` and `steer` | *Proposed*: [lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
-| `budget.set` | *Proposed*: `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
+| `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
+| `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
 | `data` for changes and cost | What `Changes` shows. They come with `F125`, as [planned](detached-sessions.md#the-connection). `Agents` reads the group `state` has |
 | `view.*` | The blocks above |

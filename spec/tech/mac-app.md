@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Approved by the owner on 2026-12-24 and changed by them on 2026-12-26. What is marked *Proposed* waits for the owner. Nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Only the sign-in to GitHub, marked *Proposed*, waits for the owner. Nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
 while they work elsewhere, or show changes and pictures as a window can. This app does, and is
@@ -25,8 +25,7 @@ owner before it is built. The app does everything the terminal does with a sessi
 about the terminal itself stays there: `/theme`, `/keybinds`, the title and status rows, and
 `servo run`.
 
-The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it looks. The canvas is
-still under review, and this spec says what it does.
+The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it looks, and this spec says what it does.
 
 ## The window
 
@@ -105,7 +104,7 @@ still under review, and this spec says what it does.
   the page for [storage](#storage).
 - **Rows do not move** while the pointer is over the sidebar.
 
-*Proposed*, for what the context menu does:
+What the context menu does:
 
 - **`Archive` hides a session at once**, with a line at the bottom of the sidebar that can undo it for 6 seconds. The
   menu's `Show` has `Archived`, which lists them dimmed, and [using one brings it back](session-library.md#archiving). A
@@ -136,8 +135,15 @@ A card beside a row says what the session is about without opening it. It has at
 
 A session whose branch has a pull request on GitHub shows that at the left of its row, with an icon for each
 state: draft, open, merged, and closed. The newest one counts when a branch has several. The number and state are on
-[the session's card](#a-card-about-a-session). *Proposed*: [Servo looks them up](rpc.md#about-workspaces) with the owner's `gh`, for trusted
-projects only, and a failed lookup shows nothing.
+[the session's card](#a-card-about-a-session).
+
+*Proposed*: Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted projects only, once the owner has
+[signed in](github.md#signing-in). Signing in is a choice, on the [first start](#how-it-looks-and-moves) or later in the settings.
+
+- **Without it nothing about pull requests is shown**: no icon, no filter, and no order by them. `Create from…` has `Sign in to
+  GitHub…` in the place of its pull requests, and that is the only reminder.
+- **A lookup that fails shows nothing** in the sidebar. The [page for GitHub](#github) says why.
+- **An existing `gh` login does as well.** Servo uses it when the owner has not signed in, and needs no `gh` otherwise.
 
 ### Workspaces
 
@@ -146,10 +152,10 @@ settings](#settings). The name starts as the
 folder's, the icon as a folder, and the color as gray. The color is on the icon, here and in
 the toolbar, and never on the name. A setting turns icons and colors off.
 
-- *Proposed*: **14 colors**, gray among them, each with a shade for light and for dark that has a
+- **14 colors**, gray among them, each with a shade for light and for dark that has a
   contrast of at least 4.5 to 1 on the sidebar.
-- *Proposed*: **74 icons** from [Lucide](https://lucide.dev), found by name in a field.
-- *Proposed*: **[Servo keeps them](rpc.md#about-workspaces)**, by the project's root, in the owner's
+- **74 icons** from [Lucide](https://lucide.dev), found by name in a field.
+- **[Servo keeps them](rpc.md#about-workspaces)**, by the project's root, in the owner's
   Servo home and never in the repository. So they are personal, and every surface can show them.
 
 ### Chats
@@ -160,7 +166,7 @@ empty folder of its own under `~/.servo/app/chats/`, without Git, which Servo ma
 ([ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
 
 **A chat can become a project.** `Make a project` stands in the toolbar where a session has its branch,
-and is in [search](#search-everything) too. *Proposed*:
+and is in [search](#search-everything) too.
 
 - **It asks for three things**, each with a default, so `Return` is enough: the name, which starts as the
   chat's title; the folder, which starts as that name in the folder last used for a project, or `~/Projects`; and
@@ -174,7 +180,7 @@ and is in [search](#search-everything) too. *Proposed*:
 
 `New project…` stands in the menu that picks a workspace, below those there are. It asks for the same three things as a
 chat that becomes a project, with the same defaults, and the name is empty. The folder is new and stays empty, and the
-session that is being written starts there. *Proposed*: [`workspaces.create`](rpc.md#about-workspaces).
+session that is being written starts there. [`workspaces.create`](rpc.md#about-workspaces) makes it.
 
 ### A new session
 
@@ -217,7 +223,7 @@ question for it, then the [guided setup](provider-setup.md) when no model is con
 says what is next, and a setup that is closed unfinished comes back to this page. The trust question
 has no button on `Return`. While the app reads the shell's environment, below, it says so.
 
-*Proposed*, how these pages work:
+How these pages work:
 
 - **`Folder`, `Trust`, `Provider`, and `Model`** stand at the top as breadcrumbs, and each one behind the owner can be
   opened again. A step that is not needed is left out, such as the provider when one is configured.
@@ -225,6 +231,10 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 - **The trust page lists what the folder brings**: its `.servo.json` and what that changes, MCP servers, skills, and agents.
 - **Providers whose key is in the shell, or that answer on this Mac, come first** and say so. A key can also be pasted. The app
   checks it with a request that costs nothing, and lists the models that the provider answers with.
+- *Proposed*: **the last step offers GitHub**, with `Sign in to GitHub…` and `Not now` side by side as equals. It says what signing in
+  is for and that Servo can only read. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
+  says who is signed in, and whether Servo can see the chosen folder's repository. If not, `Choose repositories…` opens
+  GitHub. `Start` works either way. The step is left out when `gh` is signed in already.
 - **It ends at the field for a new session**, with the folder and the model chosen.
 
 ## The conversation
@@ -285,7 +295,7 @@ agent, by message, or by model, and beside it what the chosen one cost, what tha
 `See each step` goes on to the [inspector](#the-inspector).
 
 **A session can have a budget.** The context's menu and the cost show what is spent of it, in the colors of the context, or
-offer to set one. *Proposed*: it is [set for this session alone](rpc.md#what-the-session-connection-gains), counts its
+offer to set one. It is [set for this session alone](rpc.md#what-the-session-connection-gains), counts its
 agents, and stops a turn as the [limits](config.md) in the config do. A session starts with the limit of the config.
 
 ### Undo
@@ -296,7 +306,7 @@ and time, and shows for the chosen one which files change and how, each open to 
 
 ### Forks
 
-*Proposed*, for [forks in a worktree of their own](fork-worktrees.md):
+For [forks in a worktree of their own](fork-worktrees.md):
 
 - **`Fork from here` forks at once** when the files are as they were at the end of that turn. Otherwise a dialog asks whether the
   fork gets the files as they were then or as they are now, with the files that changed since, each open to its lines.
@@ -318,7 +328,7 @@ keeps the answer, and `Put in message` copies it to the field. It can be asked w
 Replies and Markdown files are drawn the same way: GitHub's Markdown, with tables, task lists, alerts, footnotes,
 strikethrough, and `#123` as a link in a project on GitHub.
 
-- *Proposed*: **a `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
+- **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
   app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
   fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it
   does not parse. A diagram wider than its place scrolls and can be opened in a window.
@@ -385,7 +395,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   back.
 - **A file opens in the owner's editor** from its row, at the line in view.
 
-*Proposed*: **background jobs** are behind their own button in the toolbar, each with its output and a
+**Background jobs** are behind their own button in the toolbar, each with its output and a
 button that stops it, because they go on whatever the panel shows.
 
 ## The inspector
@@ -412,7 +422,7 @@ panel, and reads only. It shows as much as the terminal's:
 `Cmd+,` opens a window of its own, with a field that finds a setting on any page. A change applies at
 once, and one that waits for the next session says so.
 
-*Proposed*, the pages:
+The pages:
 
 | Page | Holds | For one project |
 |---|---|---|
@@ -422,6 +432,7 @@ once, and one that waits for the next session says so.
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | Yes, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |
+| [GitHub](#github) (*proposed*) | Signing in and out, and which workspaces' repositories Servo can see | No |
 | Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | Only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | Only lower |
 | Agents | [The owner's agents](#agents), and how many run and how deep | On the workspace's page |
@@ -455,10 +466,20 @@ sessions until one is started there. It deletes nothing.
 - **An MCP server is added step by step**: its name, whether it runs on the web or on this Mac, its address or command, and
   how it signs in. Servo connects and shows what the server offers before anything is saved.
 
+### GitHub
+
+*Proposed*. Signed out, the page says what signing in is for and has `Sign in…`, with the code and `Copy and open GitHub` as on the
+first start. Signed in, it has:
+
+- **The account, with `Sign out`**, and that Servo can read pull requests and issues and change nothing. When Servo uses the login of
+  `gh`, it says so, and has `Sign in…` in place of `Sign out`.
+- **The repository of each trusted workspace** that has one on GitHub, and whether its pull requests are shown. A private one that Servo
+  cannot see has `Choose…`, which opens the page on GitHub where the owner picks repositories. It says that an owner of an
+  organization may have to agree there. The app looks again when its window is in front.
+
 ### Agents
 
 The page lists the owner's [definitions](subagents.md#definition-files), and each workspace's page those of its project.
-*Proposed*:
 
 - **`New agent` asks for** a name, when to use it, the model, whether it can change files (`Yes`, `In a worktree`, or `No`), a cost
   to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too, or from a
@@ -468,7 +489,7 @@ The page lists the owner's [definitions](subagents.md#definition-files), and eac
 
 ### Storage
 
-*Proposed*, for [the limits on what sessions take](storage.md):
+For [the limits on what sessions take](storage.md):
 
 - **The page opens with the total** against the limit, and how much of it is restore points, full command output, job logs,
   conversations, and the rest.
@@ -481,7 +502,7 @@ The page lists the owner's [definitions](subagents.md#definition-files), and eac
 
 ### What is new
 
-*Proposed*. `/changelog`, a search, and the settings open a window with every version up to the one in use, the newest first,
+`/changelog`, a search, and the settings open a window with every version up to the one in use, the newest first,
 and [its entries](surfaces.md) by headline under what is new, changed, and fixed. A breaking change is marked. A search
 goes through every version. After an update `What's new` stands beside `Settings` in the sidebar until it was opened. Nothing opens
 by itself.
@@ -511,7 +532,7 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
   terminal would show, and `Yes, once` is not offered. With previews on, the command is in the
   notification, which the terminal's never are. That is a change to
   [visibility](visibility.md#notifications) for this app only.
-- *Proposed*: **the answers are in the notification's `Options` menu**, where macOS puts more than one. A question shows its
+- **The answers are in the notification's `Options` menu**, where macOS puts more than one. A question shows its
   choices there with `Something else…`, which opens a field in the notification, as `Reply…` does.
 - **An answer that comes too late**, because the question was answered elsewhere or the turn was
   stopped, changes nothing, and the app says so.
@@ -520,7 +541,7 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 
 - **The menu bar item** shows how many sessions need the owner, and a mark while any works. Its menu
   lists those sessions, and opens one with a click. It can be turned off.
-- *Proposed*, the item is the cog of Servo's logo: plain when nothing works, with a dot while a session does, and with
+- **It is the cog of Servo's logo**: plain when nothing works, with a dot while a session does, and with
   a number when sessions need the owner. The menu has `Needs you`, with what each session asks, then `Working`, then
   `New session`, `Quick window`, `Open Servo`, `Settings…`, and `Quit Servo`.
 - **A shortcut that works in every app** opens a small window. The owner chooses it the first time,
@@ -530,7 +551,7 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
   also opens the session. When something is in the way, such as a folder that is not trusted or no
   model, it stays open with the text and says what to do. A session that waits for an approval
   offers `Open` there, and cannot be approved from it.
-- *Proposed*: **the list has the sessions that need the owner or work**, then a new session in each workspace or in
+- **The list has the sessions that need the owner or work**, then a new session in each workspace or in
   `Chats`. The shortcut is recorded in the quick window itself, which the menu opens before there is one. A shortcut that
   macOS uses is refused with the reason, and the settings can change it later.
 - **The app stays in the menu bar** when its last window closes, so both go on working. A setting
@@ -585,7 +606,8 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 
 ## Privacy
 
-The app sends nothing anywhere but to the update address. It has no analytics and no crash
+The app sends nothing anywhere but to the update address and, once the owner signs in, to GitHub, which then learns which
+repositories they ask about. It has no analytics and no crash
 reporting. A crash leaves a report on the Mac, and a menu item shows it.
 
 ## The release after the first
@@ -612,6 +634,7 @@ and act only by opening the app.
 | A project's folder is gone | Its sessions can be read. A message to one says which folder is missing |
 | A file is too large to show, is no text, or is gone | Says which, in place of its text. A picture is shown |
 | Lines were attached and the file changed since | They are sent as they were seen, and marked as out of date |
+| GitHub does not answer, or the sign-in ended | Shows no pull requests, and the page for GitHub says which, with `Sign in…` |
 | The microphone was refused, or another Servo uses it | Says which, and opens the place in System Settings |
 | A dropped file cannot be attached | It is not added, and the reason of [terminal attachments](terminal-attachments.md#failure-modes) is shown at the field |
 | A session's host crashes | Says so in the conversation, and opens it again on a click |
@@ -659,7 +682,7 @@ meet the scrolling target before the rest is built on it.
 | Being asked | Each kind; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a click in the first 500 ms; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
 | Notifications | Each row; a command that just fits and one that just does not, on macOS 26 and 27; previews hidden; locked; too late; a second question for the same session; a session in front; permission denied |
 | Quick window | From a full-screen app; no shortcut chosen; one that macOS uses; a new session and an old one; an untrusted folder; a session that waits for an approval |
-| First start | No provider, no folder, both; a new project; only a chat; a key from the shell, a pasted one, a wrong one; setup closed halfway; from the disk image |
+| First start | No provider, no folder, both; GitHub signed in, left out, cancelled, with a code that ran out, and with a repository that Servo cannot see; a new project; only a chat; a key from the shell, a pasted one, a wrong one; setup closed halfway; from the disk image |
 | Carrying Servo | No other `servo`, an older one, a newer one; the link; a login shell that hangs, prints, or fails |
 | Release | Both processors; a notarized app opened on a Mac that never saw it; an update from the version before; an update with a wrong signature is refused |
 | Access | Everything by keyboard; VoiceOver; larger text; more contrast; reduced motion; light and dark |
@@ -678,6 +701,7 @@ only when the app or the protocol changes, within the 10 minute cap.
 | Sessions are grouped by workspace | The owner's choice, after the Copilot app. Other groupings are one menu away |
 | Full parity, voice and the inspector included, in the first release | The owner's choice. Nothing has to be looked up in a terminal |
 | The file tree is there before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
+| Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
 | Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | A card has a fixed place and is slow to press | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |

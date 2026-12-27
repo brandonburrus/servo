@@ -92,7 +92,7 @@ the paste stays text and the refusal is shown. A paste into a question's answer 
 
 ## Lines of a file
 
-*Proposed*, for the [Mac app](mac-app.md), and open to every surface. The owner selects lines of a text
+Planned for the [Mac app](mac-app.md), and open to every surface. The owner selects lines of a text
 file or of a change, and they go with the next message.
 
 - **The surface sends what the owner saw**: `excerpts` [{`path`, `first`, `last`, `text`, `old?`}] in `send`
