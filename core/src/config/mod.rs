@@ -2,8 +2,9 @@
 //!
 //! Layers, lowest first: the user file, every project `.servo.json` from the
 //! repository root down to the working directory, the `SERVO_*` overrides, the
-//! `-c key=value` overrides, and the dedicated flags such as `-m`. Objects merge key by key; scalars and arrays replace. The
-//! full rules are in `spec/tech/config.md`.
+//! `-c key=value` overrides, and the dedicated flags such as `-m`. Objects merge key by key; scalars and arrays replace. What a
+//! user file or `-c` sets under `experimental` is applied within its own layer, below that
+//! layer's root. The full rules are in `spec/tech/config.md`.
 //!
 //! Two decisions are load-bearing and worth stating here:
 //!
@@ -22,6 +23,7 @@ mod diagnose;
 mod edit;
 mod entries;
 mod error;
+mod experimental;
 mod extract;
 mod facts;
 mod files;
@@ -79,6 +81,7 @@ pub use diagnose::{
     ProviderDiagnosis, RoleDiagnosis, diagnose,
 };
 pub use error::{ConfigError, ProjectTrustGate};
+pub use experimental::PluginsCheck;
 pub use facts::KnownFacts;
 pub(crate) use facts::published;
 pub use keys::{display as key_text, parse_value};

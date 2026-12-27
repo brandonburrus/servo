@@ -135,9 +135,31 @@ pub fn check_user_settings(
     source: &Path,
     settings: &Value,
 ) -> Result<PromptSetup, ConfigError> {
+    experimental::refuse_unreleased(settings, source)?;
+    schema::check_layer(settings, source, false)?;
+    let nothing = Value::Object(Map::new());
+    let applied = experimental::apply(sources, &nothing, settings.clone(), source);
+    check_layered(sources, source, applied.value, applied.origins)
+}
+
+/// [`check_user_settings`] of settings whose `experimental` block was applied already.
+pub(super) fn check_applied(
+    sources: &Sources,
+    source: &Path,
+    settings: &Value,
+) -> Result<PromptSetup, ConfigError> {
     schema::check_layer(settings, source, false)?;
     let mut origins = Origins::new();
     files::collect_origins(settings, &mut Vec::new(), source, &mut origins);
+    check_layered(sources, source, settings.clone(), origins)
+}
+
+fn check_layered(
+    sources: &Sources,
+    source: &Path,
+    settings: Value,
+    origins: Origins,
+) -> Result<PromptSetup, ConfigError> {
     let env: BTreeMap<String, String> = sources
         .env
         .iter()
@@ -149,13 +171,14 @@ pub fn check_user_settings(
         scope: ConfigScope::User,
         path: source.to_path_buf(),
         value: settings.clone(),
+        origins: origins.clone(),
     }];
     let candidate = Sources {
         env,
         ..sources.clone()
     };
     let layers = Layers {
-        value: settings.clone(),
+        value: settings,
         origins,
         sources: only.to_vec(),
         skipped: Vec::new(),

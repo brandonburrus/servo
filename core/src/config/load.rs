@@ -35,6 +35,7 @@ pub(super) fn override_layer(overrides: &[Override]) -> Result<(Value, Origins),
     for item in overrides {
         insert_at(&mut layer, &item.key, item.value.clone());
     }
+    experimental::refuse_unreleased(&layer, source)?;
     schema::check_layer(&layer, source, false)?;
     let mut origins = Origins::new();
     files::collect_origins(&layer, &mut Vec::new(), source, &mut origins);
@@ -338,14 +339,16 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
 
     let mut merged_from = Vec::new();
     if let Some(path) = &sources.user_config
-        && let Some((layer, layer_origins)) = files::read_layer(path, false)?
+        && let Some((layer, _)) = files::read_layer(path, false)?
     {
+        let layer = experimental::apply(sources, &merged, layer, path);
         merged_from.push(files::LayerSource {
             scope: ConfigScope::User,
             path: path.clone(),
-            value: layer.clone(),
+            value: layer.value.clone(),
+            origins: layer.origins.clone(),
         });
-        files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
+        files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
 
     let mut project_layers = Vec::new();
@@ -397,6 +400,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
             scope: ConfigScope::Project,
             path: layer.path.clone(),
             value: layer.value.clone(),
+            origins: layer.origins.clone(),
         });
         files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
@@ -404,15 +408,18 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
     // `-c` is the person's own command line, above every file: it is not
     // narrowed as a project is, and it may set user-only keys.
     if sources.overrides.iter().any(|item| !item.key.is_empty()) {
-        let (layer, layer_origins) = override_layer(&sources.overrides)?;
+        let (layer, _) = override_layer(&sources.overrides)?;
+        let source = Path::new(OVERRIDE_SOURCE);
+        let layer = experimental::apply(sources, &merged, layer, source);
         // Nearest of all, so a plugin that applies its own precedence between files
         // sees what the command line said as the last word.
         merged_from.push(files::LayerSource {
             scope: ConfigScope::User,
-            path: PathBuf::from(OVERRIDE_SOURCE),
-            value: layer.clone(),
+            path: source.to_path_buf(),
+            value: layer.value.clone(),
+            origins: layer.origins.clone(),
         });
-        files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
+        files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
     }
     Ok(Layers {
         value: merged,

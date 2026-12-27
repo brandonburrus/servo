@@ -114,14 +114,17 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Close every finding of the security review.
   - [ ] Record the first benchmark baseline.
   - [ ] Install a release binary, complete first run, and update it.
-- [ ] **M14 — Mac app.** Work in Servo all day from a native Mac app. **Requires:** `F27`, `F66`, `F67`, `F86`, `F157`, `F158`.
+- [ ] **M14 — Mac app.** Work in Servo all day from a native Mac app, with GitHub in it and in the terminal. **Requires:** `F27`, `F59`, `F66`, `F67`, `F86`, `F95`, `F157`, `F158`.
   The designs are the [Mac app](../tech/mac-app.md) and [`servo rpc`](../tech/rpc.md), which every later app uses too. Their tests are the acceptance test. The session connection (`F65`) ships earlier, with detached sessions.
+  [GitHub sign-in and mentions](../tech/github.md) (`F95`) come before the app, which offers the sign-in. Auto-merge (`F59`) needs a design before it is built.
   **Exit gate:**
   - [ ] Start, steer, interrupt, and finish a real change in the app, with the same session open in the terminal.
   - [ ] See every session that needs an answer, and answer one from a notification.
   - [ ] Install a signed release, and update it.
   - [ ] Start a session from Shortcuts and from Finder, and see what is working in a widget.
   - [ ] Inspect a session's events and requests.
+  - [ ] Resolve GitHub issue and PR mentions.
+  - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.
   - [x] Apply a theme.
 - [ ] **M15 — Automations.** Start or wake a session on a schedule or a trigger, inside the owner's limits. **Requires:** `F100`.
   The design is [automations](../tech/automations.md). Its tests are the acceptance test. Attaching over SSH (`F137`) is assigned here and does not gate the milestone.
@@ -154,14 +157,12 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
   - [ ] Install one package in the Agent Plugins format and one in Claude Code's, and use a skill, an MCP server, and a hook of each.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
-- [ ] **M20 — Workflows and review.** Run reviewable workflows, auto-merge, web search, and GitHub mentions. **Requires:** `F56`, `F58`, `F59`, `F95`.
-  Auto-merge and web search each need a design before they are built.
+- [ ] **M20 — Workflows and web search.** Run reviewable workflows, and search the web. **Requires:** `F56`, `F58`.
+  Web search needs a design before it is built.
   Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
-  - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.
   - [ ] Search the web and read a page inside the network policy.
-  - [ ] Resolve GitHub issue and PR mentions.
 - [ ] **M21 — Platforms.** Run with Linux and container sandboxes, and on more clouds. **Requires:** `F39`, `F40`, `F130`.
   Cloud sessions (`F138`) are a proposal. Native Windows runtime (`F41`), its distribution (`F120`), and an app for it (`F161`) are optional, come last, and do not gate.
   **Exit gate:**

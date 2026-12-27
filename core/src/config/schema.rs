@@ -1590,12 +1590,17 @@ const ROOTS: &[Entry] = &[
         doc(Unset, "What the terminal surfaces show."),
         TUI,
     ),
-    // Opaque by design: nothing inside it is validated.
+    // Open by design: `experimental.rs` applies what this build takes of it.
     entry(
         "experimental",
         UserOnly,
         Restart,
-        doc(Unset, "Any object. Servo reads nothing in it."),
+        doc(
+            Unset,
+            "The same settings as the root of the file, and ones that are still experimental. \
+             The root wins over them, and one that this version of Servo does not take is \
+             ignored.",
+        ),
         Node::OpenObject(&[]),
     ),
     entry(

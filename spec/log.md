@@ -5,6 +5,13 @@
 - [Usage records](tech/usage-records.md) (`F188`, `F189`, planned) bring `/usage` closer to a provider's bill, as the owner asked: `/btw`,
   titles, and requests that were cut off are recorded, the last with an estimate ([ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)). A deleted
   session leaves its token counts ([ADR-0116](adr/0116-usage-outlives-its-session.md)).
+- GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
+  by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
+- Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`
+  are delivered, and with them `F75`. All five files are attested, crates.io accepted the sign-in for all 31 crates, and the install script put
+  it on Linux and macOS.
+- [`experimental`](tech/config.md#experimental-settings) in the user config mirrors the root of the file and ignores what a build does not take
+  (`F190`, [ADR-0117](adr/0117-experimental-mirrors-the-config.md)), as the owner asked. New settings live there until their feature is released.
 - `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
   ([agent mentions](tech/agent-mentions.md), `F178`). Two mentions of one agent ask for two. The owner dropped the line that went straight
   to an agent after trying it, because the name alone, or a task that needs the conversation, is as common. `NameSource` takes
