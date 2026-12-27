@@ -6,10 +6,10 @@ Usage: record-golden-log.py [--binary target/debug/servo] [--out-dir DIR]
 Runs the built binary headless against a scripted model on loopback, with its own
 HOME, then resumes and renames the session. The log is written to
 `core/tests/fixtures/logs/<version>.jsonl` with the session id, paths, and the
-prompt and reply hashes replaced by the placeholders the store tests expect. The
-version comes from the binary and must match the workspace, so a stale build is
-refused, and an existing fixture is never overwritten: it is what that release
-wrote. The release skill runs this while preparing the release PR.
+prompt, reply, and tool list hashes replaced by the placeholders the store tests
+expect. The version comes from the binary and must match the workspace, so a stale
+build is refused, and an existing fixture is never overwritten: it is what that
+release wrote. scripts/prepare-release.py runs this for the release pull request.
 """
 
 from __future__ import annotations
@@ -64,11 +64,13 @@ def scrub(log: str, session: str, home: str) -> str:
     log = log.replace(session, SESSION_ID).replace(home, "/work")
     prompts = dict.fromkeys(re.findall(r'"system_prompt_sha256":"(\w+)"', log))
     replies = dict.fromkeys(re.findall(r'"reply_sha256":"(\w+)"', log))
-    if len(prompts) != 1 or len(replies) != len(REPLIES):
+    tools = dict.fromkeys(re.findall(r'"tools_blob":"sha256:(\w+)"', log))
+    if len(prompts) != 1 or len(replies) != len(REPLIES) or len(tools) != 1:
         fail(
-            f"expected 1 prompt and {len(REPLIES)} replies, found {len(prompts)} and {len(replies)}"
+            f"expected 1 prompt, {len(REPLIES)} replies, and 1 tool list, "
+            f"found {len(prompts)}, {len(replies)}, and {len(tools)}"
         )
-    for digest, letter in zip([*prompts, *replies], "abcd", strict=True):
+    for digest, letter in zip([*prompts, *replies, *tools], "abcde", strict=True):
         log = log.replace(digest, letter * 64)
     return log
 
