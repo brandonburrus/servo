@@ -161,6 +161,8 @@ fn git_write_denied(workspace: &Path) -> Vec<PathBuf> {
         // A linked worktree's pointer back at its checkout.
         if dir.join("commondir").is_file() {
             denied.push(dir.join("gitdir"));
+            // git reads it to list worktrees, and fails on some of what can be there.
+            denied.push(dir.join("locked"));
         }
     }
     denied
@@ -273,7 +275,7 @@ pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
         [
             format!("^{dir}/worktrees(/[^/]+)?$"),
             format!(
-                "^{dir}/worktrees/[^/]+/(config\\.worktree|config|hooks|commondir|gitdir)(/.*)?$"
+                "^{dir}/worktrees/[^/]+/(config\\.worktree|config|hooks|commondir|gitdir|locked)(/.*)?$"
             ),
         ]
     };
