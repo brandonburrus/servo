@@ -286,7 +286,7 @@ tasks:
       - python3 scripts/roadmap.py spec
 
   spec:lint:
-    desc: Check roadmap IDs, checkboxes, relative links, and roadmap line length
+    desc: Check roadmap IDs, checkboxes, relative links, roadmap line length, and the acceptance test list
     cmds:
       - python3 scripts/spec-lint.py spec
 

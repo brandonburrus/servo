@@ -1,5 +1,16 @@
 # Log
 
+## 2026-12-27
+
+- Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
+  `task spec:lint` fails when one has none (`F61`). Seven behaviors had no test and got one. The `#` references wait for `F95`.
+- A command that is stopped takes what it started with it. Its background programs ignored the interrupt and kept running when
+  `bash` exited before the grace period ended, which one of the new tests showed ([shell](tech/agent-loop.md)).
+- A request whose connection drops before the response begins is [retried](tech/providers.md). It ended the turn, which another
+  of the new tests showed.
+- Two lines of the [requirements](product/requirements.md) follow what shipped: a command block never names the file its output was
+  saved to, and a session whose log cannot be written ends and says how to resume it.
+
 ## 2026-12-26
 
 - The [system prompt](tech/agent-loop.md#system-prompt) closes with what a reply may be written in, GFM markdown with

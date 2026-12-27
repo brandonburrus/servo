@@ -4,8 +4,8 @@
 Full verification belongs to CI (``.github/workflows/ci.yml``). Locally the
 compile cost is what hurts, so this script maps the diff against the merge base
 to workspace crates, adds the crates that depend on them, and runs clippy and
-nextest for that set only. Formatting stays unconditional because it costs less
-than checking whether it is needed.
+nextest for that set only. Formatting and the spec lint stay unconditional because
+they cost less than checking whether they are needed.
 
 Anything that can change how every crate is built (manifests, the lockfile, the
 toolchain, the Taskfile, the CI workflow, this directory) adds the audits and
@@ -34,6 +34,10 @@ GLOBAL_FILES = (
     "deny.toml",
     "ruff.toml",
 )
+
+# What costs less to run than to decide on. `spec:lint` is here because renaming a Rust
+# test can break the list of acceptance tests in `spec/`.
+ALWAYS = (["cargo", "fmt", "--all", "--check"], ["task", "spec:lint"])
 
 # The parts of `task verify` that read those paths and build little.
 GATE_TASKS = ("deny", "machete", "deps:rule", "invariants")
@@ -161,7 +165,7 @@ def with_dependents(selected: set[str], dependents: dict[str, set[str]]) -> set[
 
 def plan(global_change: bool, direct: set[str], selected: set[str]) -> list[list[str]]:
     """Return the commands that verify ``selected``, the changed crates and their dependents."""
-    commands = [["cargo", "fmt", "--all", "--check"]]
+    commands = [*ALWAYS]
     if global_change:
         commands += [["task", name] for name in GATE_TASKS]
     if not selected:
