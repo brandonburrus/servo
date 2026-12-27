@@ -41,6 +41,10 @@ fn main() -> std::process::ExitCode {
     if std::env::var_os("FIXTURE_COPIES").is_none() {
         servo_agent::host_from_itself();
     }
+    if let Ok(releases) = std::env::var("FIXTURE_RELEASES") {
+        let release = std::env::var_os("FIXTURE_FROM_SOURCE").is_none();
+        servo_agent::releases_from(releases, release);
+    }
     servo_agent::notify_by_name();
     // The surface over a connection serves its session itself.
     let served = std::env::var_os("FIXTURE_CONNECTION").is_some();

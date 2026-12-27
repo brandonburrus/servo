@@ -218,12 +218,12 @@ without the archived editions) in a `Docs` job on every pull request and push to
 `main`. The ruleset on `main` requires it, so a failure blocks a merge. The full
 check, archives included, runs weekly and before a deployment. The separate
 `Deploy docs` workflow checks and deploys the site when a GitHub release is
-published, checking out the release tag, or on manual dispatch with a chosen
+published (not a prerelease), checking out the release tag, or on manual dispatch with a chosen
 ref. It builds `docs/dist` and publishes it with GitHub Pages actions to the
 `github-pages` environment. The custom domain comes from `docs/public/CNAME`;
 repository Pages settings must keep `getservo.dev` as the custom domain.
 
-The site will also serve `install.sh` (`F75`, [distribution and updates](distribution.md#the-install-script)).
+The site also serves `install.sh` from `docs/public/` (`F75`, [distribution and updates](distribution.md#the-install-script)).
 
 ## Out of scope
 

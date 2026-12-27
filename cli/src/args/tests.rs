@@ -3849,6 +3849,44 @@ fn storage_reads_its_options_and_refuses_what_does_not_fit_together() {
 }
 
 #[test]
+fn update_and_uninstall_read_their_options() {
+    let parsed = |line: &str| {
+        parse_invocation(line.split_whitespace().map(OsString::from))
+            .map(|invocation| invocation.command)
+            .map_err(|fail| fail.message())
+    };
+    for version in ["0.21.0-rc.1", "v0.21.0-rc.1"] {
+        assert_eq!(
+            parsed(&format!("update --version {version} --yes --json")),
+            Ok(Command::Update(UpdateArgs {
+                check: false,
+                version: Version::parse("0.21.0-rc.1"),
+                yes: true,
+                json: true,
+            }))
+        );
+    }
+    assert_eq!(
+        parsed("uninstall --data --dry-run --yes"),
+        Ok(Command::Uninstall(UninstallArgs {
+            data: true,
+            dry_run: true,
+            yes: true,
+        }))
+    );
+    for (line, problem) in [
+        ("update --version newest", "not a version"),
+        ("update --version ../0.20.0", "not a version"),
+        ("update --check --version 0.20.0", "together"),
+        ("update 0.20.0", "0.20.0"),
+        ("uninstall --force", "--force"),
+    ] {
+        let refused = parsed(line).expect_err(line);
+        assert!(refused.contains(problem), "{line}: {refused}");
+    }
+}
+
+#[test]
 fn sessions_are_archived_and_brought_back_by_their_ids() {
     for (verb, archived) in [("archive", true), ("unarchive", false)] {
         assert_eq!(

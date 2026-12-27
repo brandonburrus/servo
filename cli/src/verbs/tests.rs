@@ -424,6 +424,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::StorageTrim,
         HelpTopic::Docs,
         HelpTopic::Completions,
+        HelpTopic::Update,
+        HelpTopic::Uninstall,
         HelpTopic::Config,
         HelpTopic::ConfigGet,
         HelpTopic::ConfigSet,
@@ -505,6 +507,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::StorageTrim => "storage trim",
             HelpTopic::Docs => "docs",
             HelpTopic::Completions => "completions",
+            HelpTopic::Update => "update",
+            HelpTopic::Uninstall => "uninstall",
             HelpTopic::Config => "config",
             HelpTopic::ConfigGet => "config get",
             HelpTopic::ConfigSet => "config set",
@@ -896,6 +900,8 @@ const LINES: &[&str] = &[
     "docs use/sessions",
     "docs --grep sandbox",
     "completions zsh",
+    "update --check",
+    "uninstall --dry-run",
 ];
 
 /// The commands that only hand off to a sub-command when none is named.

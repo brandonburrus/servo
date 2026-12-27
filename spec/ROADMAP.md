@@ -90,7 +90,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M10 | Agent visibility | open | none |
 | M11 | Providers | open | `F185` |
 | M12 | Session management | open | none |
-| M13 | Hardening and release | open | `F62`, `F75`, `F76`, `F129` |
+| M13 | Hardening and release | open | `F62`, `F75`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F157`, `F158` |
 | M15 | Automations | open | `F100` |
 | M16 | Web interface | open | `F71` |
@@ -111,13 +111,11 @@ Every open feature, by priority, with deferred ones last:
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F75](roadmap/open/e10-release.md) | Distribution and first run | P2 | M13 |  |
-| [F76](roadmap/open/e10-release.md) | Self-update | P2 | M13 | `F75`, `F136` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
 | [F174](roadmap/open/e02-cli.md) | Hooks outside a session | P3 | M12 | `F170` |
 | [F178](roadmap/open/e05-plugins.md) | Agent mentions | P3 | M12 | `F54`, `S229` |
-| [F173](roadmap/open/e10-release.md) | Uninstall | P3 | M13 | `F76` |
 | [F177](roadmap/open/e05-plugins.md) | Trust covers whole skills | P3 | M13 | `F37`, `F49` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
@@ -177,7 +175,7 @@ Each count links to the file that holds those features:
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [5](roadmap/open/e10-release.md) | [4](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [6](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
