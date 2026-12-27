@@ -138,15 +138,15 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
   - Each explicitly configured role resolves and validates its provider and credentials; an error names `model.<role>` and the file that supplied it. Project files may set all roles.
   - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
-- **Session titles.** `session.auto_title` (boolean, default `true`; user and project layers may set it) sends the first message of a session that starts from nothing to the summarizer role for a title of a few words. The request goes to `model.summarizer`, which falls back to the default model, through `Config::resolve_role`: a summarizer on the provider the default model uses is served from the same endpoint, overrides included, and one on another provider keeps its own endpoint and key, because `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe the default role. With `false` no request is made. A resumed or forked session and a child session are never titled. See [sessions](sessions.md).
+- **Session titles.** `session.auto_title` (boolean, default `true`; user and project layers may set it) sends the first message of a session that starts from nothing to the summarizer role for a title of a few words. The request goes to `model.summarizer`, which falls back to the default model, through `Config::resolve_role`: a summarizer on the provider of the owner's own default model is served from the overridden endpoint, and one on another provider keeps its own endpoint and key, because `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe that provider. With `false` no request is made. A resumed or forked session and a child session are never titled. See [sessions](sessions.md).
 - **A lost terminal.** `session.on_disconnect` (`detach`, the default, `finish_turn`, or `stop`; user layer only) says what a session in a process of its own does [when its last terminal is lost](detached-sessions.md#when-the-terminal-is-lost). It is read at that moment, so a session that runs follows a change to it.
 - **A question with nobody there.** `session.on_ask_detached` (`wait`, the default, `refuse`, or a time in `s`, `m`, or `h` such as `10m`; user layer only) says what such a session does with [a question while no terminal is attached](detached-sessions.md#while-nobody-is-attached). A time is a whole number above zero. It is read each time the last terminal goes.
 - **Environment overrides.**
   - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer`, `decision`, and `permissions` roles remain in effect.
-  - `SERVO_BASE_URL` overrides the resolved provider's `base_url`; `SERVO_API_KEY_ENV` overrides its key source (`api_key_env` or `api_key_secret`).
+  - `SERVO_BASE_URL` overrides `base_url` and `SERVO_API_KEY_ENV` the key source (`api_key_env` or `api_key_secret`) of one provider: that of the owner's own default model, which is `SERVO_MODEL`, else `model.default` from `-m`, `-c`, or the user config. A project file, a command, an agent definition, or `/model` choosing a model on another provider does not move them to it. An owner who names no default and defines no provider has only the environment to define one with, so they apply to the provider the session starts on.
   - `SERVO_THEME` is the environment layer of the top-level `theme` key: it takes any theme name, an empty value counts as unset, and it beats the config files and yields to `-c theme=...` ([Themes](#themes)).
   - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file. An environment-only provider may stand in for the selected default role; a different explicitly configured role still needs a provider defined in config (or supplied by the environment only when it matches the selected default).
-  - Under `SERVO_BASH`, `servo run` refuses a set `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_CONFIG`, `SERVO_HOME`, `SERVO_LOG_LEVEL`, or `SERVO_THEME` before reading configuration or starting a run (`$NAME is not available from a bash tool call`). Commands that do not start a run, such as `servo doctor` and `servo usage`, still honor these variables ([surfaces](surfaces.md#command-structure)).
+  - Under `SERVO_BASH`, `servo run` refuses a set `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_MODELS_DEV_URL`, `SERVO_CONFIG`, `SERVO_HOME`, `SERVO_LOG_LEVEL`, or `SERVO_THEME` before reading configuration or starting a run (`$NAME is not available from a bash tool call`). Commands that do not start a run, such as `servo doctor` and `servo usage`, still honor these variables ([surfaces](surfaces.md#command-structure)).
 - **Environment variable inventory.** This is the complete list of environment variables Servo reads or sets. A new environment variable is a configuration-contract change: it requires owner approval before implementation and must be added to this inventory in the same change. No additional variables are planned; future secret references resolve through existing provider credential variables or a named credential source without adding named variables.
 
   Config and runtime controls, read from the process environment:
@@ -156,8 +156,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   | `SERVO_CONFIG` | Replaces the user config file path (`~/.servo/config.json`). |
   | `SERVO_HOME` | Replaces `~/.servo` for config, sessions, history, logs, the keybinds file, and user theme files. An empty value counts as unset. |
   | `SERVO_MODEL` | Overrides `model` (or only the default role when `model` is a role object). |
-  | `SERVO_BASE_URL` | Overrides the resolved provider's `base_url`. |
-  | `SERVO_API_KEY_ENV` | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`); its value names another environment variable, it is not the key itself. |
+  | `SERVO_BASE_URL` | Overrides the `base_url` of the provider of the owner's own default model. |
+  | `SERVO_API_KEY_ENV` | Overrides that provider's key source (`api_key_env` or `api_key_secret`); its value names another environment variable, it is not the key itself. |
   | `SERVO_LOG_LEVEL` | Overrides `logging.level` for the local log only. Empty counts as unset; an invalid value is an error. It never affects OTLP or `include_content`. |
   | `SERVO_THEME` | The environment layer of `theme`: names a built-in theme or a file in the themes directory. An empty value counts as unset; an unknown or unloadable name is a configuration error. |
   | `SERVO_MODELS_DEV_URL` | Replaces the URL the models.dev catalog is fetched from (`https://models.dev/api.json`). An empty value turns the fetch off. |
@@ -417,7 +417,8 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   explicit name. Any other key
   is an error. With `worktree.disabled: true`, `servo run --worktree` is refused
   naming the plugin and `worktree.auto` has no effect. A project layer sets the
-  entry only with a trust grant, like any plugin entry.
+  entry only with a trust grant, like any plugin entry, and `root` and `snapshots`
+  are user-only.
 - **Checkpoint settings** (`F52`, [ADR-0034](../adr/0034-checkpoints-plugin.md)) are
   the `checkpoints` plugin's entry, with three keys. `checkpoints.max_file_size` (`F135`), default `"50MiB"`, is
   the largest file a checkpoint captures. `checkpoints.max_history`, the

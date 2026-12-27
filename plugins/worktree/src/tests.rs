@@ -1,4 +1,4 @@
-use servo_agent_sdk::{Contributions, HookPoint};
+use servo_agent_sdk::{Contributions, HookPoint, NarrowRule};
 
 use super::*;
 
@@ -70,4 +70,16 @@ fn settings_it_does_not_have_stop_the_registration() {
     let error = registered(serde_json::json!({"root": "relative"})).unwrap_err();
     assert!(error.to_string().contains("worktree.root"), "{error}");
     assert!(registered(serde_json::json!({"unknown": 1})).is_err());
+}
+
+#[test]
+fn where_worktrees_go_and_how_many_snapshots_are_kept_are_the_owners_to_say() {
+    let manifest = super::plugin().manifest();
+    assert_eq!(
+        manifest.narrow[..],
+        [
+            NarrowRule::user_only("root"),
+            NarrowRule::user_only("snapshots")
+        ]
+    );
 }

@@ -23,6 +23,27 @@ pub use path_glob::{PathGlob, PathMatcher, PathPlaces};
 /// than it needs, never looser.
 pub const NAMES_IGNORE_CASE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
+/// `letter` in the form command names are compared in where case is ignored.
+/// The fold is the full one, as a file system that ignores case makes it, so one
+/// letter can come to several.
+fn folded_case(letter: char) -> impl Iterator<Item = char> {
+    letter
+        .to_lowercase()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+}
+
+/// `name` as two names are compared where the file system ignores case, and as
+/// written where it does not.
+#[must_use]
+pub fn folded_name(name: &str) -> String {
+    if NAMES_IGNORE_CASE {
+        name.chars().flat_map(folded_case).collect()
+    } else {
+        name.to_owned()
+    }
+}
+
 /// What one entry says about one kind of access to the files its glob names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

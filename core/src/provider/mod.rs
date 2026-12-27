@@ -16,14 +16,16 @@ mod probe;
 mod responses;
 mod systemone;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
+use futures::stream::{BoxStream, StreamExt};
 use servo_agent_sdk::{
-    ContentPart, DecisionFactory, Error, ListedModel, ModelListFormat, ModelOffers, Provider,
-    ProviderEndpoint, ProviderFactory, Result, SecretError, SecretStore, SecretValue,
+    ContentPart, DecisionFactory, Error, ListedModel, ModelDelta, ModelListFormat, ModelOffers,
+    Provider, ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result,
+    SecretError, SecretStore, SecretValue,
 };
 
 use crate::config::{
@@ -105,6 +107,95 @@ pub(crate) fn takes_google_response_format(api: &str, base_url: &str) -> bool {
         })
 }
 
+/// The most one reply may hold: its text, reasoning, tool calls, and the data that
+/// goes with them. Several times what the longest reply a model gives comes to.
+const MAX_REPLY_BYTES: usize = 16 << 20;
+
+/// The most tool calls one reply may hold.
+const MAX_REPLY_TOOL_CALLS: usize = 256;
+
+/// `stream`, ending in an error once the reply holds more than Servo keeps. Every
+/// provider a config names is read through this, the built-in ones and a plugin's.
+pub(crate) fn bounded_reply(
+    stream: BoxStream<'static, Result<ModelDelta>>,
+) -> BoxStream<'static, Result<ModelDelta>> {
+    let state = (stream, ReplySize::default(), false);
+    Box::pin(futures::stream::unfold(
+        state,
+        |(mut stream, mut size, over)| async move {
+            if over {
+                return None;
+            }
+            let item = stream.next().await?;
+            let refused = item.as_ref().ok().and_then(|delta| size.add(delta));
+            match refused {
+                Some(why) => Some((Err(ProviderError::Decode(why).into()), (stream, size, true))),
+                None => Some((item, (stream, size, false))),
+            }
+        },
+    ))
+}
+
+#[derive(Default)]
+struct ReplySize {
+    bytes: usize,
+    /// A call is told apart by its place in the reply or by its id: one API gives
+    /// each call a place, and another gives several the same one.
+    places: HashSet<u32>,
+    ids: HashSet<String>,
+}
+
+impl ReplySize {
+    /// Count `delta`, and say why the reply is refused when it is one too many.
+    fn add(&mut self, delta: &ModelDelta) -> Option<String> {
+        let opaque = |data: &Option<ProviderOpaque>| {
+            data.as_ref().map_or(0, |data| json_bytes(data.value()))
+        };
+        let bytes = match delta {
+            ModelDelta::Text(text) => text.text.len() + opaque(&text.opaque),
+            ModelDelta::Reasoning(thought) => thought.text.len() + opaque(&thought.opaque),
+            ModelDelta::ToolCall {
+                index,
+                id,
+                name,
+                arguments,
+                opaque: data,
+            } => {
+                self.places.insert(*index);
+                if let Some(id) = id {
+                    self.ids.insert(id.as_str().to_owned());
+                }
+                if self.places.len().max(self.ids.len()) > MAX_REPLY_TOOL_CALLS {
+                    return Some(format!(
+                        "the reply holds more than {MAX_REPLY_TOOL_CALLS} tool calls"
+                    ));
+                }
+                name.as_ref().map_or(0, String::len)
+                    + arguments.as_ref().map_or(0, String::len)
+                    + opaque(data)
+            }
+            _ => 0,
+        };
+        self.bytes = self.bytes.saturating_add(bytes);
+        (self.bytes > MAX_REPLY_BYTES)
+            .then(|| format!("the reply holds more than {MAX_REPLY_BYTES} bytes"))
+    }
+}
+
+/// About how many bytes `value` comes to as JSON.
+fn json_bytes(value: &serde_json::Value) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(json_bytes).sum(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| key.len() + json_bytes(value))
+            .sum(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
+    }
+}
+
 /// Which replies' thinking a request may send back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ThinkingRule {
@@ -143,24 +234,54 @@ const GOOGLE_URL: &str = "https://generativelanguage.googleapis.com/v1";
 /// How long the TCP/TLS connection may take to establish.
 pub(crate) const CONNECT_TIMEOUT_S: u64 = 15;
 
-static SHARED_HTTP_CLIENT: std::sync::OnceLock<std::result::Result<reqwest::Client, String>> =
-    std::sync::OnceLock::new();
+type SharedClient = std::sync::OnceLock<std::result::Result<reqwest::Client, String>>;
 
-/// The one HTTP client of every provider, sharing connection pools and TLS sessions
-/// across rebuilds, model switches, and background requests.
+static SHARED_HTTP_CLIENT: SharedClient = std::sync::OnceLock::new();
+
+/// The client for a server on this machine, which no proxy stands in front of.
+static DIRECT_HTTP_CLIENT: SharedClient = std::sync::OnceLock::new();
+
+/// The one HTTP client of every provider at `base_url`, sharing connection pools and
+/// TLS sessions across rebuilds, model switches, and background requests. A request
+/// to this machine takes no proxy, so that what it carries stays here.
 ///
 /// Only construction is shared; the connect timeout is fixed here and each
 /// request keeps its own response deadlines.
-pub(crate) fn shared_http_client() -> Result<reqwest::Client, String> {
-    SHARED_HTTP_CLIENT
+pub(crate) fn shared_http_client(base_url: &str) -> Result<reqwest::Client, String> {
+    let direct = is_loopback_url(base_url);
+    let shared = if direct {
+        &DIRECT_HTTP_CLIENT
+    } else {
+        &SHARED_HTTP_CLIENT
+    };
+    shared
         .get_or_init(|| {
-            reqwest::Client::builder()
+            let builder = reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_S))
-                .redirect(same_origin_redirects())
-                .build()
-                .map_err(|error| error.to_string())
+                .redirect(same_origin_redirects());
+            let builder = if direct { builder.no_proxy() } else { builder };
+            builder.build().map_err(|error| error.to_string())
         })
         .clone()
+}
+
+/// Whether `url` names a server on this machine: `localhost`, or a loopback address.
+#[must_use]
+pub fn is_loopback_url(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// The most redirects one request follows.
@@ -1201,7 +1322,11 @@ impl Provider for LazyProvider {
         wire: servo_agent_sdk::WireRequest,
         cancel: servo_agent_sdk::CancellationToken,
     ) -> Result<servo_agent_sdk::BoxStream<'static, Result<servo_agent_sdk::ModelDelta>>> {
-        self.read().await?.send(wire, cancel).await
+        self.read()
+            .await?
+            .send(wire, cancel)
+            .await
+            .map(bounded_reply)
     }
 }
 

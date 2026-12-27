@@ -225,6 +225,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         listings: _,
         overridden: _,
         key_env_named: _,
+        env_provider: _,
         reviewer,
         owner_extra_body,
     } = one;

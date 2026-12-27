@@ -13,7 +13,7 @@ use servo_agent_sdk::resolve_links;
 use super::find::{FindWord, read_find};
 use super::git;
 use super::line::{LineCommand, Text, Word};
-use super::options::{Grammar, all};
+use super::options::{Grammar, all, leading};
 use super::tools::Tools;
 
 /// How far a command gets on its own.
@@ -398,6 +398,13 @@ fn accepts(accepts: &Accepts, arguments: &[Word]) -> bool {
         }),
         Accepts::Find => read_find(arguments)
             .is_some_and(|words| words.iter().all(|word| matches!(word, FindWord::Looks))),
+        Accepts::Options(grammar, Operands::One) => {
+            // Options are read up to the first operand, as BSD tools read them.
+            leading(arguments, grammar).is_some_and(|(_, at)| {
+                let given = &arguments[at..];
+                given.len() <= 1 && given.iter().all(Word::is_one)
+            })
+        }
         Accepts::Options(grammar, operands) => {
             let Some(read) = all(arguments, grammar) else {
                 return false;
@@ -406,7 +413,8 @@ fn accepts(accepts: &Accepts, arguments: &[Word]) -> bool {
             match operands {
                 Operands::Any => true,
                 Operands::None => given.is_empty(),
-                Operands::One => given.len() <= 1 && given.iter().all(|word| word.is_one()),
+                // Read above.
+                Operands::One => false,
                 Operands::Formats => given
                     .iter()
                     .all(|word| word.text != Text::Number && word.lead().starts_with('+')),

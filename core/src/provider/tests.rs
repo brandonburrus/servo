@@ -13,7 +13,13 @@ use servo_agent_sdk::{
 use crate::config::{KeySource, Sources, load};
 use crate::session::Providers;
 
-use super::{ChatCompletionsFactory, ConfiguredProviders, resolve_key};
+use futures::StreamExt;
+use servo_agent_sdk::{CallId, ModelDelta, TextDelta};
+
+use super::{
+    ChatCompletionsFactory, ConfiguredProviders, MAX_REPLY_BYTES, MAX_REPLY_TOOL_CALLS,
+    bounded_reply, is_loopback_url, resolve_key,
+};
 
 #[derive(Default)]
 struct MemoryStore {
@@ -1289,7 +1295,12 @@ fn a_switched_model_takes_the_response_format_of_the_address_it_is_sent_to() {
         reasoning.dialect.google_response_format
     };
     assert!(newer(&[]));
-    assert!(!newer(&[("SERVO_BASE_URL", "http://gateway.test/v1")]));
+    // The variable describes the default's provider, which this one is not.
+    assert!(newer(&[("SERVO_BASE_URL", "http://gateway.test/v1")]));
+    assert!(!newer(&[
+        ("SERVO_MODEL", "google/gemini"),
+        ("SERVO_BASE_URL", "http://gateway.test/v1"),
+    ]));
 }
 
 /// A plugin's provider that answers for its models without a network.
@@ -1503,4 +1514,145 @@ fn a_server_that_needs_no_key_is_sent_none() {
     assert_eq!(sent["authorization"], "Bearer sk-1");
     let error = super::bearer("sk\n1").expect_err("not a header value");
     assert!(!error.to_string().contains("sk"), "{error}");
+}
+
+/// What [`bounded_reply`] lets through of `deltas`: how many, and the refusal.
+async fn bounded(deltas: Vec<ModelDelta>) -> (usize, Option<String>) {
+    let stream = Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)));
+    let mut stream = bounded_reply(stream);
+    let mut passed = 0;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(_) => passed += 1,
+            Err(error) => return (passed, Some(error.to_string())),
+        }
+    }
+    (passed, None)
+}
+
+#[tokio::test]
+async fn a_reply_that_holds_too_much_ends_in_an_error() {
+    let half = ModelDelta::Text(TextDelta::new("x".repeat(MAX_REPLY_BYTES / 2)));
+    let fits = vec![half.clone(), half.clone()];
+    assert_eq!(bounded(fits).await, (2, None));
+
+    let (passed, refused) = bounded(vec![half.clone(), half.clone(), half]).await;
+
+    assert_eq!(passed, 2);
+    assert!(refused.expect("refused").contains("bytes"));
+}
+
+#[tokio::test]
+async fn a_reply_with_too_many_tool_calls_ends_in_an_error() {
+    // One place each, and then one place with an id each.
+    for by_place in [true, false] {
+        let call = |nth: usize| ModelDelta::ToolCall {
+            index: if by_place {
+                u32::try_from(nth).expect("small")
+            } else {
+                0
+            },
+            id: Some(CallId::new(format!("call-{nth}"))),
+            name: Some("bash".to_owned()),
+            arguments: None,
+            opaque: None,
+        };
+        let fits = (0..MAX_REPLY_TOOL_CALLS).map(call).collect();
+        assert_eq!(bounded(fits).await, (MAX_REPLY_TOOL_CALLS, None));
+
+        let over = (0..=MAX_REPLY_TOOL_CALLS).map(call).collect();
+        let (passed, refused) = bounded(over).await;
+
+        assert_eq!(passed, MAX_REPLY_TOOL_CALLS);
+        assert!(refused.expect("refused").contains("tool calls"));
+    }
+}
+
+#[test]
+fn only_an_address_of_this_machine_is_loopback() {
+    for here in [
+        "http://localhost:1234/v1",
+        "http://LOCALHOST./v1",
+        "http://127.0.0.1/v1",
+        "http://127.1.2.3:80",
+        "http://[::1]:8080/v1",
+    ] {
+        assert!(is_loopback_url(here), "{here}");
+    }
+    for away in [
+        "http://127.0.0.1:80@example.test/v1",
+        "http://localhost.example.test/v1",
+        "http://127.0.0.1.example.test",
+        "https://api.example.test/v1",
+        "not a url",
+    ] {
+        assert!(!is_loopback_url(away), "{away}");
+    }
+}
+
+#[tokio::test]
+async fn a_configured_provider_is_read_through_the_reply_limit() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("binds");
+    let address = listener.local_addr().expect("has an address");
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accepts");
+        let mut asked = [0_u8; 4_096];
+        let _ = socket.read(&mut asked).await;
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
+        let _ = socket.write_all(head.as_bytes()).await;
+        let event = format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{}\"}}}}]}}\n\n",
+            "x".repeat(512 << 10)
+        );
+        for _ in 0..=MAX_REPLY_BYTES / (512 << 10) {
+            if socket.write_all(event.as_bytes()).await.is_err() {
+                return;
+            }
+        }
+        let _ = socket.write_all(b"data: [DONE]\n\n").await;
+    });
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{"model": {{"default": "local/qwen"}}, "providers": {{"local": {{"base_url": "http://{address}", "api_key_env": "K"}}}}}}"#
+        ),
+    )
+    .expect("write the config");
+    let sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("K", "k");
+    let config = load(&sources, None).expect("loads");
+    let provider = ConfiguredProviders::new(config, sources.env, None)
+        .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>])
+        .lazy_primary()
+        .expect("builds");
+    provider.prepare().await.expect("prepares");
+    let request = servo_agent_sdk::ModelRequest::new(
+        String::new(),
+        vec![servo_agent_sdk::Message::user("hello".to_owned())],
+        Vec::new(),
+        serde_json::Map::new(),
+        None,
+        false,
+        servo_agent_sdk::Media::default(),
+    );
+    let wire = provider.encode(&request).expect("encodes");
+
+    let mut reply = provider
+        .send(wire, servo_agent_sdk::CancellationToken::new())
+        .await
+        .expect("sends");
+
+    let mut last = None;
+    while let Some(item) = reply.next().await {
+        last = Some(item);
+    }
+    let error = last.expect("an outcome").expect_err("refused").to_string();
+    assert!(error.contains("the reply holds more than"), "{error}");
 }
