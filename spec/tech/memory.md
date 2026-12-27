@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 # Memory
 
 **Status**: Approved by the owner on 2026-12-27, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F131`) · **Decisions**: [ADR-0118](../adr/0118-memory-is-the-owners-and-the-model-keeps-it.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F131`) · **Decisions**: [ADR-0122](../adr/0122-memory-is-the-owners-and-the-model-keeps-it.md)
 
 A memory is one short note that a later session is better off knowing, such as the port that staging listens on. The model keeps its
 memories itself. They belong to the owner and live in the Servo home, never in the repository.
@@ -106,7 +106,7 @@ A run that a stranger can start could otherwise be asked to list the owner's not
   projects/api-3f9c2a71b04e/
     project.json            # the folder this belongs to
     staging-port.md
-    used.json               # when each note was last read
+    used.json               # when each note was last read and listed, and which sessions needed it
     changes.jsonl           # what each change replaced
     waiting/                # with memory.approve: what waits for the owner
 ```
@@ -163,11 +163,39 @@ In every project:
 - **It is there once.** A resume does not repeat it, also when notes changed since. After a compaction or a drop that removed it, the next turn
   adds the current one. A note saved in a
   session is not added to that session, which knows it already.
-- **It has room for 8 KiB**, about 55 lines. When there are more, the ones that were read or changed longest ago are left out, and counted
-  in the last line. The owner's own notes are left out last.
+- **It has room for 8 KiB**, about 55 lines of full length. When there are more, [the most needed ones](#which-notes-are-listed) are listed, and the last line counts the others.
 - **A note for every project names where it was saved**, so one that came from the wrong place can be seen.
 - **Nothing is deleted for want of use.** A fact that is rarely needed is often the one that is costly to lose.
 - **With no notes there is no message.**
+
+### Which notes are listed
+
+When all notes fit, all are listed. When they do not, code fills the room in this order:
+
+1. **The owner's own notes.**
+2. **Important ones**, in at most 4 KiB. They are rarely needed and costly to forget, such as "No releases until 2027-01-05". The owner marks them, and so does reflection.
+3. **The others by points**, the most first. Notes with the same points go by when they were last read or changed, the latest first.
+
+About a tenth of the room (800 bytes) is kept from all three for **notes that would not be listed otherwise**: first those saved in the last 14 days, then those that were listed longest ago. A note that nobody sees
+cannot show that it is needed.
+
+[Reflection](reflection.md#which-memories-were-needed) finds out what a session needed. Each session gives a note the points of one row, the highest:
+
+| In that session | Points |
+|---|---|
+| The note was not listed, and would have prevented a mistake or a repeated explanation | 4 |
+| It was not listed, and the model found and used it | 2 |
+| It was listed and used | 1 |
+| It was not needed | 0 |
+
+- **Points halve every 60 days.** A note loses its place only when others are needed more, and never because a single session had no use for it.
+- **Without reflection there are no points**, so the notes that were read or changed last are listed. This is also so for a new project.
+- **No model sorts the list.** The same notes and points always give the same list, and `/memory` can say why a note is in it.
+- **Points belong to a project**, also those of a note for every project. What one repository needs does not change the list of another.
+- **A note keeps its points when its text changes.** One that was joined from two has the points of both, each session counted once.
+- **An order is no edit.** It changes no text and removes nothing, so `memory.approve` does not hold it, and it is not among the changes that a session is told of.
+
+The points, the 60 days, and the two shares of the room are first guesses, to be set with real sessions.
 
 ## Configuration
 
@@ -223,16 +251,16 @@ A save is a component of the Transcript Rollup, after `loaded <N> skills`:
 A [page to look through](../DESIGN.md#a-page-to-look-through):
 
 ```text
-╭ Memory ──────────────────────────────────────────────── 18 memories · api ─╮
+╭ Memory ──────────────────────────────────────────────── 71 memories · api ─╮
 │ To approve                         │ Staging is on port 8443               │
 │ › staging-port    replaces one     │ was: Staging is on port 8080          │
 │                                    │                                       │
 │ This project                       │ It moved when the proxy was replaced. │
-│   release-freeze                   │                                       │
-│   db-fixtures     not in the index │ Saved by the model on Dec 27          │
-│                                    │ From: Swap the proxy                  │
-│ In every project                   │                                       │
-│   pr-descriptions                  │                                       │
+│   release-freeze  important        │ Listed: needed in 4 sessions, last on │
+│   db-fixtures     not listed       │ Dec 20                                │
+│                                    │                                       │
+│ In every project                   │ Saved by the model on Dec 27          │
+│   pr-descriptions                  │ From: Swap the proxy                  │
 ╰────────────────────────────────────────────────────────────────────────────╯
  Enter Approve  d Decline  e Edit  / Search  Ctrl+K More  Esc Close
 ```
@@ -244,7 +272,11 @@ A [page to look through](../DESIGN.md#a-page-to-look-through):
 | `e` | Edits it |
 | `u` | Brings back what the last change to it replaced, a removed one included |
 | `m` | Moves it between this project and every project |
+| `i` | Marks it as important, or takes the mark off. Reflection does not change what the owner set |
 | `o` | Opens the session it came from |
+
+**When not all notes fit, the details say why this one is listed or not:** `Listed: yours`, `Listed: important`, `Listed: needed in 4 sessions, last on Dec 20`, `Listed: read on Dec 20`, `Listed: new`,
+`Listed: not seen for a while`, or `Not listed: others were needed more`.
 
 Removing asks nothing, since `u` undoes it. What was replaced or removed is kept for 90 days, however many changes come after it.
 
@@ -264,6 +296,7 @@ from a `bash` call, where `memory` is.
 | A page or a file gets the model to save something false | The help forbids it, and the transcript shows each save. **It can still happen.** A note has no authority, names its session, and can be undone. `approve: model` is for an owner who wants more |
 | One bad repository reaches all the others with `--everywhere` | An untrusted project has no memory. The transcript and the index say that a note is for every project, and from where. **A trusted one can still do it** |
 | A misled session wipes the notes | It cannot change the owner's own, changes at most 20, and what it replaced is kept for 90 days |
+| A misled session pushes notes out of the list | It can only give points to others, and each note once. The owner's and the important ones stay, a search finds the rest, and `/memory` shows what is not listed |
 | A stranger who can start an automation reads or writes notes | It gets no notes then, and never writes |
 | A note carries a secret to every later session | A secret that Servo knows refuses the save. One it does not know can be saved, though the help forbids it |
 | A repository reads or changes notes | The `macos` sandbox closes the folder to commands. **Without a sandbox nothing does.** Notes never come from the repository |
@@ -276,7 +309,7 @@ from a `bash` call, where `memory` is.
 |---|---|
 | Text that a plugin adds at the start of a conversation. The host adds it when the conversation holds none of that plugin's: at the first message, and at the turn after it was removed | The start hook only observes, runs again on each resume, and does not run after a compaction. The record is the one that `F184` brings for configured handlers |
 | `plugins` among the protected names of the Servo home | A plugin's protected folder is inside one session today |
-| `MemoryStore` in the SDK: list, read, write, and remove, with who did it | Reflection edits memory, and plugins depend on nothing but the SDK. The `memory` plugin registers it, commands and pages reach it through the session, and it is absent when the plugin is off. It is no wall between built-in plugins |
+| `MemoryStore` in the SDK: list, read, write, and remove, with who did it, and what a session needed | Reflection edits memory, and plugins depend on nothing but the SDK. The `memory` plugin registers it, commands and pages reach it through the session, and it is absent when the plugin is off. It is no wall between built-in plugins |
 | The project's identity, from the host | Only core checks that a repository lists a worktree |
 | What started the session and the turn, for a command | Only `depth` tells an agent today. `source` is planned for [`servo rpc`](rpc.md), and needs a value for a run that a `bash` call started |
 | `memory` among the commands that run [without a question](permissions.md) | It writes outside the session, so it would be asked about |
@@ -296,7 +329,8 @@ from a `bash` call, where `memory` is.
 | Area | Cases |
 |---|---|
 | Saving | New, replaced, and removed; two sessions at once; a note that changed since it was read; past each limit; a known secret; invisible characters |
-| Index | None, some, and more than fit; which are left out; a resume, a fork, and after a compaction; the system prompt's digest stays the same after a save |
+| Index | None, some, and more than fit; a resume, a fork, and after a compaction; the system prompt's digest stays the same after a save |
+| Which are listed | Each of the three groups too large for the room; equal points; no points at all; new ones and ones not seen for a while; the same session read twice; a note that was changed, joined, or removed; a note for every project that only one project needs; each reason in `/memory`; the mark taken off by the owner |
 | Who | An agent, a run of an automation and one that anybody can start, a turn from outside in the owner's session, `servo run` with and without `--no-session`, a read-only session, an untrusted project |
 | Names | A path, a link, a line break in `<about>`, a `by: owner` line in the text |
 | Projects | Two worktrees of one repository; a `.git` file that names a repository which does not list it; two clones; outside git; a folder that was moved |

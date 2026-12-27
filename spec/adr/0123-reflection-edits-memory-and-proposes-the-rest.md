@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0119: Reflection edits memory by itself, and proposes every other change"
+title: "ADR-0123: Reflection edits memory by itself, and proposes every other change"
 description: A reflection plugin learns from finished sessions; it changes the owner's memory without asking, and a change to the project only after the owner has read and accepted it, which keeps the project trusted.
 tags: [spec, adr, plugins, memory, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
-# ADR-0119: Reflection edits memory by itself, and proposes every other change
+# ADR-0123: Reflection edits memory by itself, and proposes every other change
 
 **Status**: Proposed
 **Date**: 2026-12-27
@@ -36,7 +36,9 @@ happened and suggest the change. It reads what an attacker may have written, tho
    that the owner types in an app. Here a model wrote it, so the page has to show all of it before it can be accepted. It matters for skills and `.servo.json`, since trust does not cover context files.
 9. **What is wrong outside the project can be corrected there**, such as a ticket. An accepted suggestion starts a session that has that one MCP server and nothing else, and Servo asks again
    with the exact change, in every permission mode, because others see it under the owner's name.
-10. **It runs by itself only when the owner turns that on.** It sends past sessions to a model and costs money.
+10. **It says which memories a session needed**, and code orders the list from that. An order changes no text, so nobody is asked.
+11. **The owner chooses what it may change**, with `reflection.changes`. A lesson whose kind is off goes to another place that can carry it, or is dropped.
+12. **It runs by itself only when the owner turns that on.** It sends past sessions to a model and costs money.
 
 [Reflection](../tech/reflection.md) is the full contract.
 
@@ -65,4 +67,4 @@ happened and suggest the change. It reads what an attacker may have written, tho
 
 ## Related
 
-[Reflection](../tech/reflection.md) · [Memory](../tech/memory.md) · [ADR-0118](0118-memory-is-the-owners-and-the-model-keeps-it.md)
+[Reflection](../tech/reflection.md) · [Memory](../tech/memory.md) · [ADR-0122](0122-memory-is-the-owners-and-the-model-keeps-it.md)

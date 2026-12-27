@@ -158,7 +158,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Install one package in the Agent Plugins format and one in Claude Code's, and use a skill, an MCP server, and a hook of each.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and web search.** Run reviewable workflows, and search the web. **Requires:** `F56`, `F58`.
-  Reflection (`F191`), which also suggests workflows, is assigned here, after them, and does not gate the milestone.
+  Reflection (`F194`), which also suggests workflows, is assigned here, after them, and does not gate the milestone.
   Web search needs a design before it is built.
   Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**

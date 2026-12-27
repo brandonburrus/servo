@@ -2,12 +2,14 @@
 
 ## 2026-12-27
 
-- [Memory](tech/memory.md) (`F131`, [ADR-0118](adr/0118-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
-  (`F191`, [ADR-0119](adr/0119-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
+- [Memory](tech/memory.md) (`F131`, [ADR-0122](adr/0122-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
+  (`F194`, [ADR-0123](adr/0123-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
   itself. `memory.approve` holds the model's changes, reflection's, both, or none, which is the default. Reflection edits memory without asking and proposes every
   other change: to context files, in the kinds that hold most of a project's instructions, and also skills, permissions, hooks, workflows for work that the owner directs by hand, and agent definitions for
   a helper that they keep describing. It can also offer to correct a ticket that the owner found wrong. One correction is enough,
-  also one that the model made itself, and what the owner declines is not suggested again. It comes after workflows (`F58`). The owner approved memory with its screens. Reflection waits for their review.
+  also one that the model made itself, and what the owner declines is not suggested again. When not all memories fit in the list of a new session, the ones that earlier
+  sessions needed are listed, which reflection finds out and code puts in order.
+  `reflection.changes` limits it to some kinds of change, such as memory only. It comes after workflows (`F58`). The owner approved memory with its screens. Reflection waits for their review.
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`

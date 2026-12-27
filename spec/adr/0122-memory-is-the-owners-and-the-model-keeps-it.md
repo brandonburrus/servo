@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0118: Memory belongs to the owner, and the model keeps it"
+title: "ADR-0122: Memory belongs to the owner, and the model keeps it"
 description: A memory plugin lets the model write short notes for later sessions without asking, outside the repository, in a message that has no authority; whose changes wait for approval is a setting.
 tags: [spec, adr, plugins, memory]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
-# ADR-0118: Memory belongs to the owner, and the model keeps it
+# ADR-0122: Memory belongs to the owner, and the model keeps it
 
 **Status**: Proposed
 **Date**: 2026-12-27
@@ -28,7 +28,8 @@ works, and keeps them until somebody removes them.
 3. **A new session gets one line for each note, as a message** in the `report` role. A note has no more authority than an agent's answer.
    An untrusted project gets none, and runs that strangers can start get none and write none.
 4. **Nothing is deleted because it went unused.** What does not fit in the list is still found by a search.
-5. **Memory and [reflection](0119-reflection-edits-memory-and-proposes-the-rest.md) are two plugins.** Memory costs next to nothing and works alone.
+   Code fills the list with what earlier sessions needed, which [reflection](0123-reflection-edits-memory-and-proposes-the-rest.md) finds out. No model sorts it.
+5. **Memory and [reflection](0123-reflection-edits-memory-and-proposes-the-rest.md) are two plugins.** Memory costs next to nothing and works alone.
    Reflection asks a model and costs money.
 
 [Memory](../tech/memory.md) is the full contract.

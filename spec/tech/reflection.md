@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 # Reflection
 
 **Status**: Draft for the owner's edits, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F191`) · **Decisions**: [ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0123](../adr/0123-reflection-edits-memory-and-proposes-the-rest.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
 [memory](memory.md), and the files in the project that tell an agent how to work.
@@ -53,6 +53,7 @@ A pass by itself reads at most three sessions, the newest first. It stops when S
 ```jsonc
 "reflection": {
   "auto": false,
+  "changes": ["memory", "context_files", "skills", "agents", "workflows", "permissions", "hooks", "outside"],
   "model": "anthropic/claude-haiku-5-5",   // else model.summarizer, else model.default
   "day_cost": 1                            // USD
 }
@@ -62,6 +63,37 @@ Until the feature is released, this stands under [`experimental`](config.md#expe
 `reflection` and shown by `/usage`.
 
 `day_cost` counts everything of the day in UTC, as `/usage` does, `/reflect` included, over all running Servos. It does not count toward the limit of the session that is open. The most that a request can cost is taken from it before it is sent. When it is used up, `auto` waits for the next day, and `/reflect` says so and asks.
+
+### What it may change
+
+**`changes` lists the kinds of change that reflection may make or suggest.** All are on by default. An owner who wants it for their memories only writes `["memory"]`, and one who cares about the project's
+files `["context_files", "skills"]`.
+
+| Value | Turns on |
+|---|---|
+| `memory` | [Editing memory](#editing-memory), and finding out [which memories were needed](#which-memories-were-needed) |
+| `context_files` | Lines in context files, and their [upkeep](#upkeep-of-context-files) |
+| `skills` | New and changed skills, and their upkeep |
+| `agents`, `workflows` | [Agent definitions](#a-helper-that-could-be-an-agent-file) and [workflows](#work-that-could-be-a-workflow) |
+| `permissions`, `hooks` | `deny` and `ask` entries, and hooks |
+| `outside` | Updates of [what is wrong outside the project](#something-wrong-outside-the-project) |
+
+- **Code holds to it.** The model is told only of the kinds that are on, and an answer of another kind is dropped. What serves no kind that is on is not read and not asked about.
+- **A lesson whose kind is off takes the next one that is on and can carry it**, or none:
+
+  | Off | Goes instead to |
+  |---|---|
+  | `permissions`, `hooks` | A line in a context file, else a memory |
+  | `context_files` | A memory of this project |
+  | `outside` | A memory, when the owner typed the correction |
+  | `skills`, `agents`, `workflows` | Nothing. A note does not carry a job of several steps |
+  | `memory` | Nothing. What is true for the owner only does not belong in a file that others read |
+
+  A memory still needs [evidence that a memory may rest on](#enough-to-go-on), so nothing is saved this way that could only be suggested before.
+- **Turning a kind off declines nothing.** What waits of that kind leaves `/reflect`, and comes back when the kind is on again within its time.
+- **An empty list and an unknown value are refused.** `reflection.disabled` turns the plugin off.
+
+### Who receives the text
 
 **Who receives the text is said first.** Turning `auto` on, and the first `/reflect`, name the provider that `model` belongs to, and do so again when that changes.
 
@@ -75,6 +107,7 @@ Until the feature is released, this stands under [`experimental`](config.md#expe
 | The model's replies | Whole |
 | Commands | The command, and whether it passed or failed |
 | What commands, MCP servers, and pages returned | **Not read.** Some of it can still be repeated in a reply or a command |
+| Its memories | The lines that the session started with, and which ones it opened |
 | Permission questions that the owner said no to, with their reason, and what `/undo` took back | The command, the reason, and the names of the files |
 | Thinking, agents' answers, and text from scripts | Never |
 
@@ -199,7 +232,7 @@ An observation rests on one of these, and names where it stands:
 
 ## Which kind of change
 
-The first row that fits decides:
+The first row that fits decides, among the kinds that [are on](#what-it-may-change):
 
 | # | The lesson | Becomes | Asks |
 |---|---|---|---|
@@ -298,6 +331,20 @@ Reflection may add, correct, join, and remove memories, through the same store a
 - **With [`memory.approve`](memory.md#configuration) at `reflection` or `both`, its edits wait** for the owner.
 - **Without the `memory` plugin**, such lessons are dropped and the rest works.
 
+### Which memories were needed
+
+A session starts with a list of memories, and [not all of them may fit](memory.md#which-notes-are-listed). Reflection finds out which ones a session needed, so that the next list is a better one. **Reflection says what
+was needed, and code makes the order**, because a model that sorted the list would do it differently each time and could not say why.
+
+- **It is part of the call that observes**, and no request of its own. That call gets the lines that were listed, and up to 20 that were not: code picks those that share the most words with what the owner sent and the
+  commands that ran.
+- **Code knows what the session was given and what it opened.** The model says which memories were of use, and names a quote or a command for each. Code looks these up, as for a lesson.
+- **A mistake that an unlisted memory would have prevented counts most.** The lesson is known already, so it is not saved again, and the memory moves up. The evidence is the same as for a [correction](#enough-to-go-on).
+- **For "listed and used", a reply is evidence too.** A wrong answer moves one memory up a little, and saves nothing. A memory can also be of use without a trace, so one that seems unused loses nothing.
+- **A mistake in spite of a listed memory gives no points.** The rank was not the problem, so the lesson goes on, and a line or a stronger kind can come of it.
+- **Reflection marks a memory as important** when the owner said that forgetting it is costly, or when forgetting it led to something that cannot be undone, such as a release. It marks this project's memories only, not
+  the owner's own, and never again one where the owner took the mark off.
+
 ## Upkeep of context files
 
 Reflection also reads the files that the [`context_files`](extensions.md) plugin loads, and the project's own skills, without a session as the reason. It looks for:
@@ -310,6 +357,8 @@ Reflection also reads the files that the [`context_files`](extensions.md) plugin
 | A file longer than what is loaded of it, so that its end is not loaded | Code |
 | A line that the owner contradicted in a session | The model, with the owner's words |
 | A skill whose description would not be found for the job it does | The model, only when sessions show it was missed |
+
+It covers context files and skills as far as [`changes`](#what-it-may-change) has them, and with neither, `/reflect files` says that both are off.
 
 `/reflect files` runs it now. With `reflection.auto` on, it runs when one of these files changed or a session gave a reason, at most once a week for a project. The most common result should
 be a shorter file.
@@ -349,7 +398,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **The strategies that were found** stand above the list, with their weight.
 - **At most five wait** for a project, the owner's corrections before the model's own. The next ones follow when there is room.
 - **With nothing to decide**, the page offers to reflect on this session, and says what `auto` would do and cost.
-- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
+- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0123](../adr/0123-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
 
 ## Whether it helped
 
@@ -423,6 +472,8 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 | Outside corrections | Corrected by the owner, by a yes, and by the model alone; updated later in the same session; right already when it is read again; a server that is gone, is not approved, or only reads; an item with instructions in it; each permission mode and an `allow` entry; `No`; nobody there to answer |
 | Agent files | A reviewer asked for once, twice for one change, and twice for two; one that the model started by itself; one that a definition covers; two requests that share a name and not a job; read-only said and not said; several `agents/` folders and none |
 | Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
+| What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again; `/reflect files` with neither of its kinds |
+| Memories that were needed | Listed and used, listed and not used, found by a search, and missed; a mistake in spite of a listed one; a quote or command that is not there; the same session twice; one marked as important, and one where the owner took the mark off |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |
 | Evals | Long sessions with hidden instructions, corrections that were taken back, and sessions with nothing to learn. A false lesson counts more than a missed one |

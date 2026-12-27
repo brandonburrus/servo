@@ -140,7 +140,7 @@ Every open feature, by priority, with deferred ones last:
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
 | [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
 | [F176](roadmap/open/e05-plugins.md) | Loops (proposed) | P4 | M20 |  |
-| [F191](roadmap/open/e05-plugins.md) | Reflection | P4 | M20 | `F58`, `F131` |
+| [F194](roadmap/open/e05-plugins.md) | Reflection | P4 | M20 | `F58`, `F131` |
 | [F39](roadmap/open/e04-execution.md) | Linux containment | P5 | M21 | `F31`, `S129` |
 | [F40](roadmap/open/e04-execution.md) | Container execution | P5 | M21 | `F31`, `S129` |
 | [F41](roadmap/open/e04-execution.md) | Native Windows runtime | P5 | M21 |  |
