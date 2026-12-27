@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Wakes
 
-**Status**: Commands, help, and behavior approved by the owner on 2026-12-26; [what surfaces and plugins see](#what-surfaces-and-plugins-see) is still to be reviewed. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-26, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F187`) · **Decisions**: [ADR-0111](../adr/0111-waiting-is-a-command-of-its-own.md)
 
 A wake starts a new turn when something the session waits for has happened. The model arms one and ends its turn, in place of
@@ -203,8 +203,6 @@ job start [--name NAME] [--wake | --exclude] -- <command...>
   ```
 
 ## What surfaces and plugins see
-
-Still to be reviewed by the owner.
 
 | Addition | Purpose |
 |---|---|

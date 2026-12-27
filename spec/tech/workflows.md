@@ -95,7 +95,7 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 | `uses` | Everything from outside the folder: `agents`, `skills`, and `workflows`, by name |
 | `setup` | A command that prepares the folder, such as a build ([preparing](#preparing)) |
 | `limits` | What the run may use, helpers of its steps included: `cost`, `tokens`, `requests`, `time` |
-| `wake` | How often the coordinator looks in on a run that goes well: `10 steps`. Without it, never ([looking in](#looking-in-on-a-run)) |
+| `progress` | How often the coordinator looks in on a run that goes well: `10 steps`. Without it, never ([looking in](#looking-in-on-a-run)) |
 
 ### Kinds of step
 
@@ -423,7 +423,7 @@ workflow change                       apply what was edited in the run's folder
 workflow redo   <step>                run a failed step or group again
 workflow finish <step> name=value...  give a failed step's results by hand
 workflow skip   <step>                go on without a step
-workflow wake   <n> steps | off       how often to be told how the run is going
+workflow progress <n> steps | off     how often to be told how the run is going
 workflow resume                       go on after a restart or a limit
 workflow stop
 workflow save   <name>                keep the run's workflow in the project
@@ -467,29 +467,29 @@ hint: a session runs one workflow at a time; stop it with `workflow stop`, or st
 **A run that goes well leaves the coordinator alone.** It is woken when a step needs a repair, when a limit stopped the run, and when the run ends. Each wake is a model
 request over the whole conversation, so looking in after every step could cost more than the steps.
 
-**A long run may be worth a look before its end**, to stop a search that finds nothing or to change its direction. `wake` says after how many
-steps:
+**A long run may be worth a look before its end**, to stop a search that finds nothing or to change its direction. `progress` says after how
+many steps:
 
 ```yaml
-wake: 10 steps
+progress: 10 steps
 ```
 
 ```
-$ workflow wake 25 steps
+$ workflow progress 25 steps
 You will be told after every 25 steps. The next time is after 18 more.
-$ workflow wake off
+$ workflow progress off
 You will be told only when a step needs you, a limit stops the run, or it ends.
 ```
 
 - **The file has the default, and the command changes it for this run**, as often as the coordinator likes and without a `workflow change`. It does not touch the file. It
-  holds until the run ends, after a restart too, and over a `wake` that a `workflow change` brings. `0` is refused.
+  holds until the run ends, after a restart too, and over a `progress` that a `workflow change` brings. `0` is refused.
 - **A look is a request of the coordinator** and counts toward the session's budget, not the run's `limits`.
 - **A step counts when it has finished or failed.** Groups and skipped steps do not count. Those of a dynamic group and of sub-workflows do.
 - **It counts from the last time the coordinator was told anything** about the run, so a repair is not followed by a look at the same state.
 - **The run does not wait.** Steps go on while the coordinator looks. When it is in the middle of a turn, one message comes after it, however many were due.
 - **The message has only what Servo knows**: how many steps finished, failed, and run, how many are left, the time, and the spending. `workflow show` has the results. So a
   script that replaces failed steps by itself still shows the coordinator that half of them fail.
-- **`wake` in a workflow that another one uses** is not read, since the whole run has one coordinator.
+- **`progress` in a workflow that another one uses** is not read, since the whole run has one coordinator.
 - **Failures, a limit that stopped the run, and the end are always told**, also with `off`.
 
 ```
@@ -809,7 +809,7 @@ The owner approved these additions. Their exact names and signatures are worked 
 | A command that may write one named folder | `setup` writes its prepared folder, which is in Servo's home, where nothing can be written today |
 | Where a value stands in a command line | The check has to refuse `{{...}}` where it would run as code, also behind `env`, `xargs`, and `find -exec`. The parser is in core |
 | Asking about a refused `setup` | The sandbox's question about a refused host is only for `bash` calls today |
-| A message to the coordinator from a run that goes on | A step that failed, how the run is going after `wake` steps, and what the owner did. Only agents and core can send one today |
+| A message to the coordinator from a run that goes on | A step that failed, how the run is going after `progress` steps, and what the owner did. Only agents and core can send one today |
 | Writing `plugin.event` | For the record in the log |
 | Comparing and granting trust | At every start, and for `save`. A plugin knows only whether the project was trusted when the session opened |
 | Rules and a sandbox without a session | For `servo workflow setup` |
@@ -869,7 +869,7 @@ End-to-end tests with a scripted model are the acceptance test for `F58`.
 | Limits | The run's, the session's, and an automation's, each told once and gone on from |
 | Recovery | Killed between writing down a step and starting it, during `next`, and at a limit; killed with steps running, waiting, and undelivered; resumed; the prepared folder gone |
 | Worktrees | A group's, over rounds and for each entry; a read-only first step; nothing changed; a restart in the middle |
-| `wake` | Never by default; from the file; changed and turned off during a run; due several times in one turn; right after a repair; in a dynamic group with failures; after a restart |
+| `progress` | Never by default; from the file; changed and turned off during a run; due several times in one turn; right after a repair; in a dynamic group with failures; after a restart |
 | Past runs | Shown with their files, the oldest files gone, after a restart |
 | Surfaces | `/workflows` with each key; `/<name>` with text, inputs, a missing one, and a taken name; `servo run --workflow` with each exit code; the plugin turned off |
 

@@ -51,7 +51,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S806** — Run sub-workflows, and agents, skills, and workflows from outside the folder, to the depth of three.
   - [ ] **S807** — Prepare a workflow with `setup` once for each content and Servo version, at the first start or ahead of it with `servo workflow setup`.
   - [ ] **S157** — Tell the coordinator what failed, and let it redo, give, or skip a step, change what has not started, save, and stop, without widening session permissions.
-  - [ ] **S812** — Tell the coordinator how a run is going after every so many steps, from `wake` in the file or `workflow wake`, and not at all without one.
+  - [ ] **S812** — Tell the coordinator how a run is going after every so many steps, from `progress` in the file or `workflow progress`, and not at all without one.
   - [ ] **S808** — Go on after a restart with `workflow resume`, with finished steps kept.
   - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
