@@ -147,7 +147,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `SERVO_THEME` is the environment layer of the top-level `theme` key: it takes any theme name, an empty value counts as unset, and it beats the config files and yields to `-c theme=...` ([Themes](#themes)).
   - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file. An environment-only provider may stand in for the selected default role; a different explicitly configured role still needs a provider defined in config (or supplied by the environment only when it matches the selected default).
   - Under `SERVO_BASH`, `servo run` refuses a set `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_MODELS_DEV_URL`, `SERVO_CONFIG`, `SERVO_HOME`, `SERVO_LOG_LEVEL`, or `SERVO_THEME` before reading configuration or starting a run (`$NAME is not available from a bash tool call`). Commands that do not start a run, such as `servo doctor` and `servo usage`, still honor these variables ([surfaces](surfaces.md#command-structure)).
-- **Environment variable inventory.** This is the complete list of environment variables Servo reads or sets. A new environment variable is a configuration-contract change: it requires owner approval before implementation and must be added to this inventory in the same change. No additional variables are planned; future secret references resolve through existing provider credential variables or a named credential source without adding named variables.
+- **Environment variable inventory.** This is the complete list of environment variables Servo reads or sets. A new environment variable is added to this inventory in the same change. No additional variables are planned; future secret references resolve through existing provider credential variables or a named credential source without adding named variables.
 
   Config and runtime controls, read from the process environment:
 
@@ -937,8 +937,8 @@ Future domains, owned by existing roadmap slices, are:
   scanned recursively, and a missing directory is not an error), and
   external plugins declared directly with `command` and `args` (`F53`, deferred;
   both are rejected).
-- **Plugin packages** (`F183`, planned): the user-only `packages.auto_update` (default `false`), `packages.min_age_days` (default 7),
-  and `packages.overrides.<package>` ([plugin packages](plugin-packages.md#updates)).
+- **Agent Plugins** (`F183`, planned): the user-only `packages.auto_update` (default `false`), `packages.min_age_days` (default 7),
+  and `packages.overrides.<package>` ([Agent Plugins](agent-plugins.md#updates)).
 - **Updates**: the user-only `update.check`, on by default
   ([distribution and updates](distribution.md#the-daily-check)).
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default

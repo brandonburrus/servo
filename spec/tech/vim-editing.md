@@ -17,8 +17,7 @@ INSERT and NORMAL, a fixed set of commands, one
 register, undo, and repeat. It applies to the prompt field, the one-line asks that reuse it, and
 the field of a conversation opened from `/agents`. With the setting off nothing below applies.
 
-The owner approved the config key, the commands, and what `Esc` does, as below.
-A change to one goes back to the owner before it is built. The code is
+The owner approved the config key, the commands, and what `Esc` does, as below. The code is
 [`input/vim.rs`](../../plugins/tui/src/input/vim.rs), which knows nothing but the field, and
 [`app/vim.rs`](../../plugins/tui/src/app/vim.rs), which decides which field a key is for.
 

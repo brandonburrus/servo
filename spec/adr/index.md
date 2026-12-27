@@ -93,9 +93,9 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted, amended by 0104 | 2026-12-24 |
 | 0084 | [The web interface signs in with a key, not a cookie](0084-the-web-interface-signs-in-with-a-key.md) | Accepted | 2026-12-24 |
 | 0085 | [Pages and panels share one locked frame and one set of messages](0085-pages-and-panels-share-one-locked-frame.md) | Accepted | 2026-12-24 |
-| 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Accepted | 2026-12-24 |
+| 0086 | [A browser the model drives asks for each site](0086-a-browser-the-model-drives-asks-for-each-site.md) | Accepted, amended by 0112 | 2026-12-24 |
 | 0087 | [A job may listen on a port that the owner allowed](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) | Accepted, amends 0015 | 2026-12-24 |
-| 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Accepted, amends 0081 | 2026-12-24 |
+| 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Accepted, amends 0081, amended by 0112 | 2026-12-24 |
 | 0089 | [Provider APIs are built into core](0089-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064, amended by 0106 | 2026-12-23 |
 | 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |
 | 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050 | 2026-12-24 |
@@ -119,3 +119,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0109 | [An edit that the owner makes in an app keeps the project's trust](0109-an-edit-in-an-app-keeps-trust.md) | Proposed, amends 0043 | 2026-12-27 |
 | 0110 | [Servo can sign in to GitHub itself, and only to read](0110-servo-signs-in-to-github.md) | Proposed, amends 0099 | 2026-12-27 |
 | 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Accepted, amends 0036, 0056 | 2026-12-26 |
+| 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |

@@ -15,8 +15,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 Sessions pile up. A person can find one by what was said in it, write one to a file, hide it, and
 delete it. Limits on space are in [storage](storage.md).
 
-The owner approved the commands, flags, and keys below. A change to one goes back to the owner before
-it is built.
+The owner approved the commands, flags, and keys below.
 
 ## Commands
 

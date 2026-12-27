@@ -17,7 +17,7 @@ holds binaries. A script installs one, `servo update` replaces it with a newer o
 removes it. `cargo install` stays.
 
 The owner approved the file names, the release order, the commands, flags, and exit codes, the config
-key, and the messages below. A change to one goes back to the owner before it is built.
+key, and the messages below.
 
 ## What a release holds
 

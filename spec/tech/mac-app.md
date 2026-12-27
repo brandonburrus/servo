@@ -20,8 +20,8 @@ time.
 It is written in Swift for macOS 26 and later, and reaches Servo only through [`servo rpc`](rpc.md).
 
 The owner approved what the first release holds, how it asks, what a notification can do, and how it
-is released, as below. A change to one goes back to the
-owner before it is built. The app does everything the terminal does with a session. Only what is
+is released, as below. A change to what the owner sees or does goes back to them
+before it is built. The app does everything the terminal does with a session. Only what is
 about the terminal itself stays there: `/theme`, `/keybinds`, the title and status rows, and
 `servo run`.
 

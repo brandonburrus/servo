@@ -16,8 +16,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 source. So each fork has files of its own, so two attempts at a problem can run side by side.
 [Sessions](sessions.md#forks) covers how the conversation is copied, which does not change.
 
-The owner approved the commands, flags, fields, and events below. A change to one goes back to the
-owner before it is built.
+The owner approved the commands, flags, fields, and events below.
 
 ## Commands
 

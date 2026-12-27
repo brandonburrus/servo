@@ -18,8 +18,8 @@ the topic that owns the contract you are changing.
 ## Surfaces and extension
 
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
-* [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
-* [Plugin packages](plugin-packages.md) - The planned packages: installing plugins made for other agents, in the Agent Plugins format and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
+* [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
+* [Agent Plugins](agent-plugins.md) - The planned support for Agent Plugins: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The planned github plugin: signing in to GitHub or using gh's login, pull requests by branch, composer #<number> references, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it.
 * [Agent visibility](visibility.md) - The /diff, /cost, and /usage screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
@@ -43,8 +43,8 @@ the topic that owns the contract you are changing.
 * [Automations](automations.md) - The planned automations: a file that says what starts a task and where it goes, checks that a model can write, dispatch between sessions, limits and permissions for runs nobody watches, and the small service that starts them.
 * [Workflows](workflows.md) - The planned workflows: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, and the Python helper.
 * [Canvases](canvases.md) - The planned canvases beside the conversation: pages the model makes and panels from plugins, the locked frame both run in, what a page may send and to whom, notes on a page, MCP Apps, and the contract for a plugin's own panel.
-* [Browser canvas](browser.md) - The planned browser canvas: embedded Chromium in the Mac app that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered.
-* [Linux app](linux-app.md) - The planned Linux app: the web interface's page in an Electron window that starts servo rpc by itself, notifications, a .deb package, updates, and later the browser canvas.
+* [Browser canvas](browser.md) - The planned browser canvas: a part of the Mac app only, embedded Chromium that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered.
+* [Linux app](linux-app.md) - The planned Linux app: the web interface's page in an Electron window that starts servo rpc by itself, notifications, a .deb package, and updates.
 * [Mac app](mac-app.md) - The planned native Mac app: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, and how it carries and updates Servo.
 * [Voice input](voice.md) - The voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.
 * [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol.

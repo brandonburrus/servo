@@ -16,8 +16,7 @@ A session keeps working when its terminal goes away, and any surface can reach i
 session runs in a small process of its own, not in the terminal's, and a surface connects to it and
 leaves. Automations, the desktop app, and remote sessions build on the same connection later.
 
-The owner approved the commands, flags, config keys, methods, and events below. A change to one goes
-back to the owner first.
+The owner approved the commands, flags, config keys, methods, and events below.
 
 ## How it is split
 

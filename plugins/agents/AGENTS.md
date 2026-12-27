@@ -2,8 +2,7 @@
 
 `servo-agent-plugin-agents` (plugin id `agents`) is the front of subagents: the
 `agent` command, `/agents`, and agent definition files. The contract is
-`spec/tech/subagents.md`; a change to a flag, key, or file field goes to the owner
-first.
+`spec/tech/subagents.md`.
 
 ## How it fits
 
