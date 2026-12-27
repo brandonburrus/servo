@@ -36,7 +36,9 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    # The owner's exception to the 10 minute cap of every other job: a hosted Mac needs
+    # about 10 to build Servo from nothing.
+    timeout-minutes: 15
     strategy:
       # One target's failure must not hide another's.
       fail-fast: false

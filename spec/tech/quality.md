@@ -207,7 +207,7 @@ Wiring the base budget into `task verify` is separate work.
   - `Lint` is left out when only `spec/` or `docs/` changed. `Format`, `Spec`, `Docs`, and `Dependency audit` always run.
   - Everything runs on `main`, on a branch named `release/*`, for a run started by hand, and when a pull request changes the lockfile, the toolchain, the Taskfile, the workflow, or any path the script does not know.
   - `Test`, `End-to-end`, and `macOS`, which the ruleset requires, always report. They fail when `Plan` failed, or when a part that was wanted did not succeed.
-- **CI job durations:** measured from job start to completion, queue time excluded, over six green runs on 2026-12-22 (`gh run view <id>`: 51002315624, 51015481158, 51017902934, 51019931949, 51021282021, 51095433683). The soft cap is 8 minutes and the hard cap 10.
+- **CI job durations:** measured from job start to completion, queue time excluded, over six green runs on 2026-12-22 (`gh run view <id>`: 51002315624, 51015481158, 51017902934, 51019931949, 51021282021, 51095433683). The soft cap is 8 minutes and the hard cap 10. The one exception is a build job of the [release workflow](distribution.md), which may take 15.
 
   | Job | Median | Slowest |
   | --- | --- | --- |

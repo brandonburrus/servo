@@ -291,7 +291,7 @@ debug = "line-tables-only"
 
 # Release artifacts built by the workspace (`task build:release`, `task
 # build:musl`, and the release workflow) are built for size, with 4 codegen units,
-# no LTO, and stripped symbols, so that a hosted Mac finishes under the job cap.
+# no LTO, and stripped symbols, which a hosted Mac finishes soonest.
 # `spec/tech/distribution.md` has what each setting costs. `cargo install` ignores
 # workspace profiles and builds with the default release profile.
 # Panic stays unwinding: plugin hooks rely on `catch_unwind`.
