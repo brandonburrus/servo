@@ -81,7 +81,7 @@ fn what_is_written_down_is_not_there_any_more() {
         assert!(home.dir(id).exists());
         assert!(gone(home.store.resolve(id.as_str())));
         let opened = home.store.lock_only(id);
-        assert!(gone(opened.map(|_| id.clone())), "{id} can be opened");
+        assert!(gone(opened.map(|_| id.clone())), "it can still be opened");
     }
 
     // Whoever starts next goes on from there.
