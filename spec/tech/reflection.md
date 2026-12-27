@@ -100,12 +100,32 @@ Files and folders that the owner added to [`context_files`](config.md) count as 
 
 - **In use** means tracked by git and not empty. Outside git, the file is there. A file that git ignores is one person's own, and is left alone.
 - **Files that belong together are one.** A link to another file, and a file that only imports others with `@<path>`, lead to the file that holds the text, and that is the one changed.
-- **Separate strategies each get the line.** Somebody on the project uses each of them, and a tool reads only its own. It is one suggestion, which shows the change to every
-  file. The same line in two strategies is therefore not doubled, and opposite lines are a [problem to fix](#upkeep-of-context-files).
+- **A new line goes where the project keeps its instructions**, as the [weight](#the-weight-of-a-strategy) of each strategy says.
 - **The form is the strategy's own**: its front matter, and a new file only where the strategy has one for each rule.
 - **A strategy that Servo does not load**, such as `.cursorrules`, is named on the page and not changed, because Servo could not see whether a change helped.
 - **A file that says it is generated** is named on the page and not changed, since the next run of its generator would undo it.
 - **With none in use**, a line makes an `AGENTS.md`.
+
+### The weight of a strategy
+
+The weight is the number of lines of text in all files of a strategy, without blank lines and front matter. **A strategy that has at least half the weight of the heaviest one is a main
+one, and a new line goes into every main one.** The others get none.
+
+| The project has | Main | A new rule goes into |
+|---|---|---|
+| Copilot 120 lines, Cursor 100 | Both | Both |
+| Copilot 400, Cursor 30 | Copilot | Copilot |
+| `CLAUDE.md` 84, and an `AGENTS.md` of 3 that says to read it | Claude | `CLAUDE.md` |
+| `AGENTS.md` 200, Copilot 110, Cursor 20 | `AGENTS.md` and Copilot | Both |
+
+- **It is one suggestion**, which shows the change to every file. The same line in two main strategies is therefore not doubled.
+- **Only new lines follow the weight.** A line that is wrong is fixed where it stands, in a light strategy too, and opposite lines are a [problem to fix](#upkeep-of-context-files) between any two.
+- **The whole project is weighed**, not one folder, so a rule for one folder goes to the same strategies as any other.
+- **The page shows it**: `Copilot 400 lines · Cursor 30, gets no new rules`.
+- **Half is fixed** and no setting. The owner can still put a line elsewhere with `e`.
+
+Lines are counted and not files. On 2026-12-27, 26 repositories on the owner's machine had context files, and 15 of them more than one strategy. In 6 of the 15 each strategy was one file, and one of them held most of
+the text. Of the 20 lighter strategies, 10 had at most 26% of the heaviest one's lines, 6 had over 80%, and 4 had between 41% and 59%. Half separates the first two groups, and the 4 are close calls.
 
 ## What counts as evidence
 
@@ -152,7 +172,7 @@ The first row that fits decides:
 
 - **Change before add, and remove before change.** A new skill or line is made only when nothing there can carry the lesson.
 - **The nearest file.** A line goes into the context file of the folder that all its evidence is about, and else into the root's, in
-  [each strategy that the project uses](#which-context-files-the-project-uses).
+  each [main strategy](#the-weight-of-a-strategy) of the project.
 - **One lesson, one place.** When a proposal is accepted, a memory of this project that says the same is removed, unless the owner wrote it. Where `memory.approve` holds reflection's changes, this waits too.
 - **Never anything looser.** No `allow`, no change to trust or the sandbox, and nothing that removes or narrows a `deny`, an `ask`, or a hook, also when it looks stale (row 1).
 - **Only context files, the Markdown of skills, a `WORKFLOW.md`, and the project's `.servo.json`.** No script is written, one inside a skill included.
@@ -241,7 +261,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **A suggested hook says** which command it runs, and that a later change to the project changes what that does.
 - **`e`** opens the text first. **`o`** opens the session at the owner's words.
 - **`d` is for good.** The same lesson is not suggested again unless the owner states it outright.
-- **The strategies that were found** stand above the list, such as `AGENTS.md, Cursor rules`.
+- **The strategies that were found** stand above the list, with their weight.
 - **At most five wait** for a project. More stay in the notebook.
 - **With nothing to decide**, the page offers to reflect on this session, and says what `auto` would do and cost.
 - **An accepted skill, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0119](../adr/0119-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
@@ -306,7 +326,7 @@ The notebook, the suggestions, and what was declined are in `~/.servo/plugins/re
 |---|---|
 | Choosing sessions | Each condition for being read; two Servos at once; a session that goes on after it was read; closed in the middle of a pass |
 | Evidence | A quote that is not there, in a pasted part, recalled, from the editor, from `servo run`, in the model's words, and from an old log; "yes" to a question that a page put there; commands that did not run; a safeguard turned off by a command |
-| Strategies | Each alone; several at once; none; a link and an import between two; an ignored file, an empty one, and a generated one; one that Servo does not load; outside git; the owner's own `context_files.files`; opposite lines in two |
+| Strategies | Each alone; several at once; none; the same weight, just under half, and exactly half; many small files against one large one; a wrong line in a light one; a link and an import between two; an ignored file, an empty one, and a generated one; one that Servo does not load; outside git; the owner's own `context_files.files`; opposite lines in two |
 | Waiting | Stated outright; once and twice; twice in one session; after 60 days; a one-time instruction |
 | Choosing the change | One case for each row of the table, and two rows that both fit; a full context file; a nested folder; no context file at all |
 | Workflows | Each shape in the table; two rounds and three; a loop that the owner left; one that an existing workflow covers; one that `workflow check` refuses; the plugin off |
