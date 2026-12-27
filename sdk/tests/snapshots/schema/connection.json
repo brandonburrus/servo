@@ -9008,6 +9008,27 @@
         }
       ]
     },
+    "Routed": {
+      "description": "What a router did with a reply.",
+      "properties": {
+        "models": {
+          "description": "The ids of the models it used, each once, in the order they were first used.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "router": {
+          "description": "What a person calls the router, such as `Fusion`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "router",
+        "models"
+      ],
+      "type": "object"
+    },
     "RunShell": {
       "description": "Run a command for the person, outside any turn.",
       "properties": {
@@ -9247,6 +9268,17 @@
             "string",
             "null"
           ]
+        },
+        "routed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Routed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The models that a router chose for the reply, when a router is what was asked. It is\napart from `model` because none of them is a surprise."
         },
         "service_tier": {
           "type": [

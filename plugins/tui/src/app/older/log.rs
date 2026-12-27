@@ -5,7 +5,7 @@ use ratatui::backend::TestBackend;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
     AssistantBlock, CommittedPayload, ContentPart, FinishReason, HistoryPage, InvocationId, MsgId,
-    ReportedAgent, ReqId, ToolCall, TurnId, Usage,
+    ReportedAgent, ReqId, ServedBy, ToolCall, TurnId, Usage,
 };
 
 use super::super::*;
@@ -52,6 +52,18 @@ pub(crate) struct Log {
 }
 
 impl Log {
+    /// Say that a router used `models` for the reply that comes last.
+    pub(crate) fn routed(&mut self, router: &str, models: &[&str]) -> &mut Self {
+        let last = self.events.last_mut().map(|event| &mut event.payload);
+        let Some(EventPayload::ModelResponse { served, .. }) = last else {
+            panic!("a reply comes last");
+        };
+        let models = models.iter().map(|&model| model.to_owned()).collect();
+        let routed = servo_agent_sdk::protocol::Routed::new(router, models);
+        *served = Some(ServedBy::default().with_routed(Some(routed)));
+        self
+    }
+
     pub(crate) fn add(&mut self, payload: CommittedPayload) -> &mut Self {
         let seq = self.events.len() as u64 + 1;
         let day = 1_798_000_000_000;

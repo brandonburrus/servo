@@ -4,7 +4,7 @@ use super::*;
 
 /// Read `events`, each a kind and its data, as one reply.
 fn read(events: &[(&str, Value)]) -> (Vec<ModelDelta>, Step) {
-    let mut reply = Reply::new(["bash".to_owned()].into(), true);
+    let mut reply = Reply::new(["bash".to_owned()].into(), Some("Fusion"));
     let mut out = VecDeque::new();
     let mut credits = 0.0;
     for (kind, data) in events {
@@ -49,6 +49,17 @@ fn end(deltas: &[ModelDelta]) -> (&str, Usage, Option<&str>) {
         panic!("no finish in {deltas:?}");
     };
     (finish_reason.as_str(), *usage, served)
+}
+
+/// The router and the models it used, when the reply says so.
+fn routed(deltas: &[ModelDelta]) -> Option<(&str, Vec<&str>)> {
+    deltas.iter().find_map(|delta| match delta {
+        ModelDelta::Served(served) => served.routed.as_ref().map(|routed| {
+            let models = routed.models.iter().map(String::as_str).collect();
+            (routed.router.as_str(), models)
+        }),
+        _ => None,
+    })
 }
 
 #[test]
@@ -189,8 +200,9 @@ fn a_fusion_turn_shows_its_steps_as_thinking_and_answers_once() {
     // The size of the conversation is the drafter's, and the charge the whole turn's.
     assert_eq!(usage.input_tokens, 100);
     assert_eq!(usage.charged_nano_usd, Some(90_000_000));
-    // Which model answered is among the thoughts, and is no surprise to warn about.
+    // Another model than was asked for is no surprise to warn about.
     assert_eq!(served, None);
+    assert_eq!(routed(&deltas), Some(("Fusion", vec!["small", "judge"])));
 
     // A runtime that does not state the answer again leaves the last step's.
     events.remove(8);
@@ -216,8 +228,28 @@ fn a_single_pattern_streams_as_any_model_does() {
     assert_eq!(said, "Hi");
     assert!(thought.contains("so m answers"));
     assert_eq!(end(&deltas).2, Some("m"));
+    assert_eq!(routed(&deltas), None, "Fusion chose nothing");
     // Nothing said what it cost, which is not the same as free.
     assert_eq!(end(&deltas).1.charged_nano_usd, None);
+}
+
+#[test]
+fn a_turn_that_goes_to_one_model_names_it_once() {
+    let (deltas, _) = read(&[
+        (
+            "session.fusion_resolved",
+            json!({ "pattern": "single", "primaryModel": "large" }),
+        ),
+        (
+            "assistant.usage",
+            json!({ "model": "large", "responseModel": "large-2026-11-01" }),
+        ),
+        // What a helper of the runtime's own used did not write the answer.
+        ("assistant.usage", json!({ "model": "tiny", "agent": true })),
+        ("session.idle", json!({})),
+    ]);
+    assert_eq!(routed(&deltas), Some(("Fusion", vec!["large"])));
+    assert_eq!(end(&deltas).2, None);
 }
 
 #[test]

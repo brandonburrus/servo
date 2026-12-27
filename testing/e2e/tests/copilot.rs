@@ -130,6 +130,20 @@ fn asked(home: &Path, method: &str) -> Vec<Value> {
         .collect()
 }
 
+/// What every file called `name` below `dir` holds.
+fn files_named(dir: &Path, name: &str) -> String {
+    let mut text = String::new();
+    for entry in std::fs::read_dir(dir).expect("a folder") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            text += &files_named(&path, name);
+        } else if path.ends_with(name) {
+            text += &std::fs::read_to_string(&path).expect("a log");
+        }
+    }
+    text
+}
+
 #[test]
 fn a_session_on_copilot_runs_commands_and_goes_on_in_a_new_process() {
     let home = tempfile::tempdir().expect("a home");
@@ -154,6 +168,13 @@ fn a_session_on_copilot_runs_commands_and_goes_on_in_a_new_process() {
     assert!(
         title.is_none_or(|setup| tier(setup) == "standard"),
         "{made:?}"
+    );
+
+    // The terminal's row for the turn says which model Fusion used from this.
+    let log = files_named(&home.join(".servo"), "events.jsonl");
+    assert!(
+        log.contains(r#""routed":{"router":"Fusion","models":["claude-opus-5.6"]}"#),
+        "{log}"
     );
 
     let second = succeeds(home, &["run", "-r", "and now?"]);

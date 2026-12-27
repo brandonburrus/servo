@@ -1169,6 +1169,7 @@ fn a_reply_records_who_served_it_and_its_reasoning_details() {
             model: Some("gpt-5-2025-08-07".to_owned()),
             system_fingerprint: Some("fp_1".to_owned()),
             service_tier: None,
+            routed: None,
         }),
         Some(details.clone()),
     );

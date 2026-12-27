@@ -243,7 +243,8 @@ servo -m copilot/fusion --effort high
 ```
 
 The tiers are `standard`, `high`, and `max`. You see each step and the model that took it as
-thinking, and the reply is the answer Fusion settled on. Every command that a step asks for
+thinking, and the reply is the answer Fusion settled on. The turn then closes with the
+models it used, such as `Fusion used Opus 5.6 and GPT-5.5`. Every command that a step asks for
 runs under your usual permissions.
 
 Each step uses AI credits from your plan, and the cost Servo shows includes all of them. The

@@ -1136,6 +1136,31 @@ pub struct ServedBy {
     pub system_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<String>,
+    /// The models that a router chose for the reply, when a router is what was asked. It is
+    /// apart from `model` because none of them is a surprise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed: Option<Routed>,
+}
+
+/// What a router did with a reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Routed {
+    /// What a person calls the router, such as `Fusion`.
+    pub router: String,
+    /// The ids of the models it used, each once, in the order they were first used.
+    pub models: Vec<String>,
+}
+
+impl Routed {
+    #[must_use]
+    pub fn new(router: impl Into<String>, models: Vec<String>) -> Self {
+        Self {
+            router: router.into(),
+            models,
+        }
+    }
 }
 
 impl ServedBy {
@@ -1149,7 +1174,15 @@ impl ServedBy {
             model,
             system_fingerprint,
             service_tier,
+            routed: None,
         }
+    }
+
+    /// The same with the models that a router chose.
+    #[must_use]
+    pub fn with_routed(mut self, routed: Option<Routed>) -> Self {
+        self.routed = routed;
+        self
     }
 }
 

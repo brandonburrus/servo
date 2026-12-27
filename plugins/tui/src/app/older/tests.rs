@@ -94,6 +94,53 @@ fn a_page_that_begins_in_a_turn_shows_what_it_holds_and_joins_the_rest() {
     reads_the_same(&log, cut, "in a turn");
 }
 
+/// A router may choose anew for each reply, and the turn's row names them all.
+#[test]
+fn a_turn_names_the_models_of_all_its_replies_whichever_page_they_are_in() {
+    let mut log = Log::default();
+    log.turn("asked")
+        .reply(None, "", &["a"])
+        .routed("Fusion", &["one", "two"])
+        .call("a", 0);
+    let cut = log.next();
+    log.reply(None, "", &["b"])
+        .routed("Fusion", &["two", "three"])
+        .call("b", 0)
+        .reply(None, "All done.", &[])
+        .routed("Fusion", &["one"])
+        .turn_ends("asked", TurnReason::Completed)
+        .turn("again")
+        .reply(None, "Once more.", &[])
+        .turn_ends("again", TurnReason::Completed);
+    let mut app = opened(log.from(cut), TranscriptVerbosity::Condensed);
+    assert!(shows(&mut app, "Fusion used two, three and one"));
+    app.put_in_front(log.between(1, cut));
+    assert!(shows(&mut app, "Fusion used one, two and three"));
+    let rows = everything(&mut app).join("\n");
+    assert_eq!(rows.matches("Fusion used").count(), 1, "{rows}");
+    reads_the_same(&log, cut, "a routed turn");
+
+    // The names come after the log was read.
+    let provider = app.model.split_once('/').map_or("", |(name, _)| name);
+    let names = servo_agent_sdk::ModelNames::default()
+        .with_model(format!("{provider}/one"), "Opus 5.6", true)
+        .with_model(format!("{provider}/two"), "GPT-5.5", true);
+    assert!(app.call_by(names.clone()));
+    assert!(!app.call_by(names));
+    assert!(shows(&mut app, "Fusion used Opus 5.6, GPT-5.5 and three"));
+}
+
+#[test]
+fn many_models_are_counted_after_the_first_two() {
+    let mut log = Log::default();
+    log.turn("asked")
+        .reply(None, "Done.", &[])
+        .routed("Fusion", &["one", "two", "three", "four"])
+        .turn_ends("asked", TurnReason::Completed);
+    let mut app = opened(log.from(1), TranscriptVerbosity::Condensed);
+    assert!(shows(&mut app, "Fusion used one, two and 2 more"));
+}
+
 /// What a command came to is in the page, and what was run is in the one before it.
 #[test]
 fn a_page_that_begins_in_a_call_leaves_the_call_to_the_page_before() {

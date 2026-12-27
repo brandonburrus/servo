@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use servo_agent_sdk::ListedModel;
 
 use super::*;
 use crate::config::{Config, ConfigError, KeySource, Sources, load};
@@ -187,6 +188,36 @@ fn a_provider_that_signs_in_by_itself_needs_no_key_and_is_no_local_server() {
     let ollama = Preset::named("ollama").expect("a preset");
     assert!(ollama.is_local() && !ollama.needs_key());
     assert!(Preset::named("openai").expect("a preset").needs_key());
+}
+
+#[test]
+fn copilots_models_have_names_before_and_after_it_lists_them() {
+    let named = |entry: Value, id: &str, listed: Option<&str>| {
+        let config = config("copilot", entry, "fusion").expect("a config");
+        let entry = config.provider("copilot").into_owned();
+        let listed = ListedModel::new(id).with_name(listed.map(str::to_owned));
+        (
+            config.provider_title("copilot", &entry).expect("a name"),
+            config.model_title("copilot", &entry, id, Some(&listed)),
+        )
+    };
+    for (id, listed, name) in [
+        ("fusion", None, Some("Fusion")),
+        ("auto", Some("Auto (10% off)"), Some("Auto")),
+        ("gemini-99", Some("Gemini 99"), Some("Gemini 99")),
+        ("claude-instant", Some("Claude Instant"), Some("Instant")),
+        ("raptor", None, None),
+    ] {
+        let (provider, model) = named(json!({ "preset": "copilot" }), id, listed);
+        assert_eq!((provider.as_str(), model.as_deref()), ("Copilot", name));
+    }
+    let own = json!({
+        "preset": "copilot",
+        "display_name": "Work",
+        "models": { "fusion": { "display_name": "Mix" } },
+    });
+    let (provider, model) = named(own, "fusion", None);
+    assert_eq!((provider.as_str(), model.as_deref()), ("Work", Some("Mix")));
 }
 
 #[test]

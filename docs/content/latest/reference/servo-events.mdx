@@ -392,8 +392,10 @@ no split, and the terminal shows it beside the duration in its status and though
 lines.
 
 `served` is who the endpoint says answered, `{model?, system_fingerprint?,
-service_tier?}`, with each member left out when the endpoint did not send it, and
-the whole field left out when it sent none. `reasoning_details` is the endpoint's
+service_tier?, routed?}`, with each member left out when the endpoint did not send it, and
+the whole field left out when it sent none. `routed` is there when the model asked for
+chooses others to answer, as Copilot Fusion does: `{router, models}`, with the name of the
+router and the ids of the models it used. `reasoning_details` is the endpoint's
 structured reasoning array, kept exactly as it arrived so a later request can echo it
 back unchanged, and present only when the reply had some. `reasoning_field` is
 `reasoning` when the thought arrived under that field instead of `reasoning_content`,

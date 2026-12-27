@@ -4327,7 +4327,8 @@ fn thought_line(wait: Duration, hide_timers: bool) -> String {
     }
 }
 
-/// The row a turn ends on: how, how long it took, what it cost, and what it changed.
+/// The row a turn ends on: how, how long it took, what it cost, what it changed, and which
+/// models a router chose for it.
 fn turn_line(ended: &TurnEnd, width: usize, ink: Ink) -> Line<'static> {
     let (mark, tone, did) = match ended.reason {
         TurnReason::Completed => ('✓', ink.mark, "Completed in"),
@@ -4354,6 +4355,10 @@ fn turn_line(ended: &TurnEnd, width: usize, ink: Ink) -> Line<'static> {
             Span::raw(" "),
             Span::styled(format!("\u{2212}{}", lines.removed), ink.alert),
         ]);
+    }
+    // Last, because it is the longest and the row is cut at its end.
+    if let Some(routed) = &ended.routed {
+        apart(vec![Span::styled(routed.said.clone(), ink.dim)]);
     }
     Line::from(cut_spans(spans, width))
 }

@@ -82,7 +82,8 @@ as for a title, it is `standard`. Any other level is refused.
 | Text of a step that is not the answer yet | Thinking |
 | The answer the turn settled on | The reply, once |
 | A command that any step wants to run | A `bash` call, under Servo's permissions |
-| A model that answers because Fusion could not choose | `served.model`, which warns |
+| The models of the steps | `served.routed`, each once, which the turn's [closing row](../DESIGN.md) names |
+| A model that answers because Fusion could not choose | `served.model`, which warns, and no `served.routed` for the rest of the turn |
 | The credits of every step | `usage.charged_nano_usd` |
 
 A turn that goes to one model streams as any other does. A step that reviews the work can ask for
@@ -103,7 +104,11 @@ limit then stops after the reply that crosses it.
 
 `models.list` gives the models the account can use, with their windows, efforts, and image input. One
 that an organization disabled is left out. `fusion` is added when the list has none, because the list is
-of models and Fusion is on every plan.
+of models and Fusion is on every plan. The provider is called `Copilot`, `fusion` is `Fusion`, and `auto` is `Auto`.
+The others have the catalog's name, and before that has one the name in Copilot's own list
+([display names](config.md#display-names)).
+
+`auto` leaves the choice of a model to Copilot, so what it chose is `served.routed` too, under `Auto`, and does not warn.
 
 ## Failure modes
 
@@ -128,10 +133,11 @@ machine, which needs no account:
 COPILOT_CLI_PATH=/path/to/copilot cargo test -p servo-agent-plugin-copilot -- --ignored
 ```
 
-None of these can run Fusion, which exists only on GitHub's side. `S857` is what a signed-in account has to
-show:
+None of these can run Fusion, which exists only on GitHub's side. The owner ran a question without commands on
+Fusion Standard with a real account on 2026-12-26, and it was answered. `S857` is what is left for a signed-in
+account to show:
 
-- Fusion Standard, High, and Max finish a turn with `bash` as the only tool, and the commands of the
+- Fusion High and Max finish a turn, and all three tiers finish one with `bash` as the only tool, and the commands of the
   steps that review the work reach Servo.
 - A turn goes through Fusion when it goes on from imported history alone.
 - The credits Servo shows are the ones GitHub billed.

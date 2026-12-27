@@ -825,6 +825,12 @@ impl Session {
                 pass.optional(&mut served.model);
                 pass.optional(&mut served.system_fingerprint);
                 pass.optional(&mut served.service_tier);
+                if let Some(routed) = &mut served.routed {
+                    pass.text(&mut routed.router);
+                    for model in &mut routed.models {
+                        pass.text(model);
+                    }
+                }
             }
             if let Some(finish) = &mut reply.finish {
                 let mut ending = finish.as_str().to_owned();

@@ -94,7 +94,8 @@ can be turned off with `tui.disabled`.
 - A closing row for each turn: `✓ Completed in 2m 14s`, `■ Stopped after 21s`, or
   `✗ Failed after 8s`, then what the turn cost and the lines it changed, such as
   `$0.42   +18 −4`. The cost keeps growing while an agent works for that turn. A cost
-  or a count that Servo does not know is left out.
+  or a count that Servo does not know is left out. On a model that chooses others, such as
+  Copilot Fusion, the row ends with the ones it used: `Fusion used Opus 5.6 and GPT-5.5`.
 - Your question stays on the first row of the conversation, with how many rows up it
   is, while you read an answer longer than the terminal.
 - Scrolling down goes past the end until one row of the conversation is left.

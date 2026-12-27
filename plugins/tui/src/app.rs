@@ -10,8 +10,9 @@ use crossterm::event::{
     MouseEventKind,
 };
 use servo_agent_sdk::AgentState;
+use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::MsgId;
+use servo_agent_sdk::protocol::{MsgId, Routed};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
@@ -22,7 +23,7 @@ use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
     TranscriptVerbosity, TurnOutcome,
 };
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -168,6 +169,72 @@ pub(crate) struct TurnEnd {
     /// Absent when it changed nothing, and of a turn that ran before the session was opened
     /// here.
     pub(crate) lines: Option<Lines>,
+    /// Which models a router chose for it, when one was asked.
+    pub(crate) routed: Option<TurnRouted>,
+}
+
+/// What a router did in a turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct TurnRouted {
+    router: String,
+    /// Each once, as `provider/model`, in the order they were first used.
+    models: Vec<String>,
+    /// The same as a person reads it, such as `Fusion used Opus 5.6`.
+    pub(crate) said: String,
+}
+
+impl TurnRouted {
+    /// How many models are named before the others are counted.
+    const NAMED: usize = 3;
+
+    /// Add what a reply says its router did. `provider` is the one that was asked.
+    pub(crate) fn add(&mut self, provider: &str, routed: Routed) {
+        let models = routed.models.iter();
+        self.merge(Self {
+            router: routed.router,
+            models: models.map(|model| format!("{provider}/{model}")).collect(),
+            said: String::new(),
+        });
+    }
+
+    /// Add what came later in the turn.
+    pub(super) fn merge(&mut self, later: Self) {
+        self.router = later.router;
+        for model in later.models {
+            if !self.models.contains(&model) {
+                self.models.push(model);
+            }
+        }
+    }
+
+    /// Say it with the names that `names` has. Says whether that is new.
+    pub(crate) fn say(&mut self, names: &ModelNames) -> bool {
+        let of = |id: &String| {
+            let (_, name) = names.model(id);
+            // The provider is the turn's own, so it says nothing new.
+            let name = match name == id {
+                true => id.split_once('/').map_or(name, |(_, model)| model),
+                false => name,
+            };
+            display_safe(name).into_owned()
+        };
+        let mut models: Vec<String> = self.models.iter().map(of).collect();
+        // Two ids can have one name.
+        let mut seen = BTreeSet::new();
+        models.retain(|name| seen.insert(name.clone()));
+        if models.len() > Self::NAMED {
+            let more = models.len() - (Self::NAMED - 1);
+            models.truncate(Self::NAMED - 1);
+            models.push(format!("{more} more"));
+        }
+        let last = models.pop().unwrap_or_default();
+        let models = match models.is_empty() {
+            true => last,
+            false => format!("{} and {last}", models.join(", ")),
+        };
+        let said = format!("{} used {models}", display_safe(&self.router));
+        std::mem::replace(&mut self.said, said.clone()) != said
+    }
 }
 
 impl TurnEnd {

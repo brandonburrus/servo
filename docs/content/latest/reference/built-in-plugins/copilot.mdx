@@ -69,7 +69,9 @@ that checks the draft. The effort level selects the tier: `standard`, `high`, or
 level set, it is `standard`. Any other level is refused.
 
 Servo shows each step and its model as thinking. The reply is the answer that Fusion settled
-on. Token counts are those of the main conversation, so they leave out what the other steps
+on, and the row that closes the turn names the models it used, such as
+`Fusion used Opus 5.6 and GPT-5.5`. From four models on, it names two and counts the rest.
+On `copilot/auto`, where Copilot picks the model, the row says `Auto used` and its name. Token counts are those of the main conversation, so they leave out what the other steps
 read and wrote.
 
 Servo also asks a model for a title for each new session, and for summaries. On Fusion
