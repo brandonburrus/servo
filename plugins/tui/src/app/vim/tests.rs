@@ -176,6 +176,7 @@ fn a_key_a_person_bound_stays_theirs() {
     let mut own = Keymap::default_keys();
     let key = |text| Key::parse(text).expect("a key");
     own[KeyAction::LineStart as usize] = vec![key("ctrl+r"), key("ctrl+["), key("alt+j")];
+    own[KeyAction::SearchPrompts as usize] = Vec::new();
     app.keymap = Arc::new(Keymap::from_keys(own));
     keys(&mut app, "ab");
     ctrl(&mut app, '[');
@@ -194,6 +195,9 @@ fn redo_is_ctrl_r_in_normal_only() {
     keys(&mut app, "abc");
     ctrl(&mut app, 'r');
     assert_eq!(app.input.text(), "abc");
+    assert!(app.recalling().is_some(), "it lists the earlier prompts");
+    esc(&mut app);
+    assert_eq!(app.editing_label(), Some("INSERT"));
     esc(&mut app);
     keys(&mut app, "xxuu2");
     ctrl(&mut app, 'r');

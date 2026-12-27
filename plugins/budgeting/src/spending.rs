@@ -18,6 +18,7 @@ use servo_agent_sdk::{
     SpendingMessage, SpendingReport, SpendingSession, SpendingSource,
 };
 
+use crate::cost;
 use crate::hooks::Config;
 use crate::ledger::{self, LedgerError, RequestRecord};
 use crate::settings::Limits;
@@ -380,10 +381,25 @@ fn entries(
     let from = entries.len();
     let mut tally = Tally::default();
     let mut used = Used::default();
+    // Models whose provider says what it charged. A reply of theirs that says nothing
+    // was not charged for, which is not the same as an unknown price.
+    let charging: HashSet<(&str, &str)> = log
+        .requests
+        .iter()
+        .filter(|(record, _)| charge(record).is_some())
+        .map(|(record, _)| (record.provider.as_str(), record.model.as_str()))
+        .collect();
     for (record, own) in &log.requests {
         let model = format!("{}/{}", record.provider, record.model);
         let price = config.prices.get(&record.provider, &record.model);
         tally.record(0, record, price.as_ref());
+        let usage = record.usage.unwrap_or_default();
+        let charges = charging.contains(&(record.provider.as_str(), record.model.as_str()));
+        let cost = match (charge(record), &price) {
+            (Some(charged), _) => Some(SpendingCost::charged(charged)),
+            (None, Some(price)) => Some(price.spending_of(usage)),
+            (None, None) => charges.then(SpendingCost::default),
+        };
         let message = message(record.at.as_deref(), own);
         let known = entries[from..].iter().position(|entry| {
             entry.message == message && entry.model == model && entry.purpose == record.purpose
@@ -394,15 +410,14 @@ fn entries(
                 SpendingEntry::new(id.clone(), model.clone())
                     .with_message(message)
                     .with_purpose(record.purpose.clone())
-                    .with_cost(price.is_some().then(SpendingCost::default)),
+                    .with_cost(cost.map(|_| SpendingCost::default())),
             );
         }
         let entry = &mut entries[at];
         entry.requests += 1;
-        let usage = record.usage.unwrap_or_default();
         add(&mut entry.usage, usage);
-        match (&price, &mut entry.cost) {
-            (Some(price), Some(cost)) => cost.add(&price.spending_of(usage)),
+        match (cost, &mut entry.cost) {
+            (Some(cost), Some(sum)) => sum.add(&cost),
             _ => {
                 used.unpriced = true;
                 unpriced.insert(model);
@@ -415,6 +430,14 @@ fn entries(
     used.tokens = tally.tokens();
     used.turns = tally.turns;
     used
+}
+
+/// What its provider says it charged for the reply, in trillionths of a dollar.
+fn charge(record: &RequestRecord) -> Option<u64> {
+    let usage = record.usage?;
+    usage.charged_nano_usd?;
+    let units = cost::of_usage(usage, None)?;
+    Some(u64::try_from(units).unwrap_or(u64::MAX))
 }
 
 fn add(sum: &mut Usage, usage: Usage) {

@@ -9,6 +9,7 @@ the topic that owns the contract you are changing.
 * [Agent loop](agent-loop.md) - The fixed agent loop, the bash tool, progressive command disclosure, and how the system prompt is assembled.
 * [Providers](providers.md) - The Provider encoder contract, retry policy, prompt caching, and how a model id resolves to a named endpoint.
 * [Provider APIs](provider-apis.md) - The built-in messages, responses, interactions, and generate_content encoders: how each carries the conversation, thinking, effort, caching, files, and structured answers, and when thinking can be sent back.
+* [GitHub Copilot](copilot.md) - The copilot plugin: Copilot's models and Copilot Fusion through GitHub's own runtime, how a conversation is kept and rebuilt, what reaches Servo from each Fusion step, sign-in, cost, and failures.
 * [Provider setup and backup models](provider-setup.md) - The guided setup, built-in provider presets, local server detection, key storage, the servo provider and /provider commands, the /model picker, and backup models.
 * [Executors and sandboxing](executors.md) - The Executor seam, the default `none` and `macos` executors, network policy and denial audit, and the planned Linux and Docker sandboxes.
 * [Sessions and storage](sessions.md) - Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
@@ -27,7 +28,7 @@ the topic that owns the contract you are changing.
 * [Fork worktrees](fork-worktrees.md) - The isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.
 * [Starting and resuming sessions](starting-sessions.md) - Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, and further options such as --read-only, --fork, --trust, and --simple.
 * [Sessions screen](sessions-screen.md) - The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, a preview that sends and answers, and starting one in the background.
-* [Session library](session-library.md) - The planned ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
+* [Session library](session-library.md) - The ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
 * [Storage and memory limits](storage.md) - The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the planned bounds on a running process.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.

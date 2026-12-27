@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_core::{
     LoadedConfig, PRESETS, ProjectConfigPolicy, PromptSetup, Sources, TrustStore, config_key_text,
-    plugin_config, read_user_config,
+    plugin_config, read_user_config, storage,
 };
-use servo_agent_sdk::HostContext;
+use servo_agent_sdk::{HostContext, SessionMeta};
 
 use super::{Candidate, Context};
 use crate::args::HelpTopic;
@@ -24,6 +24,7 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
     let read = Read { context };
     match value {
         Value::Session => sessions(typed),
+        Value::Archived => archived(),
         Value::Model => Some(words(read.setup()?.runtime.named_models())),
         Value::Provider => Some(words(read.setup()?.runtime.named_providers())),
         Value::Preset => described(
@@ -93,18 +94,36 @@ fn described(names: impl IntoIterator<Item = (String, String)>) -> Option<Vec<Ca
     )
 }
 
-/// The sessions of this checkout, newest first, or those of every folder once what is
+/// The sessions of this checkout that are not archived, newest first, or those of every folder once what is
 /// typed begins none of them.
 fn sessions(typed: &str) -> Option<Vec<Candidate>> {
     let (store, cwd) = sessions::store().ok()?;
-    let here = store.list_here(&cwd).ok()?.entries;
+    let mut here = store.list_here(&cwd).ok()?.entries;
+    if typed.is_empty() {
+        let archived = storage::marks(&store, &here).archived;
+        here.retain(|meta| !archived.contains(&meta.id));
+    }
     let begins = |id: &str| id.starts_with(typed);
     let listed = match typed.is_empty() || here.iter().any(|meta| begins(meta.id.as_str())) {
         true => here,
         false => store.list(None).ok()?.entries,
     };
+    titled(listed)
+}
+
+/// The archived sessions of every folder.
+fn archived() -> Option<Vec<Candidate>> {
+    let (store, _) = sessions::store().ok()?;
+    let mut listed = store.list(None).ok()?.entries;
+    let archived = storage::marks(&store, &listed).archived;
+    // Only a session as a whole is brought back.
+    listed.retain(|meta| meta.parent_id.is_none() && archived.contains(&meta.id));
+    titled(listed)
+}
+
+fn titled(sessions: Vec<SessionMeta>) -> Option<Vec<Candidate>> {
     described(
-        listed
+        sessions
             .into_iter()
             .map(|meta| (meta.id.to_string(), meta.title.unwrap_or_default())),
     )

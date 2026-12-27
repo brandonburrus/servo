@@ -1,6 +1,7 @@
 //! Frozen encoder version 1: non-streaming, before assistant reasoning fields.
 
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{ContentPart, Error, Message, ModelRequest, Result, ToolCall, WireRequest};
 
 pub(super) fn encode_body(
@@ -27,7 +28,7 @@ pub(super) fn encode_body(
             .collect::<Result<Vec<_>>>()?;
         body.insert("tools".to_owned(), Value::Array(tools));
     }
-    let body = serde_json::to_vec(&Value::Object(body))
+    let body = serde_json::to_vec(&sorted(Value::Object(body)))
         .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
     Ok(WireRequest::new(body).with_stream(false))
 }

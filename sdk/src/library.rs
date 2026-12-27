@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures::stream::BoxStream;
 
 use crate::attention::AttentionKind;
 use crate::manager::Listing;
-use crate::protocol::SessionId;
+use crate::protocol::{SessionId, SessionMeta};
 use crate::session::{HistoryPage, SessionHandle};
 use crate::{Input, Result};
 
@@ -109,20 +110,27 @@ pub struct StoredList {
     /// What the work in some of them came to that the owner has not seen, for at most seven
     /// days.
     pub ended: Vec<(SessionId, Ended)>,
+    /// The ones that are archived, which are out of sight until someone looks for them.
+    pub archived: Vec<SessionId>,
+    /// The ones whose files the owner keeps from every cleanup.
+    pub kept: Vec<SessionId>,
 }
 
 impl StoredList {
-    /// The sessions of `listing`, with nothing in them that is still to be seen.
+    /// The sessions of `listing`, with nothing in them that is still to be seen, and none
+    /// archived or kept.
     #[must_use]
     pub fn new(listing: Listing) -> Self {
         Self {
             listing,
-            ended: Vec::new(),
+            ..Self::default()
         }
     }
 
     with_fields!(
         with_ended => ended: Vec<(SessionId, Ended)>,
+        with_archived => archived: Vec<SessionId>,
+        with_kept => kept: Vec<SessionId>,
     );
 }
 
@@ -148,6 +156,276 @@ impl fmt::Debug for Preview {
     }
 }
 
+/// What to look for in the sessions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SessionQuery {
+    /// The words that a message has to hold, all of them, in any order and in any case.
+    /// Quotes keep words together.
+    pub text: String,
+    /// Only the sessions of the project that this folder is in.
+    pub project: Option<PathBuf>,
+    /// Only what was said on this day of UTC or later, as `YYYY-MM-DD`.
+    pub since: Option<String>,
+    /// How many sessions to find at most.
+    pub limit: usize,
+}
+
+impl SessionQuery {
+    /// Look for `text` in every project, for at most 50 sessions.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            project: None,
+            since: None,
+            limit: 50,
+        }
+    }
+
+    with_fields!(
+        with_project => project: Option<PathBuf>,
+        with_since => since: Option<String>,
+        with_limit => limit: usize,
+    );
+}
+
+/// What a session is written down as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExportFormat {
+    /// The conversation, for reading.
+    #[default]
+    Markdown,
+    /// The session's log, one event on each line.
+    Json,
+}
+
+/// How to write a session down, and where.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExportRequest {
+    pub format: ExportFormat,
+    /// Whether Markdown has what the model thought. The log always has it.
+    pub thinking: bool,
+    /// The file to write. One that is not absolute is in the exports of this Servo home, and
+    /// `None` names it after the title there. A file that exists is never written over.
+    pub file: Option<PathBuf>,
+}
+
+impl ExportRequest {
+    /// Markdown without thinking, in a file named after the title.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    with_fields!(
+        with_format => format: ExportFormat,
+        with_thinking => thinking: bool,
+        with_file => file: Option<PathBuf>,
+    );
+}
+
+/// Something that is still there once a session is deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stays {
+    /// What it is and why it stays, such as "Its worktree, with uncommitted work".
+    pub what: String,
+    /// Where it is, when it is a folder.
+    pub place: Option<String>,
+}
+
+impl Stays {
+    #[must_use]
+    pub fn new(what: impl Into<String>) -> Self {
+        Self {
+            what: what.into(),
+            place: None,
+        }
+    }
+
+    with_fields!(
+        with_place => place: Option<String>,
+    );
+}
+
+/// What goes with a session that is deleted, for the person to agree to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Deletion {
+    pub id: SessionId,
+    /// What a listing calls it.
+    pub title: Option<String>,
+    /// How many messages the person and the model wrote in it, without its agents.
+    pub messages: usize,
+    /// How many agents go with it.
+    pub agents: usize,
+    /// What it takes on disk with its agents.
+    pub bytes: u64,
+    /// When it or an agent of it was last used, as RFC 3339 UTC.
+    pub last_used: String,
+    /// Whether the person keeps it.
+    pub kept: bool,
+    /// Whether the only copy of some uncommitted work goes with it, or may.
+    pub only_copy: bool,
+    pub stays: Vec<Stays>,
+}
+
+impl Deletion {
+    #[must_use]
+    pub fn new(id: SessionId, last_used: impl Into<String>) -> Self {
+        Self {
+            id,
+            title: None,
+            messages: 0,
+            agents: 0,
+            bytes: 0,
+            last_used: last_used.into(),
+            kept: false,
+            only_copy: false,
+            stays: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_title => title: Option<String>,
+        with_messages => messages: usize,
+        with_agents => agents: usize,
+        with_bytes => bytes: u64,
+        with_kept => kept: bool,
+        with_only_copy => only_copy: bool,
+        with_stays => stays: Vec<Stays>,
+    );
+}
+
+/// A session that is deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Deleted {
+    /// What could not be removed, and is tried again at the next start.
+    pub left: Vec<String>,
+}
+
+impl Deleted {
+    #[must_use]
+    pub fn new(left: Vec<String>) -> Self {
+        Self { left }
+    }
+}
+
+/// What a line that was found is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FoundKind {
+    /// The title of the session.
+    Title,
+    /// What the owner typed, or the task an agent was given.
+    Prompt,
+    /// What the model said.
+    Reply,
+    /// A command, or its description.
+    Command,
+}
+
+/// A line of a session that matches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FoundLine {
+    /// The session that it was said in, which is an agent's when an agent said it.
+    pub session: SessionId,
+    /// The number of its event in the log of `session`. It is 0 for a title.
+    pub seq: u64,
+    /// When it was said, as RFC 3339 UTC.
+    pub at: String,
+    pub kind: FoundKind,
+    /// The words around the match, on one line. They hold no secret that is known, and
+    /// nothing a terminal would act on.
+    pub text: String,
+}
+
+impl FoundLine {
+    #[must_use]
+    pub fn new(
+        session: SessionId,
+        seq: u64,
+        at: impl Into<String>,
+        kind: FoundKind,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            session,
+            seq,
+            at: at.into(),
+            kind,
+            text: text.into(),
+        }
+    }
+}
+
+/// A session in which something matches.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FoundSession {
+    pub meta: SessionMeta,
+    /// The title when that matches, then the newest lines first.
+    pub matches: Vec<FoundLine>,
+    /// How many more lines match.
+    pub more: usize,
+    /// Whether it is archived.
+    pub archived: bool,
+}
+
+impl FoundSession {
+    #[must_use]
+    pub fn new(meta: SessionMeta, matches: Vec<FoundLine>, more: usize) -> Self {
+        Self {
+            meta,
+            matches,
+            more,
+            archived: false,
+        }
+    }
+
+    with_fields!(
+        with_archived => archived: bool,
+    );
+}
+
+/// A session that a search could not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Skipped {
+    pub id: SessionId,
+    pub why: String,
+}
+
+impl Skipped {
+    #[must_use]
+    pub fn new(id: SessionId, why: impl Into<String>) -> Self {
+        Self {
+            id,
+            why: why.into(),
+        }
+    }
+}
+
+/// What a search comes upon.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "nearly every item is a found session, and each is handed over once"
+)]
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum SearchItem {
+    Found(FoundSession),
+    Unread(Skipped),
+}
+
+/// What a search comes upon, as it does. Dropping it ends the search.
+pub type SearchStream = BoxStream<'static, Result<SearchItem>>;
+
 /// The sessions of this Servo home, whichever process has them.
 #[async_trait]
 pub trait SessionLibrary: Send + Sync + 'static {
@@ -161,6 +439,19 @@ pub trait SessionLibrary: Send + Sync + 'static {
     async fn mark_seen(&self, id: &SessionId) -> Result<()>;
     /// Give the session a name, also while it runs, and return the name as it is kept.
     async fn rename(&self, id: &SessionId, name: &str) -> Result<String>;
+    /// Archive a session with its agents, or bring it back, and say whether that changed
+    /// anything. One that runs cannot be archived, and going on in one brings it back.
+    async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool>;
+    /// Write a session down in a file that only the owner can read, and return where it is.
+    /// One that runs is written down as far as it has come. Secrets that Servo knows are
+    /// taken out, and others can still be in it, which a surface has to say.
+    async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf>;
+    /// What deleting a session with its agents would remove and what stays. It changes
+    /// nothing. One that runs cannot be deleted.
+    async fn deletion(&self, id: &SessionId) -> Result<Deletion>;
+    /// Delete what `deletion` is about, for good. Refused if the session has changed since
+    /// the person saw it.
+    async fn delete(&self, deletion: &Deletion) -> Result<Deleted>;
     /// End a session that runs. One that does not is left as it is.
     async fn stop(&self, id: &SessionId) -> Result<()>;
     /// Look at a session without opening it. A host that does not answer is an error, after
@@ -169,6 +460,12 @@ pub trait SessionLibrary: Send + Sync + 'static {
     /// Send a message to a session without opening it. One that does not run is started for
     /// it, so its project has to be settled first, as for one that is opened.
     async fn send(&self, id: &SessionId, input: Input) -> Result<()>;
+    /// Look for sessions by what was said in them: this project's first, then the last used.
+    /// Each comes as soon as it is found.
+    async fn search(&self, query: SessionQuery) -> Result<SearchStream>;
+    /// The messages of a session around its event `seq`, as they are stored, also while it
+    /// runs. A long session has more before them, and can have more after them.
+    async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage>;
     /// Start a session that works on `task` in the folder `cwd` with nobody there, and return
     /// once it has begun. The project of `cwd` has to be settled first, as for one that is
     /// opened. It has the config of that folder, and nothing of the session that is open.

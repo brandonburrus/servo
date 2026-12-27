@@ -1653,6 +1653,47 @@ fn the_newest_page_is_cut_the_same_way() {
     assert!(page.more);
 }
 
+/// It starts where a turn does, ends where it has to, and says whether something is before it.
+#[test]
+fn a_page_around_an_event_has_what_is_before_and_after_it() {
+    let fanout = fanout(8);
+    commit_turns(&emitter_over(&fanout), 1..=20);
+    let all = fanout.history(u64::MAX, 4_000).events;
+    let last = all.len() as u64;
+    assert_eq!(seqs(&around_page(all.clone(), 5, 4_000).events), seqs(&all));
+    for seq in 1..=last + 3 {
+        let page = around_page(all.clone(), seq, 12);
+        let read = seqs(&page.events);
+        assert!(read.contains(&seq.min(last)), "{seq}: {read:?}");
+        assert!(read.windows(2).all(|two| two[0] + 1 == two[1]), "{read:?}");
+        assert_eq!(page.more, read[0] > 1, "{seq}: {read:?}");
+        assert!(read.len() < 24, "{seq}: {read:?}");
+        assert!(matches!(
+            page.events[0].payload,
+            EventPayload::UserMessage { .. } | EventPayload::SessionCreated { .. }
+        ));
+    }
+    assert!(around_page(Vec::new(), 5, 12).events.is_empty());
+}
+
+/// What comes after it is as long as a page may be, and no longer.
+#[test]
+fn a_page_around_an_event_is_not_too_long() {
+    let fanout = fanout(8);
+    commit_long_turns(&emitter_over(&fanout), 1..=9, PAGE_BYTES * 3 / 10);
+    let all = fanout.history(u64::MAX, 4_000);
+    let mut events = all.events;
+    while events[0].seq() != Some(1) {
+        let before = events[0].seq().expect("it is committed");
+        let mut older = fanout.history(before, 4_000).events;
+        older.append(&mut events);
+        events = older;
+    }
+    let page = around_page(events, 9, 4_000);
+    assert!(size_of(&page) <= 2 * PAGE_BYTES);
+    assert!(seqs(&page.events).contains(&9));
+}
+
 /// Cutting it would leave a page nobody can fold, and one of nothing would never end.
 #[test]
 fn a_turn_too_long_for_a_page_is_given_whole() {

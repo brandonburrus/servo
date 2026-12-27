@@ -60,7 +60,7 @@ other value is an error: `tui.editing_mode is <value>, which is not an editing m
 | `d` `c` `y` then a motion or object | Delete, delete and INSERT, or copy that range. `cw` on a word ends at the word's end | A range that reaches it takes it whole |
 | `dd` `cc` `yy` `D` `C` | The same on whole lines (`cc` leaves one empty line), and `d$` and `c$` | Its line goes with it |
 | `p` `P` | Put the register after or before the cursor. Whole lines go below or above | A yanked placeholder comes back as one |
-| `u` `Ctrl+R` `.` | Undo one step, redo one step, repeat the last change | It returns with what it stands for |
+| `u` `Ctrl+R` `.` | Undo one step, redo one step, repeat the last change. In INSERT, `Ctrl+R` [lists earlier prompts](session-library.md#recalling-a-prompt) | It returns with what it stands for |
 | `iw` `aw` `i"` `a"` `i(` `a(` | After an operator: the word under the cursor, the text between two `"` on the line, or the text inside the nearest enclosing `(` and `)` over lines. The `a` forms take the space after the word, or the marks. `i)` and `a)` are the same | It is a word, and a mark in its label is not a mark |
 
 - **Counts multiply.** A count goes before an operator, a motion, or both: `2d3w` deletes 6 words.

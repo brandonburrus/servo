@@ -37,6 +37,7 @@ opentelemetry.workspace = true
 opentelemetry-http = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry_sdk.workspace = true
+pulldown-cmark.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 serde.workspace = true

@@ -17,6 +17,7 @@ use crate::list;
 use crate::palette_style::PaletteStyle;
 use crate::picker;
 use crate::view::{prompt_cursor, prompt_lines, spinner, wrap_guarded};
+use crate::words::Words;
 
 const MIN_WIDTH: u16 = 12;
 const MIN_HEIGHT: u16 = 6;
@@ -27,9 +28,14 @@ const AIRY: u16 = 14;
 /// The cells of a row below which the line of a session is left out, and then its time.
 const WITH_LINE: usize = 56;
 const WITH_TIME: usize = 28;
+/// And what is said ahead of the time.
+const WITH_TAIL: usize = 40;
 
 /// The cells between two columns.
 const BETWEEN: usize = 3;
+
+/// The cells between what is said of a session at the end of its row and the time.
+const TAIL: usize = 2;
 
 /// The most lines a notice takes.
 const NOTICE: usize = 3;
@@ -39,6 +45,8 @@ enum Drawn {
     Blank,
     Heading(String),
     Session(usize),
+    /// What was found in a session, under its row.
+    Said(usize),
 }
 
 /// Draw the screen over `area`, the band between the title and the status row, and say where
@@ -89,10 +97,13 @@ pub(crate) fn draw(
     if let Some(Over::More { picker, .. }) = &screen.over {
         picker::draw(frame, area, picker, palette, keymap);
     }
+    if let Some(Over::Delete(question)) = &screen.over {
+        question.draw(frame, area, screen.now_ms, palette, keymap);
+    }
     caret.filter(|_| screen.over.is_none())
 }
 
-fn plain_row(width: usize, text: &str, role: Role, palette: &Palette) -> Line<'static> {
+pub(super) fn plain_row(width: usize, text: &str, role: Role, palette: &Palette) -> Line<'static> {
     let text = list::fit(text, width.saturating_sub(4));
     let said = vec![Span::styled(text, palette.style(role))];
     list::row(width, said, Vec::new(), false, palette)
@@ -261,11 +272,14 @@ fn draw_list(
     }
     let caret_row = area.y + lines.len() as u16;
     let empty = match (screen.searching, keymap.first(KeyAction::SessionsSearch)) {
-        (true, _) => "Title or folder".to_owned(),
+        (true, _) => "Words from a title or a conversation".to_owned(),
         (false, Some(key)) => format!("{} to search", key.spelled()),
         (false, None) => String::new(),
     };
-    let (search, caret) = field_row(width, &screen.search, &empty, palette);
+    let (mut search, caret) = field_row(width, &screen.search, &empty, palette);
+    if screen.searching {
+        search = scoped(width, screen, &empty, search, palette);
+    }
     lines.push(search);
     if airy {
         lines.push(blank());
@@ -290,13 +304,14 @@ fn draw_list(
                 let row = &screen.rows[*at];
                 columns.row(row, screen, width, *at == screen.picked, palette)
             }
+            Drawn::Said(at) => said_row(screen, *at, &columns.words, width, palette),
         });
     }
     screen.room.set(shown.len().max(1));
     if all.is_empty()
-        && let Some(nothing) = nothing(screen)
+        && let Some(nothing) = nothing(screen, keymap)
     {
-        lines.push(plain_row(width, nothing, Role::Dim, palette));
+        lines.push(plain_row(width, &nothing, Role::Dim, palette));
     }
     // The box is the whole band however short the list is, so its edge stays where it is.
     while lines.len() + said.len() + 1 < height {
@@ -307,6 +322,74 @@ fn draw_list(
     frame.render_widget(Paragraph::new(lines), area);
     let caret = Position::new(area.x + 2 + caret, caret_row);
     screen.searching.then_some(caret)
+}
+
+/// The row of the search with where it looks at its end, when there is room for both.
+fn scoped(
+    width: usize,
+    screen: &Screen,
+    empty: &str,
+    field: Line<'static>,
+    palette: &Palette,
+) -> Line<'static> {
+    let scope = match screen.only {
+        true => "This project",
+        false => "Every project",
+    };
+    let (text, role) = match screen.search.is_empty() {
+        true => (empty, Role::Faint),
+        false => (screen.search.text(), Role::Prose),
+    };
+    if text.width() + scope.len() + BETWEEN + 5 > width {
+        return field;
+    }
+    let left = vec![Span::styled(text.to_owned(), palette.style(role))];
+    let right = vec![Span::styled(scope, palette.style(Role::Dim))];
+    list::row(width, left, right, false, palette)
+}
+
+/// The line that was found in the session at `at`, with the words marked.
+fn said_row(
+    screen: &Screen,
+    at: usize,
+    words: &Words,
+    width: usize,
+    palette: &Palette,
+) -> Line<'static> {
+    let Some(said) = &screen.rows[at].said else {
+        return plain_row(width, "", Role::Dim, palette);
+    };
+    let more = match said.more {
+        0 => String::new(),
+        more => format!("+{more} more"),
+    };
+    let taken = 6 + if more.is_empty() {
+        0
+    } else {
+        more.len() + BETWEEN
+    };
+    let text = around(&said.text, words, width.saturating_sub(taken));
+    let text = vec![Span::styled(text, palette.style(Role::Dim))];
+    let mut left = vec![Span::raw("  ")];
+    left.extend(words.marked(text, palette.match_style()));
+    let right = vec![Span::styled(more, palette.style(Role::Faint))];
+    list::row(width, left, right, at == screen.picked, palette)
+}
+
+/// As much of `text` as fits in `room` cells, from a little before the first of `words`.
+fn around(text: &str, words: &Words, room: usize) -> String {
+    let first = words.places(text).first().cloned().unwrap_or(0..0);
+    if text[..first.end].width() <= room {
+        return list::fit(text, room);
+    }
+    let before = text[..first.start].char_indices().rev();
+    // Whole words are kept, and what is there says that something is left out.
+    let from = before
+        .take(room / 3)
+        .filter(|(_, char)| char.is_whitespace())
+        .last()
+        .map_or(first.start, |(at, char)| at + char.len_utf8());
+    list::fit(&format!("…{}", &text[from..]), room)
 }
 
 /// The lines of the whole list: the groups that have a session, each under its name.
@@ -325,9 +408,14 @@ fn listed(screen: &Screen, airy: bool) -> Vec<Drawn> {
                 Group::Finished => "Finished".to_owned(),
                 Group::Saved if screen.everywhere => "Saved in all projects".to_owned(),
                 Group::Saved => format!("Saved in {}", shorten(screen.project())),
+                Group::Titles => "Titles".to_owned(),
+                Group::Said => "In conversations".to_owned(),
             }));
         }
         lines.push(Drawn::Session(at));
+        if row.said.is_some() {
+            lines.push(Drawn::Said(at));
+        }
     }
     lines
 }
@@ -341,24 +429,38 @@ fn first_line(screen: &Screen, lines: &[Drawn], room: usize) -> usize {
         Some(Drawn::Heading(_)) if room > 1 => at - 1,
         _ => at,
     };
+    // What was found in it is seen with it.
+    let last = match lines.get(at + 1) {
+        Some(Drawn::Said(_)) if room > 1 => at + 1,
+        _ => at,
+    };
     let first = screen.first.get();
     let first = first
         .min(top)
-        .max((at + 1).saturating_sub(room))
+        .max((last + 1).saturating_sub(room))
         .min(lines.len().saturating_sub(room));
     screen.first.set(first);
     first
 }
 
 /// What an empty list says, once it is known to be empty.
-fn nothing(screen: &Screen) -> Option<&'static str> {
+fn nothing(screen: &Screen, keymap: &Keymap) -> Option<String> {
     if screen.running.is_none() || screen.stored.is_none() {
         return None;
     }
-    Some(match screen.search.is_empty() {
-        true => "No sessions yet",
-        false => "No session has that in its title or folder",
-    })
+    let said = match () {
+        () if screen.words().is_empty() => "No sessions yet",
+        () if !screen.found.ended => "Searching",
+        () if screen.only => {
+            let none = "Nothing matches in this project";
+            return Some(match keymap.first(KeyAction::SessionsScope) {
+                Some(key) => format!("{none}. {} searches every project", key.spelled()),
+                None => none.to_owned(),
+            });
+        }
+        () => "Nothing matches",
+    };
+    Some(said.to_owned())
 }
 
 /// What the bottom edge says: which sessions are on screen, and how many are missing.
@@ -367,7 +469,10 @@ fn edge(screen: &Screen, shown: &[usize]) -> Option<String> {
         (Some(first), Some(last)) => range(*first, *last, screen.rows.len()),
         _ => None,
     };
-    let unread = screen.stored.as_ref().map_or(0, |stored| stored.unread);
+    let unread = match screen.words().is_empty() {
+        true => screen.stored.as_ref().map_or(0, |stored| stored.unread),
+        false => screen.found.unread,
+    };
     let unread = (unread > 0).then(|| format!("{unread} could not be read"));
     let said: Vec<String> = unread.into_iter().chain(seen).collect();
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
@@ -394,21 +499,26 @@ struct Columns {
     title: usize,
     line: usize,
     time: usize,
+    /// Whether there is room for what a row says ahead of its time.
+    tail: bool,
+    /// What is searched for, to mark in them.
+    words: Words,
 }
 
 impl Columns {
     /// The columns of the rows of `screen` in `room` cells.
     fn of(screen: &Screen, room: usize) -> Self {
-        let widest = |text: fn(&Row, u64) -> String| {
-            let rows = screen.rows.iter();
-            rows.map(|row| list::cells(&text(row, screen.now_ms)))
-                .max()
-                .unwrap_or(0)
-        };
-        let time = match room >= WITH_TIME {
-            true => widest(Row::time),
-            false => 0,
-        };
+        let tail = room >= WITH_TAIL;
+        let widest = |cells: &dyn Fn(&Row) -> usize| screen.rows.iter().map(cells).max();
+        let time = widest(&|row| {
+            let tail = match row.tail() {
+                "" => 0,
+                _ if !tail => 0,
+                said => said.len() + TAIL,
+            };
+            tail + list::cells(&row.time(screen.now_ms))
+        });
+        let time = time.filter(|_| room >= WITH_TIME).unwrap_or(0);
         // The mark and the space after it.
         let room = room.saturating_sub(2);
         let rest = room.saturating_sub(time + usize::from(time > 0) * BETWEEN);
@@ -417,13 +527,19 @@ impl Columns {
                 title: rest,
                 line: 0,
                 time,
+                tail,
+                words: screen.words(),
             };
         }
-        let title = widest(|row, _| row.title.clone()).clamp(16, rest * 2 / 5);
+        let title = widest(&|row| list::cells(&row.title))
+            .unwrap_or(0)
+            .clamp(16, rest * 2 / 5);
         Self {
             title,
             line: rest - title - BETWEEN,
             time,
+            tail,
+            words: screen.words(),
         }
     }
 
@@ -451,19 +567,22 @@ impl Columns {
         };
         let title = list::fit(&row.title, title);
         let gap = (self.title + BETWEEN).saturating_sub(list::cells(&title));
-        left.push(Span::styled(title, palette.style(Role::Prose)));
+        let title = vec![Span::styled(title, palette.style(Role::Prose))];
+        left.extend(self.words.marked(title, palette.match_style()));
         if !alone {
             left.push(Span::raw(" ".repeat(gap)));
             let line = list::fit(&row.line, self.line);
             left.push(Span::styled(line, palette.style(Role::Dim)));
         }
-        let right = match self.time {
-            0 => Vec::new(),
-            _ => vec![Span::styled(
-                row.time(screen.now_ms),
-                palette.style(Role::Dim),
-            )],
-        };
+        let mut right = Vec::new();
+        if self.tail && !row.tail().is_empty() {
+            let said = format!("{}{}", row.tail(), " ".repeat(TAIL));
+            right.push(Span::styled(said, palette.style(Role::Faint)));
+        }
+        if self.time > 0 {
+            let time = row.time(screen.now_ms);
+            right.push(Span::styled(time, palette.style(Role::Dim)));
+        }
         list::row(width, left, right, picked, palette)
     }
 }

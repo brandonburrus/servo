@@ -30,6 +30,9 @@ pub struct SpendingCost {
     /// The input that the provider wrote into its cache.
     pub cache_writes: u64,
     pub output: u64,
+    /// What a provider that names its own charge took, without saying what it went on.
+    #[serde(default)]
+    pub charged: u64,
     /// What the cached input would have cost at the plain input price, less what it did.
     /// Below zero where writing to the cache cost more than reading it saved.
     pub saved: i64,
@@ -44,7 +47,17 @@ impl SpendingCost {
             cache_reads,
             cache_writes,
             output,
+            charged: 0,
             saved,
+        }
+    }
+
+    /// An amount that a provider charged without saying what it went on.
+    #[must_use]
+    pub fn charged(units: u64) -> Self {
+        Self {
+            charged: units,
+            ..Self::default()
         }
     }
 
@@ -55,6 +68,7 @@ impl SpendingCost {
             .saturating_add(self.cache_reads)
             .saturating_add(self.cache_writes)
             .saturating_add(self.output)
+            .saturating_add(self.charged)
     }
 
     /// Add `other` to it.
@@ -63,6 +77,7 @@ impl SpendingCost {
         self.cache_reads = self.cache_reads.saturating_add(other.cache_reads);
         self.cache_writes = self.cache_writes.saturating_add(other.cache_writes);
         self.output = self.output.saturating_add(other.output);
+        self.charged = self.charged.saturating_add(other.charged);
         self.saved = self.saved.saturating_add(other.saved);
     }
 }

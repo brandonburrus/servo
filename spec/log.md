@@ -36,6 +36,24 @@
   fork's changes over, for exporting and deleting a session, archiving with an undo, a [storage](tech/mac-app.md#storage) page, and a
   window for [what is new](tech/mac-app.md#what-is-new). They need `sessions.fork`, `sessions.take`, `sessions.export`, and `changelog` in
   [`servo rpc`](tech/rpc.md).
+- A session can be deleted for good (`S283`, [session library](tech/session-library.md#deleting)) with `servo session rm`,
+  `/sessions rm`, and `Delete` in the list of `Ctrl+K`, which completes the session library (`F23`). Decided while building it:
+  what changed since the question is asked about again, and a worktree stays while a `worktree_remove` hook is configured.
+- A session can be exported and archived (`S60`, `S61`, [session library](tech/session-library.md#exporting)), from the shell, with
+  `/sessions export|archive|unarchive`, and from the list of `Ctrl+K` in `/sessions`, which keeps a session's files too. Decided
+  while building it: an export takes secrets out again, so one that was learned after the session ran is not in it.
+- `Ctrl+R` lists the prompts typed before, in any session, to put one in the prompt field (`S580`,
+  [session library](tech/session-library.md#recalling-a-prompt)). In vim's NORMAL mode it stays redo.
+- Searching is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`): `servo session
+  search`, and `/` or `/sessions search` in the [sessions screen](tech/sessions-screen.md), which opens a session at the match. The
+  owner approved a mock of all of the library's screens, with the shapes it adds to `SessionLibrary` and what `--json` prints.
+- `servo session search` is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`).
+  Searching in `/sessions` waits for the owner's review of a mock.
+- [GitHub Copilot](tech/copilot.md) is a provider (`F185`, [ADR-0106](adr/0106-github-copilot-through-its-own-runtime.md)), Copilot
+  Fusion included, through the Copilot CLI that the user installed. `usage.charged_nano_usd` is the cost where a provider
+  states one. Fusion itself has not run yet: `S857` waits for an account with credits left. The owner chose GitHub's Rust
+  SDK over a client written by hand. It makes `serde_json` keep key order in the whole build, so request bodies, settings, and
+  the hashes of MCP approvals are now [sorted explicitly](tech/providers.md).
 - `Ctrl+N` in the [sessions screen](tech/sessions-screen.md#starting-a-session) starts a session in the background, in this folder
   or another, and `tui.start` has plain `servo` open the screen (`S584`), which finishes `F139`. Decided while building it: `-c` and
   `--simple` carry over, a command is no task, and a session that was given a worktree has its repository as the folder.

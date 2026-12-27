@@ -10,10 +10,14 @@
 use std::path::PathBuf;
 
 use schemars::JsonSchema;
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{ContentPart, Event, Logged, Message, ToolDefinition};
 
 fn check<T: JsonSchema>(name: &str) {
-    check_rendered(name, &schemars::schema_for!(T));
+    let schema = sorted(schemars::schema_for!(T).to_value());
+    // As a schema again, which is written with its keywords in an order of its own.
+    let schema = schemars::Schema::try_from(schema).expect("a schema");
+    check_rendered(name, &schema);
 }
 
 fn check_rendered(name: &str, schema: &impl serde::Serialize) {
@@ -50,6 +54,6 @@ fn wire_schema_matches_its_committed_snapshot() {
 fn the_connections_methods_match_their_committed_snapshot() {
     check_rendered(
         "connection",
-        &servo_agent_sdk::protocol::connection::schemas(),
+        &sorted(servo_agent_sdk::protocol::connection::schemas()),
     );
 }
