@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F75 — Distribution and first run** (M13) (P2) ([ADR-0081](../../adr/0081-release-binaries-built-in-ci.md), [spec](../../tech/distribution.md))
   - [ ] **S201** — Build macOS and Linux musl binaries in CI from the release tag, with checksums and attestations, into a draft release that `/release` checks and publishes.
+  - [ ] **S890** — Publish the crates from the release workflow through crates.io trusted publishing, after the draft is checked. ([ADR-0114](../../adr/0114-crates-are-published-by-the-release-workflow.md))
   - [x] **S711** — Install a release binary with a script at `getservo.dev/install.sh` that checks it, uses no `sudo`, and edits no profile, and document each way to install.
 - [ ] **F156 — GitHub Action** (after `F75`, `F91`) ([spec](../../tech/github-action.md))
   - [ ] **S713** — Run a task in a workflow with `brandonburrus/servo/action@v<version>`, installing the Servo of the same version and applying the run's limits.

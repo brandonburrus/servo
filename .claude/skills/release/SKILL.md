@@ -1,11 +1,11 @@
 ---
 name: release
-description: Cuts a Servo release from the changes since the previous version tag. It writes the changelog, archives docs, bumps the workspace version, and opens one release PR; after that PR merges it creates a draft GitHub Release, tags the release commit so CI builds the binaries, checks them, publishes the crates locally, and publishes the release, which deploys the docs. Use when asked to release, cut a release, publish crates, or ship the next version.
+description: Cuts a Servo release from the changes since the previous version tag. It writes the changelog, archives docs, bumps the workspace version, and opens one release PR; after that PR merges it creates a draft GitHub Release, tags the release commit so CI builds and checks the binaries and publishes the crates, and publishes the release, which deploys the docs. Use when asked to release, cut a release, publish crates, or ship the next version.
 ---
 
 # Release
 
-Cut a Servo release in two phases. Phase 1 prepares one release commit and opens a PR. Phase 2 runs only after that PR is merged into `main`: it creates a draft GitHub Release and pushes the release tag, waits for CI to build the binaries into the draft and checks them, publishes the crates locally, and publishes the release, which deploys the docs.
+Cut a Servo release in two phases. Phase 1 prepares one release commit and opens a PR. Phase 2 runs only after that PR is merged into `main`: it creates a draft GitHub Release and pushes the release tag, waits for CI to build the binaries into the draft, check them, and publish the crates, and publishes the release, which deploys the docs.
 
 Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the main checkout or a linked worktree.
 
@@ -21,7 +21,7 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
 - **Nothing final before the binaries.** crates.io versions cannot be taken back, so no crate is published until the draft holds every checked file, and the release is published last.
 - **Never reuse a version.** crates.io versions are immutable. Check tags and the crates.io sparse index before writing anything; stop if the computed version already exists.
 - **Never run a release as a test.** Do not execute this workflow while changing the skill or release tooling.
-- **Local credentials only:** publishing uses the owner's local cargo credentials (cargo credential store or `CARGO_REGISTRY_TOKEN`) and `gh auth` for the PR and GitHub Release. Do not print, request, or store tokens. If authentication fails, stop and tell the owner to authenticate with `cargo login` or `gh auth login`.
+- **The workflow publishes the crates, you do not:** `.github/workflows/release.yml` signs in to crates.io through trusted publishing. Never run `scripts/publish-crates.sh` without `--preflight` or `--list`, and never ask for a crates.io token. The PR, the tag, and the GitHub Release use `gh auth`. If it fails, stop and tell the owner to run `gh auth login`.
 
 ## Phase 1: prepare the release PR
 
@@ -64,9 +64,11 @@ Both phases run from any clean checkout whose `HEAD` equals `origin/main`: the m
 
      The planner derives the published set and dependency order from each manifest (`publish` flags); never hardcode a crate list or count.
 
-     Never name a shell variable `path`: zsh ties it to `PATH`, so the loop silently stops finding `curl` and every crate reads as `missing`. A 404 for a crate means it has never been published (expected for a crate's first release), not a fetch error.
+     Never name a shell variable `path`: zsh ties it to `PATH`, so the loop silently stops finding `curl` and every crate reads as `missing`. A 404 for a crate means it has never been published, not a fetch error.
 
      If any crate already has `$VERSION`, stop and tell the owner to choose an explicit new version. Never overwrite or reuse a published version.
+
+     If a crate answers with a 404, stop: it is new, and the workflow cannot create it. See "New crate" under [Recovery](#recovery).
 
 3. **Write the changelog.** Read `CHANGELOG.md` and the previous entries in
    `docs/content/changelog/` for voice and structure. Both files carry the same
@@ -183,9 +185,10 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
    scripts/publish-crates.sh --preflight
    ```
 
-   The first fails while the repository's immutable releases are off. Ask the owner to turn them on in the repository settings; never go on without them.
+   The first fails while the repository's immutable releases are off. Ask the owner to turn them on in the repository settings; never go on without them. The second compiles every crate from its package, which takes some minutes and which the workflow does not repeat. It also stops when crates.io does not know a crate (see "New crate" under [Recovery](#recovery)).
 
 3. **Create the draft, then push the tag.** Look at what is there first (`gh release view "v$VERSION" --json isDraft,assets`), and make only what is missing. The draft comes first, because the tag starts a workflow that uploads to it.
+   - The tag publishes the crates once the binaries pass, so push it only when everything above has passed.
    - Create the draft from the changelog body with its frontmatter stripped:
 
      ```sh
@@ -204,22 +207,21 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
      git push origin "refs/tags/v$VERSION"
      ```
 
-4. **Wait for the binaries, then check them.** Find the run of `.github/workflows/release.yml` for the tag, which can take a few seconds to appear, and wait for it:
+4. **Wait for the binaries and the crates.** Find the run of `.github/workflows/release.yml` for the tag, which can take a few seconds to appear, and wait for it:
 
    ```sh
    RUN_ID="$(gh run list --workflow release.yml --branch "v$VERSION" --event push --limit 1 --json databaseId --jq '.[0].databaseId')"
    gh run watch "$RUN_ID" --exit-status --compact
-   python3 scripts/release-assets.py check "$VERSION" "$RELEASE_COMMIT"
    ```
 
-   The check passes only when the draft holds exactly the four archives and `SHA256SUMS`, each archive matches its checksum, and each file has an attestation for this tag and commit. Do not go on until it passes. When the run fails, see [Recovery](#recovery).
+   It builds the four archives, uploads them with `SHA256SUMS` to the draft, and checks the draft: exactly those files, each archive matching its checksum, each file attested for this tag and commit. Only then does the job `Publish the crates` start. When the environment `release` asks for an approval, the run waits there: give the owner the link of the run and say that approving publishes the crates, which cannot be taken back. Do not approve it for them. When the run fails, see [Recovery](#recovery).
 
-5. **Publish the manifest-defined crates locally.** From the clean tree run `scripts/publish-crates.sh` with no `--allow-dirty`. The script derives the ordered published set from the manifests, preflights with `cargo package --workspace --locked` (excluding unpublished crates), skips versions already in the sparse index, and waits for each new version before publishing its dependents. If it fails partway, fix the cause, return to a clean checkout synced to `main`, and rerun the same command; published versions are skipped. Never delete or move a tag to recover.
-
-6. **Publish the release.**
+5. **Publish the release.**
 
    ```sh
-   python3 scripts/release-assets.py immutable && gh release edit "v$VERSION" --draft=false
+   python3 scripts/release-assets.py immutable \
+     && python3 scripts/release-assets.py check "$VERSION" "$RELEASE_COMMIT" \
+     && gh release edit "v$VERSION" --draft=false
    ```
 
    This locks the files and the tag, and triggers `.github/workflows/docs-pages.yml`, which skips a prerelease. Report the release URL and, when asked to verify deployment, check the resulting docs workflow run.
@@ -227,13 +229,14 @@ Run this only from a clean checkout synced to `main`, by the same rule as Phase 
 ## Recovery
 
 - **Release PR needs changes:** push updates to the release branch. Keep one release commit while the PR is open (`git commit --amend --no-edit` is fine); if the version changes, close the PR, delete the branch, and restart Phase 1 from a clean checkout synced to `main`.
-- **Phase 2 stopped partway:** run it again. Each step skips what is done: a public release is complete, a draft without all five files waits for the workflow or runs it again, and a draft that passes the check goes on with the crates.
+- **Phase 2 stopped partway:** run it again. Each step skips what is done: a public release is complete, a draft waits for the workflow or runs its failed jobs again, and is published when the run has passed.
 - **A build failed by accident** (a runner, the network): `gh run rerun "$RUN_ID" --failed`, on the same tag, then step 4 again.
 - **A build failed because of the code or the workflow:** the version is lost, because a tag is never moved. No crate has been published yet. Tell the owner, and once they agree delete the draft with `gh release delete "v$VERSION" --yes`, leaving the tag. Revert the release commit in a normal PR together with the fix, so the changelog, docs manifest, and workspace version name the last published release again, then start Phase 1. It takes the next number that has no tag.
-- **Publish failed partway:** rerun `scripts/publish-crates.sh` from a clean checkout synced to `main`. It skips versions already in the sparse index and resumes at the first missing crate. Do not publish the release until all derived published crates are published.
+- **Publishing the crates failed partway:** run the job again with `gh run rerun "$RUN_ID" --failed`. It skips versions already in the sparse index and goes on at the first missing crate. When crates.io refuses the sign-in or an upload, the crate's trusted publishing on crates.io does not name this repository, `release.yml`, and the environment `release`: ask the owner to correct it, then run the job again. Do not publish the release until every crate is out.
+- **New crate:** trusted publishing cannot create a crate, and a new one needs the owner's explicit approval. Ask for it, then ask the owner to publish a placeholder by hand, before the tag: an empty library with the crate's name, a license, a description, and version `0.0.1`, from a folder outside the workspace. Then they add trusted publishing in its settings on crates.io (owner `brandonburrus`, repository `servo`, workflow `release.yml`, environment `release`). The workflow publishes the real version.
 - **Tag pushed but no GitHub Release:** ask the owner whether the version was given up. If it was not, create the draft as in step 3, never a public release, and run the tag's workflow again.
 - **Mistake after publish:** crates.io versions and published releases are immutable. Stop, do not reuse the version, and cut a new version with the normal flow.
 
 ## Related
 
-`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0020-publish-the-context-and-compaction-plugins.md` · `spec/adr/0022-publish-the-context-files-plugin.md` · `spec/adr/0024-publish-the-skills-plugin.md` · `spec/adr/0026-publish-the-mcp-plugin.md` · `spec/adr/0028-worktree-plugin.md` · `spec/adr/0029-publish-the-budgeting-plugin.md` · `spec/adr/0032-btw-plugin-and-ephemeral-forks.md` · `spec/adr/0034-checkpoints-plugin.md` · `spec/adr/0040-user-hooks-and-mcp-elicitation.md` · `spec/adr/0042-published-set-from-manifests.md` · `spec/adr/0081-release-binaries-built-in-ci.md` · `spec/tech/distribution.md` · `docs/README.md` · `spec/tech/quality.md`
+`spec/adr/0014-local-releases-with-the-release-skill.md` · `spec/adr/0013-publish-the-secrets-plugin.md` · `spec/adr/0016-publish-the-sandbox-plugin.md` · `spec/adr/0020-publish-the-context-and-compaction-plugins.md` · `spec/adr/0022-publish-the-context-files-plugin.md` · `spec/adr/0024-publish-the-skills-plugin.md` · `spec/adr/0026-publish-the-mcp-plugin.md` · `spec/adr/0028-worktree-plugin.md` · `spec/adr/0029-publish-the-budgeting-plugin.md` · `spec/adr/0032-btw-plugin-and-ephemeral-forks.md` · `spec/adr/0034-checkpoints-plugin.md` · `spec/adr/0040-user-hooks-and-mcp-elicitation.md` · `spec/adr/0042-published-set-from-manifests.md` · `spec/adr/0081-release-binaries-built-in-ci.md` · `spec/adr/0114-crates-are-published-by-the-release-workflow.md` · `spec/tech/distribution.md` · `docs/README.md` · `spec/tech/quality.md`
