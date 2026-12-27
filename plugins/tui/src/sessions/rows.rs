@@ -50,6 +50,10 @@ pub(super) struct Row {
     pub(super) runs: bool,
     /// Whether it is of this project.
     here: bool,
+    /// Whether nothing is removed from it by itself.
+    pub(super) kept: bool,
+    /// Whether it is archived. Only a search lists such a session.
+    pub(super) archived: bool,
     /// The newest line that a search found in it, and how many more there are.
     pub(super) said: Option<Said>,
 }
@@ -70,6 +74,16 @@ impl Row {
     /// Whether its mark turns.
     pub(super) fn turns(&self) -> bool {
         self.mark == Mark::Works
+    }
+
+    /// What is to be known of it ahead of its time.
+    pub(super) fn tail(&self) -> &'static str {
+        match () {
+            () if self.archived => "Archived",
+            // A search says what it found, and little else.
+            () if self.kept && !matches!(self.group, Group::Titles | Group::Said) => "Kept",
+            () => "",
+        }
     }
 
     fn since(&self) -> i64 {
@@ -111,7 +125,9 @@ pub(super) fn of(screen: &Screen) -> Vec<Row> {
     let found = &screen.found.sessions;
     for session in found {
         if !rows.iter().any(|row| row.id == session.meta.id) {
-            rows.push(saved(&session.meta, false, None));
+            let mut row = saved(&session.meta, false, None);
+            row.archived = session.archived;
+            rows.push(row);
         }
     }
     rows.retain_mut(|row| {
@@ -170,6 +186,8 @@ fn saved(meta: &SessionMeta, here: bool, ended: Option<&Ended>) -> Row {
         since: ended.map_or_else(|| meta.updated_at.clone(), |ended| ended.at.clone()),
         runs: false,
         here,
+        kept: false,
+        archived: false,
         said: None,
     }
 }
@@ -194,7 +212,8 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
             (false, _) => plain(session.line.as_deref().unwrap_or_default()),
         };
         let title = plain(session.title.as_deref().unwrap_or(UNTITLED));
-        let of_project = is_here(screen, &session.id);
+        let saved = as_saved(screen, &session.id);
+        let of_project = saved.is_some_and(|saved| saved.here);
         if seeks && screen.only && !of_project {
             continue;
         }
@@ -212,12 +231,15 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
             },
             runs: true,
             here: of_project,
+            kept: saved.is_some_and(|saved| saved.kept),
+            archived: false,
             said: None,
         });
     }
     if let Some(stored) = &screen.stored {
         let runs = |id: &SessionId| running.iter().any(|session| session.id == *id);
-        for Saved { meta, here } in &stored.sessions {
+        for session in &stored.sessions {
+            let Saved { meta, here, .. } = session;
             if runs(&meta.id) || screen.is_current(&meta.id) {
                 continue;
             }
@@ -225,12 +247,14 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
             let ended = ended.map(|(_, ended)| ended);
             let shown = match seeks {
                 true => *here || !screen.only,
+                false if session.archived => false,
                 false => *here || screen.everywhere || ended.is_some(),
             };
             if !shown {
                 continue;
             }
             let mut row = saved(meta, *here, ended);
+            (row.kept, row.archived) = (session.kept, session.archived);
             if ended.is_none() && screen.everywhere {
                 row.line.clone_from(&row.place);
             }
@@ -240,10 +264,10 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
     rows
 }
 
-/// Whether the stored session `id` is of this project.
-fn is_here(screen: &Screen, id: &SessionId) -> bool {
+/// What is stored of the session `id`, which can be running.
+fn as_saved<'a>(screen: &'a Screen, id: &SessionId) -> Option<&'a Saved> {
     let mut stored = screen.stored.iter().flat_map(|stored| &stored.sessions);
-    stored.any(|saved| saved.here && saved.meta.id == *id)
+    stored.find(|saved| saved.meta.id == *id)
 }
 
 fn came_to(ended: &Ended) -> Mark {

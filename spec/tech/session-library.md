@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Session library
-description: "The planned ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree."
+description: "The ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree."
 tags: [spec, tech, sessions, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
@@ -9,10 +9,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # Session library
 
-**Status**: Approved by the owner on 2026-12-22. [Finding a session](#finding-a-session) is built, except for archived ones, and so is [recalling a prompt](#recalling-a-prompt). The rest is planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-22. [Deleting](#deleting) is planned. The rest is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F23`) · **Decisions**: [ADR-0061](../adr/0061-storage-is-trimmed-before-sessions.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
-Sessions pile up, and today they can be searched, but not exported, archived, or deleted. This spec
+Sessions pile up, and today they can be searched, exported, and archived, but not deleted. This spec
 adds finding one by what was said in it, writing one to a file, hiding it, and deleting it. Limits
 on space are in [storage](storage.md).
 
@@ -156,6 +156,8 @@ its own ID.
 - `servo session export` writes to standard output, or to `--out`. `/sessions export [file]` writes to
   `exports/` in Servo's home, readable only by the owner, and prints the path. It does not write to the
   project, where the next snapshot or commit would pick it up. Neither overwrites a file.
+- `/sessions export` takes `--json` and `--thinking` too, and the list of `Ctrl+K` writes Markdown. Without a
+  name, the file is called after the title, and a number is added when that name is taken.
 - A running session is exported up to its last recorded event. The source is never changed.
 - **Secrets Servo knows are removed**, as they are from the log. The output says that others may
   still be in it.
@@ -169,7 +171,8 @@ session ls --archived` lists them.
 - Nothing is deleted. [Trimming](storage.md#when-it-happens) treats it like any other.
 - **Using it brings it back.** `storage.json` holds the time it was archived, and it is hidden only
   while its log has nothing later. So an older Servo that opens one brings it back too.
-- A running session cannot be archived.
+- A running session cannot be archived, so `/sessions archive` names another one than it is typed in.
+- `SessionLibrary::stored` tells of archived sessions and says which they are. A surface leaves them out.
 
 ## Deleting
 

@@ -110,20 +110,27 @@ pub struct StoredList {
     /// What the work in some of them came to that the owner has not seen, for at most seven
     /// days.
     pub ended: Vec<(SessionId, Ended)>,
+    /// The ones that are archived, which are out of sight until someone looks for them.
+    pub archived: Vec<SessionId>,
+    /// The ones whose files the owner keeps from every cleanup.
+    pub kept: Vec<SessionId>,
 }
 
 impl StoredList {
-    /// The sessions of `listing`, with nothing in them that is still to be seen.
+    /// The sessions of `listing`, with nothing in them that is still to be seen, and none
+    /// archived or kept.
     #[must_use]
     pub fn new(listing: Listing) -> Self {
         Self {
             listing,
-            ended: Vec::new(),
+            ..Self::default()
         }
     }
 
     with_fields!(
         with_ended => ended: Vec<(SessionId, Ended)>,
+        with_archived => archived: Vec<SessionId>,
+        with_kept => kept: Vec<SessionId>,
     );
 }
 
@@ -180,6 +187,43 @@ impl SessionQuery {
         with_project => project: Option<PathBuf>,
         with_since => since: Option<String>,
         with_limit => limit: usize,
+    );
+}
+
+/// What a session is written down as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExportFormat {
+    /// The conversation, for reading.
+    #[default]
+    Markdown,
+    /// The session's log, one event on each line.
+    Json,
+}
+
+/// How to write a session down, and where.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExportRequest {
+    pub format: ExportFormat,
+    /// Whether Markdown has what the model thought. The log always has it.
+    pub thinking: bool,
+    /// The file to write. One that is not absolute is in the exports of this Servo home, and
+    /// `None` names it after the title there. A file that exists is never written over.
+    pub file: Option<PathBuf>,
+}
+
+impl ExportRequest {
+    /// Markdown without thinking, in a file named after the title.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    with_fields!(
+        with_format => format: ExportFormat,
+        with_thinking => thinking: bool,
+        with_file => file: Option<PathBuf>,
     );
 }
 
@@ -241,6 +285,8 @@ pub struct FoundSession {
     pub matches: Vec<FoundLine>,
     /// How many more lines match.
     pub more: usize,
+    /// Whether it is archived.
+    pub archived: bool,
 }
 
 impl FoundSession {
@@ -250,8 +296,13 @@ impl FoundSession {
             meta,
             matches,
             more,
+            archived: false,
         }
     }
+
+    with_fields!(
+        with_archived => archived: bool,
+    );
 }
 
 /// A session that a search could not read.
@@ -300,6 +351,13 @@ pub trait SessionLibrary: Send + Sync + 'static {
     async fn mark_seen(&self, id: &SessionId) -> Result<()>;
     /// Give the session a name, also while it runs, and return the name as it is kept.
     async fn rename(&self, id: &SessionId, name: &str) -> Result<String>;
+    /// Archive a session with its agents, or bring it back, and say whether that changed
+    /// anything. One that runs cannot be archived, and going on in one brings it back.
+    async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool>;
+    /// Write a session down in a file that only the owner can read, and return where it is.
+    /// One that runs is written down as far as it has come. Secrets that Servo knows are
+    /// taken out, and others can still be in it, which a surface has to say.
+    async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf>;
     /// End a session that runs. One that does not is left as it is.
     async fn stop(&self, id: &SessionId) -> Result<()>;
     /// Look at a session without opening it. A host that does not answer is an error, after

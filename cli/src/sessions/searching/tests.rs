@@ -33,7 +33,7 @@ fn written(write: impl FnOnce(&mut Out<&mut Vec<u8>>)) -> String {
 
 #[test]
 fn a_session_is_shown_with_its_lines() {
-    let shown = text(&found(), &Running::default(), true);
+    let shown = text(&found(), &Running::default(), false, true);
     let lines: Vec<&str> = shown.lines().collect();
     assert!(
         lines[0].starts_with("Fix the limiter  2026-12-19 10:33  /work"),
@@ -44,8 +44,10 @@ fn a_session_is_shown_with_its_lines() {
         lines[1..],
         ["  > Is the limiter fair?", "  $ rg limiter", "  and 4 more"]
     );
+    let archived = text(&found(), &Running::default(), true, true);
+    assert!(archived.contains("  archived  01A\n"), "{archived}");
     // One that follows another is set apart from it.
-    assert!(text(&found(), &Running::default(), false).starts_with("\nFix"));
+    assert!(text(&found(), &Running::default(), false, false).starts_with("\nFix"));
 }
 
 #[test]
@@ -55,7 +57,7 @@ fn a_session_without_a_name_still_has_a_heading() {
         lines: vec![line("01A", Kind::Reply, "a\u{1b}b")],
         more: 0,
     };
-    let text = text(&found, &Running::default(), true);
+    let text = text(&found, &Running::default(), false, true);
     assert!(text.starts_with("Untitled session  "), "{text}");
     assert!(!text.contains('\u{1b}'), "{text}");
 }
@@ -63,15 +65,15 @@ fn a_session_without_a_name_still_has_a_heading() {
 #[test]
 fn json_has_one_object_for_each_line() {
     let written = written(|out| {
-        objects(&found(), &Running::default(), out).expect("written");
+        objects(&found(), &Running::default(), false, out).expect("written");
     });
     let lines: Vec<&str> = written.lines().collect();
     assert_eq!(
         lines,
         [
-            r#"{"session_id":"01A","title":"Fix the limiter","cwd":"/work","state":"saved","kind":"title","at":"2026-12-19T10:33:00.000Z","line":"Fix the limiter"}"#,
-            r#"{"session_id":"01A","title":"Fix the limiter","cwd":"/work","state":"saved","kind":"prompt","seq":7,"at":"2026-12-19T10:33:00.000Z","line":"Is the limiter fair?"}"#,
-            r#"{"session_id":"01A","agent_id":"01B","title":"Fix the limiter","cwd":"/work","state":"saved","kind":"command","seq":7,"at":"2026-12-19T10:33:00.000Z","line":"rg limiter"}"#,
+            r#"{"session_id":"01A","title":"Fix the limiter","cwd":"/work","state":"saved","archived":false,"kind":"title","at":"2026-12-19T10:33:00.000Z","line":"Fix the limiter"}"#,
+            r#"{"session_id":"01A","title":"Fix the limiter","cwd":"/work","state":"saved","archived":false,"kind":"prompt","seq":7,"at":"2026-12-19T10:33:00.000Z","line":"Is the limiter fair?"}"#,
+            r#"{"session_id":"01A","agent_id":"01B","title":"Fix the limiter","cwd":"/work","state":"saved","archived":false,"kind":"command","seq":7,"at":"2026-12-19T10:33:00.000Z","line":"rg limiter"}"#,
         ]
     );
 }

@@ -9,18 +9,18 @@ use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
-use servo_agent_core::{SessionStore, StoreError, rfc3339_millis};
+use servo_agent_core::{SessionStore, StoreError, rfc3339_millis, storage};
 use servo_agent_sdk::{
-    AttentionKind, Ended, Error, HistoryPage, Input, ListFilter, Preview, Result, RunningSession,
-    RunningState, SearchStream, SessionDriver as _, SessionId, SessionLibrary, SessionOps as _,
-    SessionQuery, SessionRef as _, Sessions as _, StoredList, WorktreeChoice,
+    AttentionKind, Ended, Error, ExportRequest, HistoryPage, Input, ListFilter, Preview, Result,
+    RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId, SessionLibrary,
+    SessionOps as _, SessionQuery, SessionRef as _, Sessions as _, StoredList, WorktreeChoice,
 };
 
 use super::hosted::Hosted;
 use super::run::Run;
 use super::start::{Asked, Start};
 use crate::manager::failed;
-use crate::sessions::{self, running, searching, stopping};
+use crate::sessions::{self, exporting, running, searching, stopping};
 
 /// What a session came to whose process was killed while it was at work.
 const CRASHED: &str = "Its process ended before the work was done";
@@ -62,7 +62,11 @@ impl SessionLibrary for Hosted {
                     ended.push((meta.id.clone(), what));
                 }
             }
-            Ok(StoredList::new(listing).with_ended(ended))
+            let marks = storage::marks(&store, &listing.entries);
+            Ok(StoredList::new(listing)
+                .with_ended(ended)
+                .with_archived(marks.archived.into_iter().collect())
+                .with_kept(marks.kept.into_iter().collect()))
         })
         .await
     }
@@ -87,6 +91,22 @@ impl SessionLibrary for Hosted {
         self.at_home("the session", move |_, store| {
             let renamed = store.rename(&id, &name);
             renamed.map_err(|error| failed(sessions::fail(error)))
+        })
+        .await
+    }
+
+    async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool> {
+        let id = id.clone();
+        self.at_home("the session", move |_, store| {
+            storage::archive(&store, &id, archived).map_err(crate::storage::refused)
+        })
+        .await
+    }
+
+    async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf> {
+        let id = id.clone();
+        self.at_home("the session", move |home, store| {
+            exporting::to_home(&home, &store, &id, &request).map_err(failed)
         })
         .await
     }

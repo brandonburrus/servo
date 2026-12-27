@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- A session can be exported and archived (`S60`, `S61`, [session library](tech/session-library.md#exporting)), from the shell, with
+  `/sessions export|archive|unarchive`, and from the list of `Ctrl+K` in `/sessions`, which keeps a session's files too. Decided
+  while building it: an export takes secrets out again, so one that was learned after the session ran is not in it.
 - `Ctrl+R` lists the prompts typed before, in any session, to put one in the prompt field (`S580`,
   [session library](tech/session-library.md#recalling-a-prompt)). In vim's NORMAL mode it stays redo.
 - Searching is built, the first part of the [session library](tech/session-library.md#finding-a-session) (`S284`): `servo session
