@@ -35,7 +35,6 @@ the topic that owns the contract you are changing.
 * [Subagents](subagents.md) - The agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
 * [Agent mentions](agent-mentions.md) - The planned `@agent` mention in the prompt field: when a line goes straight to an agent, when it goes to the main session, and what each is told.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.
-* [Editing from /inspect](inspect-editing.md) - The planned actions on the /inspect page: marking messages, then dropping, summarizing, or pinning them through context edits, with a preview of the effect and what is refused.
 * [Vim-style editing](vim-editing.md) - The modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
 * [Title line and status line](title-and-status-rows.md) - The tui.components keys: the templates and owner programs of the terminal's first and last row, and who may configure them.
 * [servo rpc](rpc.md) - The planned servo rpc command: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files.

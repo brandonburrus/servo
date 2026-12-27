@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- The owner dropped editing what the model sees from `/inspect` (`S332`, `S333`), and with it the same in the Mac app's
+  inspector (`S875`). `/inspect` stays read-only. The model's own [`context` command](tech/plugin-system.md#context-command) and compaction
+  are unchanged.
 - The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
   An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
 - In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and
@@ -155,7 +158,7 @@
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
-  [editing from /inspect](tech/inspect-editing.md) had planned.
+  editing from /inspect had planned.
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.
@@ -196,7 +199,7 @@
   of any plugin. The build embeds `CHANGELOG.md` itself, so a release no longer writes `cli/changelog/<version>.md`.
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
   model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
-  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  The owner kept the text of Servo's own requests out of the log. Editing from it keeps its keys
   and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
   now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
   `tool.started` records as `allowed`.
@@ -543,7 +546,7 @@
   Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
-  a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
+  a pasted path, or an `@` mention. Editing context from /inspect
   (`S332`, `S333`) drops, summarizes, and pins messages from the page.
   [Vim-style editing](tech/vim-editing.md) (`S300`) adds modes to the prompt field.
   [Title and status rows](tech/title-and-status-rows.md) (`F155`, new, with `S706` to `S710`) gives
