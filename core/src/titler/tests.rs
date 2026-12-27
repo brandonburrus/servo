@@ -421,8 +421,8 @@ impl servo_agent_sdk::Redactor for Hides {
 }
 
 #[tokio::test]
-async fn a_secret_the_summarizer_repeats_is_not_in_the_title() {
-    // Long enough to be cut: what is left of a secret would no longer match.
+async fn a_title_is_redacted_like_any_other_reply() {
+    // Long enough that the title is cut to length.
     let provider = Scripted::saying(&format!("{} made-up-key", "x".repeat(52)));
     let redaction = RedactionBoundary::new(Some(std::sync::Arc::new(Hides)), None);
 

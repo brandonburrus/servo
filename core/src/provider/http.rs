@@ -873,8 +873,8 @@ pub(super) fn api_error_of(body: &str, secrets: &EndpointSecrets) -> Option<Box<
 /// an endpoint sent back, and cut its links to their hosts, before it reaches the
 /// transcript or a terminal.
 pub(super) fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String {
-    // Before the redaction looks, so that a character a terminal drops cannot
-    // split a key and leave it whole on the screen. Lines and tabs stay.
+    // Control characters go before the redaction looks, as they do for the
+    // envelope's other fields. Lines and tabs stay.
     let text: String = text
         .chars()
         .filter(|c| matches!(c, '\n' | '\t') || (!c.is_control() && !is_bidi_control(*c)))

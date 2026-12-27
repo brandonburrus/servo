@@ -86,9 +86,8 @@ async fn generate_within(
     if said.declined() {
         return Err("the summarizer declined to give a title".to_owned());
     }
-    // Before it is cut to length, which could leave the start of a secret that no
-    // longer matches. The pass is taken now, when the key the request resolved is
-    // known to it.
+    // Redacted whole, before it is cut to length. The pass is taken now, when the
+    // key the request resolved is known to it.
     if let Some(pass) = redaction.pass() {
         pass.text(&mut said.text);
     }

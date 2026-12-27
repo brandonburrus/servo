@@ -5207,7 +5207,7 @@ async fn a_stream_that_never_stops_sending_is_cut() {
 }
 
 #[tokio::test]
-async fn a_character_a_terminal_drops_does_not_hide_a_key_from_redaction() {
+async fn an_error_message_is_redacted_without_its_control_characters() {
     let body = r#"{"error":{"message":"bad key sk-\u0007te\u200est"}}"#;
     let error = refused(format!(
         "HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",

@@ -269,7 +269,7 @@ fn what_a_check_leaves_open_is_said() {
 }
 
 #[test]
-fn an_address_that_only_starts_like_this_machine_is_not_private() {
+fn only_https_or_an_address_of_this_machine_is_private() {
     for url in [
         "https://api.example.test/v1",
         "http://127.0.0.1:11434/v1",
