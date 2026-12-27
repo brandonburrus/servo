@@ -7,6 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-27
+
+### Added
+
+- **Install Servo without Rust.** A script downloads the release for your system,
+  checks it against the release's checksum, and puts `servo` in `~/.local/bin`.
+  There are files for macOS and Linux, on arm64 and x86_64. `cargo install`
+  still works.
+- **Update with `servo update`.** It installs the newest release in place of the
+  one you run, or the one you name with `--version`. `--check` only says whether
+  there is a newer one. A `servo` from Cargo is not replaced, and the command to
+  run instead is printed.
+- **Hear about new versions.** The terminal interface looks for a newer release
+  at most once a day and says so in one line. The request to GitHub sends nothing
+  about you or your version. Set `update.check` to `false` in your config to turn
+  it off.
+- **Remove Servo with `servo uninstall`.** It lists what goes and what stays, and
+  asks first. Your config, sessions, and secrets stay unless you add `--data`.
+  Even then, worktrees with uncommitted or unmerged work, exported sessions, and
+  files that Servo did not make are left. `--dry-run` only prints the list.
+- **Name your agents with `@name`.** Type `@` in the prompt and pick one of your
+  agents, as in `fix the parser, then have @reviewer check it`. Your session
+  writes the agent's task and starts it when its part is due, or messages one that
+  is already running. `@reviewer` alone is enough when the conversation says what
+  to do, and naming it twice asks for two. Agents stand above the files in the
+  list. When a file has the same name, `@./reviewer` is the file.
+- **One config for several versions of Servo.** `experimental` in your user config
+  takes the same settings as the root of the file. A version that does not know a
+  setting there ignores it, where at the root it would refuse to start. The root
+  wins when both have a setting, and `servo doctor` lists what was ignored.
+- **List the sessions Servo cannot read.** `servo session ls --unreadable` prints
+  the ID of each one, from every directory, with the reason.
+- **Help for every subcommand.** `--help` and `-h` right after a subcommand of
+  `agent`, `job`, `context`, or `wake`, such as `agent start --help`, print the
+  usage and options of that subcommand. The model no longer gets an error when it
+  asks that way.
+
+### Changed
+
+- **Breaking: new keys in the completion list.** `Tab` and `Shift+Tab` move
+  through the list, as `Down` and `Up` do, and `Tab` takes a row only when it is
+  the only one. `Enter` puts an agent, a file, or a skill in the line with a space
+  after it, and the next `Enter` sends. The defaults of `completion.previous`,
+  `completion.next`, and `completion.complete` changed to match.
+- **`Enter` runs the command you pick.** On a slash command in the list, or on an
+  argument you moved to, one `Enter` runs it. `/rename` is put in the line
+  instead, because it needs a name.
+- **The list stays open for longer names.** With `@echo` typed in full, `@echo2`
+  is still offered below it. When no longer name is left, the list closes.
+- **Breaking: `paste` no longer colors agents.** A theme of yours that sets
+  `paste` now colors only pasted text. Agents have a key of their own, `agent`.
+  In the default colors, pasted text is a paler purple.
+- **Breaking: `experimental` settings now apply.** Servo read nothing in
+  `experimental` before. If your user config has settings there, they now take
+  effect.
+- **Breaking: a newer log format.** Older versions of Servo cannot open a session
+  this one wrote.
+- **Breaking: plugins must be rebuilt for 0.20.** Plugins and applications built
+  against `servo-agent-sdk` 0.19 need to depend on 0.20 and be rebuilt to work
+  with this release. Those that provide configured hooks, or add names to the list
+  after `@`, need a change first.
+- **One warning for the same problem.** When several sessions, agent files, or key
+  bindings have the same problem, one warning names or counts them. Going back to
+  an older Servo no longer prints a line for every newer session.
+- **What you tell an agent stays your words.** The model of your session now reads
+  what you told an agent with `/agents` as a message from you, not from Servo.
+- **`worktree_remove` hooks run outside a session.** `servo worktree rm` now asks
+  them instead of refusing, and so does deleting a session whose worktree would
+  go with it. A hook that blocks keeps the worktree, and Servo shows its reason.
+  The hook gets no `session_id` there.
+
+### Fixed
+
+- **The title line shows how full the context is.** A figure such as
+  `24% context` was missing from every terminal session. Programs that you run in
+  the title or status line now get the context figures too.
+
+### Security
+
+- **Breaking: trust covers every file of a skill.** Changing a script, a
+  reference, or any other file of a project's skill ends the project's trust, as
+  a change to `SKILL.md` already did. A trusted project whose skills hold more
+  than a `SKILL.md` is asked about once more after the update.
+
 ## [0.20.0-rc.2] - 2026-12-27
 
 ### Added
@@ -2087,7 +2171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.20.0-rc.2...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/brandonburrus/servo/compare/v0.19.0...v0.20.0
 [0.20.0-rc.2]: https://github.com/brandonburrus/servo/compare/v0.20.0-rc.1...v0.20.0-rc.2
 [0.20.0-rc.1]: https://github.com/brandonburrus/servo/compare/v0.19.0...v0.20.0-rc.1
 [0.19.0]: https://github.com/brandonburrus/servo/compare/v0.18.1...v0.19.0

@@ -1030,6 +1030,9 @@ async fn the_rest_is_answered_by_the_session_itself() {
         session.system_prompt().await.unwrap(),
         theirs.system_prompt().await.unwrap()
     );
+    let context = session.context_use().await.expect("it is asked for");
+    assert_eq!(context, theirs.context_use().await.unwrap());
+    assert_eq!((context.used, context.window), (Some(1234), Some(200_000)));
     session
         .rename("Another name")
         .await
@@ -1337,6 +1340,7 @@ async fn whatever_waits_for_a_host_that_is_lost_ends_with_an_error() {
         );
         Some("set"), s => s.set_permission_mode(PermissionMode::All);
         Some("data"), s => s.system_prompt();
+        Some("context.use"), s => s.context_use();
         Some("history"), s => s.history(9, 1);
         Some("history"), s => s.snapshot();
         Some("history"), s => s.subscribe(Some(0));
