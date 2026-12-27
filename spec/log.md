@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- `session.storage.over_limit` can be `delete`: whole sessions go when trimming is not enough, except those that
+  hold work ([storage](tech/storage.md#everything-else), `S443`). `TrimRequest` and `TrimReport` name them, so a surface deletes only what the owner saw.
 - The owner approved what the [Mac app](tech/mac-app.md) and [`servo rpc`](tech/rpc.md) had proposed, but not that pull requests need `gh`.
   An edit in an app keeps a project's trust when nothing else changed ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)).
 - In its place, as the owner asked and approved: an optional step of the first start that [signs in to GitHub](tech/github.md#signing-in), read-only and

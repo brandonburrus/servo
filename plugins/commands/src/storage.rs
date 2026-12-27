@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     CommandDoc, Error, FrontendServices, NoticeKind, PickItem, Result, SessionHandle, SessionId,
     SlashCommand, StorageAdmin, StoragePart, StorageReport, StoredSize, TrimReport, TrimRequest,
-    Warning, readable_size as size,
+    TrimmedSession, Warning, readable_size as size,
 };
 
 use crate::text::{cell, first_word, plain};
@@ -271,45 +271,78 @@ async fn trim(
         Ok(would) => would,
         Err(error) => return refused(services, "nothing was trimmed", &error),
     };
-    if would.freed.is_empty() {
+    if would.is_empty() {
         services.done();
         services.notice(NoticeKind::Feedback, "Nothing to trim");
         return say_failed(services, &would);
     }
     services.print(&going(&would));
-    let from = sessions(would.freed.len());
+    let detail = match would.deleted.is_empty() {
+        true => "these files cannot be brought back",
+        false => "these files and conversations cannot be brought back",
+    };
     let items = vec![
         PickItem::new("Leave them").with_detail("nothing is removed"),
-        PickItem::new("Remove").with_detail("these files cannot be brought back"),
+        PickItem::new("Remove").with_detail(detail),
     ];
-    let question = format!("Remove {} from {from}?", size(would.bytes()));
+    let question = match (would.freed.len(), &would.deleted[..]) {
+        (trimmed, []) => format!("Remove {} from {}?", size(would.bytes()), sessions(trimmed)),
+        (0, deleted) => format!("Delete {}?", whole(deleted)),
+        (trimmed, deleted) => format!(
+            "Remove {} from {}, and delete {}?",
+            size(would.bytes()),
+            sessions(trimmed),
+            whole(deleted)
+        ),
+    };
     if services.pick(&question, items).await? != Some(1) {
         services.notice(NoticeKind::Feedback, "Nothing was removed");
         return Ok(());
     }
-    let done = match admin.trim(request.with_preview(false)).await {
+    let agreed = would.deleted.iter().map(|gone| gone.id.clone()).collect();
+    let request = request.with_preview(false).with_delete(agreed);
+    let done = match admin.trim(request).await {
         Ok(done) => done,
         Err(error) => return refused(services, "nothing was trimmed", &error),
     };
     services.done();
+    let went = match (done.freed.len(), &done.deleted[..]) {
+        (0, []) => "Freed nothing".to_owned(),
+        (trimmed, []) => format!("Freed {} from {}", size(done.bytes()), sessions(trimmed)),
+        (0, deleted) => format!("Deleted {}", whole(deleted)),
+        (trimmed, deleted) => format!(
+            "Freed {} from {}, and deleted {}",
+            size(done.bytes()),
+            sessions(trimmed),
+            whole(deleted)
+        ),
+    };
     services.notice(
         NoticeKind::Feedback,
-        &format!(
-            "Freed {} from {}; stored sessions take {}",
-            size(done.bytes()),
-            sessions(done.freed.len()),
-            size(done.total)
-        ),
+        &format!("{went}; stored sessions take {}", size(done.total)),
     );
     say_failed(services, &done)
 }
 
-/// What a trim takes, the largest first.
+/// `2 sessions with their conversations (40 MiB)`, for sessions that go whole.
+fn whole(deleted: &[TrimmedSession]) -> String {
+    let bytes = size(deleted.iter().map(TrimmedSession::bytes).sum());
+    match deleted.len() {
+        1 => format!("1 session with its conversation ({bytes})"),
+        many => format!("{many} sessions with their conversations ({bytes})"),
+    }
+}
+
+/// What a trim takes, the largest first. Every session that is deleted is named.
 fn going(would: &TrimReport) -> String {
     let mut freed: Vec<_> = would.freed.iter().collect();
     freed.sort_by_key(|freed| std::cmp::Reverse(freed.bytes()));
     let mut text = "| Session | Frees | What |\n| - | -: | - |\n".to_owned();
-    for freed in freed.iter().take(NAMED) {
+    for freed in would
+        .deleted
+        .iter()
+        .chain(freed.iter().take(NAMED).copied())
+    {
         let kinds: Vec<&str> = freed.kinds.iter().map(|(kind, _)| kind.as_str()).collect();
         let title = freed.title.as_deref().map(plain);
         let _ = writeln!(
@@ -348,6 +381,12 @@ fn say_failed(services: &dyn FrontendServices, report: &TrimReport) -> Result<()
         services.warn(&Warning::new(
             format!("session {id} could not be trimmed: {why}"),
             "check that its folder is writable, then try again",
+        ));
+    }
+    for (id, what) in report.holding.iter().take(NAMED) {
+        services.warn(&Warning::new(
+            format!("session {id} was not deleted because it holds work: {what}"),
+            "merge or remove that work, or raise session.storage.limit",
         ));
     }
     Ok(())

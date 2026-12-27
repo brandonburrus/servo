@@ -26,6 +26,16 @@ pub(crate) struct Found {
     pub(crate) stays: Vec<Stays>,
     /// Whether the only copy of some work goes, or it cannot be told.
     pub(crate) only_copy: bool,
+    /// The first of `stays` that has work of the session in it, or may have.
+    pub(crate) work: Option<String>,
+}
+
+/// Why a worktree is not removed.
+struct Kept {
+    /// As it follows its name.
+    why: String,
+    /// Whether work of the session is in it, or nobody can tell.
+    work: bool,
 }
 
 /// Look for what `contents` left outside the store, whose other sessions work in the
@@ -94,7 +104,11 @@ pub(crate) fn look(
                     false => "Its worktree",
                 };
                 let place = shown(&checkout.root, home);
-                let stays = Stays::new(format!("{whose}, {why}"));
+                let what = format!("{whose}, {}", why.why);
+                if why.work && found.work.is_none() {
+                    found.work = Some(format!("{what}: {place}"));
+                }
+                let stays = Stays::new(what);
                 found.stays.push(stays.with_place(Some(place)));
                 busy.extend(branch.map(|branch| (main_of(&checkout), branch.to_owned())));
             }
@@ -119,10 +133,12 @@ pub(crate) fn look(
             }),
             Ok(Branch::Unmerged) => {
                 let what = format!("The branch {}, not merged", held.branch);
+                found.work.get_or_insert_with(|| what.clone());
                 found.stays.push(Stays::new(what));
             }
             Err(_) => {
                 let what = format!("The branch {}, which git can't read", held.branch);
+                found.work.get_or_insert_with(|| what.clone());
                 found.stays.push(Stays::new(what));
             }
         }
@@ -197,15 +213,18 @@ pub(crate) fn folders(store: &SessionStore, going: &[SessionId]) -> Result<Vec<P
     Ok(others.map(|meta| PathBuf::from(meta.cwd)).collect())
 }
 
-/// Why the linked worktree `checkout` is not removed, as it follows its name.
-fn keeps(checkout: &Checkout, others: &[PathBuf], overrides: &Given) -> Option<String> {
+/// Why the linked worktree `checkout` is not removed.
+fn keeps(checkout: &Checkout, others: &[PathBuf], overrides: &Given) -> Option<Kept> {
     let main = main_of(checkout);
-    let foreign = || Some("which Servo didn't make".to_owned());
+    let kept = |why: String, work| Some(Kept { why, work });
+    let idle = |why: &str| kept(why.to_owned(), false);
+    let work = |why: &str| kept(why.to_owned(), true);
+    let foreign = || idle("which Servo didn't make");
     let Ok(ground) = Ground::of(&main, overrides, None) else {
-        return Some("whose project has a config Servo can't read".to_owned());
+        return work("whose project has a config Servo can't read");
     };
     let Some(branch) = checkout.branch() else {
-        return Some("which is on no branch".to_owned());
+        return work("which is on no branch");
     };
     let made = git::is_servo_branch(&main, branch).unwrap_or(false)
         || agent::branch(&main, branch).is_ok_and(|branch| branch != Branch::None);
@@ -216,24 +235,27 @@ fn keeps(checkout: &Checkout, others: &[PathBuf], overrides: &Given) -> Option<S
         let folder = folder.canonicalize().unwrap_or_else(|_| folder.clone());
         folder.starts_with(&checkout.root)
     }) {
-        return Some("which another session works in".to_owned());
+        return idle("which another session works in");
     }
     match agent::holds(&checkout.root) {
         Ok(None) => {}
-        Ok(Some(what)) => return Some(format!("with {what}")),
-        Err(_) => return Some("which git can't read".to_owned()),
+        Ok(Some(what)) => return kept(format!("with {what}"), true),
+        Err(_) => return work("which git can't read"),
     }
     match git::unmerged(&main, branch) {
         Ok(commits) if commits.is_empty() => {}
-        Ok(_) => return Some("with work that isn't merged".to_owned()),
-        Err(_) => return Some("which git can't read".to_owned()),
+        Ok(_) => return work("with work that isn't merged"),
+        Err(_) => return work("which git can't read"),
     }
     let hooked = ground
         .plugins
         .hooks()
         .iter()
         .any(|hook| hook.point() == HookPoint::WorktreeRemove);
-    hooked.then(|| "because a worktree_remove hook runs only in a session".to_owned())
+    match hooked {
+        true => idle("because a worktree_remove hook runs only in a session"),
+        false => None,
+    }
 }
 
 /// The main checkout of the repository `checkout` is of. A bare one has none.

@@ -140,6 +140,9 @@ pub struct TrimRequest {
     pub session: Option<SessionId>,
     /// Remove nothing, and answer what would go.
     pub preview: bool,
+    /// The sessions that a preview named as [`TrimReport::deleted`] and that the person has
+    /// agreed to delete. No other is deleted whole.
+    pub delete: Vec<SessionId>,
 }
 
 impl TrimRequest {
@@ -154,6 +157,7 @@ impl TrimRequest {
         with_older_than_days => older_than_days: Option<u64>,
         with_session => session: Option<SessionId>,
         with_preview => preview: bool,
+        with_delete => delete: Vec<SessionId>,
     );
 }
 
@@ -165,6 +169,11 @@ pub struct TrimReport {
     pub freed: Vec<TrimmedSession>,
     /// Sessions something could not be removed from, and why.
     pub failed: Vec<(SessionId, String)>,
+    /// The sessions that are deleted whole, with their conversations. That happens only when
+    /// the person has set `session.storage.over_limit` to `delete` and trimming is not enough.
+    pub deleted: Vec<TrimmedSession>,
+    /// Sessions that would be deleted, and stay because they hold work, with what it is.
+    pub holding: Vec<(SessionId, String)>,
     /// The space all stored sessions take after it.
     pub total: u64,
 }
@@ -182,9 +191,17 @@ impl TrimReport {
     with_fields!(
         with_freed => freed: Vec<TrimmedSession>,
         with_failed => failed: Vec<(SessionId, String)>,
+        with_deleted => deleted: Vec<TrimmedSession>,
+        with_holding => holding: Vec<(SessionId, String)>,
     );
 
-    /// The space that was freed.
+    /// Whether nothing goes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.freed.is_empty() && self.deleted.is_empty()
+    }
+
+    /// The space that was freed, without the sessions that are deleted.
     #[must_use]
     pub fn bytes(&self) -> u64 {
         self.freed.iter().map(TrimmedSession::bytes).sum()

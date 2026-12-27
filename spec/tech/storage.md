@@ -31,7 +31,7 @@ The defaults, all optional:
   "storage": {
     "limit": "16GiB",            // all stored sessions, or "none"
     "session_limit": "1GiB",     // the extras of one session, or "none"
-    "over_limit": "trim",        // "trim" or "warn". PLANNED: "delete"
+    "over_limit": "trim",        // "trim", "delete", or "warn"
     "trim": ["checkpoints", "snapshots", "outputs", "jobs"],  // PLANNED: "runs" last
     "trim_after_days": 30        // 0 turns this off
   }
@@ -142,7 +142,7 @@ Before anything else it empties the [temporary folders](#writing-less) of closed
 1. **By age.** Extras in `trim` go from every session unused for `trim_after_days`.
 2. **By size.** While the total is over `limit`, they go from the least recently used session first.
    For each session, the first kind in `trim` goes, then the next.
-3. **Only with `delete`** (planned), and only if that was not enough, whole sessions go, least recently used
+3. **Only with `delete`**, and only if that was not enough, whole sessions go, least recently used
    first.
 
 It stops at 90% of the limit, so it does not run again for the next few kilobytes.
@@ -159,7 +159,12 @@ It stops at 90% of the limit, so it does not run again for the next few kilobyte
   one, and no ID reads like one of them.
 - **`delete` skips a session that holds work**, and names it: a worktree with unmerged or uncommitted
   changes, its own or an agent's, or the starting point of a fork or an agent that is the only copy of
-  uncommitted changes.
+  uncommitted changes. An agent's branch that is not merged counts too, and so does anything Git cannot
+  answer. A worktree that Servo did not make, or that another session also works in, does not. A pass that runs out
+  of time goes on after the sessions it has passed over.
+- **`delete` spares the session that is being resumed**, since the pass runs beside the start that opens it.
+- **A session is deleted as [`servo session rm`](session-library.md#deleting) does it**, with its refs, its prompts in
+  the history, and an empty worktree that Servo made.
 - **The owner is told** how much was freed, and from how many sessions, once the terminal is theirs again.
 
 **When the total stays over the limit**, because the rest is open, kept, or not allowed to go, Servo
@@ -173,7 +178,10 @@ says so once a day, naming the largest sessions, and goes on working.
   [`--no-session`](visibility.md#runs-that-are-not-saved) does already, and then
   removed. A session with agents is several folders, so all that will go is
   [written down first](session-library.md#deleting). After taking a lock, a process checks that the
-  session is still where it was.
+  session is still where it was. Once it is written down, the pass looks at each agent a last time,
+  and lets the session be if one is in use.
+- **Every session that a pass deletes is told**, also when the process ends first: its name waits in
+  `cache/storage.json` for the next pass.
 - **What was trimmed is kept beside the log**, in the session's `storage.json`, with
   whether it is kept. Sizes are only a cache, in `cache/storage.json` of Servo's home, and a session is
   measured again when its log has changed. Writing it to the log would make the session look used, and the `meta.json`
@@ -221,13 +229,14 @@ Next trim: 41 sessions unused for 30 days, about 380 MiB
 - `trim` with no arguments does what the daily pass would, temporary folders included, without its time
   limit. With a `KIND` it leaves those folders alone. A `KIND` that is
   not in the `trim` setting is allowed here, since the owner named it, and the age and size rules still
-  choose the sessions. `--older-than` chooses them by age alone. It lists what goes and asks first,
+  choose the sessions. `--older-than` chooses them by age alone. Under `delete`, only a trim without `KIND`, `--older-than`, or `--session` deletes whole
+  sessions, and only those it listed. It lists what goes and asks first,
   unless given `--yes`, and is refused when nobody is there to ask.
 - From a `bash` call only `servo storage` runs.
 - `servo doctor` reports the total, the free space, and a limit that cannot be met.
 
 **Worktrees do not count toward the limit** and are never removed for space, because they hold the
-owner's work. They are often the largest thing, so they are always shown.
+owner's work. They are often the largest thing, so they are always shown. An empty one goes only with its session.
 
 ## Writing less
 
@@ -333,9 +342,9 @@ End-to-end tests must cover every row. They are the acceptance test for `F135`.
 **Built**: the daily pass by age and size, the `limit`, `over_limit`, `trim`, and `trim_after_days`
 settings, `servo storage`, `/storage`, `servo session keep`, `/sessions keep`, the line in `servo
 doctor`, the emptying of temporary folders, the size of the logs, `session_limit`, `max_file_size`, the stop
-on a nearly full disk, storing only the changes of a request, and packing.
+on a nearly full disk, storing only the changes of a request, packing, and `delete`.
 
-Next are `delete`, then memory. `runs` can be trimmed once there are [workflows](workflows.md).
+Next is memory. `runs` can be trimmed once there are [workflows](workflows.md).
 
 ## Decisions
 

@@ -8,7 +8,7 @@ fn all_of(sessions: &[&SessionId]) -> Going {
     }
 }
 
-fn listed(home: &Home) -> Vec<SessionId> {
+pub(super) fn listed(home: &Home) -> Vec<SessionId> {
     let mut listed: Vec<_> = home
         .store
         .list(None)
