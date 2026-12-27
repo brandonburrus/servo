@@ -127,11 +127,12 @@ pub(super) async fn send<D: Decoder>(
     let status = response.status();
     let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
     if !status.is_success() {
-        let body = read_body(
+        let (body, _) = read_body(
             response,
             &cancel,
             secrets,
             body_timeout(deadline, timeouts.request),
+            ERROR_READ_BYTES,
         )
         .await?;
         let raw = String::from_utf8_lossy(&body);
@@ -152,8 +153,10 @@ pub(super) async fn send<D: Decoder>(
             &cancel,
             secrets,
             body_timeout(deadline, timeouts.request),
+            MAX_BODY_BYTES,
         )
         .await?;
+        let body = whole(body, url, secrets)?;
         let deltas = D::body(&body)
             .map_err(|error| redact_error(with_kind(error, D::error_kind), secrets))?;
         return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
@@ -238,16 +241,23 @@ pub(super) async fn exchange(
     let response = headers(request, url, cancel, secrets, limit).await?;
     let status = response.status();
     let retry_after_ms = retry_after_ms(response.headers(), jiff::Timestamp::now());
+    let cap = if status.is_success() {
+        MAX_BODY_BYTES
+    } else {
+        ERROR_READ_BYTES
+    };
     let body = read_body(
         response,
         cancel,
         secrets,
         body_timeout(Some(deadline), limit),
+        cap,
     )
     .await?;
     if status.is_success() {
-        return Ok(body);
+        return whole(body, url, secrets);
     }
+    let (body, _) = body;
     let raw = String::from_utf8_lossy(&body);
     let api_error = api_error_of(&raw, secrets);
     let error = failed(
@@ -282,6 +292,8 @@ struct Events<D> {
     secrets: EndpointSecrets,
     idle: Duration,
     buffer: Vec<u8>,
+    /// How many bytes the stream has sent.
+    received: usize,
     ready: VecDeque<Result<ModelDelta>>,
     decoder: D,
     /// Set once a delta has been handed out. A failure after that is not
@@ -312,6 +324,7 @@ impl<D: Decoder> Events<D> {
             secrets,
             idle,
             buffer: Vec::new(),
+            received: 0,
             ready: VecDeque::new(),
             decoder: D::default(),
             started: false,
@@ -370,6 +383,14 @@ impl<D: Decoder> Events<D> {
                     }
                 }
                 Ok(Some(chunk)) => {
+                    self.received = self.received.saturating_add(chunk.len());
+                    if self.received > MAX_STREAM_BYTES {
+                        self.done = true;
+                        self.fail(ProviderError::Decode(format!(
+                            "the reply stream sent more than {MAX_STREAM_BYTES} bytes"
+                        )));
+                        continue;
+                    }
                     self.buffer.extend_from_slice(&chunk);
                     self.drain();
                 }
@@ -547,6 +568,17 @@ fn duration_label(duration: Duration) -> String {
     }
 }
 
+/// How much of the body of a failed response is read. Far more than an API's
+/// error says, and the rest of a longer one is left unread.
+const ERROR_READ_BYTES: usize = 1 << 20;
+
+/// The longest reply that is read whole, not streamed.
+const MAX_BODY_BYTES: usize = 16 << 20;
+
+/// The most one streamed reply may send, framing included. A reply of the longest
+/// output a model has, at a kilobyte of framing for each token, is half of this.
+const MAX_STREAM_BYTES: usize = 256 << 20;
+
 /// How much of an error body is kept for the transcript.
 pub(super) const ERROR_BODY_BYTES: usize = 1_024;
 
@@ -591,17 +623,31 @@ fn body_timeout(deadline: Option<tokio::time::Instant>, fallback: Duration) -> D
         .unwrap_or(fallback)
 }
 
+/// Read a body up to `cap` bytes, and say whether there was more.
 async fn read_body(
-    response: reqwest::Response,
+    mut response: reqwest::Response,
     cancel: &CancellationToken,
     secrets: &EndpointSecrets,
     limit: Duration,
-) -> Result<Vec<u8>> {
+    cap: usize,
+) -> Result<(Vec<u8>, bool)> {
+    let read = async move {
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            let room = cap - body.len();
+            if chunk.len() > room {
+                body.extend_from_slice(&chunk[..room]);
+                return Ok((body, true));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok::<_, reqwest::Error>((body, false))
+    };
     tokio::select! {
         biased;
         () = cancel.cancelled() => Err(cancelled()),
-        body = tokio::time::timeout(limit, response.bytes()) => match body {
-            Ok(Ok(body)) => Ok(body.to_vec()),
+        body = tokio::time::timeout(limit, read) => match body {
+            Ok(Ok(body)) => Ok(body),
             Ok(Err(error)) => Err(ProviderError::Stream(redact_error_text(
                 secrets,
                 &format!("reading the reply body: {error}"),
@@ -614,6 +660,18 @@ async fn read_body(
             .into()),
         },
     }
+}
+
+/// The body of a reply, refused when only its start was read.
+fn whole((body, cut): (Vec<u8>, bool), url: &str, secrets: &EndpointSecrets) -> Result<Vec<u8>> {
+    if cut {
+        return Err(ProviderError::Decode(format!(
+            "the reply from {} is longer than {MAX_BODY_BYTES} bytes",
+            secrets.scrub(&servo_agent_sdk::redacted_url(url))
+        ))
+        .into());
+    }
+    Ok(body)
 }
 
 /// Where the first complete event in `buffer` ends, if one has arrived.
@@ -817,7 +875,13 @@ pub(super) fn api_error_of(body: &str, secrets: &EndpointSecrets) -> Option<Box<
 /// an endpoint sent back, and cut its links to their hosts, before it reaches the
 /// transcript or a terminal.
 pub(super) fn redact_error_text(secrets: &EndpointSecrets, text: &str) -> String {
-    secrets.scrub(&crate::redact::endpoint_text(secrets.values(), text))
+    // Control characters go before the redaction looks, as they do for the
+    // envelope's other fields. Lines and tabs stay.
+    let text: String = text
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || (!c.is_control() && !is_bidi_control(*c)))
+        .collect();
+    secrets.scrub(&crate::redact::endpoint_text(secrets.values(), &text))
 }
 
 /// Redact every error string while keeping the variant, status, and pacing.

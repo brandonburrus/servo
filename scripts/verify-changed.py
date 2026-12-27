@@ -5,7 +5,8 @@ Full verification belongs to CI (``.github/workflows/ci.yml``). Locally the
 compile cost is what hurts, so this script maps the diff against the merge base
 to workspace crates, adds the crates that depend on them, and runs clippy and
 nextest for that set only. Formatting and the spec lint stay unconditional because
-they cost less than checking whether they are needed.
+they cost less than checking whether they are needed. ``affected.py`` maps paths to
+crates, for CI too.
 
 Anything that can change how every crate is built (manifests, the lockfile, the
 toolchain, the Taskfile, the CI workflow, this directory) adds the audits and
@@ -16,10 +17,11 @@ and testing the whole workspace stays with CI even then.
 from __future__ import annotations
 
 import argparse
-import json
 import shlex
 import subprocess
 from pathlib import Path
+
+from affected import E2E_CRATE, Workspace, readers, with_dependents, workspace
 
 # Paths that change the build or the gates themselves. A change to any of them
 # also runs `GATE_TASKS`.
@@ -41,15 +43,6 @@ ALWAYS = (["cargo", "fmt", "--all", "--check"], ["task", "spec:lint"])
 
 # The parts of `task verify` that read those paths and build little.
 GATE_TASKS = ("deny", "machete", "deps:rule", "invariants")
-
-# `servo-agent` compiles these in, for `servo docs` and the test that holds its
-# Markdown to the site's, so a change to them is a change to it.
-EMBEDDED_PATHS = ("docs/content/latest/", "testing/docs-markdown/")
-EMBEDDING_CRATE = "servo-agent"
-
-# The suite's own crate. A change to the binary it drives is left to CI's
-# `End-to-end` job; `task test:e2e` runs it by hand.
-E2E_CRATE = "servo-agent-e2e"
 
 
 def run(command: list[str], root: Path, *, capture: bool = False) -> str:
@@ -98,35 +91,7 @@ def changed_paths(root: Path, base: str) -> list[Path]:
     return sorted({Path(line) for line in (*tracked.splitlines(), *untracked.splitlines()) if line})
 
 
-def workspace(root: Path) -> tuple[dict[str, Path], dict[str, set[str]], set[Path]]:
-    """Return ``name -> package dir``, ``name -> names that depend on it``, and manifests."""
-    raw = run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], root, capture=True
-    )
-    metadata = json.loads(raw)
-    dirs: dict[str, Path] = {}
-    manifests: set[Path] = set()
-    for package in metadata["packages"]:
-        manifest = Path(package["manifest_path"]).resolve()
-        manifests.add(manifest)
-        dirs[package["name"]] = manifest.parent
-
-    by_dir = {directory: name for name, directory in dirs.items()}
-    dependents: dict[str, set[str]] = {name: set() for name in dirs}
-    for package in metadata["packages"]:
-        for dependency in package["dependencies"]:
-            path = dependency.get("path")
-            if path is None:
-                continue
-            depended_on = by_dir.get(Path(path).resolve())
-            if depended_on is not None and depended_on != package["name"]:
-                dependents[depended_on].add(package["name"])
-    return dirs, dependents, manifests
-
-
-def select(
-    root: Path, paths: list[Path], dirs: dict[str, Path], manifests: set[Path]
-) -> tuple[bool, set[str]]:
+def select(root: Path, paths: list[Path], crates: Workspace) -> tuple[bool, set[str]]:
     """Return whether a global input changed and the directly affected crates."""
     global_change = False
     selected: set[str] = set()
@@ -136,31 +101,17 @@ def select(
         if text in GLOBAL_FILES or text.startswith(GLOBAL_PATHS):
             global_change = True
             continue
-        if absolute in manifests:
+        if absolute in crates.manifests:
             # `cargo deny` and `task deps:rule` read every workspace manifest, so a
             # member manifest is a gate input as well as that crate's business.
             global_change = True
-        if text.startswith(EMBEDDED_PATHS):
-            selected.add(EMBEDDING_CRATE)
-            continue
-        owners = [name for name, directory in dirs.items() if absolute.is_relative_to(directory)]
-        if not owners:
-            # The docs site and the Python eval harness are outside the workspace.
-            continue
-        selected.add(max(owners, key=lambda name: len(dirs[name].parts)))
+        # The docs site and the Python eval harness are outside the workspace, but some
+        # crates embed a page or hold a test to it.
+        selected |= readers(text)
+        owner = crates.owner(absolute)
+        if owner is not None:
+            selected.add(owner)
     return global_change, selected
-
-
-def with_dependents(selected: set[str], dependents: dict[str, set[str]]) -> set[str]:
-    everything = set(selected)
-    pending = list(selected)
-    while pending:
-        name = pending.pop()
-        for dependent in dependents[name]:
-            if dependent not in everything:
-                everything.add(dependent)
-                pending.append(dependent)
-    return everything
 
 
 def plan(global_change: bool, direct: set[str], selected: set[str]) -> list[list[str]]:
@@ -179,6 +130,8 @@ def plan(global_change: bool, direct: set[str], selected: set[str]) -> list[list
         commands.append(
             ["cargo", "nextest", "run", *unit, "--no-fail-fast", "--no-tests=pass", "--locked"]
         )
+    # A change to the binary that the suite drives is left to CI's `End-to-end` job;
+    # `task test:e2e` runs it by hand.
     if E2E_CRATE in direct:
         # The task builds each binary on its own: one build of both would unify
         # the suite's `fixtures` feature into the `servo` it drives.
@@ -197,9 +150,9 @@ def main() -> int:
     root = repo_root()
     base = resolve_base(root, args.base)
     paths = changed_paths(root, base)
-    dirs, dependents, manifests = workspace(root)
-    global_change, direct = select(root, paths, dirs, manifests)
-    selected = with_dependents(direct, dependents)
+    crates = workspace(root)
+    global_change, direct = select(root, paths, crates)
+    selected = with_dependents(direct, crates.dependents)
     if global_change:
         print("verify:changed: a build or gate input changed; adding the audits and invariants")
     else:

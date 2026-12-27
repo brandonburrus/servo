@@ -1,10 +1,20 @@
 ---
 interface Props {
+  /** What the turn thought and ran, folded into the line above the reply. */
+  summary?: string;
   class?: string;
 }
+
+const { summary, class: className } = Astro.props;
 ---
 
-<div class:list={['tui-reply', Astro.props.class]}>
+{summary && (
+  <div class="tui-summary">
+    <span class="tui-summary-mark" aria-hidden="true">◌</span>
+    <span class="tui-summary-text">{summary}</span>
+  </div>
+)}
+<div class:list={['tui-reply', className]}>
   <span class="tui-reply-mark" aria-hidden="true">●</span>
   <div class="tui-reply-body tui-markdown-body"><slot /></div>
 </div>

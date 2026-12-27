@@ -439,10 +439,11 @@ fn a_run_lists_each_command_a_job_went_without() {
 fn a_script_reaches_a_servo_command_only_with_the_permission_its_line_would_need() {
     let world = World::new(
         &unconfined(json!({"commands": {"job start": "deny", "sh": "allow"}})),
-        &["sh ./x.sh", "sh ./y.sh"],
+        &["sh ./x.sh", "sh ./y.sh", "sh ./z.sh"],
     );
     world.write("x.sh", "job start -- touch made; echo code=$?\n");
     world.write("y.sh", "job list && echo listed\n");
+    world.write("z.sh", "job start --help; echo code=$?\n");
 
     world.servo(&["run", "go"]);
 
@@ -452,6 +453,10 @@ fn a_script_reaches_a_servo_command_only_with_the_permission_its_line_would_need
         "{results:?}"
     );
     assert!(results[1].contains("listed"), "{results:?}");
+    assert!(
+        results[2].contains("refused by the entry \"job start\""),
+        "{results:?}"
+    );
     assert!(!world.has("made"));
 }
 

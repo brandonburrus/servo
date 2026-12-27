@@ -11,21 +11,21 @@ The variables Servo reads or sets:
 | `SERVO_CONFIG` | Yes | Replaces the user config file path (`~/.servo/config.json`). The resolved path is protected from model-started commands. |
 | `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, `keybinds.json`, user theme files, the voice model, the project trust store, and the default `worktree.root`. The secret names index stays at `~/.servo/secrets-index.json`. Empty counts as unset. |
 | `SERVO_MODEL` | Yes | Overrides the default model role. |
-| `SERVO_BASE_URL` | Yes | Overrides the resolved provider's `base_url`. |
-| `SERVO_API_KEY_ENV` | Yes | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`). Its value names an environment variable, not the key. |
+| `SERVO_BASE_URL` | Yes | Overrides `base_url` for the provider of your own default model: the one `SERVO_MODEL`, `-m`, `-c model.default`, or your user config names. A project's choice of model never moves it to another provider. |
+| `SERVO_API_KEY_ENV` | Yes | Overrides the key source (`api_key_env` or `api_key_secret`) of that same provider. Its value names an environment variable, not the key. |
 | `SERVO_MODELS_DEV_URL` | Yes | Where the models.dev catalog of context windows and prices is fetched from; default `https://models.dev/api.json`. Empty turns the fetch off. It is fetched only while your config leaves out something [the catalog](/reference/configuration/config-json/#the-modelsdev-catalog) supplies for the default model. |
 | `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
 | `SERVO_THEME` | Yes | Overrides the `theme` key for one run: any built-in theme name, or the name of a file in the themes directory. Empty counts as unset. An unknown or unreadable name is a configuration error. A `-c theme=...` beats it. See [Themes](/reference/configuration/themes/). |
 | `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |
 | `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns, and not on a command you run with `!`; its presence hides and refuses person-only interfaces such as `servo secret get`, `servo trust`, `servo plugin disable`, `servo config`, `servo mcp add`, `servo mcp approve`, and the `-c` option, refuses `--approve always`, `--worktree`, `--allow`, `--trust`, `--simple`, and `--detach` on `servo run`, refuses `servo session resume`, `stop`, `send`, `wait`, and `move`, and makes `servo run` ignore `worktree.auto`. With `SERVO_PERMISSIONS` it also holds a nested `servo run` to the calling session's permissions. An implicit guardrail, not a security boundary. |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and lowercase forms | Yes | The proxy for Servo's own requests to model providers, the models.dev catalog, remote MCP servers, and an OTLP collector over HTTP, and the hosts that skip it. `http` [hook](/reference/built-in-plugins/hooks/) handlers never use a proxy. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and lowercase forms | Yes | The proxy for Servo's own requests to model providers, the models.dev catalog, remote MCP servers, and an OTLP collector over HTTP, and the hosts that skip it. A model provider on `localhost` or a loopback address is always reached directly. `http` [hook](/reference/built-in-plugins/hooks/) handlers never use a proxy. |
 | `COPILOT_CLI_PATH` | Yes | The absolute path of the `copilot` program that the [`copilot` plugin](/reference/built-in-plugins/copilot/) runs, in place of the first one on `PATH`. |
 | `RIPGREP_CONFIG_PATH` | Yes | In `manual` [permission mode](/docs/use/sandbox-and-permissions/#choose-what-happens-to-everything-else), Servo asks about `rg` when this is set to anything but the absolute path of a file that commands cannot write. |
 | `GIT_EXTERNAL_DIFF` | Presence | While this is set, `manual` mode asks about, and `auto` mode reviews, `git` commands that would otherwise run as read-only. |
 
 A `servo run` started by the `bash` tool is also refused when `SERVO_BASE_URL`,
 `SERVO_CONFIG`, `SERVO_HOME`, `SERVO_MODEL`, `SERVO_API_KEY_ENV`,
-`SERVO_LOG_LEVEL`, or `SERVO_THEME` is non-empty, so a command cannot redirect
+`SERVO_MODELS_DEV_URL`, `SERVO_LOG_LEVEL`, or `SERVO_THEME` is non-empty, so a command cannot redirect
 the run.
 
 Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),

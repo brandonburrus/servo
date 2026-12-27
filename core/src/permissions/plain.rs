@@ -14,6 +14,7 @@ use super::read_only::{Standing, named_paths, standing};
 use super::tools::Tools;
 
 mod sed;
+mod steering;
 
 /// The commands that edit, and the options each may have.
 const EDITS: [(&str, Grammar); 7] = [
@@ -286,6 +287,15 @@ impl Paths<'_> {
             })
         };
         let written = plain(path);
+        // By what the project calls it: the project may itself lie under such a folder.
+        let inside = |path: &Path| {
+            let rest = path.strip_prefix(&self.root);
+            let rest = rest.or_else(|_| path.strip_prefix(project(self.around)));
+            steering::steers(rest.unwrap_or(path))
+        };
+        if inside(&written) || inside(&real) {
+            return None;
+        }
         (within(&real, &self.root)
             && (within(&written, project(self.around)) || within(&written, &self.root)))
         .then_some(real)

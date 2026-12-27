@@ -5,8 +5,10 @@
 //! them in one place keeps a child, a resumed child and a reload from disagreeing
 //! about what any of those mean.
 
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 
@@ -18,8 +20,8 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, FileRule, Provider,
-    ReasoningEffort, ReasoningInfo, RegisteredCommand, Result as PluginResult, SessionId,
-    SessionOps, Warning,
+    ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook, Result as PluginResult,
+    SessionId, SessionOps, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
@@ -32,6 +34,8 @@ use crate::assemble::{
 use crate::child::HeadlessPolicy;
 
 use crate::version::VERSION as SERVO_VERSION;
+
+use servo_agent_plugin_hooks::PLUGIN_ID as HOOKS;
 
 /// What a session is, beyond the configuration it loaded.
 #[derive(Clone, Debug)]
@@ -214,6 +218,64 @@ pub(crate) struct SharedPermissions {
     /// Set for the session a surface has open. One it started is handed its
     /// parent's, and neither records in them nor reloads them.
     pub(crate) own: bool,
+    /// The handlers of the run's own session, which those it started keep.
+    pub(crate) hooks: RunHooks,
+}
+
+/// The handlers the run's own session has, and how long they get. A session it starts
+/// has these in place of what the config of its folder names, as it does permissions.
+#[derive(Clone, Default)]
+pub(crate) struct RunHooks(Arc<Mutex<Handlers>>);
+
+/// What [`RunHooks`] holds.
+#[derive(Clone, Default)]
+pub(crate) struct Handlers {
+    hooks: Vec<RegisteredHook>,
+    timeout: Option<Duration>,
+}
+
+impl Handlers {
+    /// Those of `hooks` that the `hooks` plugin was configured with.
+    pub(crate) fn of(hooks: &[RegisteredHook], timeouts: &BTreeMap<String, Duration>) -> Self {
+        Self {
+            hooks: hooks
+                .iter()
+                .filter(|hook| hook.plugin() == HOOKS)
+                .cloned()
+                .collect(),
+            timeout: timeouts.get(HOOKS).copied(),
+        }
+    }
+}
+
+impl RunHooks {
+    pub(crate) fn set(&self, handlers: Handlers) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = handlers;
+    }
+
+    /// Put the run's handlers where a started session's own are.
+    pub(crate) fn hold(
+        &self,
+        hooks: &mut Vec<RegisteredHook>,
+        timeouts: &mut BTreeMap<String, Duration>,
+    ) {
+        let held = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let at = hooks
+            .iter()
+            .position(|hook| hook.plugin() == HOOKS)
+            .unwrap_or(hooks.len());
+        hooks.retain(|hook| hook.plugin() != HOOKS);
+        let at = at.min(hooks.len());
+        hooks.splice(at..at, held.hooks);
+        match held.timeout {
+            Some(timeout) => timeouts.insert(HOOKS.to_owned(), timeout),
+            None => timeouts.remove(HOOKS),
+        };
+    }
 }
 
 impl SharedPermissions {
@@ -432,6 +494,14 @@ impl SessionPlan {
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.warnings().to_vec());
         let blobs: Arc<dyn BlobStore> = open.clone();
+        let mut hooks = prepared.plugins.session_hooks(role.held());
+        let mut hook_timeouts =
+            effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
+        if permissions.own {
+            permissions.hooks.set(Handlers::of(&hooks, &hook_timeouts));
+        } else {
+            permissions.hooks.hold(&mut hooks, &mut hook_timeouts);
+        }
         let settings = SessionSettings {
             session_id: open.meta().id.clone(),
             parent_id,
@@ -450,8 +520,8 @@ impl SessionPlan {
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
-            hooks: prepared.plugins.session_hooks(role.held()),
-            hook_timeouts: effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins),
+            hooks,
+            hook_timeouts,
             session_dir: Some(open.dir().to_path_buf()),
         };
         // No list ever shows a session that is not saved, so a title is a request for

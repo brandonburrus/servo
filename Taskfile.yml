@@ -121,13 +121,13 @@ tasks:
     desc: Run the platform-gated native sandbox and CLI containment tests
     cmds:
       - task: test:native:unit
+      - task: test:native:cli
       - task: test:native:e2e
 
-  # In two parts, because the unit tests of core take as long to compile as all
-  # the rest, and CI runs the parts side by side. Each part has one selection for
-  # all its steps: Cargo turns on features for all it is asked to build, so a
-  # different set each time compiles most of the workspace again, which CI does
-  # not cache.
+  # In three parts, which CI runs side by side, because compiling them takes far
+  # longer than running them. Each part has one selection for all its steps: Cargo
+  # turns on features for all it is asked to build, so a different set each time
+  # compiles most of the workspace again, which CI does not cache.
   test:native:unit:
     desc: Run the native sandbox tests, and the permission tests of core
     vars:
@@ -136,22 +136,27 @@ tasks:
       # A command line is read before it runs, and the `bash` of macOS is an older one.
       - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-plugin-sandbox) | (package(servo-agent-core) & test(/^permissions::tests::/))'
 
+  test:native:cli:
+    desc: Run the native tests of the CLI
+    cmds:
+      - cargo nextest run -p servo-agent --lib --locked --no-fail-fast -E 'test(/macos|agent::worktree/)'
+
   test:native:e2e:
-    desc: Run the native tests of the CLI and the end-to-end containment tests
+    desc: Run the end-to-end containment tests
     vars:
       # `mcp` is here for its fixture.
       SELECTED: -p servo-agent -p servo-agent-e2e -p servo-agent-plugin-mcp --locked
     cmds:
-      # The binaries the end-to-end tests drive, built with the tests and in their
-      # profile: where `dev` and `test` differ, every crate is compiled for each.
-      - cargo build {{.SELECTED}} --profile test --bins --examples --tests
-      - cargo nextest run {{.SELECTED}} --no-fail-fast --no-tests=pass -E 'package(servo-agent) & test(/macos|agent::worktree/)'
-      # The end-to-end containment tests need the real kernel and binary too:
+      # The binaries the tests drive, built in the profile of the tests: where `dev`
+      # and `test` differ, every crate is compiled for each.
+      - cargo build {{.SELECTED}} --profile test --bins --examples
+      # `--test '*'` leaves out the unit tests of the CLI and the MCP plugin, which
+      # take as long to compile as the rest. These need the real kernel and binary:
       # escalation and when it must not ask, the mach-lookup allowlist, the refused
       # terminal write, a session in a worktree, read-only agents, the files permission
       # entries guard, and reading with git in `manual`. One read-only test calls the
       # MCP fixture.
-      - cargo nextest run {{.SELECTED}} --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|git_reads_without_a_question/)'
+      - cargo nextest run {{.SELECTED}} --test '*' --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|git_reads_without_a_question/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
@@ -169,12 +174,8 @@ tasks:
   test:e2e:
     desc: Run only the end-to-end suite
     cmds:
-      # The suite drives real binaries, and selecting one package does not build
-      # another package's binary. `servo` is built on its own, with the features it
-      # is published with, and in the profile of the tests: where `dev` and `test`
-      # differ, as in CI, every crate is compiled for each.
-      - cargo build -p servo-agent --bin servo --profile test --locked
-      # The rest is one build, because each selection turns on features of its own
+      - task: test:e2e:servo
+      # The rest is one more build, because each selection turns on features of its own
       # and compiles the workspace again. It includes `servo-fixture`, the test-only
       # binary that the hosted-command scenarios and TUI fixture tests invoke and no
       # published crate links, and `mcp_fixture`, an example of the MCP plugin that
@@ -182,8 +183,34 @@ tasks:
       # the MCP plugin's own tests.
       - cargo nextest run -p servo-agent-e2e -p servo-agent-plugin-mcp --profile e2e --no-tests=pass --locked {{.CLI_ARGS}}
 
+  # CI builds the two halves of the suite side by side, once, and then runs the
+  # tests in parts that compile nothing.
+  test:e2e:servo:
+    desc: Build the servo binary that the end-to-end suite drives
+    cmds:
+      # The suite drives real binaries, and selecting one package does not build
+      # another package's binary. `servo` is built on its own, with the features it
+      # is published with, and in the profile of the tests: where `dev` and `test`
+      # differ, as in CI, every crate is compiled for each.
+      - cargo build -p servo-agent --bin servo --profile test --locked
+
+  test:e2e:archive:
+    desc: Pack the end-to-end tests and their fixtures, for a machine that does not compile
+    cmds:
+      # The same selection as `test:e2e`. `.config/nextest.toml` adds the MCP fixture.
+      - cargo nextest archive -p servo-agent-e2e -p servo-agent-plugin-mcp --profile e2e --locked --archive-file target/e2e.tar.zst {{.CLI_ARGS}}
+
+  test:e2e:archived:
+    desc: Run the packed end-to-end tests with target/debug/servo
+    cmds:
+      # Called without Cargo, so that no toolchain is installed for it.
+      - cargo-nextest nextest run --profile e2e --archive-file target/e2e.tar.zst --extract-to . --extract-overwrite --workspace-remap . {{.CLI_ARGS}}
+
   coverage:run:
     desc: Run the unit and integration suite under coverage instrumentation
+    vars:
+      # CI gives each of its jobs the crates that it tests.
+      PACKAGES: '{{.PACKAGES | default "--workspace --exclude servo-agent-e2e"}}'
     preconditions:
       - sh: command -v cargo-llvm-cov >/dev/null
         msg: "cargo-llvm-cov is required: cargo install --locked {{.CARGO_LLVM_COV}}"
@@ -208,7 +235,7 @@ tasks:
       # `--no-report` leaves the profile data in the target directory instead of
       # writing a report, so the report can be produced even when a test fails.
       # That matters in CI: a red suite is exactly when the numbers are wanted.
-      - cargo llvm-cov nextest --locked --workspace --exclude servo-agent-e2e --no-fail-fast --no-tests=pass --no-report {{.CLI_ARGS}}
+      - cargo llvm-cov nextest --locked {{.PACKAGES}} --no-fail-fast --no-tests=pass --no-report {{.CLI_ARGS}}
 
   coverage:lcov:
     desc: Write the lcov report from the profile data of a run

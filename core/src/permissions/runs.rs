@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::NAMES_IGNORE_CASE;
+use servo_agent_sdk::folded_name;
 
 use super::find::{FindWord, read_find};
 use super::line::{Text, Word};
@@ -111,11 +111,7 @@ pub(super) fn program(name: &str) -> String {
         Some(last) if !last.is_empty() => last,
         _ => name,
     };
-    if NAMES_IGNORE_CASE {
-        last.to_lowercase()
-    } else {
-        last.to_owned()
-    }
+    folded_name(last)
 }
 
 /// Whether `name` is a setting that leaves reading a line as it is.
