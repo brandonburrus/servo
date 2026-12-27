@@ -5,6 +5,8 @@
 - [Auto-merge](tech/auto-merge.md) (`F59`) has a design ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)): `/auto-merge` fixes checks, conflicts, and comments as the owner
   set it, and merges never, after a question, or by itself. The owner chose the settings and the command. The screens are in review, and GitHub's sign-in
   also reads checks and logs.
+- [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
+  before anything public, by owner decision. The skill ends at the pull request. Not yet used for a release.
 - A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
   ([long commands](tech/long-commands.md), `F192`, [ADR-0120](adr/0120-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
   that the terminal ends it with.

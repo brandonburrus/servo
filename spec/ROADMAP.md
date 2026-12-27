@@ -108,6 +108,7 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
+| [F193](roadmap/open/e10-release.md) | Releases without the owner's machine | P2 |  | `F75` |
 | [F188](roadmap/open/e01-core.md) | Usage that matches the bill | P2 | M10 | `F12`, `F55`, `F118` |
 | [F189](roadmap/open/e01-core.md) | Usage outlives its session | P2 | M10 | `F188`, `F23`, `F135` |
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
@@ -173,7 +174,7 @@ Each count links to the file that holds those features:
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [2](roadmap/open/e10-release.md) | [7](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [7](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
