@@ -2,7 +2,7 @@
 # Installs a Servo release binary on macOS or Linux.
 #
 #   curl -fsSL https://getservo.dev/install.sh | sh
-#   curl -fsSL https://getservo.dev/install.sh | sh -s -- --version 0.13.0 --dir ~/bin
+#   curl -fsSL https://getservo.dev/install.sh | sh -s -- --version 0.20.0 --dir ~/bin
 #
 # It downloads one archive and its checksum from GitHub, checks the archive, and
 # puts `servo` in ~/.local/bin or the folder given. It never uses sudo and changes

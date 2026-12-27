@@ -46,16 +46,15 @@ and fish.
 
 ## Choose a version or folder
 
-Pass options to the script after `sh -s --`. `--version` takes the number of a
-[release](https://github.com/brandonburrus/servo/releases), and `--dir` the folder
-to install into:
+Pass options to the script after `sh -s --`. This installs release 0.20.0 into
+`~/bin`:
 
 ```sh
-curl -fsSL https://getservo.dev/install.sh | sh -s -- --version <version> --dir ~/bin
+curl -fsSL https://getservo.dev/install.sh | sh -s -- --version 0.20.0 --dir ~/bin
 ```
 
-Older releases have no binaries. For one of those the script installs nothing and
-prints the Cargo command to use instead.
+Releases before 0.20.0 have no binaries. For one of those the script installs
+nothing and prints the Cargo command to use instead.
 
 ## Install with Cargo
 
@@ -109,8 +108,8 @@ settings and sessions stay.
 
 ## Download a file yourself
 
-A [release on GitHub](https://github.com/brandonburrus/servo/releases) that has
-binaries holds an archive for each system and a `SHA256SUMS` file.
+Each [release on GitHub](https://github.com/brandonburrus/servo/releases) from
+0.20.0 on holds an archive for each system and a `SHA256SUMS` file.
 
 macOS blocks a program that a browser downloaded, because Servo has no Apple
 signature. After you unpack the archive, remove the mark that the browser left:
