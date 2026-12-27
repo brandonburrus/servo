@@ -37,6 +37,7 @@ const SUBJECTS: &[(&str, &[&str])] = &[
     ("Terminal", &["tui"]),
     ("Theme", &["theme"]),
     ("Trust", &["trust"]),
+    ("Updates", &["update"]),
     ("Voice", &["voice"]),
     ("Worktrees", &["worktree"]),
 ];

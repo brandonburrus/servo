@@ -97,17 +97,16 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Run in `auto`, with an ordinary model and with a decision model, and see which commands were held back or asked about and why.
   - [x] Accept images and PDFs. ([E2E](../../testing/e2e/tests/attach.rs))
 - [ ] **M12 — Session management.** Find, inspect, and steer sessions, and write prompts faster. **Requires:** `F8`, `F23`, `F26`, `F34`, `F90`, `F93`, `F128`, `F135`.
-  The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), [storage and memory limits](../tech/storage.md), the [session library](../tech/session-library.md), [voice input](../tech/voice.md), [terminal attachments](../tech/terminal-attachments.md), [editing from `/inspect`](../tech/inspect-editing.md), and [vim-style editing](../tech/vim-editing.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it. Configurable [title and status rows](../tech/title-and-status-rows.md) (`F155`), [start and resume options](../tech/starting-sessions.md) (`F169`, `F172`), small administration commands (`F170`), shell completions (`F171`), and [agent mentions](../tech/agent-mentions.md) (`F178`) are assigned here and do not gate it either.
+  The designs so far are [fork worktrees](../tech/fork-worktrees.md), [named shells](../tech/named-shells.md), [storage and memory limits](../tech/storage.md), the [session library](../tech/session-library.md), [voice input](../tech/voice.md), [terminal attachments](../tech/terminal-attachments.md), and [vim-style editing](../tech/vim-editing.md). Editing ergonomics (`F28`) shipped ahead of the milestone and does not gate it. Configurable [title and status rows](../tech/title-and-status-rows.md) (`F155`), [start and resume options](../tech/starting-sessions.md) (`F169`, `F172`), small administration commands (`F170`), shell completions (`F171`), and [agent mentions](../tech/agent-mentions.md) (`F178`) are assigned here and do not gate it either.
   **Exit gate:**
   - [x] Search past prompts and sessions, and export, archive, and delete a session. ([E2E](../../testing/e2e/tests/session_rm.rs))
-  - [ ] Edit what the model sees from `/inspect`.
   - [ ] Paste an image into the prompt field.
   - [ ] Dictate a prompt and edit it before sending.
   - [ ] Fork an earlier turn into its own worktree with that turn's files, and bring its changes back.
   - [ ] Stay under a storage limit with no conversation lost, and see what takes the space.
   - [x] Activate a virtual environment once in a named shell and use it in later commands. ([E2E](../../testing/e2e/tests/named_shells.rs))
 - [ ] **M13 — Hardening and release.** Prove performance, security, and coverage, then ship binaries. **Requires:** `F61`, `F62`, `F64`, `F75`, `F76`, `F89`, `F105`, `F119`, `F129`.
-  The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`), `servo uninstall` (`F173`), and trust that covers whole skills (`F177`) are assigned here and do not gate the milestone.
+  The design for binaries, installing, and updating is [distribution and updates](../tech/distribution.md). Measuring the permission reviewer (`F133`) and `servo uninstall` (`F173`) are assigned here and do not gate the milestone.
   **Exit gate:**
   - [x] Manage configuration through the documented CLI and slash surfaces. ([CLI E2E](../../testing/e2e/scenarios/config-admin.yaml), [override E2E](../../testing/e2e/scenarios/config-override.yaml), [edit E2E](../../testing/e2e/scenarios/config-edit.yaml), [TUI E2E](../../testing/e2e/tests/tui.rs), `config_reads_and_writes_the_user_file_from_the_surface`; [docs](../../docs/content/latest/reference/commands/config.mdx))
   - [x] Publish the versioned documentation site at getservo.dev.
@@ -143,14 +142,13 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Have the model start a dev server in the sandbox, open it, find an error, and fix it, and take over once.
   - [ ] Use a panel of an MCP server and one of a plugin.
   - [ ] Show that a page that tries to send something away cannot, in the Mac app.
-- [ ] **M18 — Linux app.** Put the web interface in an app of its own on Linux. **Requires:** `F160`, `F167`.
-  The design is the [Linux app](../tech/linux-app.md), and its tests are the acceptance test. The window comes first and is released before the browser canvas.
+- [ ] **M18 — Linux app.** Put the web interface in an app of its own on Linux. **Requires:** `F160`.
+  The design is the [Linux app](../tech/linux-app.md), and its tests are the acceptance test.
   **Exit gate:**
   - [ ] Install the app on Ubuntu and Debian, and work in a session with notifications.
   - [ ] Update it to the next version while a session works.
   - [ ] Show that a page that tries to send something away cannot, in the Linux app.
-  - [ ] Have the model open its dev server in the app's browser.
-- [ ] **M19 — Plugin packages and editors.** Install plugins made for other agents, and run inside an editor. **Requires:** `F51`, `F73`, `F80`, `F184`, `F183`.
+- [ ] **M19 — Agent Plugins and editors.** Install Agent Plugins, and run inside an editor. **Requires:** `F51`, `F73`, `F80`, `F184`, `F183`.
   Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))

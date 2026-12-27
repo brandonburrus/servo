@@ -1783,7 +1783,7 @@ async fn a_hook_answers_an_agents_question_before_its_owner() {
         async fn call(
             &self,
             _: servo_agent_sdk::HookPayload,
-            _: &servo_agent_sdk::SessionCtx,
+            _: &servo_agent_sdk::HandlerCtx,
         ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
             Ok(servo_agent_sdk::HookOutcome::Allow {
                 reason: "fine".to_owned(),

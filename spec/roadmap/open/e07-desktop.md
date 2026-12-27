@@ -35,7 +35,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S727** — Show sessions in widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
   - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
-  - [ ] **S875** — Edit what the model sees from the inspector, as `/inspect` does.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
   - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
   - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.
@@ -43,8 +42,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S754** — Update the app after the administrator's password, through a small program that takes nothing from the owner's side, and refuse a release whose Electron is no longer maintained.
   - [ ] **S755** — Give each page and panel a view with its own proxy, and prove it with the frame's test.
   - [ ] **S814** — Keep a session working after its owner logs out of a system that ends their programs (`KillUserProcesses`), by starting its host with `systemd-run --user --scope`, and have `servo doctor` say when `loginctl enable-linger` is missing. It waits for nothing in the app and can be done first ([spec](../../tech/detached-sessions.md#platform-notes)).
-- [ ] **F167 — Browser canvas on Linux** (M18) (P3) (after `F160`, `F164`) ([spec](../../tech/linux-app.md#the-browser-canvas))
-  - [ ] **S756** — Drive the app's own Chromium with the `browser` command, with a store and a proxy for each profile.
 - [ ] **F161 — Windows app** (M21) (P5) (after `F160`, `F41`)
   - [ ] **S731** — Offer the same app on Windows, once Servo runs there.
 - [ ] **F68 — Canvases and pages** (M17) (P3) (after `F66`, `F71`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md))
@@ -52,10 +49,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S186** — Show, replace, read, and close a page with `canvas`, answered once it is drawn, and bring it back with its session.
   - [ ] **S741** — Ask the owner about each site a page wants, for that page and session, with entries in config.
   - [ ] **S742** — Put what a page says at the message field as the page's own, and let the owner point at something and add a note.
-- [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [spec](../../tech/browser.md))
+- [ ] **F164 — Browser canvas** (M17) (P3) (after `F68`, `F166`) ([ADR-0086](../../adr/0086-a-browser-the-model-drives-asks-for-each-site.md), [ADR-0112](../../adr/0112-the-browser-is-a-part-of-the-mac-app.md), [spec](../../tech/browser.md))
   - [ ] **S743** — Show in a prototype that Chromium starts from beside a signed app with its sandbox on, or put it inside. It waits for nothing and can be done now.
-  - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab that the owner sees and can take over.
-  - [ ] **S744** — Open a session's own servers freely and ask about every other site, held by the plugin and by a proxy, with passwords, files, and scripts left to the owner.
+  - [ ] **S187** — Drive embedded Chromium (CEF) with `browser`: open, read, click, type, wait, console, and network, in a tab of the Mac app that the owner sees and can take over, in the sessions that were started or resumed there.
+  - [ ] **S744** — Open a session's own servers freely and ask about every other site, held by the app and by a proxy, with passwords, files, and scripts left to the owner.
   - [ ] **S745** — Give the model pictures from a command, over every provider API.
   - [ ] **S746** — Publish a signed Chromium for each new CEF after the owner approves, download it on first use, update it, and say when it is old.
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))

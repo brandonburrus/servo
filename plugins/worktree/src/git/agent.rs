@@ -20,7 +20,7 @@ use super::turns::Snapshot;
 use super::{
     Checkout, HEAD_COMMIT, Head, LIST, MAX_NAME, RANDOM_NAME_TRIES, Refusal, With, branch_exists,
     checkout_of, drawn_name, head_commit, is_servo_branch, marker, no_link_on_the_way,
-    parse_entries, read_small, reason, run_git_with,
+    parse_entries, program, read_small, reason, run_git_with,
 };
 
 /// The first part of an agent's branch, and the folder its worktree is in.
@@ -276,7 +276,7 @@ impl Repo {
         objects
             .iter()
             .map(String::as_str)
-            .chain(["git", "-C", &dir])
+            .chain([program(), "-C", &dir])
             .chain(self.settings.iter().map(String::as_str))
             .chain(args.iter().copied())
             .map(quoted)
@@ -296,11 +296,15 @@ impl Repo {
         message: &str,
         sandbox: Sandbox<'_>,
     ) -> Result<Option<String>, Refusal> {
-        let had = self.git(&["rev-parse", &format!("{parent}^{{tree}}")])?;
-        let mut author = self.clone();
         // Told to git here, because what names the owner may not reach the sandbox. A
         // person who never told git their name can still run agents.
-        let owner = self.git(&["var", "GIT_COMMITTER_IDENT"]).ok();
+        let (had, owner) = std::thread::scope(|both| {
+            let owner = both.spawn(|| self.git(&["var", "GIT_COMMITTER_IDENT"]).ok());
+            let had = self.git(&["rev-parse", &format!("{parent}^{{tree}}")]);
+            (had, owner.join().ok().flatten())
+        });
+        let had = had?;
+        let mut author = self.clone();
         let (name, email) = owner
             .as_deref()
             .and_then(|owner| owner.rsplit_once('>')?.0.split_once(" <"))
@@ -507,9 +511,11 @@ impl Repo {
     /// whatever is in a folder called like a git directory. They are written as git
     /// stores them, because a filter must not run out here.
     ///
-    /// Links come last and nothing is replaced, so none is followed.
-    fn write_protected(&self) -> Result<(), Refusal> {
+    /// Links come last and nothing is replaced, so none is followed. Gives whether there
+    /// were any.
+    fn write_protected(&self) -> Result<bool, Refusal> {
         let listed = self.git(&["ls-tree", "-r", "-z", "HEAD"])?;
+        let mut any = false;
         let mut links = Vec::new();
         for (mode, id, name) in listed.split('\0').filter_map(committed) {
             let protected = name.rsplit('/').next() == Some(PROJECT_FILE)
@@ -517,6 +523,7 @@ impl Repo {
             if !protected {
                 continue;
             }
+            any = true;
             // git makes no such path, and refuses one a command put together by hand.
             let inside = name
                 .split('/')
@@ -563,7 +570,7 @@ impl Repo {
                 Refusal::new(format!("could not write {}: {error}", path.display()))
             })?;
         }
-        Ok(())
+        Ok(any)
     }
 }
 
@@ -888,8 +895,8 @@ pub fn holds(path: &Path) -> Result<Option<&'static str>, Refusal> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Start {
     pub worktree: AgentWorktree,
-    /// How many untracked files are in it. `None` when nothing was uncommitted, so it
-    /// starts at `HEAD`.
+    /// How many untracked files are in it, which is not counted for a fork. `None` when
+    /// nothing was uncommitted, so it starts at `HEAD`.
     pub untracked: Option<usize>,
 }
 
@@ -1008,10 +1015,13 @@ pub fn start(
             (turn.head.clone(), snapshot)
         }
         _ => {
-            untracked = repo
-                .git(&["ls-files", "--others", "--exclude-standard", "-z"])?
-                .split_terminator('\0')
-                .count();
+            // Only the start of an agent says how many there are.
+            if matches!(owner, Owner::Agent(_)) {
+                untracked = repo
+                    .git(&["ls-files", "--others", "--exclude-standard", "-z"])?
+                    .split_terminator('\0')
+                    .count();
+            }
             let snapshot = as_now(&repo, &checkout, &head, message, scratch, run.files)?;
             (head, snapshot)
         }
@@ -1278,15 +1288,17 @@ impl<'a> Tree<'a> {
     /// git or one of the repository's filters failed.
     pub fn fill(&self, path: &Path, sandbox: Sandbox<'_>) -> Result<(), Refusal> {
         let repo = Repo::at(path)?;
-        repo.write_protected()?;
+        let reset = repo.line(&["reset", "--quiet", "--hard", "--no-recurse-submodules"]);
         // The refresh fails for every file that is not there yet. It is run for the
         // ones that are, which the reset then leaves alone.
-        let line = format!(
-            "{} && {{ {}; {}; }}",
-            repo.line(&["read-tree", "HEAD"]),
-            repo.line(&["update-index", "-q", "--refresh"]),
-            repo.line(&["reset", "--quiet", "--hard", "--no-recurse-submodules"])
-        );
+        let line = match repo.write_protected()? {
+            true => format!(
+                "{} && {{ {}; {reset}; }}",
+                repo.line(&["read-tree", "HEAD"]),
+                repo.line(&["update-index", "-q", "--refresh"]),
+            ),
+            false => reset,
+        };
         sandbox(&line).map(drop).map_err(|printed| {
             Refusal::new(format!(
                 "the files of the worktree could not be written: {}",
@@ -1515,14 +1527,18 @@ impl<'a> Tree<'a> {
             .iter()
             .map(|file| (*file, committed_as(&self.repo.dir, file)))
             .collect();
-        let mut args = vec!["ls-tree", "-z", "--name-only", &self.held.start, "--"];
-        args.extend(
-            needed
-                .iter()
-                .flat_map(|(_, paths)| paths.iter().map(String::as_str)),
-        );
-        let listed = self.repo.git(&args)?;
-        let there: BTreeSet<&str> = listed.split('\0').collect();
+        let paths: Vec<&str> = needed
+            .iter()
+            .flat_map(|(_, paths)| paths.iter().map(String::as_str))
+            .collect();
+        let mut there = BTreeSet::new();
+        // A few at a time, because a system limits how long one command line may be.
+        for some in paths.chunks(500) {
+            let mut args = vec!["ls-tree", "-z", "--name-only", &self.held.start, "--"];
+            args.extend(some);
+            let listed = self.repo.git(&args)?;
+            there.extend(listed.split('\0').map(str::to_owned));
+        }
         Ok(needed
             .iter()
             .filter(|(_, paths)| !paths.iter().all(|path| there.contains(path.as_str())))

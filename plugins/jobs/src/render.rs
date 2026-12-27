@@ -18,6 +18,8 @@ pub(crate) struct Row {
     log_bytes: Option<u64>,
     truncated: bool,
     note: Option<String>,
+    excluded: bool,
+    wake_armed: bool,
 }
 
 impl Row {
@@ -36,6 +38,8 @@ impl Row {
             log_bytes: Some(listed.log_bytes),
             truncated: record.truncated,
             note: None,
+            excluded: false,
+            wake_armed: false,
         }
     }
 
@@ -54,6 +58,8 @@ impl Row {
             log_bytes: None,
             truncated: false,
             note: agent.note.as_deref().map(|note| cell(note, redact)),
+            excluded: false,
+            wake_armed: false,
         }
     }
 
@@ -73,6 +79,12 @@ impl Row {
             fields.push("truncated".to_owned());
         }
         fields.extend(self.note.clone());
+        if self.excluded {
+            fields.push("excluded".to_owned());
+        }
+        if self.wake_armed {
+            fields.push("wake armed".to_owned());
+        }
         fields.join("\t")
     }
 
@@ -107,7 +119,7 @@ impl Row {
 pub(crate) const MARKDOWN_HEADER: &str =
     "| ID | Name | Status | Age | Log | Notes |\n|---|---|---|---|---|---|";
 
-/// The status word `job list`, `job wake`, and `job kill` print.
+/// The status word `job list` and `job kill` print.
 #[cfg(test)]
 fn status_label(record: &Record) -> String {
     status_label_with(record, &|text| text.to_owned())
@@ -167,6 +179,17 @@ pub(crate) async fn list_rows(
                 .iter()
                 .map(|(agent, state)| Row::from_agent(agent, *state, now, redact)),
         );
+    }
+    // How waiting treats each one is the host's to say.
+    let held = host
+        .background()
+        .map(|background| background.entries())
+        .unwrap_or_default();
+    for row in &mut rows {
+        if let Some(entry) = held.iter().find(|entry| cell(&entry.id, redact) == row.id) {
+            row.excluded = entry.excluded;
+            row.wake_armed = entry.wake_armed;
+        }
     }
     rows.sort_by(|left, right| natural_cmp(&left.id, &right.id));
     Ok(rows)

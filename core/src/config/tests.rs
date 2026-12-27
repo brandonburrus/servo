@@ -3218,7 +3218,7 @@ fn session_storage_refuses_what_it_does_not_know() {
     for (given, named) in [
         (json!({ "limit": 16 }), "session.storage.limit"),
         (
-            json!({ "over_limit": "delete" }),
+            json!({ "over_limit": "archive" }),
             "session.storage.over_limit",
         ),
         (json!({ "trim": "jobs" }), "session.storage.trim"),
@@ -3248,6 +3248,7 @@ fn every_word_the_schema_lists_for_over_limit_is_read() {
         let read = storage(json!({ "over_limit": word })).expect(word);
         let same = match read.over_limit {
             OverLimit::Trim => "trim",
+            OverLimit::Delete => "delete",
             OverLimit::Warn => "warn",
         };
         assert_eq!(*word, same);
@@ -6681,6 +6682,7 @@ fn an_edit_may_not_name_a_core_root_as_the_plugin() {
         "experimental",
         "telemetry",
         "logging",
+        "update",
         "trust",
         "permissions",
     ] {

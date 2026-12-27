@@ -790,6 +790,10 @@ Delete it for good? [y/N]
 
 A folder that Git ignores as a whole, such as `target/`, does not keep a worktree.
 
+Before a worktree goes, your `worktree_remove`
+[hooks](/reference/built-in-plugins/hooks/#outside-a-session) run. If one blocks the removal, the
+session is still deleted, and the worktree stays and is named with the reason.
+
 What an agent started from can be the only copy of changes you never committed. The question says
 so first, and also when you [keep](#servo-session-keep-id---off) the session.
 

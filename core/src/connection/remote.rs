@@ -25,8 +25,8 @@ use servo_agent_sdk::protocol::connection::{
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
-    Completions, ConfigApplied, Delivery, DirectLine, Error, Event, EventPayload, EventSink as _,
-    EventStream, FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
+    Completions, ConfigApplied, Delivery, DirectLine, Error, Event, EventPayload, EventStream,
+    FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
     PermissionCheck, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
     PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
     Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
@@ -67,7 +67,7 @@ pub struct RemoteSession {
     me: Weak<Self>,
     id: SessionId,
     client: Client,
-    log: Log,
+    log: Arc<Log>,
     agents: Arc<Agents>,
     slash: Arc<Slash>,
     drawn: Drawn,
@@ -246,7 +246,7 @@ impl RemoteSession {
             }
         };
         let (place, moment) = client.call_in_place(Open::default()).await?;
-        let log = Log::joined(moment);
+        let log = Arc::new(Log::joined(moment));
         let mut seen = Seen::default();
         // The events start after the answer, so what came before it is only what
         // surrounds the conversation.
@@ -269,7 +269,7 @@ impl RemoteSession {
         let following = tokio::spawn(follow(
             from_host,
             client.clone(),
-            (Arc::clone(&log.fanout), Arc::clone(&kept)),
+            (Arc::clone(&log), Arc::clone(&kept)),
             Arc::clone(&agents),
             Arc::clone(&slash),
             Arc::clone(&seen),
@@ -507,11 +507,6 @@ impl RemoteSession {
         self.kept.add(files.collect(), &self.log.fanout);
     }
 
-    /// Read the log back until every event after `since` is here.
-    async fn read_back(&self, since: u64) -> Result<()> {
-        self.log.read_back(&self.client, since, |asked| asked).await
-    }
-
     /// Why nothing more comes of this session.
     fn gone(&self, seen: &Seen) -> Error {
         match &seen.moved {
@@ -528,11 +523,12 @@ impl RemoteSession {
 async fn follow(
     mut from_host: FromHost,
     client: Client,
-    (fanout, kept): (Arc<Fanout>, Arc<Kept>),
+    (log, kept): (Arc<Log>, Arc<Kept>),
     agents: Arc<Agents>,
     slash: Arc<Slash>,
     seen: Arc<watch::Sender<Seen>>,
 ) {
+    let fanout = &log.fanout;
     let mut warned_last = None;
     while let Some(said) = from_host.next().await {
         let at = seen.borrow().taken;
@@ -549,10 +545,9 @@ async fn follow(
                     &event.payload,
                     EventPayload::Transient(TransientPayload::QueueChanged { .. })
                 );
-                // It is written nowhere but here, so there is nothing to fail.
-                let _ = fanout.write(*event);
+                log.write(*event);
                 if requeued {
-                    kept.prune(&fanout);
+                    kept.prune(fanout);
                 }
             }
             Some(HostSaid::Event(StreamItem::Lagged { dropped })) => fanout.lost(dropped),
@@ -563,7 +558,7 @@ async fn follow(
             Some(HostSaid::State(state)) => change = Some(*state),
             Some(HostSaid::Warn(warned)) => {
                 warned_last = Some(warned.message.clone());
-                drop(fanout.write(warning(warned)));
+                log.write(warning(warned));
             }
             Some(HostSaid::Moved(to, answering)) => {
                 seen.send_modify(|seen| goes(seen, &to, answering));
@@ -575,7 +570,7 @@ async fn follow(
         }
         seen.send_modify(|seen| {
             if let Some(change) = change {
-                seen.merge(change, &fanout);
+                seen.merge(change, fanout);
                 // A host that warns of something and ends says why.
                 seen.ended_badly = warned_before.filter(|_| seen.phase() == Some(Phase::Ended));
             }
@@ -901,17 +896,11 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        if let Some(since) = since {
-            self.read_back(since).await?;
-        }
-        Ok(self.log.subscribe(since))
+        self.log.subscribe(&self.client, since, |asked| asked).await
     }
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
-        if let WatchFrom::After(since) = from {
-            self.read_back(since).await?;
-        }
-        self.log.watch(from).await
+        self.log.watch(&self.client, from, |asked| asked).await
     }
 
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
@@ -952,8 +941,14 @@ impl SessionDriver for RemoteSession {
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {
-        self.read_back(0).await?;
-        Ok(self.log.fanout.snapshot())
+        self.log
+            .since(
+                &self.client,
+                0,
+                |asked| asked,
+                |fanout, _| fanout.snapshot(),
+            )
+            .await
     }
 
     async fn interrupt(&self) -> Result<()> {

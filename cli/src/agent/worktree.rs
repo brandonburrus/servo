@@ -21,13 +21,14 @@ use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::{
     AgentWorktree, AuditSink, Capabilities, ChangedFile, Error, FileAccess, FileRule, Grant,
     NetworkDenial, PathGlob, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
-    SESSION_TMP_DIR, SessionId,
+    SESSION_TMP_DIR, SessionId, resolve_links,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::blocking;
 use crate::app::{self, Given};
 use crate::args::Fail;
+use crate::bare_hooks::BareHooks;
 use crate::blocking::block_on;
 use crate::child::ChildSessions;
 use crate::forks::make_below;
@@ -64,6 +65,7 @@ const REFS: [&str; 6] = [
 pub(crate) struct Ground {
     worktrees: Worktrees,
     plugins: PluginSet,
+    hooks: BareHooks,
     sandbox: SandboxConfig,
     /// What the owner guards from the session these are made for.
     permissions: Arc<Permissions>,
@@ -191,6 +193,7 @@ impl Ground {
         };
         Ok(Self {
             worktrees,
+            hooks: BareHooks::of(&setup, &plugins),
             plugins,
             sandbox,
             permissions,
@@ -237,6 +240,7 @@ impl Ground {
         let context = sandbox::context(&self.sandbox, &paths)
             .with_session_dir(Some(dir))
             .with_audit(Some(Arc::new(Unheard)))
+            .with_reads_denials(false)
             .with_file_rules(files);
         let executor = app::create_executor(&self.plugins, &self.sandbox.mode, &context)?;
         let mut settings = ShellSettings::new(workspace);
@@ -306,6 +310,7 @@ impl Ground {
         let objects: Vec<PathBuf> = Checkout::detect(source)
             .iter()
             .map(|checkout| checkout.common_dir.join("objects"))
+            .filter(|objects| unlinked(objects))
             .collect();
         // Recording a file the model may not read would put it in a commit, where it can.
         let files = self.permissions.agent_file_rules(cwd).map_err(unguarded)?;
@@ -499,6 +504,7 @@ impl Ground {
         let objects: Vec<PathBuf> = Checkout::detect(source)
             .iter()
             .map(|checkout| checkout.common_dir.join("objects"))
+            .filter(|objects| unlinked(objects))
             .collect();
         let files = self.permissions.agent_file_rules(fork).map_err(unguarded)?;
         let confined = self.confined(Some(fork), &objects, files, &objects)?;
@@ -785,7 +791,14 @@ fn git_files(path: &Path, branch: &str) -> Vec<PathBuf> {
     .into_iter()
     .map(|name| checkout.common_dir.join(name))
     .chain([checkout.git_dir])
+    .filter(|file| unlinked(file))
     .collect()
+}
+
+/// Whether `path` is where it says it is. A command can put a link in its place, and an
+/// entry lifted for it would be lifted for wherever that leads.
+fn unlinked(path: &Path) -> bool {
+    resolve_links(path) == path
 }
 
 fn unguarded(error: Error) -> Fail {

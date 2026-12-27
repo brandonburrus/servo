@@ -799,14 +799,14 @@ kept there, and a fork does not copy it.
 reproducing a stored log.
 
 A plugin uses the service to start, inspect, wait for, kill, and stop a
-session's jobs, and can arm a non-blocking `wake` watch that calls the listener
-installed with `set_wake_listener` when the selected jobs settle; the host turns
-that wake into a developer message, which starts a turn. The
-[jobs reference](/reference/built-in-plugins/jobs/#session-lifetime) describes the
-lifecycle.
+session's jobs, and to arm a non-blocking wake with `arm(&WakeRequest)`. The
+listener installed with `set_wake_listener` is called when it fires, and the host
+turns that into a developer message, which starts a turn. `start_for` and
+`kill_for` take the `bash` call that asked, so the host knows when the model did.
+The [jobs reference](/reference/built-in-plugins/jobs/#wakes) describes the rules.
 
 `standing` says whether the session still has work in hand. It is `finished` when
-no turn runs or is queued, no agent works, no `job wake` is armed, and every
+no turn runs or is queued, no agent works, no wake is armed, and every
 agent's answer has been read. It is `empty` when, besides, no job and no `!`
 command runs. It is `used` once the session has recorded something the person
 did, such as a message, a `!` command, or an agent they started.

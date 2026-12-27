@@ -316,7 +316,11 @@ impl ConfiguredHook for Configured {
         PATIENCE
     }
 
-    async fn call(&self, payload: HookPayload, _: &SessionCtx) -> Result<HookOutcome> {
+    async fn call(
+        &self,
+        payload: HookPayload,
+        _: &servo_agent_sdk::HandlerCtx,
+    ) -> Result<HookOutcome> {
         let text = payload.prompt.unwrap_or_default();
         let source = payload.source.unwrap_or_default();
         self.0

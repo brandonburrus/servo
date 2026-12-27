@@ -206,6 +206,8 @@ pub(crate) struct View<'a> {
     pub(crate) agents: Option<&'a crate::agents::Screen>,
     /// The `/cost` screen, when it is over the surface.
     pub(crate) cost: Option<&'a crate::cost::Screen>,
+    /// The `/usage` screen, when it is over the surface.
+    pub(crate) used: Option<&'a crate::usage::Screen>,
     /// The `/diff` screen, when it is over the surface.
     pub(crate) diff: Option<&'a crate::diff::Screen>,
     /// What waits for an answer behind that screen.
@@ -473,8 +475,9 @@ impl<'a> From<&'a App> for View<'a> {
             // A question takes the keyboard from the screen, so it takes its place.
             agents: app.agents.as_ref().filter(|_| front == Front::Agents),
             cost: app.cost.as_ref().filter(|_| front == Front::Cost),
+            used: app.used.as_ref().filter(|_| front == Front::Usage),
             diff: app.diff.as_ref().filter(|_| front == Front::Diff),
-            behind: (app.diff.is_some() || app.cost.is_some())
+            behind: (app.diff.is_some() || app.cost.is_some() || app.used.is_some())
                 .then(|| app.asks_behind())
                 .flatten(),
             sessions: app.sessions.as_ref().filter(|_| front == Front::Sessions),
@@ -668,6 +671,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         || view.agents.is_some()
         || view.diff.is_some()
         || view.cost.is_some()
+        || view.used.is_some()
         || view.sessions.is_some()
         || view.page.is_some();
     let (band, beside) = match view.aside.is_some() && !screened {
@@ -810,6 +814,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
                 && view.agents.is_none()
                 && view.diff.is_none()
                 && view.cost.is_none()
+                && view.used.is_none()
                 && view.sessions.is_none()
                 && view.aside.is_none()
                 && view.page.is_none(),
@@ -860,6 +865,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.cost {
         crate::cost::draw(frame, band, screen, &around, view.palette);
+    }
+    if let Some(screen) = view.used {
+        crate::usage::draw(frame, band, screen, &around, view.palette);
     }
     if let Some(screen) = view.sessions
         && let Some(caret) = crate::sessions::draw(frame, band, screen, view.palette, view.keys)
@@ -1536,16 +1544,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
+        let (one, other) = (keys.first(one)?, keys.first(other)?);
+        // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
+        Some(Hint {
+            keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
+            verb: verb.into(),
+        })
+    };
     if let Some(screen) = view.diff {
         use crate::diff::Mode;
-        let both = |one: KeyAction, other: KeyAction, verb: &'static str| {
-            let (one, other) = (keys.first(one)?, keys.first(other)?);
-            // `[ ]` and `← →` are one hint for two keys, so they are not joined as a chord.
-            Some(Hint {
-                keys: vec![format!("{} {}", arrow(&one), arrow(&other))],
-                verb: verb.into(),
-            })
-        };
         let typed = |cap: &str, verb: &'static str| {
             Some(Hint {
                 keys: vec![cap.to_owned()],
@@ -1619,6 +1627,19 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             mode.on.and_then(|verb| hint(KeyAction::CostOpen, verb)),
             hint(KeyAction::CostNextView, "View").filter(|_| !mode.open),
             hint(KeyAction::CostClose, leave),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    if let Some(screen) = view.used {
+        let mode = screen.mode();
+        return [
+            mode.on.and_then(|verb| hint(KeyAction::UsageOpen, verb)),
+            both(KeyAction::UsageShorter, KeyAction::UsageLonger, "Period")
+                .filter(|_| mode.periods),
+            hint(KeyAction::UsageNextScope, "Scope").filter(|_| mode.scopes),
+            hint(KeyAction::UsageClose, mode.leave),
         ]
         .into_iter()
         .flatten()
@@ -2313,7 +2334,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
     let captured = sheet.anchor(top);
     let near_first = view.above != Above::Nothing && !sheet.reaches(top, height * SCREENS_AHEAD);
-    // Numbered last, when everything this draw lays out has been.
+    if follow && !freeze {
+        sheet.rendered.let_go(view.blocks, top.unit);
+    }
+    // Numbered last, when everything this draw lays out has been, and what it lets go of.
     let top_row = sheet.row_of(top);
     sheet.kept = None;
     let bottom_row = sheet.row_of(live_bottom);
@@ -2628,7 +2652,8 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         || view.agents.is_some()
         || view.sessions.is_some()
         || view.diff.is_some()
-        || view.cost.is_some();
+        || view.cost.is_some()
+        || view.used.is_some();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),

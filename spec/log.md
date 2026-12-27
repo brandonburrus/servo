@@ -5,6 +5,41 @@
 - `@reviewer <task>` in the prompt field starts or messages an agent ([agent mentions](tech/agent-mentions.md), `F178`). `NameSource` takes
   the place of `ReferenceSource`, the event log is version 10, and the session protocol version 3. Agents have a color role of their own, and
   pasted text is a gray lavender, as the owner chose from a mock.
+- `worktree_remove` hooks run outside a session too, for `servo worktree rm` and when a session is deleted (`F174`). A handler there gets
+  no `session_id` ([ADR-0113](adr/0113-a-configured-hook-can-run-without-a-session.md)). The owner approved the line that `/sessions` shows when a hook keeps a worktree.
+- [Trust covers whole skills](tech/config.md) (`F177`, [ADR-0105](adr/0105-trust-covers-whole-skills.md)): changing a script or a
+  reference of a project's skill asks for trust again, as changing its `SKILL.md` did.
+- The [browser canvas](tech/browser.md) is a part of the Mac app only, by owner decision
+  ([ADR-0112](adr/0112-the-browser-is-a-part-of-the-mac-app.md)): no plugin or crate, nothing in the terminal, and no Linux
+  version (`F167` and `S756` are dropped). Only sessions that were started or resumed in the app have the `browser` command.
+- New standing rules, by owner decision. Anything may break until 1.0, and semver holds from then on
+  ([versioning](tech/quality.md)). Contracts no longer need the owner's review. Interface changes to the terminal, the Mac app, or the
+  web interface do, with an approved mock when they are large.
+- Two names for two things, as the owner set them: [harness plugins](tech/plugin-system.md) extend Servo, and
+  [Agent Plugins](tech/agent-plugins.md) are the ones made for coding agents, which the spec called plugin packages.
+- [`servo update`](tech/distribution.md#servo-update), the [daily check](tech/distribution.md#the-daily-check) with `update.check`, and
+  [`servo uninstall`](tech/distribution.md#servo-uninstall) exist (`F76`, `F173`). Uninstall warns of open sessions and stops them after a
+  yes, as the owner chose over refusing. It leaves exported sessions, which it cannot tell from the owner's files.
+- The owner raised the limit of a [release archive](tech/distribution.md) from 20 to 30 MiB, and release binaries are built for size,
+  since 0.18.1 was over the old limit and did not build on a Mac in 10 minutes. The owner allowed those build jobs 15 minutes.
+- An agent's session that somebody opens directly is held to the permissions above it, and a running agent's sandbox follows a
+  changed file entry from its next command, as the owner asked ([permissions](tech/permissions.md#questions-from-agents)).
+- A bare `http` or `https` address in a reply is a [link](DESIGN.md) too, not only a Markdown link (`S615`).
+- The [performance targets of forks](tech/fork-worktrees.md#performance-targets) are measured in a release build with
+  `scripts/fork-bench.py`. A fork and a `take` are about 45% faster on macOS, and start fewer programs. The owner set new targets from what was measured there, and all three are met, which completes `F8`.
+- `session.storage.over_limit` can be `delete`: whole sessions go when trimming is not enough, except those that
+  hold work ([storage](tech/storage.md#everything-else), `S443`). `TrimRequest` and `TrimReport` name them, so a surface deletes only what the owner saw.
+- [Memory](tech/storage.md#memory) holds the conversation and not the rest of the log (`S569`, which completes `F135`): old events are read from the disk, a
+  conversation is held once, attachments go with their turn, and the terminal lets go of rows far from the screen. A log can be of any length.
+- The owner dropped editing what the model sees from `/inspect` (`S332`, `S333`), and with it the same in the Mac app's
+  inspector (`S875`). `/inspect` stays read-only. The model's own [`context` command](tech/plugin-system.md#context-command) and compaction
+  are unchanged.
+- Delivered [`/usage`](tech/visibility.md#usage) (`S330`), which completes `F26`. The owner approved a mock that goes further than the design of
+  2026-12-24: agents count in this session, and there are a project, days, and periods. Over many sessions a missing price
+  gives `At least`, where `/cost` gives `Unknown`.
+- The last performance targets are measured, which completes `F64`: a bash call, a hosted command, and a streamed reply are
+  [inside them](tech/quality.md#commands-and-streamed-replies) on macOS. The base prompt is held to its budget for the published binary, and
+  counts from four tokenizers show that the estimate needs no correction for it. An idle terminal with its session is 1MB over its target.
 - Placeholder plugin crates hold the crates.io names for the planned [canvas](tech/canvases.md), [GitHub](tech/github.md),
   and [web](tech/web.md) plugins, and for memory and reflection, which the owner wants later and which have no spec yet.
 - Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
@@ -30,6 +65,13 @@
 
 ## 2026-12-26
 
+- [Wakes](tech/wakes.md) are delivered (`F187`): one `wake` command for jobs and agents, a job's end told once, `job start --wake`
+  and `--exclude`, and `wake --within` and `--on-output`. `job wake` and `agent wake` name the line to run in their place.
+- Designed [wakes](tech/wakes.md) (`F187`, [ADR-0111](adr/0111-waiting-is-a-command-of-its-own.md)) after a session was woken three
+  times for nothing. The owner approved one `wake` command in place of `job wake` and `agent wake`, with `--within` and
+  `--on-output`, and `job start` with `--wake` and `--exclude`. The two faults behind it come first (`S884`, `S885`). A review against
+  the code changed how agents' answers wait and who has the command. The owner then approved the SDK names and the two new wake triggers, and
+  renamed the planned `workflow wake` to [`workflow progress`](tech/workflows.md#looking-in-on-a-run), so that `wake` means one thing.
 - The owner ran Copilot Fusion on a real account and asked for `Fusion used <model>` on the [row that closes a turn](DESIGN.md),
   from the new `served.routed`, the strategy and the models it picked as notices outside the thinking, and for [names](tech/config.md#display-names) of Copilot and its models (`F185`).
 - Servo has its own [icon](tech/docs-site.md), a cog with three spokes and nine teeth that the owner chose, in place of the
@@ -102,7 +144,7 @@
 - Parked plugins that run as separate programs, with their Python and TypeScript SDKs (`F53`, `F82`, `F83`, `F85`), until there is a
   [use that needs them](ROADMAP.md#deferred). Servo will take plugin packages in the Agent Plugins format and in Claude Code's (`F183`)
   instead. `M19` is now packages and editors.
-- Designed [plugin packages](tech/plugin-packages.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
+- Designed [plugin packages](tech/agent-plugins.md) (`F183`, [ADR-0103](adr/0103-packages-in-the-formats-of-other-agents.md)), approved by the
   owner: how they are installed, pinned, approved, updated after a delay, and run. After a review the owner also approved that
   each variable of the environment is granted on its own, and that a package's MCP servers start in its folder and not in the project.
 - Designed [hooks that steer the model](adr/0102-hooks-that-steer-the-model.md) (`F184`), which such packages expect. The owner approved
@@ -178,7 +220,7 @@
 - A slash command can keep a page up and act on it: actions on rows, questions on the page, and a page that changes
   under the person (`S835`, [plugin system](tech/plugin-system.md#a-page-that-can-be-acted-on),
   [design](DESIGN.md#acting-on-a-page)). The owner approved the types, which replace those
-  [editing from /inspect](tech/inspect-editing.md) had planned.
+  editing from /inspect had planned.
 - A request that differs from the log [stores only the messages that differ](tech/storage.md#writing-less), and restore
   points are packed when a session ends (`S568`, now done). `git repack -l` was not used: it would leave out what the checkout
   has too, which the checkout may delete.
@@ -219,7 +261,7 @@
   of any plugin. The build embeds `CHANGELOG.md` itself, so a release no longer writes `cli/changelog/<version>.md`.
 - `/inspect` shows every step of a session and its agents, with search, cost and time, permissions, what the
   model was sent, and records laid out (`S818`, [surfaces](tech/surfaces.md), [page](DESIGN.md#a-page-to-look-through)).
-  The owner kept the text of Servo's own requests out of the log. [Editing from it](tech/inspect-editing.md) keeps its keys
+  The owner kept the text of Servo's own requests out of the log. Editing from it keeps its keys
   and marks the steps of a reply together. It also shows each permission review with what the reviewer was sent, which is
   now [kept with the session](tech/auto-permissions.md#records), and why a command ran without a question, which
   `tool.started` records as `allowed`.
@@ -264,6 +306,11 @@
 
 ## 2026-12-25
 
+- Built the workflow, check script, and skill steps that put [binaries in a release](tech/distribution.md#how-a-release-is-made) (`S201`).
+  The owner approved building all four targets on release branches too, so a fault shows before the tag, and chose to prove
+  the whole order on a release candidate first. Release binaries are built without LTO, by owner decision. `S201` stays open until one has run.
+- Built the [install script](tech/distribution.md#the-install-script) (`S711`), and the site and the install page lead with
+  it. A release candidate no longer deploys the site, which would offer the script before a release has files. The README waits for 0.20.0.
 - The permission mode `auto` is built (`F124`, [auto permissions](tech/auto-permissions.md)), and
   [ADR-0064](adr/0064-auto-refuses-first.md) is accepted. The owner approved its config, events, and SDK
   names. The `Decider` is passed to each review, `permission.reviewed` holds a list of `req_ids`, and
@@ -566,7 +613,7 @@
   Session preferences (`F94`) says where a session's model, effort,
   and delivery come from and when a change applies, in the commands that exist.
   [Terminal attachments](tech/terminal-attachments.md) (`S229`) attaches a file from the clipboard,
-  a pasted path, or an `@` mention. [Editing context from /inspect](tech/inspect-editing.md)
+  a pasted path, or an `@` mention. Editing context from /inspect
   (`S332`, `S333`) drops, summarizes, and pins messages from the page.
   [Vim-style editing](tech/vim-editing.md) (`S300`) adds modes to the prompt field.
   [Title and status rows](tech/title-and-status-rows.md) (`F155`, new, with `S706` to `S710`) gives

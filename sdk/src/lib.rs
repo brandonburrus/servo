@@ -173,9 +173,10 @@ pub use attention::{
 };
 #[cfg(feature = "plugin")]
 pub use background::{
-    BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses, BackgroundStart,
-    BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeEvent,
-    BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP,
+    BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,
+    BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
+    BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP, WakeReason,
+    WakeRequest,
 };
 #[cfg(feature = "plugin")]
 pub use browser::{
@@ -224,7 +225,7 @@ pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
 pub use hooks::{
     BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
-    FaultPolicy, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
+    FaultPolicy, HandlerCtx, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
     ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
@@ -240,8 +241,9 @@ pub use inspection::{
 #[cfg(feature = "plugin")]
 pub use library::{
     Deleted, Deletion, Ended, ExportFormat, ExportRequest, FoundKind, FoundLine, FoundSession,
-    Preview, RunningSession, RunningState, SearchItem, SearchStream, SessionLibrary, SessionQuery,
-    Skipped, Stays, StoredList,
+    Kept, Preview, RunningSession, RunningState, SearchItem, SearchStream, SessionLibrary,
+    SessionQuery, Skipped, Stays, StoredList, UsageNews, UsageQuery, UsageReport, UsageRow,
+    UsageStream,
 };
 #[cfg(feature = "plugin")]
 pub use manager::{

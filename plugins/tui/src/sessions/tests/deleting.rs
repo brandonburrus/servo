@@ -1,6 +1,6 @@
 //! Deleting a session for good, and the question before it.
 
-use servo_agent_sdk::Stays;
+use servo_agent_sdk::{Kept, Stays};
 
 use super::archiving::goes_to;
 use super::*;
@@ -94,6 +94,25 @@ async fn what_is_left_or_refused_says_so() {
     surface.press(KeyCode::Enter);
     let frame = surface.until("Deleted Theme colors.").await;
     assert!(frame.contains("git said no"), "{frame}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worktree_that_a_hook_kept_is_named_with_the_reason() {
+    let mut surface = over(all()).await;
+    let kept = Kept::new("~/trees/fix", "a demo runs there");
+    let hooked = &surface.library.hooked;
+    hooked.lock().expect("not poisoned").push(kept);
+    surface.does("Delete");
+    surface.until("These stay:").await;
+    surface.press(KeyCode::Down);
+    surface.press(KeyCode::Enter);
+    surface.until("Deleted Theme colors").await;
+    let said = surface.screen().notice.as_ref().expect("a notice");
+    assert_eq!(
+        said.text,
+        "Deleted Theme colors. Its worktree ~/trees/fix stays, because a hook blocked its \
+         removal: a demo runs there"
+    );
 }
 
 #[tokio::test(start_paused = true)]

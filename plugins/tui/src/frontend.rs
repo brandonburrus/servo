@@ -286,6 +286,7 @@ async fn attend(
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         cost: crate::cost::Watch::default(),
+        usage: crate::usage::Watch::default(),
         diff: crate::diff::Watch::default(),
         upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),
@@ -347,6 +348,8 @@ struct Attended<'a> {
     agents: crate::agents::Watch,
     /// What the open `/cost` screen is waiting on.
     cost: crate::cost::Watch,
+    /// What the open `/usage` screen is waiting on.
+    usage: crate::usage::Watch,
     /// What the open `/diff` screen is waiting on.
     diff: crate::diff::Watch,
     /// What the screen shows of the session that no event says.
@@ -437,6 +440,8 @@ impl Attended<'_> {
             );
             self.cost.follow(&self.shared.app(), self.session);
             let library = self.shared.library();
+            self.usage
+                .follow(&self.shared.app(), self.session, library.as_ref());
             self.arrived |= self
                 .choosing
                 .follow(self.shared.app().sessions.as_mut(), library.as_ref());
@@ -546,6 +551,9 @@ impl Attended<'_> {
                 }
                 news = self.cost.next() => {
                     self.arrived |= crate::cost::heard(&mut self.shared.app(), news);
+                }
+                news = self.usage.next() => {
+                    self.arrived |= crate::usage::heard(&mut self.shared.app(), news);
                 }
                 news = self.choosing.next() => {
                     let mut app = self.shared.app();

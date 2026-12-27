@@ -26,7 +26,7 @@ pub trait ConfiguredHook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;
     fn handler_id(&self) -> String;
     fn timeout(&self) -> Duration;
-    async fn call(&self, payload: HookPayload, ctx: &SessionCtx)
+    async fn call(&self, payload: HookPayload, ctx: &HandlerCtx)
         -> Result<HookOutcome>;
 }
 ```
@@ -52,6 +52,10 @@ throttling, then `Last` for observers), then by plugin id, and in registration
 order within one plugin and phase. A `ConfiguredHook` is registered with
 `hook_configured`, runs in `Last`, and answers from a read-only `HookPayload`
 copy without changing anything.
+
+A `ConfiguredHook` gets a `HandlerCtx` in place of a `SessionCtx`, because
+`worktree_remove` also runs [outside a session](/reference/built-in-plugins/hooks/#outside-a-session).
+It has `cwd()`, `redact(text)`, and `session_id()`, which is `None` when no session is open.
 
 `HookPoint` is `#[non_exhaustive]` with 21 snake_case points. Eighteen are
 configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and

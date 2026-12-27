@@ -305,18 +305,50 @@ fn install_check_passes_when_readable_and_fails_with_a_problem() {
         target: "aarch64-apple-darwin".to_owned(),
         executable: Some(PathBuf::from("/usr/local/bin/servo")),
         size_bytes: Some(10),
+        looked: Looked::default(),
         problem: None,
     });
     assert_eq!(pass.status, Status::Pass);
+    assert!(!pass.summary.contains("newer one"), "{}", pass.summary);
     let fail = install_check(&InstallFacts {
         version: "0.9.0".to_owned(),
         version_line: "0.9.0 (aarch64-apple-darwin)".to_owned(),
         target: "aarch64-apple-darwin".to_owned(),
         executable: None,
         size_bytes: None,
+        looked: Looked::default(),
         problem: Some("cannot read".to_owned()),
     });
     assert_eq!(fail.status, Status::Fail);
+}
+
+#[test]
+fn the_install_check_says_what_the_last_look_found() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("cache")).unwrap();
+    let said = |looked: &str| {
+        std::fs::write(home.path().join("cache/update.json"), looked).unwrap();
+        install_check(&InstallFacts {
+            looked: Looked::read(home.path()),
+            problem: None,
+            ..current_install()
+        })
+    };
+    let found = said(r#"{"tried": 1798761600, "found": "0.99.0"}"#);
+    assert!(
+        found
+            .summary
+            .ends_with("newest release seen: 0.99.0, on 2027-01-01 00:00 UTC"),
+        "{}",
+        found.summary
+    );
+    assert_eq!(found.data["newest_version"], "0.99.0");
+    assert_eq!(
+        found.data["newest_version_checked_at"],
+        "2027-01-01T00:00:00Z"
+    );
+    let failed = said(r#"{"tried": 1798761600}"#);
+    assert!(failed.summary.contains("last look for a newer one"));
 }
 
 fn layer(state: ConfigLayerState, skipped_keys: &[&str]) -> ConfigLayerDiagnosis {
@@ -982,6 +1014,7 @@ fn storage_warns_when_the_limit_cannot_be_met_or_the_disk_is_nearly_full() {
         free: Some(100 << 30),
         least: 1 << 30,
         unknown: None,
+        memory: memory::Sessions::default(),
     };
     let said = |health: Health| {
         let result = storage_check(Some(Ok(health)));
@@ -992,6 +1025,18 @@ fn storage_warns_when_the_limit_cannot_be_met_or_the_disk_is_nearly_full() {
     assert_eq!(
         line,
         "stored sessions take 4.0 GiB of 16 GiB; 100 GiB free on the disk"
+    );
+    let (status, line) = said(Health {
+        memory: memory::Sessions {
+            running: 2,
+            bytes: Some(180 << 20),
+        },
+        ..fine.clone()
+    });
+    assert_eq!(status, Status::Pass);
+    assert!(
+        line.ends_with("disk; 2 sessions running, using 180 MiB of memory"),
+        "{line}"
     );
     for (health, expected) in [
         (

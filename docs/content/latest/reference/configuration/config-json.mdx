@@ -99,6 +99,7 @@ The published file describes the latest release.
 | `voice` | Yes | object | `language: "en"`, `record: "toggle"`; see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
+| `update` | Yes | object | `check: true` |
 | `session` | `on_disconnect` and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
 | `experimental` | Yes | object | none; nothing in it is read |
 | `trust` | Yes | object | `deny_behavior: "quit"` |
@@ -1440,7 +1441,7 @@ and never quotes the conversation:
 | `Stopped: error` | `error` | A turn failed, or a limit or a failed hook stopped it. |
 | `Finished in 4m 12s` | `finished` | The work is done, when it took at least `min_work_s` seconds or an agent worked. |
 
-A session is finished once no turn, agent, or `job wake` is left, so agents that work side by
+A session is finished once no turn, agent, or `wake` is left, so agents that work side by
 side give one notification at the end. An empty `on` turns every notification off, including the
 lines about other sessions.
 
@@ -1533,6 +1534,19 @@ each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 
 {/* /config */}
 
+## `update`
+
+{/* config:update */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `check` | Yes | boolean | `true` | Look for a newer Servo when a terminal starts, at most once a day, and say so in one line. It is one request to GitHub, which sends nothing about you or your version. A Servo built from source never looks. | restart |
+
+{/* /config */}
+
+A newer version is said once a day at most, in the terminal and not in the
+conversation. [`servo update`](/reference/commands/update/) installs it.
+
 ## `session`
 
 {/* config:session */}
@@ -1542,7 +1556,7 @@ each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 | `auto_title` | No | boolean | `true` | Title a new session from its first message. The message is sent once to the `summarizer` model role (the default model when none is set) for a title of a few words, which a listing shows instead of the first line of the message. `false` makes no request. | next session |
 | `storage.limit` | Yes | string | `"16GiB"` | The most that all stored sessions may take together, or `none`. A size is a number with `KB`, `MB`, `GB`, or `TB` (powers of 1000) or `KiB`, `MiB`, `GiB`, or `TiB` (powers of 1024). | restart |
 | `storage.session_limit` | Yes | string | `"1GiB"` | The most that one session and its agents may take of what `trim` can name, also while the session is open, or `none`. Over it, the files of the oldest turns go first, then the oldest checkpoints, then the saved output and job logs of agents that have ended. | restart |
-| `storage.over_limit` | Yes | `trim` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes none of it by itself, whatever its age, and says when the total is over. | restart |
+| `storage.over_limit` | Yes | `trim` \| `delete` \| `warn` | `"trim"` | `trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `delete` does the same, and when that is not enough deletes whole sessions with their conversations, the least recently used first, but none that you keep or that holds unmerged or uncommitted work. `warn` removes none of it by itself, whatever its age, and says when the total is over. | restart |
 | `storage.trim` | Yes | array of strings | `["checkpoints", "snapshots", "outputs", "jobs"]` | What may be removed from a stored session, in this order. `checkpoints` is what `/undo` goes back to, `snapshots` is the files of each turn for a fork that starts there, `outputs` is command output that was too long to show the model, and `jobs` is the logs of background jobs. What is not listed is never removed by itself. | restart |
 | `storage.trim_after_days` | Yes | integer | `30` | Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off. | restart |
 | `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
@@ -1604,7 +1618,7 @@ The notice names a long list of keys in short, as
 
 Trust decisions themselves live outside config in `$SERVO_HOME/trust.json`
 (version 2, canonical project roots paired with a content digest of the project's
-`.servo.json`, `SKILL.md`, and agent definition files, plus an optional sorted `approvals` list of
+`.servo.json`, skill, and agent definition files, plus an optional sorted `approvals` list of
 `{root, plugin, entry, definition_sha256}` for exact plugin-entry approvals), managed
 with [`servo trust`](/reference/commands/trust/) and
 [`servo mcp approve`](/reference/commands/mcp/). Editing those files invalidates the
@@ -2062,6 +2076,10 @@ left out below except where shown for the host-owned keys they still accept.
   "logging": {
     "level": "info",
     "include_content": false
+  },
+
+  "update": {
+    "check": true
   },
 
   "session": {

@@ -7,6 +7,7 @@
 //! changed so a view can patch only the affected suffix.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 /// How the message that tells the model its folder changed begins. A plugin that
 /// remembers what the model was shown starts again from there.
@@ -90,7 +91,8 @@ fn told_of_fork(fork: &ForkWorkspace) -> String {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Transcript {
     session: Option<SessionInfo>,
-    entries: Vec<TranscriptEntry>,
+    /// Shared, because what a session and those who show it hold is the same conversation.
+    entries: Vec<Arc<TranscriptEntry>>,
     last_message_id: Option<MsgId>,
     turns: Vec<TurnRecord>,
     warnings: Vec<String>,
@@ -192,7 +194,7 @@ impl Transcript {
                 .ids
                 .into_iter()
                 .zip(snapshot.messages)
-                .map(|(id, message)| TranscriptEntry::new(id, message))
+                .map(|(id, message)| Arc::new(TranscriptEntry::new(id, message)))
                 .collect(),
             last_message_id: snapshot.last_message_id,
             turns: snapshot.turns,
@@ -238,7 +240,8 @@ impl Transcript {
             self.identified += 1;
             self.ids_hash = hash_message_id(self.ids_hash, id);
         }
-        self.entries.push(TranscriptEntry::new(id, message));
+        self.entries
+            .push(Arc::new(TranscriptEntry::new(id, message)));
     }
 
     /// Append one identified message. Only for constructing a partial transcript
@@ -557,7 +560,7 @@ impl Transcript {
             } => {
                 self.answered.insert(call_id.clone());
                 change.first_changed = Some(self.entries.len());
-                self.entries.push(TranscriptEntry {
+                self.entries.push(Arc::new(TranscriptEntry {
                     id: None,
                     message: Message::Tool {
                         tool_call_id: call_id.clone(),
@@ -578,7 +581,7 @@ impl Transcript {
                         is_error: outcome.is_error(),
                         annotations: annotations.clone(),
                     },
-                });
+                }));
                 change.appended += 1;
                 self.refresh_cut_short(&mut change);
             }
@@ -590,7 +593,7 @@ impl Transcript {
             } => {
                 self.answered.insert(call_id.clone());
                 change.first_changed = Some(self.entries.len());
-                self.entries.push(TranscriptEntry {
+                self.entries.push(Arc::new(TranscriptEntry {
                     id: None,
                     message: Message::tool(
                         call_id.clone(),
@@ -603,7 +606,7 @@ impl Transcript {
                         }],
                         true,
                     ),
-                });
+                }));
                 change.appended += 1;
                 self.refresh_cut_short(&mut change);
             }
@@ -628,7 +631,7 @@ impl Transcript {
                 .collect();
             let message = with_blocks(&self.entries[*index].message, visible);
             if self.entries[*index].message != message {
-                self.entries[*index].message = message;
+                Arc::make_mut(&mut self.entries[*index]).message = message;
                 change.first_changed =
                     Some(change.first_changed.map_or(*index, |at| at.min(*index)));
             }
@@ -647,7 +650,8 @@ impl Transcript {
                     _ => true,
                 })
                 .collect();
-            self.entries[index].message = with_blocks(&self.entries[index].message, visible);
+            let entry = Arc::make_mut(&mut self.entries[index]);
+            entry.message = with_blocks(&entry.message, visible);
         }
     }
 
@@ -797,8 +801,22 @@ impl Transcript {
     }
 
     #[must_use]
-    pub fn entries(&self) -> &[TranscriptEntry] {
+    pub fn entries(&self) -> &[Arc<TranscriptEntry>] {
         &self.entries
+    }
+
+    /// Hold the entries that are equal to those of `entries`, which another transcript of
+    /// the same conversation holds, together with it. Looks from the newest back to the
+    /// first that they hold together already.
+    pub fn share(&mut self, entries: &[Arc<TranscriptEntry>]) {
+        for (held, other) in self.entries.iter_mut().zip(entries).rev() {
+            if Arc::ptr_eq(held, other) {
+                break;
+            }
+            if held == other {
+                *held = Arc::clone(other);
+            }
+        }
     }
 
     #[must_use]
@@ -883,7 +901,10 @@ impl Transcript {
         let (messages, ids) = self
             .entries
             .into_iter()
-            .map(|entry| (entry.message, entry.id))
+            .map(|entry| {
+                let entry = Arc::unwrap_or_clone(entry);
+                (entry.message, entry.id)
+            })
             .unzip();
         SessionSnapshot::new(
             self.session,

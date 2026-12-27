@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_core::{ConfigOverride, SessionStore};
 use servo_agent_plugin_worktree::{assess, counts_of, git, removed_message};
-use servo_agent_sdk::HookPoint;
 
 use crate::args::{Fail, WorktreeArgs};
+use crate::bare_hooks::{BareHooks, Removal, Said};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
 use crate::{app, manager, sessions, style, table};
@@ -26,8 +26,7 @@ struct Context {
     home: Option<PathBuf>,
     worktrees: Worktrees,
     store: SessionStore,
-    /// Whether a `worktree_remove` hook is configured, which only a session runs.
-    hooked: bool,
+    hooks: BareHooks,
 }
 
 impl Context {
@@ -42,10 +41,7 @@ impl Context {
             home: app::user_home(&sources.env),
             worktrees: Worktrees::read(&setup.plugins, true, &sources.env, servo_home)?,
             store: sessions::store_in(&sources)?.0,
-            hooked: set
-                .hooks()
-                .iter()
-                .any(|hook| hook.point() == HookPoint::WorktreeRemove),
+            hooks: BareHooks::of(&setup, &set),
         })
     }
 
@@ -303,12 +299,6 @@ fn rm(context: &Context, asked: &str, yes: bool, ask: Option<Ask<'_>>) -> Result
             "close that session first",
         );
     }
-    if context.hooked {
-        return refuse(
-            "a worktree_remove hook is configured, and only a session runs it",
-            &format!("start servo and run /worktree rm {}", entry.path.display()),
-        );
-    }
     let (removal, listed) = match assess(&shown, entry, &main.path) {
         Ok(assessed) => assessed,
         Err(refusal) => return refuse(&refusal.problem, "check it with git status"),
@@ -356,8 +346,36 @@ fn rm(context: &Context, asked: &str, yes: bool, ask: Option<Ask<'_>>) -> Result
             return Ok(0);
         }
     }
+    let mut faults = Vec::new();
+    let said = context.hooks.may_remove(
+        Removal {
+            path: &entry.path,
+            branch: entry.branch.as_deref(),
+            root: context.worktrees.resolved_root(),
+            cwd: &context.cwd,
+        },
+        &mut faults,
+    );
+    for fault in faults {
+        style::say(style::literal(format_args!("warning: {fault}")));
+    }
+    match said {
+        Said::Go => {}
+        Said::Blocked(reason) => {
+            return refuse(
+                &format!("a worktree_remove hook blocked the removal of {shown}: {reason}"),
+                "nothing was removed; hooks.handlers in the config names the hook",
+            );
+        }
+        Said::Interrupted => {
+            return refuse(
+                "stopped before the worktree_remove hooks had answered",
+                "nothing was removed",
+            );
+        }
+    }
     // Forcing deletes whatever is there now, and the files may have changed while
-    // the question waited.
+    // the question waited or a hook ran.
     if removal.force && git::uncommitted(&path).ok() != Some(listed) {
         return refuse(
             &format!("{shown} changed after you answered, so it is not removed"),

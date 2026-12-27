@@ -10324,3 +10324,31 @@ fn what_agents_are_told_is_not_drawn_twice() {
     }));
     assert!(app.blocks.is_empty());
 }
+
+#[test]
+fn a_wake_whose_time_was_up_says_what_still_runs() {
+    let trigger = WakeTrigger::WakeTime { count: 2 };
+    assert_eq!(
+        wake_caption(&trigger),
+        "Servo activated with 2 background jobs still running"
+    );
+    assert_eq!(
+        ended_caption(&trigger).as_deref(),
+        Some("2 background jobs still running")
+    );
+}
+
+#[test]
+fn a_wake_on_output_names_the_job() {
+    let trigger = WakeTrigger::JobOutput {
+        job: "3".to_owned(),
+    };
+    assert_eq!(
+        wake_caption(&trigger),
+        "Servo activated from the output of background job 3"
+    );
+    assert_eq!(
+        ended_caption(&trigger).as_deref(),
+        Some("Background job 3 printed the text waited for")
+    );
+}

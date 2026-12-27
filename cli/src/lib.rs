@@ -8,6 +8,7 @@ mod answer;
 mod app;
 mod args;
 mod assemble;
+mod bare_hooks;
 mod blocking;
 mod changelog;
 #[cfg(test)]
@@ -26,6 +27,7 @@ mod inspect;
 mod logging;
 mod manager;
 mod mcp;
+mod memory;
 mod out;
 mod permissions_cmd;
 mod plan;
@@ -48,7 +50,9 @@ mod table;
 mod takes;
 mod telemetry;
 mod trust;
+mod uninstall;
 mod unsaved;
+mod update;
 mod usage;
 mod verbs;
 mod version;
@@ -120,6 +124,13 @@ pub fn notify_by_name() {
     host::notify_by_name();
 }
 
+/// Take releases from `base` in place of GitHub, and this build for one of them when
+/// `release` says so. For tests of updating and removing Servo.
+#[doc(hidden)]
+pub fn releases_from(base: String, release: bool) {
+    update::stand_in(base, release);
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let argv0 = args.next();
@@ -186,6 +197,14 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Completions(args) => match completions::run(args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Update(args) => match update::run(&args, needs) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Uninstall(args) => match uninstall::run(&args) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -398,7 +417,7 @@ fn run_task(
     // Not for the model: what a sweep stops and deletes is not part of its task.
     let daily = (access == Access::Human).then(|| {
         unsaved::sweep();
-        storage::Daily::start(overrides.clone())
+        storage::Daily::start(overrides.clone(), args.resume.clone())
     });
     let quiet = args.quiet;
     let runtime = match runtime(needs) {
@@ -754,7 +773,12 @@ fn surface(
             ..assemble::First::default()
         }),
     );
-    let daily = storage::Daily::start(manager.given().overrides.clone());
+    let opens = start.resume.as_ref().and_then(|target| match target {
+        ResumeTarget::Latest => Some(args::Resume::Latest),
+        ResumeTarget::Id(id) => Some(args::Resume::Id(id.clone())),
+        _ => None,
+    });
+    let daily = storage::Daily::start(manager.given().overrides.clone(), opens);
     let frontend = chosen.frontend.as_ref();
     let ran = attend(runtime, &manager, frontend, own, start);
     daily.say(false);

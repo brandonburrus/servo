@@ -7,7 +7,7 @@ import { docsAreaLinks } from '../lib/nav';
 
 const areas = await docsAreaLinks();
 const docsHref = areas.find((area) => area.key === 'docs')?.href ?? '/docs/';
-const installCommand = 'cargo install servo-agent';
+const installCommand = 'curl -fsSL https://getservo.dev/install.sh | sh';
 ---
 
 <BaseLayout

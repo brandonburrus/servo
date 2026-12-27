@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0061: Old extras are trimmed to stay under a storage limit, and conversations are kept"
 description: "A 16 GiB default limit on stored sessions, trimming of checkpoints, snapshots, outputs, and job logs by age and size, owner control over what may go, and deletion of sessions only by choice."
 tags: [spec, adr, sessions, config]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 ---
 
 # ADR-0061: Old extras are trimmed to stay under a storage limit, and conversations are kept
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-22, changed 2026-12-25
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0034](0034-checkpoints-plugin.md)

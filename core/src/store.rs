@@ -85,27 +85,30 @@ pub(crate) use codec::fuzz_torn_tail;
 #[cfg(test)]
 use codec::parse_log;
 use codec::{
-    LogRecord, each_line, gate_log_header, gate_schema_line, read_log, read_log_for_fork,
-    spill_file, spill_name, truncate, write_log,
+    LogRecord, each_event, each_line, gate_log_header, gate_schema_line, read_log,
+    read_log_for_fork, spill_file, spill_name, truncate, write_log,
 };
-pub(crate) use codec::{last_activity, raw_records};
+pub(crate) use codec::{last_activity, parse_event, raw_records};
 use deleting::remove_session;
 pub(crate) use deleting::remove_tree;
 use files::{
-    copy_private, has_committed_event, is_initialized, open_bounded, open_private, same_workspace,
-    sync_dir, validate_id, verify_private_dir, within_limit,
+    copy_private, has_committed_event, is_initialized, open_log, open_private, same_workspace,
+    sync_dir, validate_id, verify_private_dir,
 };
 pub(crate) use files::{
     create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
     read_private,
 };
+pub(crate) use forking::folder_of;
 #[cfg(test)]
 use forking::publish_fork;
 pub use forking::{ForkPlace, ForkPoint};
 pub(crate) use locking::is_at;
 use locking::{Discard, SessionLock, claim, held_by};
 pub use locking::{LockedDir, OpenSession, TurnLock};
-use projection::{activity_ts, apply, read_meta, rebuild_meta, scan, write_meta, write_meta_cache};
+use projection::{
+    Rebuilt, activity_ts, apply, read_meta, rebuild_meta, scan, write_meta, write_meta_cache,
+};
 use sidecars::{
     DroppedRecord, clear_dropped, clear_reaped, read_dropped, read_pid, read_reaped, write_dropped,
     write_reaped,
@@ -123,7 +126,7 @@ const TAIL_BYTES: u64 = 4 * 1024;
 /// The largest session-owned file a plain read will load into memory.
 ///
 /// Every file in a session directory other than the append-only log has a
-/// bounded purpose, and the log itself is read whole when a session opens.
+/// bounded purpose, and the log is read line by line, none of which is longer.
 /// Refusing larger files keeps a damaged or planted file from exhausting the
 /// process; the size is far above what an attachment or a session's records
 /// are allowed to reach.

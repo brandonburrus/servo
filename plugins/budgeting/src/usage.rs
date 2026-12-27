@@ -134,6 +134,7 @@ pub struct Figures {
     cache_hit_rate: Option<f64>,
     /// `None` when none of what this counts has a price.
     cost_usd: Option<f64>,
+    cost_units: Option<u128>,
 }
 
 impl Figures {
@@ -175,6 +176,13 @@ impl Figures {
     #[must_use]
     pub fn cost_usd(&self) -> Option<f64> {
         self.cost_usd
+    }
+
+    /// The same cost in trillionths of a dollar, which add up exactly.
+    #[must_use]
+    pub fn cost_units(&self) -> Option<u64> {
+        self.cost_units
+            .map(|units| u64::try_from(units).unwrap_or(u64::MAX))
     }
 }
 
@@ -693,7 +701,11 @@ impl Tally {
     /// of them could be: `$0.00` would claim they were free.
     #[must_use]
     pub fn cost_usd(&self) -> Option<f64> {
-        (self.unpriced == 0 || self.priced > 0).then(|| cost::to_usd(self.cost_units))
+        self.is_priced().then(|| cost::to_usd(self.cost_units))
+    }
+
+    fn is_priced(&self) -> bool {
+        self.unpriced == 0 || self.priced > 0
     }
 
     /// Requests on a model with no known price.
@@ -720,6 +732,7 @@ impl Tally {
             cache_write_tokens: self.cache_write_tokens,
             cache_hit_rate: self.cache_hit_rate(),
             cost_usd: self.cost_usd(),
+            cost_units: self.is_priced().then_some(self.cost_units),
         }
     }
 }
@@ -727,6 +740,16 @@ impl Tally {
 /// Report on `query`, pricing every request at `prices`.
 #[must_use]
 pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
+    report_while(query, prices, |_| true)
+}
+
+/// [`report`], which says before each session how many are done and stops once `goes_on`
+/// answers no. What it has by then is of no use, since it is only a part.
+pub fn report_while(
+    query: &Query,
+    prices: &PriceTable,
+    mut goes_on: impl FnMut(usize) -> bool,
+) -> Outcome {
     let (heading, sources) = match &query.scope {
         Scope::Session(session) => (
             Heading::Session {
@@ -746,6 +769,9 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
     let mut sessions = 0;
     let mut unreadable = Vec::new();
     for (index, source) in sources.iter().enumerate() {
+        if !goes_on(index) {
+            break;
+        }
         let ledger = match ledger::read(&source.log) {
             Ok(ledger) => ledger,
             Err(error) => {

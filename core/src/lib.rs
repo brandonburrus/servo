@@ -73,6 +73,7 @@ mod title;
 mod titler;
 mod tree;
 mod trust;
+mod wake;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
@@ -104,11 +105,11 @@ pub use config::{
     ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, ReviewerModel,
     RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig,
     Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
-    TuiConfig, TuiStart, approve_plugin_entry, default_sandbox_mode, diagnose as diagnose_config,
-    edit_plugin_setting, in_repository, list_themes, load, load_permissions_config,
-    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
-    load_tui_config, load_with, load_with_report, project_config_files, refresh_models_dev,
-    set_plugin_disabled,
+    TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry, default_sandbox_mode,
+    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
+    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,
+    load_theme, load_tui_config, load_with, load_with_report, project_config_files,
+    refresh_models_dev, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -127,7 +128,9 @@ pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;
 pub use hash::sha256_hex;
-pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, HookFaults, Verdict};
+pub use hooks::{
+    DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,
+};
 pub use id::new_session_id;
 pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
@@ -135,7 +138,8 @@ pub use logging::{
 pub use names::FirstNames;
 pub use outside::check_outside_name;
 pub use permissions::{
-    ExplainedPart, Explanation, Inherited, PermissionPlace, Permissions, explain_permissions,
+    ExplainedPart, Explanation, Inherited, Lineage, PermissionPlace, Permissions,
+    explain_permissions,
 };
 pub use plugins::{
     CorePlugin, Installed, PluginDiagnosis, PluginDiagnosisEntry, PluginError, PluginSet,
@@ -189,3 +193,4 @@ pub use trust::{
     ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, Standing,
     TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };
+pub use wake::has_something_to_wake_on;

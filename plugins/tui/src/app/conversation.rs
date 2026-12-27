@@ -956,6 +956,9 @@ impl Conversation {
                 self.outside_message(&from, outside_words(&content))
             }
             EventPayload::TurnStarted { turn_id } => {
+                if !self.replaying {
+                    crate::markdown::warm_soon();
+                }
                 // The turn-start hooks are over, so a compaction that never said how
                 // it went was dropped with the turn that was cancelled.
                 self.compaction_cancelled(Compactor::Session);

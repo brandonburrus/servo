@@ -18,24 +18,24 @@ the topic that owns the contract you are changing.
 ## Surfaces and extension
 
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
-* [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
-* [Plugin packages](plugin-packages.md) - The planned packages: installing plugins made for other agents, in the Agent Plugins format and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
+* [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
+* [Agent Plugins](agent-plugins.md) - The planned support for Agent Plugins: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The planned github plugin: signing in to GitHub or using gh's login, pull requests by branch, composer #<number> references, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it.
-* [Agent visibility](visibility.md) - The /diff and /cost screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
+* [Agent visibility](visibility.md) - The /diff, /cost, and /usage screens, the cost and line counts of the title line, terminal notifications, and the headless limit, structured answer, and unsaved session flags.
 * [Permissions](permissions.md) - The permission check: command and file rules, the all and manual modes, how the owner answers and what a session remembers, headless runs, and questions from agents.
 * [Auto permissions](auto-permissions.md) - The auto mode: which commands a reviewing model checks, what it sees, how a flagged command is refused and then asked about, the owner's policy, and decision models such as Jev.
 * [Fork worktrees](fork-worktrees.md) - The isolation of session forks: each fork's own git worktree, which version of the files it starts with, bringing its work back, and cleanup.
 * [Starting and resuming sessions](starting-sessions.md) - Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, and further options such as --read-only, --fork, --trust, and --simple.
 * [Sessions screen](sessions-screen.md) - The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, a preview that sends and answers, and starting one in the background.
 * [Session library](session-library.md) - The ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
-* [Storage and memory limits](storage.md) - The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the planned bounds on a running process.
+* [Storage and memory limits](storage.md) - The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the bounds on a running process.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
 * [Subagents](subagents.md) - The agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
+* [Wakes](wakes.md) - The `wake` command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once.
 * [Agent mentions](agent-mentions.md) - The `@agent` mention in the prompt field: when a line goes straight to an agent, when it goes to the main session, and what each is told.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.
-* [Editing from /inspect](inspect-editing.md) - The planned actions on the /inspect page: marking messages, then dropping, summarizing, or pinning them through context edits, with a preview of the effect and what is refused.
 * [Vim-style editing](vim-editing.md) - The modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
 * [Title line and status line](title-and-status-rows.md) - The tui.components keys: the templates and owner programs of the terminal's first and last row, and who may configure them.
 * [servo rpc](rpc.md) - The planned servo rpc command: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files.
@@ -43,8 +43,8 @@ the topic that owns the contract you are changing.
 * [Automations](automations.md) - The planned automations: a file that says what starts a task and where it goes, checks that a model can write, dispatch between sessions, limits and permissions for runs nobody watches, and the small service that starts them.
 * [Workflows](workflows.md) - The planned workflows: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, and the Python helper.
 * [Canvases](canvases.md) - The planned canvases beside the conversation: pages the model makes and panels from plugins, the locked frame both run in, what a page may send and to whom, notes on a page, MCP Apps, and the contract for a plugin's own panel.
-* [Browser canvas](browser.md) - The planned browser canvas: embedded Chromium in the Mac app that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered.
-* [Linux app](linux-app.md) - The planned Linux app: the web interface's page in an Electron window that starts servo rpc by itself, notifications, a .deb package, updates, and later the browser canvas.
+* [Browser canvas](browser.md) - The planned browser canvas: a part of the Mac app only, embedded Chromium that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered.
+* [Linux app](linux-app.md) - The planned Linux app: the web interface's page in an Electron window that starts servo rpc by itself, notifications, a .deb package, and updates.
 * [Mac app](mac-app.md) - The planned native Mac app: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, and how it carries and updates Servo.
 * [Voice input](voice.md) - The voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.
 * [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol.
@@ -52,7 +52,7 @@ the topic that owns the contract you are changing.
 
 ## Delivery
 
-* [Distribution and updates](distribution.md) - The planned release binaries, install script, servo update and uninstall commands, and daily version check: how each file is built, checked, and put in place, and what is never replaced.
+* [Distribution and updates](distribution.md) - Release binaries, the install script, servo update, servo uninstall, and the daily version check: how each file is built, checked, and put in place, and what is never replaced.
 * [GitHub Action](github-action.md) - The planned GitHub Action: running a Servo task in a workflow, who may start it, what it can reach on a runner, and how its answer and changes get back to the repository.
 * [Quality gates](quality.md) - Performance targets, failure modes and recovery, security posture, testing strategy, and rollout with observability.
 * [Documentation site](docs-site.md) - The public docs site at getservo.dev: content model, versioned archives, search, validation, and GitHub Pages deployment.

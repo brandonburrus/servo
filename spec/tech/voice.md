@@ -16,8 +16,7 @@ The `voice` plugin turns speech into text in the prompt field. It runs on the ow
 machine and never sends a message.
 
 The owner approved the config keys, the key binding, the commands, the SDK contribution below, and the size
-and speed the [trial](../adr/0055-local-voice-input.md#the-trial) measured. A change to
-one goes back to the owner before it is built.
+and speed the [trial](../adr/0055-local-voice-input.md#the-trial) measured.
 
 ## Using it
 

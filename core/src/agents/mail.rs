@@ -76,6 +76,8 @@ struct Held {
     doorbell: Option<Arc<dyn Doorbell>>,
     /// The agents that have to end before an answer starts a turn.
     until: BTreeSet<String>,
+    /// Counts the calls that said which agents to wait for. The last one decides.
+    hold: u64,
 }
 
 impl Held {
@@ -174,17 +176,39 @@ impl Mail {
     }
 
     /// Have answers start no turn before the agents `ids` have ended, so that they
-    /// arrive together. None at all has each one start its own again.
-    pub(crate) fn wait_for(&self, ids: impl IntoIterator<Item = String>) {
-        let doorbell = {
+    /// arrive together. None at all has each one start its own again. Returns the
+    /// hold this call made, which a later call takes over.
+    pub(crate) fn wait_for(&self, ids: impl IntoIterator<Item = String>) -> u64 {
+        let (hold, doorbell) = {
             let mut held = self.held();
             let waited = !held.until.is_empty();
             held.until = ids.into_iter().collect();
-            (waited && held.until.is_empty() && held.has_answer())
+            held.hold += 1;
+            let doorbell = (waited && held.until.is_empty() && held.has_answer())
                 .then(|| held.doorbell.clone())
-                .flatten()
+                .flatten();
+            (held.hold, doorbell)
         };
         drop(Posted(doorbell.filter(|doorbell| doorbell.hold())));
+        hold
+    }
+
+    /// Stop holding answers for the agents `ids`, and ring nobody: the caller is about
+    /// to start the turn that reads what is there. Nothing changes when a later call has
+    /// taken over the `hold`.
+    pub(crate) fn let_go(&self, hold: u64, ids: &[String]) {
+        let mut held = self.held();
+        if held.hold != hold {
+            return;
+        }
+        for id in ids {
+            held.until.remove(id);
+        }
+    }
+
+    /// Whether agent `id` is one that answers wait for.
+    pub(crate) fn waits_on(&self, id: &str) -> bool {
+        self.held().until.contains(id)
     }
 
     /// Leave a line for the next time the session asks the model.

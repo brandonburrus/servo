@@ -4803,7 +4803,7 @@ impl servo_agent_sdk::ConfiguredHook for Configured {
     async fn call(
         &self,
         payload: servo_agent_sdk::HookPayload,
-        _ctx: &servo_agent_sdk::SessionCtx,
+        _ctx: &servo_agent_sdk::HandlerCtx,
     ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
         self.seen.lock().expect("seen").push(payload.clone());
         Ok((self.answer)(&payload))
@@ -9829,9 +9829,8 @@ async fn a_resumed_session_reads_an_attachment_back_from_the_store() {
             .media
             .lock()
             .expect("no test poisons the lock")
-            .get(&blob_of(PNG))
-            .is_some(),
-        "kept, so the next round does not read it again"
+            .is_empty(),
+        "let go of with the turn"
     );
 }
 

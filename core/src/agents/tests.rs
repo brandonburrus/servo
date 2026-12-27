@@ -1096,12 +1096,11 @@ async fn a_wake_that_fires_while_an_agent_looks_whether_it_is_done_does_not_hang
         Duration::from_millis(50),
         &world.cwd(),
     );
-    let argv = ["/usr/bin/true".to_owned()];
+    let argv = ["/bin/sleep".to_owned(), "0.2".to_owned()];
     background
         .start("1", &argv, &world.cwd())
         .await
         .expect("started");
-    background.wait("1", Some(PATIENCE)).await.expect("ended");
 
     let (fires, fired) = std::sync::mpsc::channel();
     let (goes_on, waits) = std::sync::mpsc::channel::<()>();
@@ -1119,13 +1118,10 @@ async fn a_wake_that_fires_while_an_agent_looks_whether_it_is_done_does_not_hang
         background: Some(Arc::clone(&background)),
     };
 
-    // Not joined: threads that wait for each other would keep the test from failing.
-    let runtime = tokio::runtime::Handle::current();
-    std::thread::spawn(move || {
-        let job = servo_agent_sdk::BackgroundWake::Job("1".to_owned());
-        runtime.block_on(background.wake(job)).expect("woken");
-    });
+    let job = servo_agent_sdk::BackgroundWake::Job("1".to_owned());
+    background.wake(job).await.expect("woken");
     fired.recv_timeout(PATIENCE).expect("it fires");
+    // Not joined: threads that wait for each other would keep the test from failing.
     let (says, ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || says.send(open.end_if_quiet(None)));
     std::thread::sleep(Duration::from_millis(100));

@@ -198,7 +198,7 @@ regex = "1"
 # `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
 sha2 = "0.11"
 strsim = "0.11"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # Derives JSON Schema for the public protocol types behind the SDK `schema`
 # feature, so the committed contract snapshot is generated from the same types
@@ -295,12 +295,15 @@ debug = "line-tables-only"
 debug = "line-tables-only"
 
 # Release artifacts built by the workspace (`task build:release`, `task
-# build:musl`) get LTO, one codegen unit, and stripped symbols. `cargo install`
-# ignores workspace profiles and builds with the default release profile.
+# build:musl`, and the release workflow) are built for size, with 4 codegen units,
+# no LTO, and stripped symbols, which a hosted Mac finishes soonest.
+# `spec/tech/distribution.md` has what each setting costs. `cargo install` ignores
+# workspace profiles and builds with the default release profile.
 # Panic stays unwinding: plugin hooks rely on `catch_unwind`.
 [profile.dist]
 inherits = "release"
-lto = true
-codegen-units = 1
+opt-level = "s"
+lto = "off"
+codegen-units = 4
 strip = true
 panic = "unwind"

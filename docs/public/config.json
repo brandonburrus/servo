@@ -1664,7 +1664,7 @@
         },
         "storage": {
           "additionalProperties": false,
-          "description": "How much disk space stored sessions may take, and what Servo removes to stay under it. Conversations are never removed.",
+          "description": "How much disk space stored sessions may take, and what Servo removes to stay under it. Conversations stay unless `over_limit` is `delete`.",
           "properties": {
             "limit": {
               "default": "16GiB",
@@ -1673,9 +1673,10 @@
             },
             "over_limit": {
               "default": "trim",
-              "description": "`trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `warn` removes none of it by itself, whatever its age, and says when the total is over.",
+              "description": "`trim` removes what `trim` lists, first by age and then from the least recently used sessions until the total is under `limit`. `delete` does the same, and when that is not enough deletes whole sessions with their conversations, the least recently used first, but none that you keep or that holds unmerged or uncommitted work. `warn` removes none of it by itself, whatever its age, and says when the total is over.",
               "enum": [
                 "trim",
+                "delete",
                 "warn"
               ],
               "type": "string"
@@ -2312,6 +2313,18 @@
             "condensed"
           ],
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "update": {
+      "additionalProperties": false,
+      "description": "Looking for newer versions of Servo.",
+      "properties": {
+        "check": {
+          "default": true,
+          "description": "Look for a newer Servo when a terminal starts, at most once a day, and say so in one line. It is one request to GitHub, which sends nothing about you or your version. A Servo built from source never looks.",
+          "type": "boolean"
         }
       },
       "type": "object"

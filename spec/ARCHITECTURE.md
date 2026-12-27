@@ -191,7 +191,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 | A named shell carries a variable that changes what a later command runs | Medium | Medium | Exported functions and `BASH_ENV` are dropped, and the read-only list applies only when every changed variable is known to be harmless ([named shells](tech/named-shells.md)). |
 | Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author. Skills, MCP servers, and planned packages (`F183`) need no host rebuild. |
 | FSL deters contributors | Medium | Low | MIT for the SDK. Revisit trigger in ADR-0010. |
-| Hook API churn breaks plugins | Medium | Medium | Version `servo-agent-sdk`; keep changes additive within a published major version. |
+| Hook API churn breaks plugins | Medium | Medium | Version `servo-agent-sdk`. Breaks are accepted until 1.0; from then on changes within a major version are additive. |
 
 ## Technical open questions
 

@@ -34,7 +34,7 @@ use super::{
     PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset, ProviderCapabilities, ProviderConfig,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam, ResponseFormat,
     SandboxConfig, SessionConfig, StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
-    TuiConfig, TuiStart, by_glob,
+    TuiConfig, TuiStart, UpdateConfig, by_glob,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -48,6 +48,7 @@ pub(super) struct Settings {
     pub plugins: BTreeMap<String, Map<String, Value>>,
     pub telemetry: TelemetryConfig,
     pub logging: LoggingConfig,
+    pub update: UpdateConfig,
     pub session: SessionConfig,
     pub trust: TrustConfig,
     pub permissions: PermissionsConfig,
@@ -68,6 +69,7 @@ pub(super) fn extract(
         plugins: extract_plugins(merged, layers),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
+        update: extract_update(merged, origins)?,
         session: extract_session(merged, origins)?,
         trust: extract_trust(merged, origins)?,
         permissions: extract_permissions(merged, origins, layers)?,
@@ -1895,6 +1897,16 @@ fn extract_budgets(merged: &Value, origins: &Origins) -> Result<BudgetsConfig, C
     Ok(budgets)
 }
 
+fn extract_update(merged: &Value, origins: &Origins) -> Result<UpdateConfig, ConfigError> {
+    let check = match merged.get("update") {
+        Some(update) => bool_field(update, "check", origins, &key("update.check"))?,
+        None => None,
+    };
+    Ok(UpdateConfig {
+        check: check.unwrap_or(true),
+    })
+}
+
 fn extract_logging(
     merged: &Value,
     origins: &Origins,
@@ -2008,13 +2020,14 @@ fn extract_storage(session: &Value, origins: &Origins) -> Result<StorageConfig, 
     let path = key("session.storage.over_limit");
     storage.over_limit = match string_field(block, "over_limit", origins, &path)?.as_deref() {
         None | Some("trim") => OverLimit::Trim,
+        Some("delete") => OverLimit::Delete,
         Some("warn") => OverLimit::Warn,
         Some(other) => {
             return Err(located(
                 origins,
                 &path,
                 format!("session.storage.over_limit is {other:?}, which it cannot be"),
-                "set session.storage.over_limit to trim or warn",
+                "set session.storage.over_limit to trim, delete, or warn",
             ));
         }
     };

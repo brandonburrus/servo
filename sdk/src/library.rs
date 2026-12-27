@@ -10,7 +10,7 @@ use futures::stream::BoxStream;
 
 use crate::attention::AttentionKind;
 use crate::manager::Listing;
-use crate::protocol::{SessionId, SessionMeta};
+use crate::protocol::{SessionId, SessionMeta, Usage};
 use crate::session::{HistoryPage, SessionHandle};
 use crate::{Input, Result};
 
@@ -306,12 +306,41 @@ impl Deletion {
 pub struct Deleted {
     /// What could not be removed, and is tried again at the next start.
     pub left: Vec<String>,
+    /// What stays for good, though it was to go: a hook blocked its removal.
+    pub kept: Vec<Kept>,
 }
 
 impl Deleted {
     #[must_use]
     pub fn new(left: Vec<String>) -> Self {
-        Self { left }
+        Self {
+            left,
+            kept: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_kept => kept: Vec<Kept>,
+    );
+}
+
+/// A worktree of a deleted session that a `worktree_remove` hook kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Kept {
+    /// Where the worktree is.
+    pub place: String,
+    /// Why the hook blocked its removal.
+    pub reason: String,
+}
+
+impl Kept {
+    #[must_use]
+    pub fn new(place: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            place: place.into(),
+            reason: reason.into(),
+        }
     }
 }
 
@@ -426,6 +455,109 @@ pub enum SearchItem {
 /// What a search comes upon, as it does. Dropping it ends the search.
 pub type SearchStream = BoxStream<'static, Result<SearchItem>>;
 
+/// Whose use to add up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UsageQuery {
+    /// Only the sessions of the project that this folder is in, and those of its worktrees.
+    pub project: Option<PathBuf>,
+}
+
+impl UsageQuery {
+    /// Add up every session.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    with_fields!(with_project => project: Option<PathBuf>);
+}
+
+/// What was used of one model on one day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UsageRow {
+    /// A day of UTC, as `YYYY-MM-DD`.
+    pub day: String,
+    /// As `provider/model`.
+    pub model: String,
+    /// The turns that asked it for something that day.
+    pub turns: u64,
+    /// How many requests were sent. A permission review is none, though what it used counts.
+    pub requests: u64,
+    pub usage: Usage,
+    /// What that cost, in trillionths of a US dollar
+    /// ([`COST_UNITS_PER_USD`](crate::COST_UNITS_PER_USD)). Absent when the model has no
+    /// known price.
+    pub cost: Option<u64>,
+}
+
+impl UsageRow {
+    /// A row with nothing counted yet.
+    #[must_use]
+    pub fn new(day: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            day: day.into(),
+            model: model.into(),
+            turns: 0,
+            requests: 0,
+            usage: Usage::default(),
+            cost: None,
+        }
+    }
+
+    with_fields!(
+        with_turns => turns: u64,
+        with_requests => requests: u64,
+        with_usage => usage: Usage,
+        with_cost => cost: Option<u64>,
+    );
+}
+
+/// What sessions used, their agents included.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UsageReport {
+    /// How many sessions were read.
+    pub sessions: usize,
+    /// By day, the earliest first, and then by model.
+    pub rows: Vec<UsageRow>,
+    /// The sessions whose log could not be read, which count for nothing.
+    pub unread: Vec<Skipped>,
+    /// How many sessions were left out because their folder is gone, so that nobody can tell
+    /// which project they are of.
+    pub unplaced: usize,
+}
+
+impl UsageReport {
+    #[must_use]
+    pub fn new(sessions: usize, rows: Vec<UsageRow>) -> Self {
+        Self {
+            sessions,
+            rows,
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_unread => unread: Vec<Skipped>,
+        with_unplaced => unplaced: usize,
+    );
+}
+
+/// How far the adding up is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UsageNews {
+    /// This many sessions are read, of this many.
+    Read { done: usize, of: usize },
+    /// All of them are, which is the last there is to tell.
+    Report(UsageReport),
+}
+
+/// How far the adding up is, and then what it came to. Dropping it ends the reading.
+pub type UsageStream = BoxStream<'static, Result<UsageNews>>;
+
 /// The sessions of this Servo home, whichever process has them.
 #[async_trait]
 pub trait SessionLibrary: Send + Sync + 'static {
@@ -463,6 +595,9 @@ pub trait SessionLibrary: Send + Sync + 'static {
     /// Look for sessions by what was said in them: this project's first, then the last used.
     /// Each comes as soon as it is found.
     async fn search(&self, query: SessionQuery) -> Result<SearchStream>;
+    /// Add up what sessions used, day by day, from their logs. It takes longer the more there
+    /// are. Fails when the plugin that keeps count is off.
+    async fn usage(&self, query: UsageQuery) -> Result<UsageStream>;
     /// The messages of a session around its event `seq`, as they are stored, also while it
     /// runs. A long session has more before them, and can have more after them.
     async fn around(&self, id: &SessionId, seq: u64) -> Result<HistoryPage>;

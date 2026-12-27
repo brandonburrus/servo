@@ -24,7 +24,9 @@ use servo_agent_core::{
 };
 
 use crate::args::Fail;
-use crate::storage::{Health, size};
+use crate::memory;
+use crate::storage::{Health, counted, size};
+use crate::update::daily::Looked;
 
 use super::report::{CheckResult, Status, check};
 
@@ -43,6 +45,8 @@ pub(crate) struct InstallFacts {
     pub target: String,
     pub executable: Option<PathBuf>,
     pub size_bytes: Option<u64>,
+    /// What the last daily look for a newer version found. Nothing is asked for here.
+    pub looked: Looked,
     pub problem: Option<String>,
 }
 
@@ -56,6 +60,9 @@ pub(crate) fn current_install() -> InstallFacts {
         target,
         executable: None,
         size_bytes: None,
+        looked: crate::sessions::home()
+            .map(|home| Looked::read(&home))
+            .unwrap_or_default(),
         problem: None,
     };
     let path = match std::env::current_exe() {
@@ -91,11 +98,25 @@ pub(crate) fn install_check(facts: &InstallFacts) -> CheckResult {
         .executable
         .as_ref()
         .map(|path| path.display().to_string());
+    let newest = facts.looked.found().map(|version| version.to_string());
+    let looked = facts
+        .looked
+        .tried()
+        .map(|at| at.strftime("%Y-%m-%d %H:%M UTC").to_string());
+    let last_look = match (&looked, &newest) {
+        (None, _) => String::new(),
+        (Some(at), Some(newest)) => {
+            format!("; newest release seen: {newest}, on {at}")
+        }
+        (Some(at), None) => format!("; last look for a newer one: {at}"),
+    };
     let data = json!({
         "version": facts.version,
         "target": facts.target,
         "executable": executable,
         "size_bytes": facts.size_bytes,
+        "newest_version": newest,
+        "newest_version_checked_at": facts.looked.tried().map(|at| at.to_string()),
         "error": facts.problem,
     });
     match &facts.problem {
@@ -103,7 +124,7 @@ pub(crate) fn install_check(facts: &InstallFacts) -> CheckResult {
             "install",
             Status::Pass,
             format!(
-                "servo {} is readable at {}",
+                "servo {} is readable at {}{last_look}",
                 facts.version_line,
                 executable.as_deref().unwrap_or("an unknown path")
             ),
@@ -1308,6 +1329,8 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
         "limit_bytes": health.limit,
         "free_bytes": health.free,
         "least_bytes": health.least,
+        "running_sessions": health.memory.running,
+        "running_memory_bytes": health.memory.bytes,
     });
     let limit = health.limit.map_or_else(
         || "with no limit".to_owned(),
@@ -1316,6 +1339,17 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
     let free = health.free.map_or_else(String::new, |free| {
         format!("; {} free on the disk", size(free))
     });
+    let memory = match health.memory {
+        memory::Sessions {
+            running: running @ 1..,
+            bytes: Some(bytes),
+        } => format!(
+            "; {} running, using {} of memory",
+            counted(running, "session"),
+            size(bytes)
+        ),
+        _ => String::new(),
+    };
     let line = format!("stored sessions take {} {limit}{free}", size(health.total));
     if let Some((name, kinds)) = &health.unknown {
         return check(
@@ -1347,7 +1381,7 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
             data,
         );
     }
-    check("storage", Status::Pass, line, None, data)
+    check("storage", Status::Pass, line + &memory, None, data)
 }
 
 /// `log`: the active log file's path, size, and next rotation, without creating

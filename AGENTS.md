@@ -4,6 +4,13 @@ Servo is a personal AI coding agent harness: a minimal model-facing core (one
 `bash` tool, progressive command disclosure, model-managed context) with Claude
 Code-level features shipped as removable plugins.
 
+**Two kinds of plugin.** *Harness plugins* extend Servo itself: the built-in crates in
+`plugins/`, and later external ones. *Agent Plugins* are folders of skills, MCP servers,
+and hooks in Claude Code's plugin format or the
+[Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec)
+([spec](spec/tech/agent-plugins.md), not built). "Plugin" alone means a harness plugin
+here; write "Agent Plugin" in full.
+
 Read `spec/index.md` first: it maps the PRD, architecture, roadmap, topic specs,
 and decision records. The look of the terminal surfaces is `spec/DESIGN.md`. A
 directory with its own `AGENTS.md` keeps its rules there; read it before working
@@ -51,9 +58,13 @@ Load the skill before the work, not after it goes wrong.
 
 ## Working rules
 
-- **Ask the owner first** about contracts. During planning, review every CLI
-  command, API integration, and data schema (flags, config keys, wire types,
-  events, trait signatures) with them before implementing it.
+- **Ask the owner first about interface changes** to the TUI, the Mac app, or the web
+  app: what a person sees and how they use it. A large one needs a mock that they
+  approved before you build it. Contracts (commands, flags, config keys, wire types,
+  events, trait signatures) need no review.
+- **Breaking changes are fine until 1.0**, to anything. Mark them (`!`,
+  `BREAKING CHANGE:`) and add no compatibility code only to avoid one. From 1.0, follow
+  semver, avoid breaking changes, and stay backward compatible where possible.
 - **The spec is the source of truth, not a history.** Update it in the same change
   that makes it false, and fix a stale line where you find it, whoever caused it.
   If the right resolution of a drift is unclear, stop and ask the owner.

@@ -30,6 +30,7 @@ command available in your build, including commands added by plugins.
 | `/undo` | Show what going back to before a change does to your files, restore them once you confirm, and tell the model (from the [checkpoints plugin](/reference/built-in-plugins/checkpoints/)) |
 | `/diff [view]` | Show the files that changed in the last turn, since the last commit, in the session, or on the branch, and comment on how each one changed |
 | `/cost` | Show what the session and its agents have spent, by agent, by message, or by model, and how much of each limit is used |
+| `/usage [--since <date>]` | Show the requests, tokens, and cost of each model and day, for this session, this project, or all sessions |
 | `/btw [question]` | Ask the model a side question about the conversation, answered in a sidebar that leaves no trace, or open the last one again (from the [btw plugin](/reference/built-in-plugins/btw/)) |
 | `/voice` | Speak into the prompt field, or stop (from the [voice plugin](/reference/built-in-plugins/voice/)) |
 | `/compact` | Summarize older work to free the context window, or turn doing it automatically on or off (from the [compaction plugin](/reference/built-in-plugins/compaction/)) |
@@ -129,6 +130,7 @@ takes effect in the next session, because neither replaces the surface.
 - [`/undo`](/reference/slash-commands/undo/)
 - [`/diff`](/reference/slash-commands/diff/)
 - [`/cost`](/reference/slash-commands/cost/)
+- [`/usage`](/reference/slash-commands/usage/)
 - [`/btw`](/reference/slash-commands/btw/)
 - [`/voice`](/reference/slash-commands/voice/)
 - [`/compact`](/reference/slash-commands/compact/)

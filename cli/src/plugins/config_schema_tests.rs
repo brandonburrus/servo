@@ -179,6 +179,7 @@ fn a_misspelled_key_is_flagged_in_every_known_block() {
         "telemetry",
         "telemetry/otlp",
         "logging",
+        "update",
         "session",
         "trust",
         "permissions",

@@ -19,8 +19,7 @@ Servo asks. Agents inherit all of it.
 The sandbox is a separate thing. It limits what a running command can reach, and permission
 to run never widens it.
 
-The owner approved the config keys, flags, commands, events, and SDK names below. A change to
-one goes back to the owner before it is built.
+The owner approved the config keys, flags, commands, events, and SDK names below.
 
 ## Configuration
 
@@ -139,8 +138,8 @@ about the file settles it.
 **Servo commands** take part like any other, by their name and arguments. `job start -- npm
 install` is also checked as `npm install`, because a command says where the one it starts begins
 (`Command::starts`). The ones that only touch the session are row 5: `context`, `skill`,
-`ask-user`, `job` with `list`, `logs`, `wake`, or `kill`, and `agent` with `list`, `transcript`,
-`wake`, or `stop`. So is an MCP tool tagged read-only and not destructive. The planned
+`ask-user`, [`wake`](wakes.md), `job` with `list`, `logs`, or `kill`, and `agent` with `list`, `transcript`,
+or `stop`. So is an MCP tool tagged read-only and not destructive. The planned
 [`canvas`](canvases.md) and [`browser`](browser.md) will be too, and ask about sites by themselves. `job start`,
 `agent start`, `agent run`, `agent send`, and every other MCP tool are not. In `manual`, a command
 nothing else settled is asked whether these arguments act (`Command::effect`), and one that does not
@@ -443,14 +442,21 @@ sandbox keeps the user config and the Servo home from every command.
 ## The owner's own commands
 
 A command typed with `!` is never checked. It runs without file rules, in the same sandbox as
-today, and its token marks it as the owner's.
+today, and its token marks it as the owner's. A job it starts is the owner's too, and is not
+checked for as long as it runs. It is not the command itself, so it cannot name a secret, and what
+it asks of Servo is marked as the model's.
 
 ## Questions from agents
 
 An agent follows the mode, the entries, and the session answers of the session that started it:
 
-- **Live, and at every depth.** A change holds from the agent's next command, and so it does for one
-  that is continued after a restart.
+- **Live, and at every depth.** A change holds from the agent's next command, in the sandbox too, and
+  so it does for one that is continued after a restart. While an entry cannot be kept, the agent's
+  commands are refused.
+- **Opening its session loosens nothing.** An agent's session that somebody opens directly has
+  permissions of its own, held to those above it: the strictest mode chosen in a session above, what
+  the project of the top session asks about or refuses, and the relative file entries in each of their
+  checkouts. A looser mode is refused there. The answers given above do not go with it.
 - **Nothing of its own loosens them**, neither its definition nor the config of the directory it
   works in, which can be a worktree of its own.
 - **Where nobody can answer, what would ask is refused**, as in `servo run`, and the agent is told

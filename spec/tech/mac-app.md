@@ -20,8 +20,8 @@ time.
 It is written in Swift for macOS 26 and later, and reaches Servo only through [`servo rpc`](rpc.md).
 
 The owner approved what the first release holds, how it asks, what a notification can do, and how it
-is released, as below. A change to one goes back to the
-owner before it is built. The app does everything the terminal does with a session. Only what is
+is released, as below. A change to what the owner sees or does goes back to them
+before it is built. The app does everything the terminal does with a session. Only what is
 about the terminal itself stays there: `/theme`, `/keybinds`, the title and status rows, and
 `servo run`.
 
@@ -617,7 +617,6 @@ reporting. A crash leaves a report on the Mac, and a menu item shows it.
 | Widgets (`S727`) | The sessions that need the owner, and what is working, in three sizes. A tap opens one. macOS lets a widget refresh every 15 minutes or so, so it says when it was last right |
 | Shortcuts, Spotlight, Siri (`S728`) | Start a session, send a message, ask what is running, and stop one, as actions for Shortcuts. Titles in Spotlight, never what was said. Speaking to Siri is offered where macOS supports it |
 | Finder and other apps (`S729`) | `New Servo session here` on a folder, a share extension for text, links, and pictures, a Service for selected text, and files that can be dragged out of `Changes` |
-| Editing from the inspector (`F158`) | The [edits of `/inspect`](inspect-editing.md) |
 | [Canvases](canvases.md) (`F68`, `F164`, `F165`) | Pages that the model makes, a [browser](browser.md) that it drives, and panels from plugins, as tabs of the panel |
 | Later | The terminal's themes, changing shortcuts, and vim editing. macOS can already reassign any menu command |
 
