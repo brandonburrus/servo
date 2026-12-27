@@ -20,8 +20,8 @@ fork takes beyond that, `beyond`, which is the difference of the two in each run
 
 The sessions have a home of their own, so they read no settings and store nothing of the
 person who measures. They run under the executor that is the default on this system
-unless `--executor` names another. Every measure has a median, a p95 (nearest rank, so the worst of fewer than twenty runs) and a
-worst. The targets are in `spec/tech/fork-worktrees.md`.
+unless `--executor` names another. Every measure has a median, a p95 (nearest rank, so
+the worst of fewer than twenty runs) and a worst. The targets are in `spec/tech/fork-worktrees.md`.
 """
 
 import argparse
