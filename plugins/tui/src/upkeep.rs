@@ -143,10 +143,7 @@ impl Upkeep {
     /// Take in an answer. Says whether the screen changes.
     pub(crate) fn heard(&mut self, app: &mut App, news: News) -> bool {
         match news {
-            News::Names(names) => {
-                let old = std::mem::replace(&mut app.names, names);
-                old != app.names
-            }
+            News::Names(names) => app.call_by(names),
             News::Context(context) => std::mem::replace(&mut app.context, context) != app.context,
             News::Turn(turn, lines) => app.turn_changed(&turn, lines),
             News::Figures(figure) => figures::heard(app, figure),

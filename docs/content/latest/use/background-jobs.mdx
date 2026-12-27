@@ -34,6 +34,14 @@ output and starts on the failures without another message from you.
 With several jobs, say whether to wait for all of them or to start with the first one
 that ends.
 
+A job that hangs would leave you waiting. Give a limit, and the model gets a turn when the
+time is up while the job goes on:
+
+<Prompt>
+  Run the full test suite in the background. If it is not done in 20 minutes, tell me how
+  far it got
+</Prompt>
+
 ## Run a server
 
 A server is a good fit, because it has to stay up while the model changes the code
@@ -42,6 +50,15 @@ behind it:
 <Prompt>
   Start the dev server in the background, then add a search box to the home page
 </Prompt>
+
+The model can also go on as soon as the server is ready, without waiting for it to end:
+
+<Prompt>
+  Start the dev server in the background, and once it prints "ready", run the smoke test
+</Prompt>
+
+A wait for all your jobs leaves a server out when the model started it as one that runs
+until it is stopped.
 
 On macOS the sandbox does not let commands open a network port by default, so the
 server exits right after it starts. Its log usually says `Operation not permitted`.

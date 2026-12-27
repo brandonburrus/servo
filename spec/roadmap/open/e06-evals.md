@@ -20,6 +20,3 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S267** — Make `task evals:run` build Servo and invoke the benchmark module with task, binary, model, and output.
 - [ ] **F133 — Permission reviewer measurement** (M13) (P2) (after `F62`, `F124`) ([spec](../../tech/auto-permissions.md#measuring-it))
   - [ ] **S521** — Measure `auto` on a labelled set of commands as part of the harness evals, for each reviewer and context level, so the owner can set the bar for making it the default and the cutoffs stop being estimates.
-- [ ] **F61 — Acceptance and transport coverage** (M13) (P2)
-  - [ ] **S166** — Map non-human acceptance criteria to offline cases as their features land.
-  - [x] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.

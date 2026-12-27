@@ -165,7 +165,7 @@ fn a_turn_that_a_job_starts_keeps_what_was_flagged() {
         &json!({"permissions": {"mode": "auto", "commands": {"job": "allow"}}}),
         vec![
             runs("touch released"),
-            runs("job start --name wait -- sleep 0.3 && job wake 1"),
+            runs("job start --name wait -- sleep 0.3 && wake 1"),
             says("waiting for it"),
             runs("touch released"),
             says("job done"),
@@ -182,7 +182,7 @@ fn a_turn_that_a_job_starts_keeps_what_was_flagged() {
         world.mock.reviewed(),
         [
             "touch released",
-            "job start --name wait -- sleep 0.3 && job wake 1"
+            "job start --name wait -- sleep 0.3 && wake 1"
         ]
     );
     world.leave(surface);

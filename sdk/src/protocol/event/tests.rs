@@ -1169,6 +1169,7 @@ fn a_reply_records_who_served_it_and_its_reasoning_details() {
             model: Some("gpt-5-2025-08-07".to_owned()),
             system_fingerprint: Some("fp_1".to_owned()),
             service_tier: None,
+            routed: None,
         }),
         Some(details.clone()),
     );
@@ -1346,6 +1347,7 @@ fn a_notice_keeps_an_unknown_kind_verbatim() {
         CommittedPayload::Notice {
             kind: NoticeKind::Other("future".to_owned()),
             message: "noted".to_owned(),
+            models: Vec::new(),
         },
     );
     let json = serde_json::to_value(&event).unwrap();
@@ -1478,4 +1480,31 @@ fn a_model_change_says_why_only_when_it_was_not_the_owner() {
             .as_deref(),
         Some("a/m is not answering, back on b/n")
     );
+}
+
+#[test]
+fn a_time_limit_wake_trigger_keeps_its_wire_shape() {
+    let trigger = WakeTrigger::WakeTime { count: 2 };
+    let written = r#"{"kind":"wake_time","count":2}"#;
+    assert_eq!(serde_json::to_string(&trigger).unwrap(), written);
+    assert_eq!(
+        serde_json::from_str::<WakeTrigger>(written).unwrap(),
+        trigger
+    );
+    assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"wake_time"}"#).is_err());
+}
+
+#[test]
+fn an_output_wake_trigger_keeps_its_wire_shape() {
+    let trigger = WakeTrigger::JobOutput {
+        job: "3".to_owned(),
+    };
+    let written = r#"{"kind":"job_output","job":"3"}"#;
+    assert_eq!(serde_json::to_string(&trigger).unwrap(), written);
+    assert_eq!(
+        serde_json::from_str::<WakeTrigger>(written).unwrap(),
+        trigger
+    );
+    assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"job_output"}"#).is_err());
+    assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"job_output","job":3}"#).is_err());
 }

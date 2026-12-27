@@ -123,10 +123,56 @@ pub enum BackgroundWake {
     Any,
     /// Wait until this one job settles.
     Job(String),
+    /// Wait until all of these jobs settle. Nothing is armed when one of them is unknown
+    /// or unverified.
+    Jobs(Vec<String>),
     /// Wait until every running job of one kind settles.
     AllOf(BackgroundKind),
     /// Wait until any running job of one kind settles.
     AnyOf(BackgroundKind),
+}
+
+/// One wake to arm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WakeRequest {
+    pub on: BackgroundWake,
+    /// Also wake after this long, naming what still runs, if the wake has not fired
+    /// by then. Nothing is stopped.
+    pub within: Option<Duration>,
+    /// Also wake when a line of the job's redacted log has this text. Only for a wake
+    /// on one command.
+    pub output: Option<String>,
+}
+
+impl WakeRequest {
+    /// A wake on `on`, with no limit on how long it waits.
+    #[must_use]
+    pub fn new(on: BackgroundWake) -> Self {
+        Self {
+            on,
+            within: None,
+            output: None,
+        }
+    }
+
+    with_fields!(
+        with_within => within: Option<Duration>,
+        with_output => output: Option<String>,
+    );
+}
+
+/// Why a wake fired.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WakeReason {
+    /// What it waited for ended.
+    #[default]
+    Ended,
+    /// The time it was given was up.
+    TimeUp(Duration),
+    /// The job named in `still_running` printed the text waited for.
+    Output,
 }
 
 /// What a background job is.
@@ -164,7 +210,7 @@ pub enum BackgroundEntryState {
 pub struct BackgroundEntry {
     pub id: String,
     pub kind: BackgroundKind,
-    /// What the host calls it. Only an agent has a name the host knows.
+    /// What the host calls it: an agent's label, or the name a job was started with.
     pub label: Option<String>,
     pub state: BackgroundEntryState,
     /// When it started, in milliseconds since the Unix epoch.
@@ -173,6 +219,10 @@ pub struct BackgroundEntry {
     pub ended_at_ms: Option<u64>,
     /// What a list says about it besides, such as that an agent is read-only.
     pub note: Option<String>,
+    /// Whether a wake that is still pending covers it.
+    pub wake_armed: bool,
+    /// Whether a wake for all or for any leaves it out.
+    pub excluded: bool,
 }
 
 impl BackgroundEntry {
@@ -187,6 +237,8 @@ impl BackgroundEntry {
             ended_at_ms: status.ended_at_ms,
             state: BackgroundEntryState::Command(status),
             note: None,
+            wake_armed: false,
+            excluded: false,
         }
     }
 
@@ -207,12 +259,32 @@ impl BackgroundEntry {
             started_at_ms,
             ended_at_ms,
             note: None,
+            wake_armed: false,
+            excluded: false,
         }
     }
 
     #[must_use]
     pub fn with_note(mut self, note: Option<String>) -> Self {
         self.note = note;
+        self
+    }
+
+    #[must_use]
+    pub fn with_label(mut self, label: Option<String>) -> Self {
+        self.label = label;
+        self
+    }
+
+    #[must_use]
+    pub fn with_excluded(mut self, excluded: bool) -> Self {
+        self.excluded = excluded;
+        self
+    }
+
+    #[must_use]
+    pub fn with_wake_armed(mut self, wake_armed: bool) -> Self {
+        self.wake_armed = wake_armed;
         self
     }
 
@@ -237,14 +309,35 @@ pub struct BackgroundWakeEvent {
     pub jobs: Vec<(String, BackgroundStatus)>,
     /// The agents among what settled, ordered by id.
     pub agents: Vec<(String, AgentState)>,
+    /// What the jobs that were given a name are called, under their ids.
+    pub names: Vec<(String, String)>,
+    /// The excluded jobs that have ended since the model last heard of any, which no
+    /// wake waited for.
+    pub also_ended: Vec<(String, BackgroundStatus)>,
+    pub why: WakeReason,
+    /// What the wake waited for that had not ended when its time was up, and how long
+    /// each had been at work.
+    pub still_running: Vec<(String, BackgroundKind, Duration)>,
 }
 
 impl BackgroundWakeEvent {
     /// What activated this wake, for the transcript that shows it.
     #[must_use]
     pub fn trigger(&self) -> crate::WakeTrigger {
-        crate::WakeTrigger::BackgroundJobs {
-            count: self.jobs.len() + self.agents.len(),
+        match self.why {
+            WakeReason::TimeUp(_) => crate::WakeTrigger::WakeTime {
+                count: self.still_running.len(),
+            },
+            WakeReason::Output => crate::WakeTrigger::JobOutput {
+                job: self
+                    .still_running
+                    .first()
+                    .map(|(id, ..)| id.clone())
+                    .unwrap_or_default(),
+            },
+            WakeReason::Ended => crate::WakeTrigger::BackgroundJobs {
+                count: self.jobs.len() + self.agents.len() + self.also_ended.len(),
+            },
         }
     }
 
@@ -254,11 +347,19 @@ impl BackgroundWakeEvent {
         Self {
             jobs,
             agents: Vec::new(),
+            names: Vec::new(),
+            also_ended: Vec::new(),
+            why: WakeReason::Ended,
+            still_running: Vec::new(),
         }
     }
 
     with_fields!(
         with_agents => agents: Vec<(String, AgentState)>,
+        with_names => names: Vec<(String, String)>,
+        with_also_ended => also_ended: Vec<(String, BackgroundStatus)>,
+        with_why => why: WakeReason,
+        with_still_running => still_running: Vec<(String, BackgroundKind, Duration)>,
     );
 }
 
@@ -276,6 +377,14 @@ pub struct BackgroundStart {
     /// The `bash` call that asked for it. A file the owner allowed for that call
     /// is allowed for the job too.
     pub origin: Option<crate::CallId>,
+    /// What the job is called, which a wake shows beside its id.
+    pub label: Option<String>,
+    /// Have a wake for all or for any leave it out, as one that runs until it is
+    /// stopped should be.
+    pub excluded: bool,
+    /// Arm a wake for it as it starts, before anything can see it end. The start is
+    /// refused when nobody listens for wakes.
+    pub wake: bool,
 }
 
 impl BackgroundStart {
@@ -286,6 +395,36 @@ impl BackgroundStart {
             id: id.into(),
             argv,
             cwd: cwd.into(),
+            origin: None,
+            label: None,
+            excluded: false,
+            wake: false,
+        }
+    }
+
+    with_fields!(
+        with_origin => origin: Option<crate::CallId>,
+        with_label => label: Option<String>,
+        with_excluded => excluded: bool,
+        with_wake => wake: bool,
+    );
+}
+
+/// One background job to stop, and who asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BackgroundKill {
+    pub id: String,
+    /// The `bash` call that asked, when one did.
+    pub origin: Option<crate::CallId>,
+}
+
+impl BackgroundKill {
+    /// Stop `id`, for no call in particular.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
             origin: None,
         }
     }
@@ -331,10 +470,11 @@ pub trait BackgroundProcesses: Send + Sync {
     ///
     /// Returns once the watch is armed. When the selected jobs settle, the
     /// listener installed with [`set_wake_listener`](Self::set_wake_listener)
-    /// is called with their statuses. A job selector that is unknown or
-    /// unverified is refused; one that is already terminal is delivered to the
-    /// listener at once so the caller still hears how it ended. A selection
-    /// with no running jobs is a no-op.
+    /// is called with their statuses. The end of a job is told once: a later
+    /// event leaves it out, and one with nothing left is not sent. A job selector
+    /// that is unknown or unverified is refused. One that is already terminal
+    /// arms nothing, and counts as told, because the caller reports how it ended.
+    /// A selection with no running jobs is a no-op.
     async fn wake(&self, selector: BackgroundWake) -> Result<()>;
 
     /// Arm a wake exactly as [`wake`](Self::wake) does and report the jobs the
@@ -344,8 +484,8 @@ pub trait BackgroundProcesses: Send + Sync {
     /// held its wake lock. A verified running job has a watch armed right now;
     /// an unverified job has no watch and appears with its unverified status so
     /// a caller can report it without claiming it was armed. For
-    /// [`BackgroundWake::Job`], a verified terminal job is reported with the
-    /// terminal status that was delivered to the listener. For
+    /// [`BackgroundWake::Job`], a verified terminal job is reported with its
+    /// terminal status, for the caller to show. For
     /// [`BackgroundWake::All`] and [`BackgroundWake::Any`], verified terminal
     /// jobs are not selected.
     ///
@@ -380,6 +520,23 @@ pub trait BackgroundProcesses: Send + Sync {
             .collect())
     }
 
+    /// Arm the wake `request` describes, and report what was selected as
+    /// [`wake_entries`](Self::wake_entries) does.
+    ///
+    /// The default refuses what only a service that keeps time, or waits for several
+    /// ids, can do.
+    async fn arm(&self, request: &WakeRequest) -> Result<Vec<BackgroundEntry>> {
+        if request.within.is_some()
+            || request.output.is_some()
+            || matches!(&request.on, BackgroundWake::Jobs(ids) if ids.len() > 1)
+        {
+            return Err(crate::Error::Invalid(
+                "this background service cannot arm that wake".to_owned(),
+            ));
+        }
+        self.wake_entries(request.on.clone()).await
+    }
+
     /// Install the one listener woke requests notify, or clear it.
     ///
     /// Clearing cancels watches that have not fired; a session clears it when
@@ -392,6 +549,15 @@ pub trait BackgroundProcesses: Send + Sync {
     /// An agent is not a process and is refused: its
     /// [`ChildHandle`](crate::ChildHandle) stops it.
     async fn kill(&self, id: &str) -> Result<BackgroundStatus>;
+
+    /// Stop a job as [`kill`](Self::kill) does, for the call that asked.
+    ///
+    /// The model knows how a job ended that it stopped itself, so no wake tells it
+    /// of one. A job that the owner or another job stops is told as before. A
+    /// service that does not track calls stops it for none.
+    async fn kill_for(&self, kill: &BackgroundKill) -> Result<BackgroundStatus> {
+        self.kill(&kill.id).await
+    }
 
     /// Retry settling an unverified guard for `id`.
     ///

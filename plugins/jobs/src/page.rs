@@ -395,7 +395,7 @@ impl Up<'_> {
             return;
         }
         self.page.say(&format!("Stopping {name}"));
-        let stopped = manager::kill(self.host, &id).await;
+        let stopped = manager::kill(self.host, &id, None).await;
         self.refresh().await;
         self.page.say(&match stopped {
             Ok(record) if record.status == JobStatus::Killed => format!("Stopped {name}"),

@@ -5,6 +5,17 @@
 - The last performance targets are measured, which completes `F64`: a bash call, a hosted command, and a streamed reply are
   [inside them](tech/quality.md#commands-and-streamed-replies) on macOS. The base prompt is held to its budget for the published binary, and
   counts from four tokenizers show that the estimate needs no correction for it. An idle terminal with its session is 1MB over its target.
+- Every acceptance criterion now names the offline tests that prove it, in [acceptance tests](product/acceptance-tests.md), and
+  `task spec:lint` fails when one has none (`F61`). Seven behaviors had no test and got one. The `#` references wait for `F95`.
+- A command that is stopped takes what it started with it. Its background programs ignored the interrupt and kept running when
+  `bash` exited before the grace period ended, which one of the new tests showed ([shell](tech/agent-loop.md)).
+- A request whose connection drops before the response begins is [retried](tech/providers.md). It ended the turn, which another
+  of the new tests showed.
+- Two lines of the [requirements](product/requirements.md) follow what shipped: a command block never names the file its output was
+  saved to, and a session whose log cannot be written ends and says how to resume it.
+- A pull request runs the tests of the crates it changes and of their dependents, in a CI job for each group of crates
+  ([what a pull request runs](tech/quality.md#what-a-pull-request-runs)). The end-to-end programs are built once for all parts. `main`
+  and release branches still run everything, as the owner asked.
 - A provider's replies and error bodies have [size limits](tech/providers.md), a provider on this machine takes no proxy, and
   `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the owner's own default model, as the owner approved.
 - `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to
@@ -17,6 +28,15 @@
 
 ## 2026-12-26
 
+- [Wakes](tech/wakes.md) are delivered (`F187`): one `wake` command for jobs and agents, a job's end told once, `job start --wake`
+  and `--exclude`, and `wake --within` and `--on-output`. `job wake` and `agent wake` name the line to run in their place.
+- Designed [wakes](tech/wakes.md) (`F187`, [ADR-0111](adr/0111-waiting-is-a-command-of-its-own.md)) after a session was woken three
+  times for nothing. The owner approved one `wake` command in place of `job wake` and `agent wake`, with `--within` and
+  `--on-output`, and `job start` with `--wake` and `--exclude`. The two faults behind it come first (`S884`, `S885`). A review against
+  the code changed how agents' answers wait and who has the command. The owner then approved the SDK names and the two new wake triggers, and
+  renamed the planned `workflow wake` to [`workflow progress`](tech/workflows.md#looking-in-on-a-run), so that `wake` means one thing.
+- The owner ran Copilot Fusion on a real account and asked for `Fusion used <model>` on the [row that closes a turn](DESIGN.md),
+  from the new `served.routed`, the strategy and the models it picked as notices outside the thinking, and for [names](tech/config.md#display-names) of Copilot and its models (`F185`).
 - Servo has its own [icon](tech/docs-site.md), a cog with three spokes and nine teeth that the owner chose, in place of the
   Lucide `cog`. The master SVGs are in `docs/brand/`.
 - The owner chose what the [Mac app](tech/mac-app.md) has in its first release: everything the terminal does with a session, voice

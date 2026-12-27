@@ -1,0 +1,47 @@
+# Ctrl-C reaches two levels down: the parent waits on a child, the child waits on a
+# grandchild, and the grandchild runs a command that never ends. Each call ignores the
+# interrupt, so only the sessions themselves can pass it on. The command has stopped
+# writing once the process has exited, and no level is left active.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "trap '' INT; delegate go deeper"
+          description: "Ask a child session"
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "trap '' INT; delegate keep writing"
+          description: "Ask a grandchild session"
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "trap '' INT; while :; do echo beat >> beats.txt; sleep 0.1; done"
+          description: "Keep writing"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--json", "delegate the work"]
+    wait_ms: 20000
+    signals:
+      - after: request
+        requests: 3
+        after_ms: 800
+        signal: int
+  - bin: servo-fixture
+    run: ["session", "ls", "--json", "--all"]
+expect:
+  requests: 3
+  quiet: beats.txt
+  processes:
+    - exit: 3
+      stdout_contains:
+        - '"type":"child.spawned"'
+    - exit: 0
+      stdout_contains:
+        - '"depth":0,"status":"interrupted"'
+        - '"depth":1,"status":"interrupted"'
+        - '"depth":2,"status":"interrupted"'
+  events:
+    - type: child.spawned
+    - type: turn.finished
+      reason: interrupted

@@ -651,11 +651,11 @@ fn a_wake_for_commands_does_not_wait_for_agents() {
     // The agent answers only once the wake has arrived.
     let mock = Mock::start(vec![
         runs(
-            "job wake all --only commands\n\
+            "wake all --only commands\n\
              agent start --name helper 'a long task'\n\
-             job wake all --only commands\n\
+             wake all --only commands\n\
              job start --name quick -- sh -c 'until [ -e go ]; do sleep 0.05; done'\n\
-             job wake all --only commands && touch go",
+             wake all --only commands && touch go",
         ),
         says("waiting"),
         says("woken"),
@@ -680,7 +680,7 @@ fn a_wake_for_commands_does_not_wait_for_agents() {
     let said = told(&last, "developer");
     let woken = said
         .iter()
-        .position(|said| said.contains("\n- 2: exited 0\n"))
+        .position(|said| said.contains("\n- 2 (quick): exited 0 after "))
         .unwrap_or_else(|| panic!("{said:?}"));
     let answered = said
         .iter()
@@ -695,9 +695,9 @@ fn a_wake_for_agents_does_not_wait_for_commands() {
     let mock = Mock::start(vec![
         runs(
             "job start --name server -- sleep 300\n\
-             job wake any --only agents\n\
+             wake any --only agents\n\
              agent start --name helper 'a short task'\n\
-             job wake all --only agents",
+             wake all --only agents",
         ),
         says("waiting"),
         says("noted"),
@@ -724,7 +724,7 @@ fn a_wake_on_all_agents_reads_their_answers_in_one_turn() {
         runs(
             "agent start --name first 'a short task'\n\
              agent start --name second 'a long task'\n\
-             agent wake",
+             wake --only agents",
         ),
         says("waiting"),
         says("noted"),
@@ -747,6 +747,122 @@ fn a_wake_on_all_agents_reads_their_answers_in_one_turn() {
     };
     assert!(both.contains("agent 1 (first) finished"), "{both}");
     assert!(both.contains("agent 2 (second) finished"), "{both}");
+}
+
+#[test]
+fn a_command_that_never_ends_does_not_hold_the_answers_of_a_wake() {
+    // The first answer is there a second before the other, and waits for it and no more.
+    let mock = Mock::start(vec![
+        runs(
+            "job start -- sleep 300\n\
+             agent start --name first 'a short task'\n\
+             agent start --name second 'a long task'\n\
+             wake",
+        ),
+        says("waiting"),
+        // The run would stay open for the command, so stop it, which wakes nobody.
+        runs("job kill 1"),
+        says("noted"),
+        to("a short task", says("that was quick")),
+        to("a long task", runs("sleep 1")),
+        to("a long task", says("that was not")),
+    ]);
+    servo(&mock, &["run", "greet me", "--max-time", "20s"]);
+    let asked = told(&last_of_the_parent(&mock), "developer").join("\n");
+    assert!(!asked.contains("asked to wake on"), "{asked}");
+
+    let first = mock
+        .requests_to("greet me")
+        .into_iter()
+        .find(|request| {
+            told(request, "developer")
+                .iter()
+                .any(|said| said.contains("ended:"))
+        })
+        .expect("the answers arrive");
+    let said = told(&first, "developer").join("\n");
+    assert!(said.contains("agent 2 (first) finished"), "{said}");
+    assert!(said.contains("agent 3 (second) finished"), "{said}");
+}
+
+#[test]
+fn a_time_limit_on_agents_alone_starts_a_turn_that_names_them() {
+    let mock = Mock::start(vec![
+        runs("agent start --name slow 'stay busy'\nwake --within 2s"),
+        says("waiting"),
+        runs("agent stop 1"),
+        says("done"),
+        to("stay busy", never()),
+    ]);
+    servo(&mock, &["run", "greet me", "--max-time", "30s"]);
+
+    let said = told(&last_of_the_parent(&mock), "developer").join("\n");
+    assert!(
+        said.contains("2s is up. Still running:\n- agent 1 (slow): running for "),
+        "{said}"
+    );
+    assert!(said.contains("This wake is used up"), "{said}");
+    assert!(!said.contains("job logs"), "{said}");
+}
+
+#[test]
+fn a_server_stays_out_of_the_wait_for_the_rest_and_nothing_is_told_twice() {
+    let mock = Mock::start(vec![
+        runs(
+            "job start --exclude --name server -- sh -c 'sleep 0.5; echo server ready; sleep 300'\n\
+             wake 1 --on-output ready\n\
+             job list",
+        ),
+        says("waiting for the server"),
+        // Two wakes cover the check, and its end is one turn.
+        runs(
+            "job start --wake --name check -- sleep 0.5\n\
+             wake\n\
+             job wake 1",
+        ),
+        says("waiting for the check"),
+        runs("job kill 1"),
+        says("done"),
+    ]);
+    servo(&mock, &["run", "greet me", "--max-time", "30s"]);
+
+    let requests = mock.requests_to("greet me");
+    let results: Vec<String> = requests.iter().skip(1).map(tool_result).collect();
+    let said = told(requests.last().expect("a request"), "developer");
+    assert_eq!(requests.len(), 6, "no turn that nothing asked for");
+    assert!(results[0].contains("\texcluded\twake armed"), "{results:?}");
+    assert!(
+        results[2].contains("job wake is now the wake command; run: wake 1"),
+        "{results:?}"
+    );
+    assert!(results[4].contains("1: killed"), "{results:?}");
+    let [ready, ended] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert!(
+        ready.contains("job 1 (server) printed the text you waited for"),
+        "{ready}"
+    );
+    assert!(ended.contains("- 2 (check): exited 0"), "{ended}");
+}
+
+#[test]
+fn stopping_an_agent_leaves_a_wake_for_the_first_to_end_waiting_on_the_rest() {
+    let mock = Mock::start(vec![
+        runs(
+            "job start -- sleep 1\n\
+             agent start --name slow 'stay busy'\n\
+             wake any\n\
+             agent stop 2",
+        ),
+        says("waiting"),
+        says("woken"),
+        to("stay busy", never()),
+    ]);
+    servo(&mock, &["run", "greet me", "--max-time", "30s"]);
+
+    let said = told(&last_of_the_parent(&mock), "developer").join("\n");
+    assert!(said.contains("\n- 1: exited 0"), "{said}");
 }
 
 #[test]

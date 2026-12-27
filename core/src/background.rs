@@ -14,11 +14,14 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundProcesses,
-    BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild, Executor, ExitStatus,
-    FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal, SpawnSpec,
+    AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind,
+    BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified,
+    BackgroundWake, BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild,
+    Executor, ExitStatus, FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal,
+    SpawnSpec, WakeReason, WakeRequest, without_escapes,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -59,6 +62,10 @@ struct BackgroundConfig {
 }
 
 struct Job {
+    /// How many bytes of its log are in the file, for a wake that reads it.
+    written: watch::Sender<u64>,
+    label: Option<String>,
+    excluded: bool,
     status: watch::Sender<BackgroundStatus>,
     signal: Option<Arc<dyn ProcessSignal>>,
     kill: AsyncMutex<()>,
@@ -68,6 +75,9 @@ impl Job {
     fn new(status: BackgroundStatus, signal: Option<Arc<dyn ProcessSignal>>) -> Self {
         let (sender, _) = watch::channel(status);
         Self {
+            written: watch::Sender::new(0),
+            label: None,
+            excluded: false,
             status: sender,
             signal,
             kill: AsyncMutex::new(()),
@@ -94,43 +104,299 @@ impl Drop for InflightGuard<'_> {
     }
 }
 
+/// Why a wake has nothing to say about a job's end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Told {
+    /// A wake or a command's output has told of it.
+    Reported,
+    /// The model stopped it, so a wake for the first to end waits for another.
+    Stopped,
+}
+
 #[derive(Default)]
 struct WakeState {
     listener: Option<BackgroundWakeListener>,
-    tasks: Vec<JoinHandle<()>>,
+    /// The pending wakes, each with the ids of the commands it waits for.
+    tasks: Vec<(Vec<String>, JoinHandle<()>)>,
+    /// The jobs whose end nobody is owed a word about. Ids are never reused.
+    told: BTreeMap<String, Told>,
+    /// The excluded jobs, whose ends go out with the next message a wake brings.
+    excluded: Vec<Excluded>,
+}
+
+/// A job that a wake for all or for any leaves out.
+struct Excluded {
+    id: String,
+    label: Option<String>,
+    status: watch::Receiver<BackgroundStatus>,
 }
 
 impl WakeState {
     fn call_off(&mut self) {
-        for task in self.tasks.drain(..) {
+        for (_, task) in self.tasks.drain(..) {
             task.abort();
         }
+    }
+
+    /// Mark job `id`, and say whether it had no mark yet.
+    fn mark(&mut self, id: &str, how: Told) -> bool {
+        if self.told.contains_key(id) {
+            return false;
+        }
+        self.told.insert(id.to_owned(), how);
+        true
+    }
+
+    /// Whether the model stopped the job that `target` is.
+    fn stopped(&self, target: &SettledTarget) -> bool {
+        matches!(target, SettledTarget::Command(id, ..) if self.told.get(id) == Some(&Told::Stopped))
+    }
+
+    /// Whether a pending wake still has something to say about command `id`.
+    fn covers(&self, id: &str) -> bool {
+        !self.told.contains_key(id)
+            && self
+                .tasks
+                .iter()
+                .any(|(ids, task)| !task.is_finished() && ids.iter().any(|held| held == id))
+    }
+
+    /// Send the listener what of `settled` has not been told.
+    fn deliver(&mut self, settled: Vec<SettledTarget>) {
+        if self.listener.is_none() {
+            return;
+        }
+        let news = self.news(settled);
+        if !news.is_empty() {
+            self.send(wake_event(news));
+        }
+    }
+
+    /// Say that the job of `output` printed what was waited for, unless its end is
+    /// what there is to tell by now.
+    fn printed(&mut self, output: &Output) -> bool {
+        let id = &output.job.id;
+        if self.told.contains_key(id) {
+            return true;
+        }
+        if !output.status.borrow().is_running() {
+            return false;
+        }
+        let at_work = Duration::from_millis(now_ms().saturating_sub(output.job.started_at_ms));
+        let names = output
+            .job
+            .label
+            .clone()
+            .map(|label| (id.clone(), label))
+            .into_iter()
+            .collect();
+        self.send(
+            BackgroundWakeEvent::new(Vec::new())
+                .with_why(WakeReason::Output)
+                .with_names(names)
+                .with_still_running(vec![(id.clone(), BackgroundKind::Command, at_work)]),
+        );
+        true
+    }
+
+    /// Say that the time of `deadline` is up, with what has `settled` since it was set.
+    fn time_up(&mut self, deadline: Deadline, settled: Vec<SettledTarget>) {
+        if self.listener.is_none() {
+            return;
+        }
+        let ended: Vec<&str> = settled.iter().map(SettledTarget::id).collect();
+        let now = now_ms();
+        let still: Vec<&BackgroundEntry> = deadline
+            .waits_for
+            .iter()
+            .filter(|entry| {
+                !ended.contains(&entry.id.as_str()) && !self.told.contains_key(&entry.id)
+            })
+            .collect();
+        let still_running: Vec<(String, BackgroundKind, Duration)> = still
+            .iter()
+            .map(|entry| {
+                let at_work = Duration::from_millis(now.saturating_sub(entry.started_at_ms));
+                (entry.id.clone(), entry.kind, at_work)
+            })
+            .collect();
+        let names: Vec<(String, String)> = still
+            .iter()
+            .filter_map(|entry| Some((entry.id.clone(), entry.label.clone()?)))
+            .collect();
+        let news = self.news(settled);
+        if news.is_empty() && still_running.is_empty() {
+            return;
+        }
+        // The turn this starts reads the answers that are there.
+        let agents: Vec<String> = deadline
+            .waits_for
+            .iter()
+            .filter(|entry| entry.kind == BackgroundKind::Agent)
+            .map(|entry| entry.id.clone())
+            .collect();
+        if let Some(hold) = deadline.hold {
+            deadline.agents.mail().let_go(hold, &agents);
+        }
+        let mut event = wake_event(news);
+        event.names.extend(names);
+        self.send(
+            event
+                .with_why(WakeReason::TimeUp(deadline.within))
+                .with_still_running(still_running),
+        );
+    }
+
+    /// What of `settled` a wake has to tell, marked as told. An agent's answer reaches
+    /// the session by itself, so a wake does not tell of it.
+    fn news(&mut self, mut settled: Vec<SettledTarget>) -> Vec<SettledTarget> {
+        settled.retain(|target| match target {
+            SettledTarget::Command(id, ..) => self.mark(id, Told::Reported),
+            SettledTarget::Agent(..) => false,
+        });
+        settled.sort_by_key(|target| number(target.id()));
+        settled
+    }
+
+    /// Send `event`, with the excluded jobs that ended since the last one.
+    fn send(&mut self, mut event: BackgroundWakeEvent) {
+        let Some(listener) = self.listener.clone() else {
+            return;
+        };
+        let mut also_ended = Vec::new();
+        for job in std::mem::take(&mut self.excluded) {
+            let status = job.status.borrow().clone();
+            if status.is_running() {
+                self.excluded.push(job);
+            } else if self.mark(&job.id, Told::Reported) {
+                event
+                    .names
+                    .extend(job.label.map(|label| (job.id.clone(), label)));
+                also_ended.push((job.id, status));
+            }
+        }
+        listener(event.with_also_ended(also_ended));
     }
 }
 
 /// The developer message input a background wake sends the model.
+///
+/// It has only what Servo knows about each job. No line of a job's output is in it,
+/// which would arrive with more authority than it has.
 #[must_use]
 pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
-    let mut input = String::from("Background jobs you asked to wake on settled:\n");
-    for (id, status) in &event.jobs {
-        input.push_str(&format!("- {id}: {}\n", describe_status(status)));
+    let called = |id: &str| {
+        event
+            .names
+            .iter()
+            .find(|(named, _)| named == id)
+            // A model chose it, so it may not be a sentence in Servo's own message.
+            .map(|(_, name)| format!(" ({})", crate::agents::name(name)))
+            .unwrap_or_default()
+    };
+    let line = |(id, status): &(String, BackgroundStatus)| {
+        let called = called(id);
+        let ran = status
+            .ended_at_ms
+            .filter(|_| status.unverified.is_none())
+            .map(|ended| format!(" after {}", age(ended.saturating_sub(status.started_at_ms))))
+            .unwrap_or_default();
+        format!("- {id}{called}: {}{ran}\n", describe_status(status))
+    };
+    if event.why == WakeReason::Output {
+        return printed_prompt(event, &called, line);
     }
-    for (id, state) in &event.agents {
-        input.push_str(&format!("- agent {id}: {state}\n"));
-    }
-    // An agent has no log, so `job logs` would refuse the id this names.
-    input.push_str(match (event.jobs.is_empty(), event.agents.is_empty()) {
-        (_, true) => "Use job list or job logs <id> for details, then continue.",
-        (true, false) => "Use job list or agent transcript <id> for details, then continue.",
-        (false, false) => {
-            "Use job list for details, job logs <id> for a command, or agent transcript <id> \
-             for an agent, then continue."
+    let time_up = match event.why {
+        WakeReason::TimeUp(within) => Some(within),
+        _ => None,
+    };
+    let mut input = match time_up {
+        Some(within) if event.still_running.is_empty() => format!("{} is up.\n", span(within)),
+        Some(within) => {
+            let mut said = format!("{} is up. Still running:\n", span(within));
+            said.extend(event.still_running.iter().map(|(id, kind, at_work)| {
+                let agent = match kind {
+                    BackgroundKind::Agent => "agent ",
+                    _ => "",
+                };
+                format!(
+                    "- {agent}{id}{}: running for {}\n",
+                    called(id),
+                    age(at_work.as_millis() as u64)
+                )
+            }));
+            if !event.jobs.is_empty() {
+                said.push_str("Ended:\n");
+            }
+            said
         }
-    });
+        None => String::from("Background jobs you asked to wake on ended:\n"),
+    };
+    input.extend(event.jobs.iter().map(line));
+    if !event.also_ended.is_empty() {
+        input.push_str("Excluded jobs that ended too:\n");
+        input.extend(event.also_ended.iter().map(line));
+    }
+    if time_up.is_some() {
+        input.push_str(
+            "Nothing was stopped. This wake is used up: run wake again to keep waiting.\n",
+        );
+    }
+    // An agent has no log, so this is left out when no command is named.
+    let commands = !event.jobs.is_empty()
+        || !event.also_ended.is_empty()
+        || event
+            .still_running
+            .iter()
+            .any(|(_, kind, _)| *kind == BackgroundKind::Command);
+    if commands {
+        input.push_str("Use job logs <id> for the output, then continue.");
+    }
+    input.truncate(input.trim_end().len());
     input
 }
 
-fn describe_status(status: &BackgroundStatus) -> String {
+/// What a wake on output says.
+fn printed_prompt(
+    event: &BackgroundWakeEvent,
+    called: &impl Fn(&str) -> String,
+    line: impl Fn(&(String, BackgroundStatus)) -> String,
+) -> String {
+    let Some((id, ..)) = event.still_running.first() else {
+        return String::new();
+    };
+    let mut input = format!(
+        "Background job {id}{} printed the text you waited for. It is still running.\n",
+        called(id)
+    );
+    if !event.also_ended.is_empty() {
+        input.push_str("Excluded jobs that ended too:\n");
+        input.extend(event.also_ended.iter().map(line));
+    }
+    input.push_str(&format!("Use job logs {id} for the output, then continue."));
+    input
+}
+
+/// A time as it would be typed: `90s`, `20m`, `1h`.
+fn span(time: Duration) -> String {
+    match time.as_secs() {
+        seconds if seconds % 3600 == 0 => format!("{}h", seconds / 3600),
+        seconds if seconds % 60 == 0 => format!("{}m", seconds / 60),
+        seconds => format!("{seconds}s"),
+    }
+}
+
+/// A time as its largest whole unit, as `job list` shows an age.
+fn age(millis: u64) -> String {
+    match millis / 1000 {
+        seconds @ 0..=59 => format!("{seconds}s"),
+        seconds @ 60..=3599 => format!("{}m", seconds / 60),
+        seconds @ 3600..=86_399 => format!("{}h", seconds / 3600),
+        seconds => format!("{}d", seconds / 86_400),
+    }
+}
+
+pub(crate) fn describe_status(status: &BackgroundStatus) -> String {
     if let Some(reason) = &status.unverified {
         return format!("unverified: {reason}");
     }
@@ -166,6 +432,12 @@ pub(crate) struct JobPass {
 pub(crate) trait Passes: Send + Sync {
     /// The pass for a job `origin` started, or that no running call did.
     fn issue(&self, origin: Option<&CallId>) -> JobPass;
+
+    /// Whether `call` is a `bash` call of the model that is running.
+    fn by_model(&self, call: &CallId) -> bool {
+        let _ = call;
+        false
+    }
 }
 
 /// The session-scoped background process service.
@@ -649,6 +921,19 @@ impl Background {
                 cwd.display()
             )));
         }
+        // Refused before anything runs, so that a start that fails arms nothing.
+        if job.wake
+            && self
+                .wake
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .listener
+                .is_none()
+        {
+            return Err(Error::Invalid(
+                "no session is listening for background wake-ups".to_owned(),
+            ));
+        }
         self.ensure_dirs()
             .map_err(|error| Error::Process(format!("could not create jobs directory: {error}")))?;
         let (executor, mut env, _) = self.config();
@@ -740,15 +1025,49 @@ impl Background {
         let signal = child.signal_handle();
         let output = child.output();
         let status = BackgroundStatus::new(BackgroundState::Running, log_path, now_ms());
-        let job = Arc::new(Job::new(status.clone(), signal.clone()));
+        let BackgroundStart {
+            label,
+            excluded,
+            wake,
+            ..
+        } = job;
+        let job = Arc::new(Job {
+            label: label.clone(),
+            excluded: *excluded,
+            ..Job::new(status.clone(), signal.clone())
+        });
+        // Watched before anything can see the process end, so a job that ends at once
+        // still wakes the session.
+        {
+            let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+            if *excluded {
+                state.excluded.push(Excluded {
+                    id: id.clone(),
+                    label: label.clone(),
+                    status: job.status.subscribe(),
+                });
+            }
+            if *wake {
+                let target = Target::Command(id.clone(), label.clone(), job.status.subscribe());
+                let handle = tokio::spawn(dispatch_wake(
+                    true,
+                    vec![target],
+                    Until::default(),
+                    Arc::clone(&self.wake),
+                ));
+                state.tasks.push((vec![id.clone()], handle));
+            }
+        }
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id.to_owned(), Arc::clone(&job));
         let sender = job.status.clone();
+        let published = job.written.clone();
         let log_cap = self.log_cap.load(Ordering::Relaxed);
         let log = JobLog {
             file: tokio::fs::File::from_std(log_file),
+            published: published.clone(),
             cap: log_cap,
             written: 0,
             pending: Vec::new(),
@@ -770,90 +1089,211 @@ impl Background {
 
 /// One thing a wake waits for.
 enum Target {
-    Command(String, watch::Receiver<BackgroundStatus>),
-    Agent(String, watch::Receiver<AgentState>),
+    Command(String, Option<String>, watch::Receiver<BackgroundStatus>),
+    Agent(String, watch::Receiver<AgentState>, AgentTable),
 }
 
 /// How a target settled.
 enum SettledTarget {
-    Command(String, BackgroundStatus),
-    Agent(String, AgentState),
+    Command(String, Option<String>, BackgroundStatus),
+    /// And whether no answer of it starts a turn: the session stopped it, the owner
+    /// did, or the call that ran it took the answer.
+    Agent(String, AgentState, bool),
+}
+
+impl SettledTarget {
+    fn id(&self) -> &str {
+        match self {
+            Self::Command(id, ..) | Self::Agent(id, ..) => id,
+        }
+    }
+}
+
+/// What ends a wake besides the end of its jobs.
+#[derive(Default)]
+struct Until {
+    deadline: Option<Deadline>,
+    output: Option<Output>,
+}
+
+/// A line that a job's log is read for.
+struct Output {
+    text: String,
+    path: PathBuf,
+    written: watch::Receiver<u64>,
+    status: watch::Receiver<BackgroundStatus>,
+    redaction: RedactionBoundary,
+    /// The job, as it stood when the wake was armed.
+    job: BackgroundEntry,
+}
+
+impl Output {
+    fn has_text(&self, line: &[u8]) -> bool {
+        line_has(&String::from_utf8_lossy(line), &self.text, |line| {
+            self.redaction.redact_text(line)
+        })
+    }
+
+    /// Resolve once a finished line of the log has the text. One reader goes through
+    /// the file and then waits for more, so no line falls between reading and
+    /// watching. A job that ends without the text never resolves it: its end is then
+    /// what the wake hears.
+    async fn printed(&mut self) {
+        let Ok(mut file) = tokio::fs::File::open(&self.path).await else {
+            return std::future::pending().await;
+        };
+        let mut buffer = vec![0u8; 8 * 1024];
+        let mut line = Vec::new();
+        let mut read = 0;
+        loop {
+            // Asked first: a job that has ended has written all there will be.
+            let ended = !self.status.borrow_and_update().is_running();
+            let written = *self.written.borrow_and_update();
+            while read < written {
+                let want = buffer.len().min((written - read) as usize);
+                let Ok(count @ 1..) = file.read(&mut buffer[..want]).await else {
+                    break;
+                };
+                read += count as u64;
+                for piece in buffer[..count].split_inclusive(|&byte| byte == b'\n') {
+                    line.extend_from_slice(piece);
+                    if piece.ends_with(b"\n") {
+                        if self.has_text(&line) {
+                            return;
+                        }
+                        line.clear();
+                    }
+                }
+            }
+            if ended {
+                if !line.is_empty() && self.has_text(&line) {
+                    return;
+                }
+                break;
+            }
+            let changed = tokio::select! {
+                changed = self.written.changed() => changed,
+                changed = self.status.changed() => changed,
+            };
+            if changed.is_err() {
+                break;
+            }
+        }
+        std::future::pending().await
+    }
+}
+
+/// Whether `line` of a log has `text`, read as `job logs` shows it: without terminal
+/// escapes, and redacted again, so that it cannot be used to guess a secret.
+pub(crate) fn line_has(line: &str, text: &str, redact: impl Fn(&str) -> String) -> bool {
+    let plain = without_escapes(line);
+    // Redacting is the costly part, and only takes text away.
+    plain.contains(text) && redact(&plain).contains(text)
+}
+
+/// When a wake stops waiting, and what it needs to say then.
+struct Deadline {
+    within: Duration,
+    /// What the wake waits for, as it stood when it was armed.
+    waits_for: Vec<BackgroundEntry>,
+    /// The hold the wake put on the agents' answers, when it waits for any.
+    hold: Option<u64>,
+    agents: AgentTable,
 }
 
 impl Target {
+    fn id(&self) -> String {
+        match self {
+            Self::Command(id, ..) | Self::Agent(id, ..) => id.clone(),
+        }
+    }
+
     async fn settle(self) -> SettledTarget {
         match self {
-            Self::Command(id, rx) => SettledTarget::Command(id, wait_settled(rx).await),
-            Self::Agent(id, mut rx) => {
+            Self::Command(id, label, rx) => {
+                SettledTarget::Command(id, label, wait_settled(rx).await)
+            }
+            Self::Agent(id, mut rx, agents) => {
                 let state = rx
                     .wait_for(|state| !state.is_live())
                     .await
                     .map_or(AgentState::Interrupted, |state| *state);
-                SettledTarget::Agent(id, state)
+                let silent = agents.ended_silently(&id);
+                SettledTarget::Agent(id, state, silent)
             }
         }
     }
 }
 
-/// The ids of `targets` when every one is an agent.
-fn only_agents(targets: &[Target]) -> Option<Vec<String>> {
-    targets
-        .iter()
-        .map(|target| match target {
-            Target::Agent(id, _) => Some(id.clone()),
-            Target::Command(..) => None,
-        })
-        .collect()
+/// The ids of the agents among `targets`, and of the commands.
+fn part(targets: &[Target]) -> (Vec<String>, Vec<String>) {
+    let mut agents = Vec::new();
+    let mut commands = Vec::new();
+    for target in targets {
+        match target {
+            Target::Agent(id, ..) => agents.push(id.clone()),
+            Target::Command(id, ..) => commands.push(id.clone()),
+        }
+    }
+    (agents, commands)
 }
 
 fn wake_event(settled: Vec<SettledTarget>) -> BackgroundWakeEvent {
     let mut jobs = Vec::new();
     let mut agents = Vec::new();
+    let mut names = Vec::new();
     for target in settled {
         match target {
-            SettledTarget::Command(id, status) => jobs.push((id, status)),
-            SettledTarget::Agent(id, state) => agents.push((id, state)),
+            SettledTarget::Command(id, label, status) => {
+                names.extend(label.map(|label| (id.clone(), label)));
+                jobs.push((id, status));
+            }
+            SettledTarget::Agent(id, state, _) => agents.push((id, state)),
         }
     }
-    BackgroundWakeEvent::new(jobs).with_agents(agents)
+    BackgroundWakeEvent::new(jobs)
+        .with_agents(agents)
+        .with_names(names)
 }
 
 enum WakePlan {
-    Settled {
-        deliver: SettledTarget,
-        report: Vec<BackgroundEntry>,
-    },
     Watched {
         wait_all: bool,
         targets: Vec<Target>,
+        /// The jobs that have ended. The caller says how, so no wake tells of them.
+        ended: Vec<String>,
         report: Vec<BackgroundEntry>,
     },
     /// Only agents, whose answers start a turn by themselves. The ones in `until` have
     /// to end before any does.
     Answers {
         until: Vec<String>,
+        ended: Vec<String>,
         report: Vec<BackgroundEntry>,
     },
     Nothing {
+        ended: Vec<String>,
         report: Vec<BackgroundEntry>,
     },
 }
 
-/// Sort `entries` by number, which is the order they were started in. An id that is
+/// Where `id` sorts: by number, which is the order jobs were started in. An id that is
 /// not a number, which a caller of an older plugin chose, goes last.
+fn number(id: &str) -> (u64, String) {
+    (id.parse().unwrap_or(u64::MAX), id.to_owned())
+}
+
 fn in_order(entries: &mut [BackgroundEntry]) {
-    entries.sort_by_key(|entry| {
-        (
-            entry.id.parse::<u64>().unwrap_or(u64::MAX),
-            entry.id.clone(),
-        )
-    });
+    entries.sort_by_key(|entry| number(&entry.id));
 }
 
 impl Background {
-    fn wake_plan(&self, selector: &BackgroundWake) -> Result<WakePlan> {
+    fn wake_plan(&self, selector: &BackgroundWake, timed: bool) -> Result<WakePlan> {
         let (kind, wait_all) = match selector {
-            BackgroundWake::Job(id) => return self.wake_plan_for(id),
+            BackgroundWake::Job(id) => {
+                return self.wake_plan_for(std::slice::from_ref(id), timed);
+            }
+            BackgroundWake::Jobs(ids) => return self.wake_plan_for(ids, timed),
             BackgroundWake::All => (None, true),
             BackgroundWake::Any => (None, false),
             BackgroundWake::AllOf(kind) => (Some(*kind), true),
@@ -866,8 +1306,8 @@ impl Background {
         };
         let mut targets = Vec::new();
         let mut report = Vec::new();
-        for entry in self.entries() {
-            if kind.is_some_and(|kind| kind != entry.kind) {
+        for entry in self.listed(&self.agents()) {
+            if kind.is_some_and(|kind| kind != entry.kind) || entry.excluded {
                 continue;
             }
             // An unverified job has no watch to arm, but its status is part of the
@@ -884,62 +1324,110 @@ impl Background {
             }
             report.push(entry);
         }
-        if targets.is_empty() {
-            return Ok(WakePlan::Nothing { report });
-        }
-        if let Some(until) = only_agents(&targets) {
-            return Ok(WakePlan::Answers {
-                until: if wait_all { until } else { Vec::new() },
-                report,
-            });
-        }
-        Ok(WakePlan::Watched {
-            wait_all,
-            targets,
-            report,
-        })
+        Ok(self.plan(wait_all, targets, Vec::new(), report, timed))
     }
 
-    fn wake_plan_for(&self, id: &str) -> Result<WakePlan> {
-        let Some(entry) = self.entries().into_iter().find(|entry| entry.id == id) else {
-            return Err(Error::Invalid(format!("background job {id} is unknown")));
-        };
-        if let BackgroundEntryState::Command(status) = &entry.state
-            && let Some(reason) = &status.unverified
-        {
-            return Err(Error::Process(format!(
-                "background job {id} is unverified and cannot be woken on: {reason}"
-            )));
-        }
-        if entry.kind == BackgroundKind::Agent {
-            // Nothing is left to wait for when it has ended: its answer is on its way.
-            let running = entry.is_running();
-            return Ok(match running {
-                true => WakePlan::Answers {
-                    until: vec![id.to_owned()],
-                    report: vec![entry],
-                },
-                false => WakePlan::Nothing {
-                    report: vec![entry],
-                },
-            });
-        }
-        if !entry.is_running() {
-            let deliver = match &entry.state {
-                BackgroundEntryState::Command(status) => {
-                    SettledTarget::Command(id.to_owned(), status.clone())
+    /// The plan for the jobs `ids` name, which all have to be ones a wake can be on.
+    fn wake_plan_for(&self, ids: &[String], timed: bool) -> Result<WakePlan> {
+        let entries = self.listed(&self.agents());
+        let mut targets = Vec::new();
+        let mut ended = Vec::new();
+        let mut report: Vec<BackgroundEntry> = Vec::new();
+        for id in ids {
+            if report.iter().any(|entry| entry.id == *id) {
+                continue;
+            }
+            let Some(entry) = entries.iter().find(|entry| entry.id == *id) else {
+                // A job of an earlier run of the session has left its log and nothing
+                // else. It has ended, so there is nothing to report or to wait for.
+                if safe_id(id) && self.log_path(id).is_file() {
+                    continue;
                 }
-                _ => return Err(Error::Invalid(format!("job {id} is of an unknown kind"))),
+                return Err(Error::Invalid(format!("background job {id} is unknown")));
             };
-            return Ok(WakePlan::Settled {
-                deliver,
-                report: vec![entry],
-            });
+            if let BackgroundEntryState::Command(status) = &entry.state
+                && let Some(reason) = &status.unverified
+            {
+                return Err(Error::Process(format!(
+                    "background job {id} is unverified and cannot be woken on: {reason}"
+                )));
+            }
+            if entry.is_running() {
+                targets.extend(self.target(entry));
+            } else if entry.kind == BackgroundKind::Command {
+                ended.push(id.clone());
+            }
+            report.push(entry.clone());
         }
-        Ok(WakePlan::Watched {
-            wait_all: true,
-            targets: self.target(&entry).into_iter().collect(),
-            report: vec![entry],
+        Ok(self.plan(true, targets, ended, report, timed))
+    }
+
+    fn plan(
+        &self,
+        wait_all: bool,
+        targets: Vec<Target>,
+        ended: Vec<String>,
+        report: Vec<BackgroundEntry>,
+        timed: bool,
+    ) -> WakePlan {
+        if targets.is_empty() {
+            return WakePlan::Nothing { ended, report };
+        }
+        let (agents, commands) = part(&targets);
+        if commands.is_empty() && !timed {
+            return WakePlan::Answers {
+                until: if wait_all { agents } else { Vec::new() },
+                ended,
+                report,
+            };
+        }
+        WakePlan::Watched {
+            wait_all,
+            targets,
+            ended,
+            report,
+        }
+    }
+
+    /// The jobs and agents, without saying which a wake covers. Planning a wake reads
+    /// this while it holds the wake lock.
+    fn listed(&self, agents: &AgentTable) -> Vec<BackgroundEntry> {
+        let mut entries: Vec<BackgroundEntry> = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, job)| {
+                BackgroundEntry::command(id.clone(), job.status())
+                    .with_label(job.label.clone())
+                    .with_excluded(job.excluded)
+            })
+            .collect();
+        entries.extend(agents.entries());
+        in_order(&mut entries);
+        entries
+    }
+
+    /// The log to read for `text`, of the one command in `report`.
+    fn output(&self, text: &str, report: &[BackgroundEntry]) -> Option<Output> {
+        let job = report.first()?;
+        let held = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&job.id)
+            .cloned()?;
+        Some(Output {
+            text: text.to_owned(),
+            path: held.status().log,
+            written: held.written.subscribe(),
+            status: held.status.subscribe(),
+            redaction: self
+                .redaction
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            job: job.clone(),
         })
     }
 
@@ -950,47 +1438,84 @@ impl Background {
             BackgroundKind::Agent => self
                 .agents()
                 .watch(&id)
-                .map(|state| Target::Agent(id, state)),
+                .map(|state| Target::Agent(id, state, self.agents())),
             _ => self
                 .jobs
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(&id)
-                .map(|job| Target::Command(id, job.status.subscribe())),
+                .map(|job| Target::Command(id, job.label.clone(), job.status.subscribe())),
         }
     }
 
-    fn wake_plan_locked(&self, selector: &BackgroundWake) -> Result<Vec<BackgroundEntry>> {
+    fn wake_plan_locked(
+        &self,
+        selector: &BackgroundWake,
+        within: Option<Duration>,
+        text: Option<&str>,
+    ) -> Result<Vec<BackgroundEntry>> {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         if state.listener.is_none() {
             return Err(Error::Invalid(
                 "no session is listening for background wake-ups".to_owned(),
             ));
         }
-        match self.wake_plan(selector)? {
-            // Delivered with the lock held: clearing the listener is the session's
-            // teardown, and no wake may land after it returns.
-            WakePlan::Settled { deliver, report } => {
-                if let Some(listener) = &state.listener {
-                    listener(wake_event(vec![deliver]));
-                }
-                Ok(report)
-            }
+        if text.is_some()
+            && !matches!(selector, BackgroundWake::Job(_))
+            && !matches!(selector, BackgroundWake::Jobs(ids) if ids.len() == 1)
+        {
+            return Err(Error::Invalid(
+                "a wake on output waits for one command".to_owned(),
+            ));
+        }
+        let plan = self.wake_plan(selector, within.is_some())?;
+        let (WakePlan::Watched { ended, .. }
+        | WakePlan::Answers { ended, .. }
+        | WakePlan::Nothing { ended, .. }) = &plan;
+        for id in ended {
+            state.mark(id, Told::Reported);
+        }
+        match plan {
             WakePlan::Watched {
                 wait_all,
                 targets,
                 report,
+                ..
             } => {
-                state.tasks.retain(|task| !task.is_finished());
-                let handle = tokio::spawn(dispatch_wake(wait_all, targets, Arc::clone(&self.wake)));
-                state.tasks.push(handle);
+                let (agents, _) = part(&targets);
+                // The answers wait for the last agent and never for a command, which may
+                // not end. A wake for the first of them holds none.
+                let hold = (!agents.is_empty()).then(|| {
+                    let held = if wait_all { agents } else { Vec::new() };
+                    self.agents().wake_on(&held)
+                });
+                let output = text.and_then(|text| self.output(text, &report));
+                let deadline = within.map(|within| Deadline {
+                    within,
+                    waits_for: report
+                        .iter()
+                        .filter(|entry| entry.is_running())
+                        .cloned()
+                        .collect(),
+                    agents: self.agents(),
+                    hold,
+                });
+                let covered: Vec<String> = targets.iter().map(Target::id).collect();
+                state.tasks.retain(|(_, task)| !task.is_finished());
+                let handle = tokio::spawn(dispatch_wake(
+                    wait_all,
+                    targets,
+                    Until { deadline, output },
+                    Arc::clone(&self.wake),
+                ));
+                state.tasks.push((covered, handle));
                 Ok(report)
             }
-            WakePlan::Answers { until, report } => {
+            WakePlan::Answers { until, report, .. } => {
                 self.agents().wake_on(&until);
                 Ok(report)
             }
-            WakePlan::Nothing { report } => Ok(report),
+            WakePlan::Nothing { report, .. } => Ok(report),
         }
     }
 
@@ -1019,7 +1544,7 @@ impl Background {
     #[must_use]
     pub fn has_pending_wake(&self) -> bool {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
-        state.tasks.retain(|task| !task.is_finished());
+        state.tasks.retain(|(_, task)| !task.is_finished());
         !state.tasks.is_empty()
     }
 }
@@ -1027,7 +1552,7 @@ impl Background {
 impl Drop for Background {
     fn drop(&mut self) {
         let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
-        for task in &state.tasks {
+        for (_, task) in &state.tasks {
             task.abort();
         }
     }
@@ -1045,25 +1570,78 @@ async fn wait_settled(mut rx: watch::Receiver<BackgroundStatus>) -> BackgroundSt
     }
 }
 
-async fn dispatch_wake(wait_all: bool, targets: Vec<Target>, wake: Arc<Mutex<WakeState>>) {
-    let settled = if wait_all {
-        let mut settled = Vec::with_capacity(targets.len());
-        for target in targets {
-            settled.push(target.settle().await);
+async fn dispatch_wake(
+    wait_all: bool,
+    targets: Vec<Target>,
+    until: Until,
+    wake: Arc<Mutex<WakeState>>,
+) {
+    let Until {
+        deadline,
+        mut output,
+    } = until;
+    let mut waiting: FuturesUnordered<_> = targets.into_iter().map(Target::settle).collect();
+    let within = deadline.as_ref().map(|deadline| deadline.within);
+    let time_up = async move {
+        match within {
+            Some(within) => tokio::time::sleep(within).await,
+            None => std::future::pending().await,
         }
-        settled
-    } else {
-        let waiting: Vec<_> = targets
-            .into_iter()
-            .map(|target| Box::pin(target.settle()))
-            .collect();
-        vec![futures::future::select_all(waiting).await.0]
     };
+    tokio::pin!(time_up);
+    let mut settled = Vec::new();
+    let mut looking = output.is_some();
     // The listener runs under the same lock that installs and clears it, so a
     // session that has cleared its listener is never called after it returned.
-    let state = wake.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(listener) = &state.listener {
-        listener(wake_event(settled));
+    loop {
+        tokio::select! {
+            // What has ended is heard before the time it did not use.
+            biased;
+            () = async {
+                match &mut output {
+                    Some(output) => output.printed().await,
+                    None => std::future::pending().await,
+                }
+            }, if looking => {
+                looking = false;
+                if let Some(output) = &output
+                    && wake
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .printed(output)
+                {
+                    return;
+                }
+            }
+            next = waiting.next() => match next {
+                Some(target) if wait_all => settled.push(target),
+                Some(target) => {
+                    let mut state = wake.lock().unwrap_or_else(|e| e.into_inner());
+                    // The first to end is one the session still has to hear of. What
+                    // it stopped, and an agent that sends no answer, is passed over.
+                    if state.stopped(&target) || matches!(target, SettledTarget::Agent(.., true)) {
+                        settled.push(target);
+                    } else {
+                        state.deliver(vec![target]);
+                        return;
+                    }
+                }
+                None => break,
+            },
+            () = &mut time_up => {
+                if let Some(deadline) = deadline {
+                    wake.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .time_up(deadline, settled);
+                }
+                return;
+            }
+        }
+    }
+    if wait_all {
+        wake.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .deliver(settled);
     }
 }
 
@@ -1125,7 +1703,7 @@ impl BackgroundProcesses for Background {
     }
 
     async fn wake(&self, selector: BackgroundWake) -> Result<()> {
-        self.wake_plan_locked(&selector).map(|_| ())
+        self.wake_plan_locked(&selector, None, None).map(|_| ())
     }
 
     async fn wake_with_outcome(
@@ -1133,7 +1711,7 @@ impl BackgroundProcesses for Background {
         selector: BackgroundWake,
     ) -> Result<Vec<(String, BackgroundStatus)>> {
         Ok(self
-            .wake_plan_locked(&selector)?
+            .wake_plan_locked(&selector, None, None)?
             .into_iter()
             .filter_map(|entry| match entry.state {
                 BackgroundEntryState::Command(status) => Some((entry.id, status)),
@@ -1143,19 +1721,26 @@ impl BackgroundProcesses for Background {
     }
 
     async fn wake_entries(&self, selector: BackgroundWake) -> Result<Vec<BackgroundEntry>> {
-        self.wake_plan_locked(&selector)
+        self.wake_plan_locked(&selector, None, None)
+    }
+
+    async fn arm(&self, request: &WakeRequest) -> Result<Vec<BackgroundEntry>> {
+        self.wake_plan_locked(&request.on, request.within, request.output.as_deref())
     }
 
     fn entries(&self) -> Vec<BackgroundEntry> {
-        let mut entries: Vec<BackgroundEntry> = self
-            .jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|(id, job)| BackgroundEntry::command(id.clone(), job.status()))
-            .collect();
-        entries.extend(self.agents().entries());
-        in_order(&mut entries);
+        let agents = self.agents();
+        let mut entries = self.listed(&agents);
+        let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in &mut entries {
+            entry.wake_armed = match entry.kind {
+                BackgroundKind::Agent => {
+                    entry.is_running()
+                        && (state.covers(&entry.id) || agents.mail().waits_on(&entry.id))
+                }
+                _ => state.covers(&entry.id),
+            };
+        }
         entries
     }
 
@@ -1221,6 +1806,42 @@ impl BackgroundProcesses for Background {
             Some(error) => format!("background job {id} did not stop after KILL: {error}"),
             None => format!("background job {id} did not stop after KILL"),
         }))
+    }
+
+    async fn kill_for(&self, kill: &BackgroundKill) -> Result<BackgroundStatus> {
+        let BackgroundKill { id, origin, .. } = kill;
+        let passes = self
+            .passes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let by_model = origin
+            .as_ref()
+            .zip(passes)
+            .is_some_and(|(call, passes)| passes.by_model(call));
+        if !by_model {
+            return self.kill(id).await;
+        }
+        // Marked before the signal, so that no wake the end satisfies tells of it.
+        let marked = self.lookup(id).is_ok_and(|job| {
+            let how = match job.status().is_running() {
+                true => Told::Stopped,
+                false => Told::Reported,
+            };
+            self.wake
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .mark(id, how)
+        });
+        let result = self.kill(id).await;
+        if marked && result.is_err() {
+            self.wake
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .told
+                .remove(id);
+        }
+        result
     }
 
     async fn retry_reap(&self, id: &str) -> Result<BackgroundStatus> {
@@ -1395,6 +2016,8 @@ impl LogRedaction {
 /// A job's log file: whole lines up to the cap.
 struct JobLog {
     file: tokio::fs::File,
+    /// Told how much of the file a reader can take.
+    published: watch::Sender<u64>,
     cap: u64,
     written: u64,
     /// A line whose end has not arrived.
@@ -1404,7 +2027,19 @@ struct JobLog {
 }
 
 impl JobLog {
-    async fn push(&mut self, mut bytes: &[u8]) {
+    async fn push(&mut self, bytes: &[u8]) {
+        self.take(bytes).await;
+        self.publish().await;
+    }
+
+    /// Say how far the file goes, once what was written has reached it.
+    async fn publish(&mut self) {
+        if *self.published.borrow() != self.written && self.file.flush().await.is_ok() {
+            self.published.send_replace(self.written);
+        }
+    }
+
+    async fn take(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() && !self.stopped {
             let end = bytes.iter().position(|&byte| byte == b'\n');
             let (piece, rest) = bytes.split_at(end.map_or(bytes.len(), |newline| newline + 1));
@@ -1441,6 +2076,7 @@ impl JobLog {
         if !self.pending.is_empty() {
             self.write_pending().await;
         }
+        self.publish().await;
         let _ = self.file.flush().await;
     }
 }

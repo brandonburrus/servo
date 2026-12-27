@@ -790,6 +790,12 @@ impl Prepared {
             .filter(|registered| owner || !registered.requires_owner())
             .cloned()
             .collect();
+        let waits = servo_agent_core::has_something_to_wake_on(
+            commands
+                .iter()
+                .map(|registered| registered.spec().name.as_str()),
+        );
+        commands.retain(|registered| waits || registered.spec().name != "wake");
         for registered in self.plugins.external_commands() {
             let spec = registered.item().spec.clone();
             let command = servo_agent_core::ExternalCommand::new(

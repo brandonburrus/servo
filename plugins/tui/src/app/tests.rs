@@ -8666,6 +8666,7 @@ fn compaction_notice(message: &str) -> StreamItem {
     event(CommittedPayload::Notice {
         kind: servo_agent_sdk::NoticeKind::Compaction,
         message: message.to_owned(),
+        models: Vec::new(),
     })
 }
 
@@ -8708,6 +8709,7 @@ fn a_feedback_notice_is_said_and_an_unknown_kind_is_not() {
         event(CommittedPayload::Notice {
             kind: servo_agent_sdk::NoticeKind::new(kind),
             message: "Nothing was changed".to_owned(),
+            models: Vec::new(),
         })
     };
     let mut app = app();
@@ -10111,4 +10113,32 @@ fn a_command_that_sends_a_turn_shows_its_line() {
     assert_eq!(shown(&app), 1);
     app.sent_by_command("/demo fix the bug", &"and its notes".into());
     assert_eq!(shown(&app), 1, "it is one line however much it sends");
+}
+
+#[test]
+fn a_wake_whose_time_was_up_says_what_still_runs() {
+    let trigger = WakeTrigger::WakeTime { count: 2 };
+    assert_eq!(
+        wake_caption(&trigger),
+        "Servo activated with 2 background jobs still running"
+    );
+    assert_eq!(
+        ended_caption(&trigger).as_deref(),
+        Some("2 background jobs still running")
+    );
+}
+
+#[test]
+fn a_wake_on_output_names_the_job() {
+    let trigger = WakeTrigger::JobOutput {
+        job: "3".to_owned(),
+    };
+    assert_eq!(
+        wake_caption(&trigger),
+        "Servo activated from the output of background job 3"
+    );
+    assert_eq!(
+        ended_caption(&trigger).as_deref(),
+        Some("Background job 3 printed the text waited for")
+    );
 }

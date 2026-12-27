@@ -117,7 +117,7 @@ impl OwnerNeed {
 #[serde(default)]
 #[non_exhaustive]
 pub struct Standing {
-    /// No turn runs, no message is queued, no agent works, no `job wake` is armed, and
+    /// No turn runs, no message is queued, no agent works, no wake is armed, and
     /// every agent's result has been read. A question that waits belongs to a turn or an
     /// agent, so a session with one is not finished. A job on its own does not count.
     pub finished: bool,

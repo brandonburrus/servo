@@ -4520,6 +4520,13 @@
             "message": {
               "type": "string"
             },
+            "models": {
+              "description": "The ids of the models that `message` names, of the provider that is asked. A\nsurface can show the names a person knows them by instead.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "type": {
               "const": "session.notice",
               "type": "string"
@@ -9008,6 +9015,27 @@
         }
       ]
     },
+    "Routed": {
+      "description": "What a router did with a reply.",
+      "properties": {
+        "models": {
+          "description": "The ids of the models it used, each once, in the order they were first used.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "router": {
+          "description": "What a person calls the router, such as `Fusion`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "router",
+        "models"
+      ],
+      "type": "object"
+    },
     "RunShell": {
       "description": "Run a command for the person, outside any turn.",
       "properties": {
@@ -9247,6 +9275,17 @@
             "string",
             "null"
           ]
+        },
+        "routed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Routed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The models that a router chose for the reply, when a router is what was asked. It is\napart from `model` because none of them is a surprise."
         },
         "service_tier": {
           "type": [
@@ -10097,7 +10136,7 @@
         },
         "finished": {
           "default": false,
-          "description": "No turn runs, no message is queued, no agent works, no `job wake` is armed, and\nevery agent's result has been read. A question that waits belongs to a turn or an\nagent, so a session with one is not finished. A job on its own does not count.",
+          "description": "No turn runs, no message is queued, no agent works, no wake is armed, and\nevery agent's result has been read. A question that waits belongs to a turn or an\nagent, so a session with one is not finished. A job on its own does not count.",
           "type": "boolean"
         },
         "used": {

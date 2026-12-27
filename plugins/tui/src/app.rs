@@ -10,8 +10,9 @@ use crossterm::event::{
     MouseEventKind,
 };
 use servo_agent_sdk::AgentState;
+use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::MsgId;
+use servo_agent_sdk::protocol::{MsgId, Routed};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
@@ -22,7 +23,7 @@ use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
     TranscriptVerbosity, TurnOutcome,
 };
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -168,6 +169,114 @@ pub(crate) struct TurnEnd {
     /// Absent when it changed nothing, and of a turn that ran before the session was opened
     /// here.
     pub(crate) lines: Option<Lines>,
+    /// Which models a router chose for it, when one was asked.
+    pub(crate) routed: Option<TurnRouted>,
+}
+
+/// A remark that names models by what a person calls them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelsNote {
+    /// As it came, with ids.
+    message: String,
+    /// Those ids, as `provider/model`.
+    models: Vec<String>,
+    pub(crate) said: String,
+}
+
+impl ModelsNote {
+    pub(super) fn new(message: String, provider: &str, models: &[String]) -> Self {
+        let models = models.iter().map(|model| format!("{provider}/{model}"));
+        Self {
+            models: models.collect(),
+            said: message.clone(),
+            message,
+        }
+    }
+
+    /// Say it with the names that `names` has. Says whether that is new.
+    pub(super) fn say(&mut self, names: &ModelNames) -> bool {
+        let words = self.message.split(' ').map(|word| {
+            let id = word.trim_end_matches([',', '.', ':']);
+            let known = self
+                .models
+                .iter()
+                .find(|model| !id.is_empty() && bare(model) == id);
+            match known {
+                Some(model) => format!("{}{}", called(model, names), &word[id.len()..]),
+                None => word.to_owned(),
+            }
+        });
+        let said = words.collect::<Vec<_>>().join(" ");
+        std::mem::replace(&mut self.said, said.clone()) != said
+    }
+}
+
+/// The id in `provider/model`.
+fn bare(model: &str) -> &str {
+    model.split_once('/').map_or(model, |(_, id)| id)
+}
+
+/// What a person calls `model`, written `provider/model`, where the provider goes without
+/// saying.
+fn called(model: &str, names: &ModelNames) -> String {
+    let (_, name) = names.model(model);
+    let name = if name == model { bare(model) } else { name };
+    display_safe(name).into_owned()
+}
+
+/// What a router did in a turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct TurnRouted {
+    router: String,
+    /// Each once, as `provider/model`, in the order they were first used.
+    models: Vec<String>,
+    /// The same as a person reads it, such as `Fusion used Opus 5.6`.
+    pub(crate) said: String,
+}
+
+impl TurnRouted {
+    /// How many models are named before the others are counted.
+    const NAMED: usize = 3;
+
+    /// Add what a reply says its router did. `provider` is the one that was asked.
+    pub(crate) fn add(&mut self, provider: &str, routed: Routed) {
+        let models = routed.models.iter();
+        self.merge(Self {
+            router: routed.router,
+            models: models.map(|model| format!("{provider}/{model}")).collect(),
+            said: String::new(),
+        });
+    }
+
+    /// Add what came later in the turn.
+    pub(super) fn merge(&mut self, later: Self) {
+        self.router = later.router;
+        for model in later.models {
+            if !self.models.contains(&model) {
+                self.models.push(model);
+            }
+        }
+    }
+
+    /// Say it with the names that `names` has. Says whether that is new.
+    pub(crate) fn say(&mut self, names: &ModelNames) -> bool {
+        let mut models: Vec<String> = self.models.iter().map(|id| called(id, names)).collect();
+        // Two ids can have one name.
+        let mut seen = BTreeSet::new();
+        models.retain(|name| seen.insert(name.clone()));
+        if models.len() > Self::NAMED {
+            let more = models.len() - (Self::NAMED - 1);
+            models.truncate(Self::NAMED - 1);
+            models.push(format!("{more} more"));
+        }
+        let last = models.pop().unwrap_or_default();
+        let models = match models.is_empty() {
+            true => last,
+            false => format!("{} and {last}", models.join(", ")),
+        };
+        let said = format!("{} used {models}", display_safe(&self.router));
+        std::mem::replace(&mut self.said, said.clone()) != said
+    }
 }
 
 impl TurnEnd {
@@ -272,6 +381,8 @@ pub(crate) enum Block {
     Output(String),
     /// Something the session could not do, or wants read.
     Note { kind: NoteKind, text: String },
+    /// A remark that names models, drawn as a [`Feedback`](NoteKind::Feedback) note.
+    Models(ModelsNote),
     /// Something to look twice at, and the specific way to resolve it.
     Warning { message: String, hint: String },
     /// A line that did not run, and the specific way to resolve it.
@@ -1651,6 +1762,12 @@ fn wake_caption(trigger: &WakeTrigger) -> String {
         WakeTrigger::Agents { count } => {
             format!("Servo activated from {} ending", agents(*count))
         }
+        WakeTrigger::WakeTime { count } => {
+            format!("Servo activated with {} still running", jobs(*count))
+        }
+        WakeTrigger::JobOutput { job } => {
+            format!("Servo activated from the output of background job {job}")
+        }
         _ => "Servo activated".to_owned(),
     }
 }
@@ -1661,6 +1778,10 @@ fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
     match trigger {
         WakeTrigger::BackgroundJobs { count } => Some(format!("{} completed", jobs(*count))),
         WakeTrigger::Agents { .. } => None,
+        WakeTrigger::WakeTime { count } => Some(format!("{} still running", jobs(*count))),
+        WakeTrigger::JobOutput { job } => {
+            Some(format!("Background job {job} printed the text waited for"))
+        }
         _ => Some("Background work ended".to_owned()),
     }
 }
