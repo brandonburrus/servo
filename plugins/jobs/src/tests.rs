@@ -41,7 +41,11 @@ fn registers_one_model_command_one_slash_command_and_lifecycle_hooks() {
         .map(|registered| registered.point())
         .collect();
     points.sort_by_key(|point| point.as_str());
-    let mut expected = vec![HookPoint::SessionEnd, HookPoint::SessionStart];
+    let mut expected = vec![
+        HookPoint::SessionEnd,
+        HookPoint::SessionStart,
+        HookPoint::ToolAfter,
+    ];
     expected.sort_by_key(|point| point.as_str());
     assert_eq!(points, expected);
 }

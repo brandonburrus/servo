@@ -362,8 +362,10 @@ shows the same conversation.
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
-| `data` for changes and cost | What `Changes` shows. They come with `F125`, as [planned](detached-sessions.md#the-connection). `Agents` reads the group `state` has |
 | `view.*` | The blocks above |
+
+It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
@@ -404,8 +406,10 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
 | Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB for each session | End-to-end test |
 
-None of these is measured yet. Listing 1,000 sessions takes 132 ms today, so the first needs an
-index of titles and times.
+Only the listing of stored sessions is measured so far, with the bench `sessions/5k_list` in `core/benches/sessions.rs`.
+On Linux, 5,000 sessions take 87 ms the first time and 30 ms after that (`sessions/5k_list_again`), without what runs. A
+process that lists again keeps an index in memory and reads only the sessions whose files changed. On macOS, where 1,000
+sessions took 132 ms, neither is measured yet.
 
 ## Testing
 

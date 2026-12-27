@@ -937,6 +937,7 @@ fn a_persons_command_is_flat_dotted_lines_that_round_trip() {
             output_bytes: 8,
             output_lines: 1,
             binary: false,
+            job: None,
         },
     };
     let json = serde_json::to_value(&finished).unwrap();
@@ -970,6 +971,7 @@ fn a_persons_command_that_was_killed_keeps_its_signal_and_spill() {
             output_bytes: 900_000,
             output_lines: 20_000,
             binary: false,
+            job: None,
         },
     };
     let json = serde_json::to_value(&finished).unwrap();

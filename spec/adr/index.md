@@ -40,14 +40,14 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0026 | [Publish the MCP plugin](0026-publish-the-mcp-plugin.md) | Accepted, amends 0013, 0016, 0020, 0022, 0024, amended by 0029, 0042 | 2026-12-17 |
 | 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Accepted, amends 0008, 0009, amended by 0036, 0092 | 2026-12-18 |
 | 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Accepted, amends 0011, 0013, 0017, 0020, amended by 0029, 0042, 0043, 0059, 0072, 0073, 0079, 0094 | 2026-12-18 |
-| 0029 | [Publish the budgeting plugin, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Accepted, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032, 0034, 0042, 0043, 0044, 0051, 0056, 0066 | 2026-12-18 |
+| 0029 | [Publish the budgeting plugin, and let it rebuild its totals from the session log](0029-publish-the-budgeting-plugin.md) | Accepted, amends 0013, 0014, 0016, 0020, 0022, 0024, 0026, 0028, amended by 0031, 0032, 0034, 0042, 0043, 0044, 0051, 0056, 0066, 0115 | 2026-12-18 |
 | 0030 | [A person's shell command is a session call with its own events, folded to a user message](0030-person-run-shell-commands.md) | Accepted, amends 0003, 0018, amended by 0074 | 2026-12-18 |
 | 0031 | [Prices come from config first and the models.dev catalog second, and the budget prices the cache](0031-price-from-config-then-catalog-and-price-the-cache.md) | Accepted, amends 0011, 0029, amended by 0046 | 2026-12-19 |
-| 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Accepted, amends 0013, 0029, amended by 0034, 0042, 0100 | 2026-12-19 |
+| 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Accepted, amends 0013, 0029, amended by 0034, 0042, 0100, 0115 | 2026-12-19 |
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Accepted, amends 0011 | 2026-12-18 |
 | 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Accepted, amends 0013, 0015, 0024, 0029, 0032, amended by 0042, 0044, 0058, 0061, 0064 | 2026-12-19 |
 | 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Accepted | 2026-12-19 |
-| 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Accepted, amends 0008, 0027, amended by 0056, 0057, 0062, 0111, 0119 | 2026-12-21 |
+| 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Accepted, amends 0008, 0027, amended by 0056, 0057, 0062, 0111, 0119, 0120 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Accepted, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin](0038-publish-the-jobs-plugin.md) | Accepted, amends 0013, amended by 0040 | 2026-12-21 |
 | 0039 | [Credentials load lazily, and plugins contribute live statuses instead of surfaces special-casing the keychain](0039-lazy-keychain-and-plugin-statuses.md) | Accepted | 2026-12-21 |
@@ -122,7 +122,10 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |
 | 0113 | [A configured hook can run without a session](0113-a-configured-hook-can-run-without-a-session.md) | Accepted, amends 0040 | 2026-12-27 |
 | 0114 | [The release workflow publishes the crates](0114-crates-are-published-by-the-release-workflow.md) | Accepted, amends 0014, 0081 | 2026-12-27 |
+| 0115 | [Every request leaves a usage record, with an estimate when it was cut off](0115-every-request-leaves-a-usage-record.md) | Proposed, amends 0029, 0032 | 2026-12-27 |
+| 0116 | [What a session used outlives it](0116-usage-outlives-its-session.md) | Proposed | 2026-12-27 |
 | 0117 | [The experimental block mirrors the config, and a build ignores what it does not take there](0117-experimental-mirrors-the-config.md) | Accepted, amends 0011 | 2026-12-27 |
 | 0118 | [A tool's parameters keep the order they are declared in](0118-a-tools-parameters-keep-their-order.md) | Accepted, amends 0106 | 2026-12-27 |
 | 0119 | [A call that would leave a process behind is not run](0119-a-call-leaves-no-process-behind.md) | Accepted, amends 0036 | 2026-12-27 |
 | 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Proposed, amends 0110 | 2026-12-27 |
+| 0120 | [A long command becomes a job](0120-a-long-command-becomes-a-job.md) | Accepted, amends 0036 | 2026-12-27 |

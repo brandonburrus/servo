@@ -1,0 +1,56 @@
+# A command that reaches the default time limit goes on as a background job. The
+# model reads what it printed so far, ends its turn, and is woken with how the job
+# ended. It is listed like a job that `job start` made, and its log has the output
+# from before the limit too. A `timeout` that the model sets still kills.
+reply:
+  - assert:
+      tool_schema: 'Omit to let a long command go on as a job'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo began; until [ -e go ]; do sleep 0.1; done; echo ended; exit 3"
+          description: "Wait for the file"
+  - assert:
+      last_tool_result: '(?s)^running job=1 1\.\ds\n\[This command reached the default time limit.*`job kill 1` stops it\.\]\nbegan'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "job list; touch go"
+          description: "List the jobs and let it end"
+          timeout: 30
+  - assert:
+      last_tool_result: '(?s)^exit=0.*1\tWait for the file\trunning'
+    delay_ms: 1000
+    text: "nothing left but to wait"
+  - assert:
+      body: '(?s)Background jobs you asked to wake on ended:.*- 1 \(Wait-for-the-file\): exited 3 after '
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "job logs 1"
+          description: "Read its log"
+          timeout: 30
+  - assert:
+      last_tool_result: '(?s)^exit=0.*began\nended'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "sleep 30"
+          description: "Wait too long"
+          timeout: 1
+  - assert:
+      last_tool_result: '^exit=\d+ .*timeout'
+    text: "that one was stopped"
+actions:
+  - run: ["run", "--json", "wait for it"]
+    wait_ms: 30000
+    write:
+      .servo/config.json: |
+        { "bash": { "default_timeout_s": 1 } }
+expect:
+  requests: 6
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "nothing left but to wait"
+        - "that one was stopped"

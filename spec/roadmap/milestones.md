@@ -82,7 +82,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Be told outside the terminal that a turn finished or needs an answer.
   - [x] Limit a headless run, get a structured answer from one, and leave nothing behind.
 - [ ] **M10 — Agent visibility.** Show what running agents cost and changed. **Requires:** `F125`.
-  The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test. Its screens are built over the session connection (`F136`).
+  The design is [agent visibility](../tech/visibility.md). Its end-to-end tests are the acceptance test. Its screens are built over the session connection (`F136`). [Usage records](../tech/usage-records.md) (`F188`, `F189`) are assigned here and do not gate the milestone.
   **Exit gate:**
   - [ ] See what the last turn changed, comment on it, and send the comments.
   - [ ] Read what a session and its agents cost, with no total when a price is unknown.

@@ -2,7 +2,8 @@
 //!
 //! The host owns process supervision and stops its jobs when the session ends;
 //! these hooks apply the configured log cap, reconcile the plugin's records with
-//! the host, and report any job that cannot be verified.
+//! the host, record a command that became a job, and report any job that cannot be
+//! verified.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -10,7 +11,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
-    SessionStartAnswer, SessionStartHook, SessionStartInput, grouped, joined,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer, ToolAfterHook,
+    ToolAfterInput, grouped, joined,
 };
 
 use crate::manager::{self, Host};
@@ -20,6 +22,7 @@ use crate::settings::Settings;
 pub(crate) fn all(settings: Settings) -> Vec<RegisteredHook> {
     vec![
         RegisteredHook::session_start(crate::ID, Arc::new(Start(Arc::new(settings)))),
+        RegisteredHook::tool_after(crate::ID, Arc::new(Became)),
         RegisteredHook::session_end(crate::ID, Arc::new(End)),
     ]
 }
@@ -66,6 +69,21 @@ impl Start {
                 );
             }
         }
+    }
+}
+
+/// Records a command that reached the default time limit as the job it became, so that a
+/// Servo that is killed leaves a record of it.
+struct Became;
+
+#[async_trait]
+impl ToolAfterHook for Became {
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+        if input.output.job.is_some() {
+            // The next command that reads the records tries again, and says what is wrong.
+            let _ = manager::refresh(&Host::from_ctx(ctx)).await;
+        }
+        Ok(ToolAfterAnswer::Continue { patch: None })
     }
 }
 
