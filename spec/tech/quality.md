@@ -218,9 +218,10 @@ Wiring the base budget into `task verify` is separate work.
   | `Dependency audit` | 34s | 38s |
   | `Format` | 25s | 26s |
 
-  `macOS` runs in two parts since 2026-12-26, when it had grown to between 8m31s and the hard cap. With a saved build, the unit
-  part took 5m36s and 5m45s, and the end-to-end part 6m17s. It varies the most, because the slowest of GitHub's Macs take twice as
-  long as the fastest.
+  The parts of `Test`, `End-to-end`, and `macOS` date from 2026-12-27. The first full run took 8m44s without a saved build
+  ([52054147989](https://github.com/brandonburrus/servo/actions/runs/52054147989)): the groups of `Test` 3m12s to 6m57s, the end-to-end builds
+  4m20s and their parts 2m50s, and macOS 5m59s to 8m08s. macOS varies the most, because the slowest of GitHub's Macs take twice as long as
+  the fastest: its CLI part, nearly all of it compiling, took 9m34s on one.
 
 ## Rollout and Observability
 
