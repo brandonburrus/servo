@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- Every subcommand of `agent`, `job`, and `context` answers `--help` and `-h` with a page of its own (`S891`), as the owner asked after a
+  model ran `agent start --help` and was refused. A plugin gives its own with [`CommandSpec::with_subcommand`](tech/plugin-system.md).
 - An agent's session that somebody opens directly is held to the permissions above it, and a running agent's sandbox follows a
   changed file entry from its next command, as the owner asked ([permissions](tech/permissions.md#questions-from-agents)).
 - A bare `http` or `https` address in a reply is a [link](DESIGN.md) too, not only a Markdown link (`S615`).

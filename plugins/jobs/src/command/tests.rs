@@ -192,6 +192,29 @@ fn a_read_only_session_is_offered_the_command() {
     }
 }
 
+/// Every subcommand the usage names has a page of its own, which starts with its usage.
+#[test]
+fn every_subcommand_has_a_help_page() {
+    let spec = job_command().spec();
+    let mut verbs = Vec::new();
+    for line in USAGE.lines() {
+        let verb = line
+            .trim_start_matches("usage:")
+            .split_whitespace()
+            .nth(1)
+            .expect("a subcommand");
+        let page = spec
+            .subcommand_help(&[verb.to_owned(), "--help".to_owned()])
+            .unwrap_or_else(|| panic!("job {verb} has no help"));
+        let usage = line.trim_start_matches("usage:").trim_start();
+        assert!(page.starts_with(&format!("usage: {usage}\n")), "{page}");
+        assert!(page.lines().all(|line| line.len() <= 90), "{page}");
+        assert!(page.contains("Exit codes: 0"), "{page}");
+        verbs.push(verb);
+    }
+    assert_eq!(spec.subcommands.len(), verbs.len());
+}
+
 fn parse(args: &[&str]) -> std::result::Result<Request, String> {
     parse_command(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
 }
@@ -307,6 +330,8 @@ async fn only_starting_a_job_reaches_outside_the_session() {
         vec![],
         vec!["--help"],
         vec!["-h"],
+        vec!["start", "--help"],
+        vec!["start", "-h"],
         vec!["list"],
         vec!["logs", "1", "--tail", "5"],
         vec!["wake"],

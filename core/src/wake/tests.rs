@@ -266,6 +266,12 @@ async fn waiting_asks_nothing_and_works_read_only() {
     let spec = Wake.spec();
     assert!(spec.help.contains("you can safely end your turn"));
     assert!(spec.summary.contains("prefer it over `sleep`"));
+    for word in ["all", "any"] {
+        assert_eq!(
+            spec.subcommand_help(&[word.to_owned(), "--help".to_owned()]),
+            Some(spec.help.as_str())
+        );
+    }
 }
 
 #[test]

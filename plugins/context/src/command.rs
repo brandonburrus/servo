@@ -20,6 +20,8 @@ const HELP: &str = "usage: context [usage]
        context pin <id>...
        context unpin <id>...
 
+Run `context <subcommand> --help` for one of them.
+
 context manages your context window: the conversation sent to you with every request,
 made up of the user's messages, your replies, and your command results. The window is
 the most the model can read at once, counted in tokens. When the window is half full, a
@@ -45,6 +47,39 @@ made its call. Nothing is deleted: the session log keeps every message, and an e
 only changes what you are sent from the next request on. With some models, dropping or
 summarizing a message also leaves out your earlier thinking that came after it.";
 
+const USAGE_HELP: &str = "usage: context usage
+
+Show the tokens the last request used, the window, every message by id with its size, and
+the edits so far with their summaries. Bare `context` does the same.";
+
+const DROP_HELP: &str = "usage: context drop <id>...
+
+Leave messages out of what you are sent from the next request on, for example a long test
+log you have already read. An id is one `context usage` lists. A tool result is dropped
+with the message that made its call, and a pinned message is refused. The session log
+keeps every message.";
+
+const SUMMARIZE_HELP: &str = "usage: context summarize <id>... --text <summary>
+
+Replace messages with one summary you write, from the next request on. An id is one
+`context usage` lists. A tool result is replaced with the message that made its call, and
+a pinned message is refused. The session log keeps every message.
+
+Options:
+  --text <summary>  what you are sent in their place; required. Keep what you still need:
+                    file paths, decisions, and what failed.";
+
+const PIN_HELP: &str = "usage: context pin <id>...
+
+Protect messages from a later drop or summarize, for example the user's task and any
+instruction that must stay in front of you. An id is one `context usage` lists.
+`context unpin` withdraws a pin.";
+
+const UNPIN_HELP: &str = "usage: context unpin <id>...
+
+Withdraw the pin of messages, so that they can be dropped or summarized again. An id is one
+`context usage` lists.";
+
 /// The `context` command.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ContextCommand;
@@ -53,6 +88,11 @@ pub(crate) struct ContextCommand;
 impl Command for ContextCommand {
     fn spec(&self) -> CommandSpec {
         CommandSpec::new("context", SUMMARY, HELP)
+            .with_subcommand("usage", USAGE_HELP)
+            .with_subcommand("drop", DROP_HELP)
+            .with_subcommand("summarize", SUMMARIZE_HELP)
+            .with_subcommand("pin", PIN_HELP)
+            .with_subcommand("unpin", UNPIN_HELP)
     }
 
     /// Every verb reads or edits what this session's model is shown, and one it

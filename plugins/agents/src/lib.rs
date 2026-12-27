@@ -13,6 +13,7 @@ mod command;
 mod definition;
 mod help;
 mod limits;
+mod pages;
 mod prompt;
 mod render;
 mod settings;

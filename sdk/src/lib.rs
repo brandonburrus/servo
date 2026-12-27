@@ -191,7 +191,7 @@ pub use changes::{
 #[cfg(feature = "plugin")]
 pub use command::{
     CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
-    TimeoutPaused,
+    SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
 pub use context::{

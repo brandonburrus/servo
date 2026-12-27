@@ -13,6 +13,7 @@ mod command;
 mod hooks;
 mod manager;
 mod page;
+mod pages;
 mod render;
 mod settings;
 mod slash;

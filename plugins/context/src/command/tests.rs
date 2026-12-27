@@ -208,6 +208,25 @@ fn the_index_line_and_help_explain_the_window_and_the_meter_to_a_cold_reader() {
     }
 }
 
+/// Every subcommand the help names has a page of its own, which starts with its usage.
+#[test]
+fn every_subcommand_has_a_help_page() {
+    let spec = ContextCommand.spec();
+    let verbs = ["usage", "drop", "summarize", "pin", "unpin"];
+    for verb in verbs {
+        assert!(spec.help.contains(&format!("\n{verb} ")), "{verb}");
+        let page = spec
+            .subcommand_help(&[verb.to_owned(), "--help".to_owned()])
+            .unwrap_or_else(|| panic!("context {verb} has no help"));
+        assert!(
+            page.starts_with(&format!("usage: context {verb}")),
+            "{page}"
+        );
+        assert!(page.lines().all(|line| line.len() <= 91), "{page}");
+    }
+    assert_eq!(spec.subcommands.len(), verbs.len());
+}
+
 /// Trimming its own context changes the session's log and nothing of the project.
 #[tokio::test]
 async fn a_read_only_session_can_edit_its_context() {
