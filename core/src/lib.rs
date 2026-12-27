@@ -135,7 +135,8 @@ pub use logging::{
 pub use names::FirstNames;
 pub use outside::check_outside_name;
 pub use permissions::{
-    ExplainedPart, Explanation, Inherited, PermissionPlace, Permissions, explain_permissions,
+    ExplainedPart, Explanation, Inherited, Lineage, PermissionPlace, Permissions,
+    explain_permissions,
 };
 pub use plugins::{
     CorePlugin, Installed, PluginDiagnosis, PluginDiagnosisEntry, PluginError, PluginSet,

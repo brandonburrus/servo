@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+mod following;
+
+use following::Following;
+pub(crate) use following::InForce;
+
 use crate::args::Fail;
 use crate::blocking::block_on;
 use crate::hint;
@@ -16,9 +21,10 @@ use crate::verbs::{Load, Needs, Owner, Verb};
 use serde::{Deserialize, Serialize};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
-    Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PluginError, PluginSet,
-    ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary, ReviewSource, RunTrust, Shell,
-    ShellSettings, Sources, TuiConfig, load_tui_config, render, render_with_blocks,
+    Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PermissionsConfig,
+    PluginError, PluginSet, ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary,
+    ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig, load_permissions_config,
+    load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, ModelNames, NetworkDenial,
@@ -422,6 +428,25 @@ pub(crate) fn sources_at(
         .with_run_trust(overrides.trust.clone()))
 }
 
+/// Add what the project at `folder` asks about or refuses to `permissions`. One that is
+/// gone, or not trusted, asks for nothing.
+pub(crate) fn narrow_from(
+    folder: Option<&Path>,
+    overrides: &Given,
+    permissions: &mut PermissionsConfig,
+) -> Result<(), Fail> {
+    let Some(folder) = folder.filter(|folder| folder.is_dir()) else {
+        return Ok(());
+    };
+    let sources = sources_at(
+        Some(folder),
+        ProjectConfigPolicy::IgnoreUntrusted,
+        overrides,
+    )?;
+    permissions.narrow(load_permissions_config(&sources).map_err(fail_from)?);
+    Ok(())
+}
+
 /// Where a verb's config comes from, under the trust policy its needs name.
 pub(crate) fn sources_for(needs: Needs, overrides: &[ConfigOverride]) -> Result<Sources, Fail> {
     sources_at(None, needs.policy()?, &overrides.into())
@@ -748,6 +773,7 @@ impl Prepared {
                 file_rules: servo_agent_core::Permissions::new(&self.config.permissions)
                     .current_file_rules(),
                 read_only: false,
+                in_force: None,
             },
         )?;
         Ok(self.shell_over(executor, workspace, session, extra_env))
@@ -822,7 +848,19 @@ impl Prepared {
             .executor_context_with_redaction(workspace, session, emitter, boundary)
             .with_file_rules(held.file_rules)
             .with_read_only(held.read_only);
-        create_executor(&self.plugins, &self.config.sandbox.mode, &context)
+        let mode = &self.config.sandbox.mode;
+        let first = create_executor(&self.plugins, mode, &context)?;
+        let (Some(in_force), Some(registered)) = (held.in_force, self.plugins.executor(mode))
+        else {
+            return Ok(first);
+        };
+        let factory = registered.item_arc();
+        Ok(Arc::new(Following::new(
+            context.file_rules.clone(),
+            first,
+            in_force,
+            Box::new(move |rules| factory.create(&context.clone().with_file_rules(rules))),
+        )))
     }
 
     /// Whether the executor `sandbox.mode` names can keep a session from writing to
@@ -910,6 +948,8 @@ impl Prepared {
 pub(crate) struct HeldTo {
     /// The files the owner's entries guard.
     pub(crate) file_rules: Vec<servo_agent_sdk::FileRule>,
+    /// The same whenever it is asked, for a session whose executor has to keep up.
+    pub(crate) in_force: Option<InForce>,
     /// Whether they may write nothing in the project.
     pub(crate) read_only: bool,
 }

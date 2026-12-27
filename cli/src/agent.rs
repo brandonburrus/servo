@@ -515,6 +515,7 @@ impl ChildSessions {
             permissions: crate::plan::SharedPermissions {
                 held: Arc::clone(&self.permissions),
                 own: false,
+                above: None,
                 hooks: self.hooks.clone(),
             },
             sandbox: Arc::clone(&self.sandbox),

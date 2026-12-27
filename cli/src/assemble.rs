@@ -941,6 +941,16 @@ async fn ready_to_review(permissions: &Arc<Permissions>) -> Result<(), Fail> {
         })
 }
 
+/// Where the session at the top of an agent's lineage works, when that is not where the
+/// agent does: what a project there asks for holds for the agent too.
+fn above(resumed: Option<&Resumed>, workspace: &str) -> Option<PathBuf> {
+    resumed?
+        .lineage
+        .top_folder()
+        .filter(|top| *top != Path::new(workspace))
+        .map(Path::to_path_buf)
+}
+
 /// Build the session the request describes.
 ///
 /// Every warning is returned rather than printed: the frontend that asked owns
@@ -950,7 +960,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         store,
         open,
         log,
-        prepared,
+        mut prepared,
         workspace,
         resuming,
         left_behind,
@@ -1002,7 +1012,42 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         approve,
         ..
     } = said;
+    // A resumed child keeps the filter it was spawned under: the session that
+    // started it recorded the spec, so a resume reads that back instead of this
+    // workspace's config, which would hand the child every command the config
+    // hosts -- the commands its parent deliberately left out among them. A child
+    // session is never owner-capable: even when a surface reopens it, its model
+    // does not get to wait on a person through `ask-user`.
+    let resumed = child::resumed_child(&store, &open.meta(), &prepared.plugins)?;
+    if resumed.is_some() && run_as.is_some() {
+        return Err(Fail::new(
+            format!(
+                "session {} was started by another session and keeps what that one gave it",
+                open.meta().id
+            ),
+            "drop --agent to continue it",
+        ));
+    }
+    let above = above(resumed.as_ref(), &workspace);
+    app::narrow_from(
+        above.as_deref(),
+        &prepared.overrides,
+        &mut prepared.config.permissions,
+    )?;
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
+    if let Some(resumed) = &resumed {
+        permissions
+            .hold_to(&resumed.lineage, Path::new(&workspace))
+            .map_err(|error| {
+                Fail::new(
+                    format!(
+                        "a permissions.files entry could not be kept where the session that \
+                         started this one works: {error}"
+                    ),
+                    "change the entry, or the name of the folder that session works in",
+                )
+            })?;
+    }
     let approval = effective_approval(asks, approve, &prepared.config.permissions);
     let headless: HeadlessPolicy = Arc::new(Mutex::new(approval.clone()));
     let sandbox: RunSandbox = Arc::new(Mutex::new(prepared.config.sandbox.clone()));
@@ -1023,22 +1068,6 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     );
     warnings.extend(logging_warning);
 
-    // A resumed child keeps the filter it was spawned under: the session that
-    // started it recorded the spec, so a resume reads that back instead of this
-    // workspace's config, which would hand the child every command the config
-    // hosts -- the commands its parent deliberately left out among them. A child
-    // session is never owner-capable: even when a surface reopens it, its model
-    // does not get to wait on a person through `ask-user`.
-    let resumed = child::resumed_child(&store, &open.meta(), &prepared.plugins)?;
-    if resumed.is_some() && run_as.is_some() {
-        return Err(Fail::new(
-            format!(
-                "session {} was started by another session and keeps what that one gave it",
-                open.meta().id
-            ),
-            "drop --agent to continue it",
-        ));
-    }
     let run_as_role = match &run_as {
         Some(spec) => Some(RunAs::of(spec, &prepared)?),
         None => None,
@@ -1169,6 +1198,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         permissions: SharedPermissions {
             held: Arc::clone(&permissions),
             own: true,
+            above: above.clone(),
             hooks: run_hooks,
         },
         sandbox,
@@ -1231,6 +1261,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             given: prepared.overrides.clone(),
             policy,
             workspace: PathBuf::from(&workspace),
+            above,
             permissions: Arc::clone(&permissions),
         };
         let run = held::wired(run, asks, &approve, entries, &installed, &headless);
@@ -1354,6 +1385,18 @@ impl CliRefresher {
             }
             prepared
         })
+        .and_then(|prepared| self.narrowed(prepared))
+    }
+
+    /// `prepared`, with what holds above an agent's session that somebody opened.
+    fn narrowed(&self, mut prepared: app::Prepared) -> PluginResult<app::Prepared> {
+        app::narrow_from(
+            self.permissions.above.as_deref(),
+            &self.overrides,
+            &mut prepared.config.permissions,
+        )
+        .map_err(|fail| Error::Other(fail.message()))?;
+        Ok(prepared)
     }
 
     /// [`prepare`](Self::prepare) with the plugins the session has, registered again. What
@@ -1381,7 +1424,9 @@ impl CliRefresher {
             .map_err(app::fail_plugin)?;
             app::prepare_from(&loaded, &self.overrides, Some(model), None, Some(plugins))
         };
-        prepare().map_err(|fail: Fail| Error::Other(fail.message()))
+        prepare()
+            .map_err(|fail: Fail| Error::Other(fail.message()))
+            .and_then(|prepared| self.narrowed(prepared))
     }
 
     /// Every limit on the session once its own configured one is `cap`.

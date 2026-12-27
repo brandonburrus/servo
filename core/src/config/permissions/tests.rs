@@ -925,3 +925,39 @@ fn a_value_a_load_would_refuse_is_not_written() {
         assert_eq!(fs::read_to_string(&file).expect("reads"), before, "{key}");
     }
 }
+
+#[test]
+fn a_config_is_narrowed_by_what_another_asks_and_refuses_and_by_nothing_it_allows() {
+    let user = json!({"commands": {"rm": "deny"}});
+    let mut own = Checkout::new(&user, &[]).loaded();
+    let other = Checkout::new(
+        &user,
+        &[(
+            "",
+            json!({
+                "mode": "manual",
+                "commands": {"git push": "ask"},
+                "files": {"secrets/**": {"read": "deny"}},
+                "read_only_commands": false,
+                "auto": {"flag": ["anything about billing"]},
+            }),
+        )],
+    );
+    own.narrow(other.loaded());
+    let commands: Vec<_> = own.commands.iter().map(|rule| rule.glob.as_str()).collect();
+    assert_eq!(commands, ["rm", "rm", "git push"], "one for each file");
+    assert_eq!(own.files.len(), 1);
+    assert_eq!(own.auto.flag.len(), 1);
+    assert!(!own.read_only_commands);
+    let file = other.project("");
+    assert_eq!(own.mode, PermissionMode::Manual);
+    assert_eq!(own.mode_source, PermissionModeSource::Config(file.clone()));
+    assert_eq!(own.project_mode, Some((PermissionMode::Manual, file)));
+
+    let narrowed = own.clone();
+    own.narrow(own.clone());
+    assert_eq!(own, narrowed, "nothing is said twice");
+    let allows = json!({"commands": {"*": "allow"}, "files": {"**": {"read": "allow"}}});
+    own.narrow(Checkout::new(&allows, &[]).loaded());
+    assert_eq!(own, narrowed);
+}

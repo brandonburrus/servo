@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- An agent's session that somebody opens directly is held to the permissions above it, and a running agent's sandbox follows a
+  changed file entry from its next command, as the owner asked ([permissions](tech/permissions.md#questions-from-agents)).
 - A provider's replies and error bodies have [size limits](tech/providers.md), a provider on this machine takes no proxy, and
   `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` apply only to the provider of the owner's own default model, as the owner approved.
 - `worktree.root` is user-only, as the owner approved, and Servo goes through no link below it or in the checkout to
