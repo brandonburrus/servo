@@ -10,7 +10,7 @@ const { turns } = Astro.props;
 
 {turns.map((turn) => (
   <Fragment>
-    <div class="tui-turn" data-demo-block={`turn-${turn.n}`} data-usage={turn.usage}>
+    <div class="tui-turn" data-demo-block={`turn-${turn.n}`}>
       <span class="tui-turn-mark" aria-hidden="true">◆</span>
       <div class="tui-turn-body">{turn.prompt}</div>
     </div>
@@ -19,10 +19,12 @@ const { turns } = Astro.props;
       class="tui-summary"
       data-demo-block={`summary-${turn.n}`}
       data-demo-summary-base={summaryText(turn.thoughtMs)}
-      data-demo-summary-full={summaryText(turn.thoughtMs, 1)}
+      data-demo-summary-full={summaryText(turn.thoughtMs, turn.command.description)}
     >
       <span class="tui-summary-mark" aria-hidden="true">◌</span>
-      <span class="tui-summary-text" data-demo-summary-text>{summaryText(turn.thoughtMs, 1)}</span>
+      <span class="tui-summary-text" data-demo-summary-text
+        >{summaryText(turn.thoughtMs, turn.command.description)}</span
+      >
     </div>
 
     <div
@@ -31,12 +33,11 @@ const { turns } = Astro.props;
       data-demo-visible="false"
       data-duration={turn.thoughtMs}
     >
-      <div class="tui-thought-heading">
-        <span class="tui-thought-mark" aria-hidden="true">◌</span>
+      <span class="tui-thought-mark" aria-hidden="true">◌</span>
+      <div class="tui-thought-row">
         <span class="tui-thought-title">Thinking…</span>
-        <span class="tui-thought-clock" data-demo-thought-clock>0ms</span>
+        <span data-demo-reasoning>{turn.reasoning}</span>
       </div>
-      <p class="tui-thought-body" data-demo-reasoning>{turn.reasoning}</p>
     </div>
 
     <div
@@ -71,6 +72,17 @@ const { turns } = Astro.props;
           )}</p
         >
       </div>
+    </div>
+
+    <div
+      class="tui-end"
+      data-demo-block={`end-${turn.n}`}
+      data-context={turn.context}
+      data-cost={turn.cost}
+    >
+      <span class="tui-end-mark" aria-hidden="true">✓</span>
+      <span>Completed in {turn.took}</span>
+      <span class="tui-end-cost">{turn.turnCost}</span>
     </div>
   </Fragment>
 ))}

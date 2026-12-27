@@ -1,6 +1,6 @@
 ---
 import TuiDemoBlocks from './TuiDemoBlocks.astro';
-import { tuiDemoFinalUsage, tuiDemoTurns } from '../lib/tui-demo';
+import { tuiDemoTurns } from '../lib/tui-demo';
 
 interface Props {
   class?: string;
@@ -8,6 +8,7 @@ interface Props {
 
 const { class: className } = Astro.props;
 
+const final = tuiDemoTurns[tuiDemoTurns.length - 1];
 const label = 'An example Servo session';
 const caption =
   'An example session: two prompts are sent, the model thinks and runs a command for each, and the condensed transcript rolls them up above each reply.';
@@ -38,7 +39,10 @@ const caption =
           <span>main</span>
         </span>
       </div>
-      <span class="tui-mock-muted tui-mock-usage" data-demo-usage>{tuiDemoFinalUsage}</span>
+      <span class="tui-mock-muted tui-mock-usage" data-demo-usage>
+        <span data-demo-context>{final?.context}</span>
+        <span data-demo-cost>{final?.cost}</span>
+      </span>
     </div>
 
     <div class="tui-mock-transcript">
@@ -68,7 +72,8 @@ const caption =
     <div class="tui-mock-field" data-action="idle" data-demo-field>
       <span class="tui-mock-prompt"
         ><span data-demo-typed></span><span class="tui-mock-caret" aria-hidden="true"></span
-      ></span>
+        ><span class="tui-mock-placeholder" data-demo-placeholder>What's next?</span></span
+      >
       <span class="tui-mock-action">
         <span class="tui-mock-queue-word" data-demo-word>Steer</span>
         <span class="tui-mock-arrow" aria-hidden="true">→</span>
@@ -76,7 +81,9 @@ const caption =
     </div>
 
     <div class="tui-mock-status">
-      <span class="tui-mock-model">openai/gpt-6.2-sol</span>
+      <span class="tui-mock-model"
+        >GPT-6.2 Sol<span class="tui-mock-effort">Medium</span></span
+      >
       <span class="tui-mock-hints">
         <span class="tui-mock-hint tui-mock-hint--newline">
           <kbd>Shift</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
@@ -100,6 +107,11 @@ const caption =
   import { elapsed } from '../lib/tui-demo';
 
   const SPINNER = ['◜', '◝', '◞', '◟'];
+  // What an empty field asks in a new conversation, while a turn runs, and between turns.
+  const OPENER = 'What do you want to build today?';
+  const MEANWHILE = 'Anything to add?';
+  const BETWEEN = "What's next?";
+  const OPENER_HOLD_MS = 900;
   const TYPE_MS = 42;
   const SUBMIT_HOLD_MS = 520;
   const WORK_MS = 650;
@@ -115,7 +127,12 @@ const caption =
   interface TurnPlan {
     el: HTMLElement;
     text: string;
-    usage: string;
+  }
+
+  interface EndPlan {
+    el: HTMLElement;
+    context: string;
+    cost: string;
   }
 
   interface SummaryPlan {
@@ -128,7 +145,6 @@ const caption =
   interface ThoughtPlan {
     el: HTMLElement;
     body: HTMLElement;
-    clock: HTMLElement;
     duration: number;
     originalNodes: Node[];
     tokens: Node[];
@@ -186,7 +202,10 @@ const caption =
     const activityWord = root.querySelector<HTMLElement>('[data-demo-activity-word]');
     const activitySpinner = root.querySelector<HTMLElement>('[data-demo-activity-spinner]');
     const activityClock = root.querySelector<HTMLElement>('[data-demo-clock]');
+    const placeholder = root.querySelector<HTMLElement>('[data-demo-placeholder]');
     const usage = root.querySelector<HTMLElement>('[data-demo-usage]');
+    const context = root.querySelector<HTMLElement>('[data-demo-context]');
+    const cost = root.querySelector<HTMLElement>('[data-demo-cost]');
     if (
       !stage ||
       !screen ||
@@ -196,7 +215,10 @@ const caption =
       !activityWord ||
       !activitySpinner ||
       !activityClock ||
-      !usage
+      !placeholder ||
+      !usage ||
+      !context ||
+      !cost
     ) {
       return;
     }
@@ -208,7 +230,13 @@ const caption =
       const el = blockEl(id);
       const body = el?.querySelector<HTMLElement>('.tui-turn-body');
       if (!el || !body) return null;
-      return { el, text: body.textContent ?? '', usage: el.dataset.usage ?? '' };
+      return { el, text: body.textContent ?? '' };
+    };
+
+    const buildEnd = (id: string): EndPlan | null => {
+      const el = blockEl(id);
+      if (!el) return null;
+      return { el, context: el.dataset.context ?? '', cost: el.dataset.cost ?? '' };
     };
 
     const buildSummary = (id: string): SummaryPlan | null => {
@@ -223,14 +251,12 @@ const caption =
     const buildThought = (id: string): ThoughtPlan | null => {
       const el = blockEl(id);
       const body = el?.querySelector<HTMLElement>('[data-demo-reasoning]');
-      const clock = el?.querySelector<HTMLElement>('[data-demo-thought-clock]');
       const duration = Number(el?.dataset.duration ?? '0');
-      if (!el || !body || !clock || !duration) return null;
+      if (!el || !body || !duration) return null;
       const originalNodes = Array.from(body.childNodes, (node) => node.cloneNode(true));
       return {
         el,
         body,
-        clock,
         duration,
         originalNodes,
         tokens: tokenize(originalNodes),
@@ -266,6 +292,8 @@ const caption =
     const command2 = buildCommand('command-2');
     const reply1 = buildReply('reply-1');
     const reply2 = buildReply('reply-2');
+    const end1 = buildEnd('end-1');
+    const end2 = buildEnd('end-2');
     if (
       !turn1 ||
       !turn2 ||
@@ -276,7 +304,9 @@ const caption =
       !command1 ||
       !command2 ||
       !reply1 ||
-      !reply2
+      !reply2 ||
+      !end1 ||
+      !end2
     ) {
       return;
     }
@@ -357,6 +387,8 @@ const caption =
         command2,
         reply1,
         reply2,
+        end1,
+        end2,
       ]) {
         plan.el.dataset.demoVisible = 'false';
       }
@@ -364,7 +396,6 @@ const caption =
         plan.text.textContent = plan.full;
       }
       for (const plan of [thought1, thought2]) {
-        plan.clock.textContent = '0ms';
         plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
       }
       for (const plan of [command1, command2]) {
@@ -381,41 +412,27 @@ const caption =
         plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
       }
       typed.textContent = '';
+      placeholder.textContent = OPENER;
       field.dataset.action = 'idle';
       screen.dataset.busy = 'false';
       usage.hidden = true;
-      usage.textContent = '';
       stopActivity();
       root.dataset.demoResetting = 'false';
     };
 
     const runThinking = async (plan: ThoughtPlan): Promise<void> => {
       plan.el.dataset.demoVisible = 'true';
-      plan.clock.textContent = elapsed(0);
       plan.body.replaceChildren();
-      const started = performance.now();
-      const timer = window.setInterval(() => {
-        const ms = Math.min(
-          Math.floor((performance.now() - started) / 100) * 100,
-          plan.duration,
-        );
-        plan.clock.textContent = elapsed(ms);
-      }, 100);
       const tokenDelay = Math.max(
         40,
         Math.floor((plan.duration - 160) / Math.max(plan.tokens.length, 1)),
       );
-      try {
-        for (const token of plan.tokens) {
-          plan.body.append(token.cloneNode(true));
-          await hold(tokenDelay);
-        }
-        const remaining = plan.duration - tokenDelay * plan.tokens.length;
-        if (remaining > 0) await hold(remaining);
-      } finally {
-        window.clearInterval(timer);
+      for (const token of plan.tokens) {
+        plan.body.append(token.cloneNode(true));
+        await hold(tokenDelay);
       }
-      plan.clock.textContent = elapsed(plan.duration);
+      const remaining = plan.duration - tokenDelay * plan.tokens.length;
+      if (remaining > 0) await hold(remaining);
       plan.el.dataset.demoVisible = 'false';
     };
 
@@ -472,9 +489,9 @@ const caption =
       thought: ThoughtPlan,
       command: CommandPlan,
       reply: ReplyPlan,
+      end: EndPlan,
     ): Promise<void> => {
-      typed.textContent = '';
-      field.dataset.action = 'idle';
+      placeholder.textContent = '';
       for (const character of turn.text) {
         typed.textContent += character;
         field.dataset.action = 'send';
@@ -482,6 +499,7 @@ const caption =
       }
       await hold(SUBMIT_HOLD_MS);
       typed.textContent = '';
+      placeholder.textContent = MEANWHILE;
       field.dataset.action = 'idle';
       screen.dataset.busy = 'true';
       turn.el.dataset.demoVisible = 'true';
@@ -498,23 +516,26 @@ const caption =
       summary.text.textContent = summary.full;
       command.el.dataset.demoVisible = 'false';
       await streamReply(reply);
-      usage.textContent = turn.usage;
+      end.el.dataset.demoVisible = 'true';
+      context.textContent = end.context;
+      cost.textContent = end.cost;
       usage.hidden = false;
       stopActivity();
       screen.dataset.busy = 'false';
+      placeholder.textContent = BETWEEN;
     };
 
     const run = async (): Promise<void> => {
       reset();
       while (!signal.aborted) {
-        await runTurn(turn1, summary1, thought1, command1, reply1);
+        await hold(OPENER_HOLD_MS);
+        await runTurn(turn1, summary1, thought1, command1, reply1, end1);
         await hold(TURN_HOLD_MS);
-        await runTurn(turn2, summary2, thought2, command2, reply2);
+        await runTurn(turn2, summary2, thought2, command2, reply2, end2);
         await hold(FINAL_HOLD_MS);
         root.dataset.demoResetting = 'true';
         await hold(RESET_FADE_MS);
         reset();
-        await hold(120);
       }
     };
 

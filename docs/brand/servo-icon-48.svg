@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <linearGradient id="servo-tile" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#40837a"/>
+    <stop offset=".5" stop-color="#1a6a60"/>
+    <stop offset="1" stop-color="#155e58"/>
+  </linearGradient>
+  <rect width="1024" height="1024" rx="230" fill="url(#servo-tile)"/>
+  <g fill="none" stroke="#e6ecf2" stroke-linecap="round">
+    <path stroke-width="82.08" d="M594.08 512L858.56 512 M718.1 684.94L777.48 734.76 M558.72 776.95L572.18 853.29 M470.96 583.08L338.72 812.13 M259.19 604.02L186.34 630.53 M259.19 419.98L186.34 393.47 M470.96 440.92L338.72 211.87 M558.72 247.05L572.18 170.71 M718.1 339.06L777.48 289.24"/>
+    <circle cx="512" cy="512" r="257.64" stroke-width="59.28"/>
+    <circle cx="512" cy="512" r="69.54" stroke-width="57"/>
+  </g>
+</svg>
