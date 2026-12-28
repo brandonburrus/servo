@@ -107,7 +107,7 @@ impl Map {
         let middle = first + half;
 
         if is_root {
-            page.frame(x, first, columns + 4, rows.len() + 2, tone);
+            page.frame(x, first, columns + 4, rows.len() + 2, Part::Line);
         }
         for (row, text) in (first + usize::from(is_root)..).zip(&rows) {
             if is_root {
@@ -120,7 +120,7 @@ impl Map {
         }
         if let (Some(top), Some(bottom)) = (joins.first(), joins.last()) {
             if is_root {
-                page.put(end - 1, middle, "├", tone);
+                page.put(end - 1, middle, "├", Part::Line);
             }
             page.put(end, middle, "──", Part::Line);
             let (top, bottom) = (*top.min(&middle), *bottom.max(&middle));

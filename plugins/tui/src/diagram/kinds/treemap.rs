@@ -192,7 +192,7 @@ impl Map {
         if height < 5 || head.width() + 4 > width {
             return None;
         }
-        page.frame(x, y, width, height, tone);
+        page.frame(x, y, width, height, Part::Line);
         page.bold(x + 2, y, &head, tone);
         let inside = Area {
             x: x + 1,

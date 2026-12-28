@@ -1355,6 +1355,7 @@ fn diagram_style(part: Part, chrome: Chrome) -> Style {
         Part::Store | Part::Active | Part::Code => chrome.accent,
         Part::Other => chrome.agent,
         Part::Critical => chrome.alert,
+        Part::Syntax(group) => chrome.code[group as usize],
         Part::Good => chrome.heading,
         Part::Bad => chrome.alert,
         Part::Caution => chrome.warn,

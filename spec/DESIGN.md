@@ -1963,8 +1963,8 @@ What the person has to act on comes first. It stands under a screen too, without
   the reply put it. Definitions that follow one another have no blank row between
   them. A reference with no definition stays as written.
 - **Diagrams:** a closed `mermaid` fence is drawn as a diagram in box characters,
-  at the block's indent and with no outline around it. A node's name and border
-  take the tone of its kind: a step (a plain box, a state, a participant, a class)
+  at the block's indent and with no outline around it. A node's border is `Dim` like
+  the lines, and its name takes the tone of its kind: a step (a plain box, a state, a participant, a class)
   `Steer`, a decision `Warn`, a start or an end `Heading`, a database `Accent`, and
   any other shape `Agent`. Lines and their heads are `Dim`, frames `Faint` with a
   bold `Dim` title, and text beside a line `Prose`. A Gantt bar is `Faint` when
@@ -1978,8 +1978,10 @@ What the person has to act on comes first. It stands under a screen too, without
   goes on behind a line that crosses it. Beside the lines and in the titles of frames,
   words that say something by themselves have a tone: good news such as `valid` and a
   2xx answer `Heading`, bad news such as `denied` and a 5xx `Alert`, `retry` and a 4xx
-  `Warn`, and HTTP and SQL verbs in capitals by what they do. Names inside of nodes and
-  members of classes keep theirs. Where a kind's picture does not survive in cells it
+  `Warn`, and HTTP and SQL verbs in capitals by what they do. Names inside of nodes
+  keep theirs. The members of a class and the attributes of an entity have the tones of
+  code: a type, a name, a method, and a key each take their `Code` group. So do the
+  names of a requirement's fields, and what a class is, such as `«interface»`, is `Dim`. Where a kind's picture does not survive in cells it
   has a form of its own: a pie is one bar cut into slices over a legend, a Sankey
   diagram lists each source with a bar for every flow out of it, a radar chart has a
   row for each axis with a mark for each curve, and a journey's score is five dots.

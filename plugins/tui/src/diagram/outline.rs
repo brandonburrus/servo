@@ -10,22 +10,25 @@ use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthChar;
 use vt_mermaid::{Canvas, Emphasis, GlyphSet, Paint, Role};
 
+use servo_agent_sdk::palette::Code;
+
 use super::labels::Labels;
+use super::members::Members;
 
 /// What a piece of a diagram is, which decides its tone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Part {
     /// Text outside a node's name, and the space between things.
     Text,
-    /// A line between nodes, and its arrow heads.
+    /// A line between nodes, its arrow heads, and the border of a node.
     Line,
     /// The frame around a group of nodes, or around a note.
     Group,
     /// The name of a group, a section, or a branch.
     GroupTitle,
-    /// A plain node: a box, a state, a participant, a class.
+    /// The name of a plain node: a box, a state, a participant, a class.
     Step,
-    /// A node that asks something.
+    /// The name of a node that asks something.
     Decision,
     /// Where a flow starts or ends.
     Terminal,
@@ -35,6 +38,8 @@ pub(crate) enum Part {
     Other,
     /// Text a label marks as code.
     Code,
+    /// A word of a class's member or an entity's attribute, as a snippet has it.
+    Syntax(Code),
     /// The bar of a task that is done.
     Done,
     /// The bar of a task under way.
@@ -125,7 +130,11 @@ struct Outline {
 
 /// The rows of `canvas`, with every node's kind known, every slant rounded, and its
 /// `labels` put back. `None` when one of them is not whole.
-pub(super) fn pieces(canvas: &Canvas<Paint>, labels: Option<&Labels>) -> Option<Vec<Vec<Piece>>> {
+pub(super) fn pieces(
+    canvas: &Canvas<Paint>,
+    labels: Option<&Labels>,
+    members: Option<Members>,
+) -> Option<Vec<Vec<Piece>>> {
     let mut grid = cells(canvas);
     let mut found: Vec<Outline> = Vec::new();
     for top in 0..grid.len() {
@@ -137,7 +146,7 @@ pub(super) fn pieces(canvas: &Canvas<Paint>, labels: Option<&Labels>) -> Option<
                 continue;
             }
             if let Some(node) = outline_at(&grid, left, top) {
-                draw_node(&mut grid, node, labels);
+                draw_node(&mut grid, node, labels, members);
                 found.push(node);
             }
         }
@@ -237,7 +246,8 @@ fn part_of(role: Role, glyph: char) -> Part {
         // A dot where a state diagram starts or ends.
         Role::Node if matches!(glyph, '⬤' | '◉') => Part::Terminal,
         Role::Node if glyph == '⬥' => Part::Decision,
-        Role::Node => Part::Step,
+        // The border of a node is as quiet as the lines. The kind is in its name's tone.
+        Role::Node => Part::Line,
         _ => Part::Text,
     }
 }
@@ -285,7 +295,12 @@ fn outline_at(grid: &[Vec<Cell>], left: usize, top: usize) -> Option<Outline> {
 }
 
 /// Give a node's cells its kind, and redraw its slants.
-fn draw_node(grid: &mut [Vec<Cell>], node: Outline, labels: Option<&Labels>) {
+fn draw_node(
+    grid: &mut [Vec<Cell>],
+    node: Outline,
+    labels: Option<&Labels>,
+    members: Option<Members>,
+) {
     let Outline {
         left,
         right,
@@ -307,7 +322,7 @@ fn draw_node(grid: &mut [Vec<Cell>], node: Outline, labels: Option<&Labels>) {
         _ => Part::Step,
     };
     // Every outline that is not a plain box is one closed line with round corners.
-    // The kind of the node is in its tone.
+    // The kind of the node is in the tone of its name.
     if part == Part::Decision || part == Part::Terminal || slanted(glyph(left, top)) {
         for row in &mut grid[top + 1..bottom] {
             for (x, cell) in row.iter_mut().enumerate().take(right + 1).skip(left) {
@@ -337,14 +352,44 @@ fn draw_node(grid: &mut [Vec<Cell>], node: Outline, labels: Option<&Labels>) {
         .filter(|_| own.is_some() || part == Part::Step)
         .unwrap_or(bottom);
     for (y, row) in grid.iter_mut().enumerate().take(bottom + 1).skip(top) {
+        // What a class is, over its name.
+        let says_kind = (left + 1..right)
+            .map(|x| row[x].glyph())
+            .find(|glyph| *glyph != ' ')
+            == Some('«');
+        let tone = if says_kind { Part::Line } else { part };
         for cell in row.iter_mut().take(right + 1).skip(left) {
             cell.framed = true;
             cell.inside = true;
-            let named = cell.role == Role::Label && y < name_ends;
-            if cell.role == Role::Node || named {
-                cell.part = part;
+            if cell.role == Role::Label && y < name_ends {
+                cell.part = tone;
             }
         }
+        // The labels that Servo wrote have their own tones.
+        if let Some(members) = members.filter(|_| labels.is_none() && y > name_ends) {
+            tone_members(&mut row[left + 1..right], members);
+        }
+    }
+}
+
+/// Give one row of a node, without its sides, the tones of what the node lists.
+fn tone_members(row: &mut [Cell], members: Members) {
+    // The rule between two sections, or the bottom of the node.
+    if row.iter().any(|cell| cell.role == Role::Node) {
+        return;
+    }
+    let mut glyphs: Vec<char> = Vec::new();
+    for cell in row.iter() {
+        // The second column of a wide character goes on with the word that it is in.
+        let glyph = if cell.text.is_empty() {
+            glyphs.last().copied()
+        } else {
+            None
+        };
+        glyphs.push(glyph.unwrap_or_else(|| cell.glyph()));
+    }
+    for (cell, part) in row.iter_mut().zip(members.parts(&glyphs)) {
+        cell.part = part;
     }
 }
 

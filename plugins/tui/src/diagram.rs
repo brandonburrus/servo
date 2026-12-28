@@ -10,12 +10,14 @@ use vt_mermaid::{Canvas, Error, GlyphSet, Paint};
 
 pub(crate) mod kinds;
 mod labels;
+mod members;
 mod outline;
 mod page;
 mod read;
 mod words;
 
 use labels::Labels;
+use members::Members;
 pub(crate) use outline::{Part, Piece};
 
 /// What the renderer draws in place of the rest of a label it cut.
@@ -138,7 +140,7 @@ fn laid_out(source: &str, width: usize, labels: Option<&Labels>) -> Option<Vec<V
         Ok(_) | Err(Error::Unsupported { .. }) => {}
         Err(_) => return None,
     }
-    let mut rows = outline::pieces(&canvas, labels)?;
+    let mut rows = outline::pieces(&canvas, labels, Members::of(source))?;
     while rows.last().is_some_and(Vec::is_empty) {
         rows.pop();
     }

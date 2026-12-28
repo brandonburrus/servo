@@ -123,7 +123,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S614** — Answer `/reload` with one line, plus a warning for anything that leaves commands less confined than asked.
   - [x] **S615** — Make `http`, `https`, and `mailto` links in a reply, and bare web addresses, clickable through OSC 8, keeping the address readable beside the text.
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
-  - [x] **S982** — Color the nodes of a diagram by their kind and known words by what they say, and draw round corners in place of slants.
+  - [x] **S982** — Color the nodes of a diagram by their kind and known words by what they say, the members of a class as code is, and draw round corners in place of slants.
   - [x] **S983** — Draw pie, mindmap, journey, requirement, quadrant, Sankey, XY, packet, kanban, radar, treemap, and C4 diagrams.
 - [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [session commands](../../../plugins/commands/src/lib.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [x] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.

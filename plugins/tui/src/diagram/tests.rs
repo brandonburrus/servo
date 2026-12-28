@@ -1,3 +1,5 @@
+use servo_agent_sdk::palette::Code;
+
 use super::*;
 
 /// The diagram of `spec/ARCHITECTURE.md` when the guard was written, which
@@ -198,11 +200,47 @@ fn a_name_has_the_tone_of_its_kind_of_node() {
 }
 
 #[test]
-fn the_members_of_a_class_are_not_drawn_as_its_name() {
-    let source = "classDiagram\n  class Animal {\n    +String name\n  }\n";
+fn the_members_of_a_class_have_the_tones_of_code() {
+    let source = "classDiagram\n  class Animal {\n    <<interface>>\n    +String name\n    +speak() void\n  }\n";
 
     assert_eq!(part_of(source, "Animal"), Part::Step);
-    assert_eq!(part_of(source, "name"), Part::Text);
+    assert_eq!(part_of(source, "interface"), Part::Line);
+    assert_eq!(part_of(source, "String"), Part::Syntax(Code::Type));
+    assert_eq!(part_of(source, "name"), Part::Syntax(Code::Variable));
+    assert_eq!(part_of(source, "speak"), Part::Syntax(Code::Function));
+}
+
+#[test]
+fn the_attributes_of_an_entity_have_the_tones_of_code() {
+    let source = "erDiagram\n  USER {\n    int id PK\n  }\n";
+
+    assert_eq!(part_of(source, "USER"), Part::Step);
+    assert_eq!(part_of(source, "int"), Part::Syntax(Code::Type));
+    assert_eq!(part_of(source, "PK"), Part::Syntax(Code::Constant));
+}
+
+#[test]
+fn what_a_state_says_of_itself_is_text() {
+    let source = "stateDiagram-v2\n  state \"Waiting\" as W\n  W : entry / start timer\n";
+
+    assert_eq!(part_of(source, "Waiting"), Part::Step);
+    assert_eq!(part_of(source, "start timer"), Part::Text);
+}
+
+#[test]
+fn the_border_of_every_node_is_as_quiet_as_the_lines() {
+    let source = "flowchart TD\n  A([Begin]) --> B{Known?}\n  B --> C[(Rows)]\n  \
+                  B --> D[Work]\n  B --> E[[Routine]]\n";
+    let rows = draw(source, 80).expect("a diagram");
+
+    let is_line = |c: char| ('\u{2500}'..='\u{257f}').contains(&c);
+    for piece in rows
+        .iter()
+        .flatten()
+        .filter(|piece| piece.text.contains(is_line))
+    {
+        assert_eq!(piece.part, Part::Line, "{}", piece.text);
+    }
 }
 
 #[test]
@@ -274,5 +312,5 @@ fn a_known_word_has_a_tone_beside_the_lines_and_not_inside_of_a_node() {
     assert_eq!(part_of(chart, "error"), Part::Step);
 
     let class = "classDiagram\n  class Form {\n    +bool valid\n  }\n";
-    assert_eq!(part_of(class, "valid"), Part::Text);
+    assert_eq!(part_of(class, "valid"), Part::Syntax(Code::Variable));
 }

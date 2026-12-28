@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use servo_agent_sdk::palette::Code;
+
 use super::super::labels::Labels;
 use super::super::page::widest;
 use super::super::read::{MOST, Source, line, word};
@@ -93,7 +95,10 @@ pub(super) fn draw(mut source: Source, width: usize) -> Rows {
             {
                 let name = if row == 0 { name.as_str() } else { "" };
                 let tone = tone_of(name, &value);
-                let row = vec![(format!("{name:names$}  "), Part::Line), (value, tone)];
+                let row = vec![
+                    (format!("{name:names$}  "), Part::Syntax(Code::Variable)),
+                    (value, tone),
+                ];
                 let _ = writeln!(written, "    {}", labels.row(row));
             }
         }
