@@ -37,6 +37,10 @@ pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
+/// Installed Agent Plugins under the servo home, with the record of them.
+pub const PACKAGES_DIR: &str = "packages";
+/// What the programs of Agent Plugins write, under the servo home.
+pub const PACKAGES_DATA_DIR: &str = "packages-data";
 /// Locks under the servo home for what is kept somewhere else.
 pub const LOCKS_DIR: &str = "locks";
 
@@ -100,6 +104,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     LOGS_DIR,
     RUN_DIR,
     LOCKS_DIR,
+    PACKAGES_DATA_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command

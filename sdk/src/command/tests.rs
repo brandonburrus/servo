@@ -211,6 +211,41 @@ fn a_spelling_can_be_one_letter() {
 }
 
 #[test]
+fn the_parts_of_a_package_have_names_of_their_own() {
+    let part = "a".repeat(64);
+    for valid in ["demo:go", "a.b:db:1-x", &format!("{part}:{part}")] {
+        assert!(CommandSpec::is_valid_packaged_spelling(valid), "{valid}");
+    }
+    for invalid in [
+        "demo",
+        "demo:",
+        ":go",
+        "a::b",
+        "a:B",
+        "a:-b",
+        "a:b c",
+        &format!("a:{part}a"),
+    ] {
+        assert!(
+            !CommandSpec::is_valid_packaged_spelling(invalid),
+            "{invalid:?}"
+        );
+    }
+    assert!(CommandSpec::is_valid_packaged_name(&format!(
+        "mcp-{}",
+        "a".repeat(60)
+    )));
+    for invalid in [
+        "mcp-",
+        "demo",
+        "mcp-a.b",
+        &format!("mcp-{}", "a".repeat(61)),
+    ] {
+        assert!(!CommandSpec::is_valid_packaged_name(invalid), "{invalid:?}");
+    }
+}
+
+#[test]
 fn a_command_spec_round_trips() {
     let spec = CommandSpec::new("job", "Run it later.", "Usage: job").with_env_allowlist(["HOME"]);
 
