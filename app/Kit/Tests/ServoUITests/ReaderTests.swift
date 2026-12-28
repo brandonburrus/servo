@@ -147,7 +147,7 @@ import XCTest
                 let view = try XCTUnwrap(
                     stage.reader.table.view(atColumn: 0, row: 1, makeIfNecessary: true)
                         as? RowView)
-                XCTAssertEqual(view.laid?.width, column)
+                XCTAssertEqual(view.laid?.width, CGFloat(column))
                 XCTAssertEqual(view.inset, (width - column) / 2)
             }
         }
@@ -403,6 +403,13 @@ import XCTest
             window.contentViewController = host
             window.setContentSize(CGSize(width: width, height: 700))
             window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            // Off the screen the sidebar gets no width of its own.
+            let split = try XCTUnwrap(find(NSSplitView.self, in: window.contentView!))
+            split.setPosition(264, ofDividerAt: 0)
+            it.stage = .stored
+            it.title = "Rate limiter"
+            it.branch = "rate-limit"
             it.transcript.replay([
                 block(1, .user(.init(message: "Add a rate limiter to the API."))),
                 block(
@@ -410,6 +417,15 @@ import XCTest
             ])
             try await Task.sleep(for: .milliseconds(700))
             window.layoutIfNeeded()
+            let table = try XCTUnwrap(find(ReaderTable.self, in: window.contentView!))
+            let row = try XCTUnwrap(
+                table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? RowView)
+            let field = try XCTUnwrap(find(FieldText.self, in: window.contentView!))
+            let column = row.convert(
+                CGRect(x: row.inset, y: 0, width: row.laid!.width, height: 1), to: nil)
+            // The text of the field starts 18 points inside its edge.
+            let edge = field.convert(field.bounds, to: nil).minX - 18
+            XCTAssertEqual(edge, column.minX, accuracy: 1, name)
             let whole = try XCTUnwrap(window.contentView?.superview)
             let image = try XCTUnwrap(whole.bitmapImageRepForCachingDisplay(in: whole.bounds))
             whole.cacheDisplay(in: whole.bounds, to: image)
@@ -418,6 +434,14 @@ import XCTest
                     .write(to: URL(filePath: folder).appending(path: "\(name).png"))
             }
         }
+    }
+
+    private func find<Found: NSView>(_ kind: Found.Type, in view: NSView) -> Found? {
+        if let found = view as? Found { return found }
+        for inside in view.subviews {
+            if let found = find(kind, in: inside) { return found }
+        }
+        return nil
     }
 
     private func block(_ order: UInt64, _ content: Servo.Block.Content) -> Servo.Block {

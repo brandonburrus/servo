@@ -173,7 +173,9 @@ final class RowView: NSView {
 
     private func icon(_ name: String, _ rect: CGRect, _ color: NSColor) {
         let look = NSImage.SymbolConfiguration(pointSize: rect.height * 0.95, weight: .medium)
-            .applying(.init(paletteColors: [color]))
+            // The mark in a filled square has a color of its own.
+            .applying(
+                .init(paletteColors: name.hasSuffix(".fill") ? [Look.onAccent, color] : [color]))
         guard
             let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 .withSymbolConfiguration(look)
