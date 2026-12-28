@@ -5,7 +5,7 @@
 - [Workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)) have their final format and screens, approved by the owner: shorter settings (`repeat`,
   `if`, `retry`, `steps: in parallel`), votes, filters, early stops, lists with fields, a form for missing inputs, a diagram, and the run's state with each
   message of the owner. A project's workflows are trusted by name.
-- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S963` to `S966`): the check, agent and command steps, groups and loops, `/workflows`
+- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S963`, `S964`, `S966`, `S973`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
 - [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
   `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub

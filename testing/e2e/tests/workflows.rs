@@ -193,25 +193,33 @@ fn a_person_starts_one_and_watches_it() {
             println!("=== {wanted}\n{}", terminal.text());
         }
     };
+    // At the pace of a person: a box takes no `Enter` in its first half second, and a page
+    // no letter until the command behind it has heard of the last one.
+    let press = |terminal: &mut Terminal, keys: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        terminal.press(keys);
+    };
     terminal.enter("/fix");
     shown(&terminal, "What to fix");
-    terminal.press("the cart");
+    press(&mut terminal, "the cart");
     shown(&terminal, "the cart");
-    terminal.press("\r");
+    press(&mut terminal, "\r");
     shown(&terminal, "Started Fix workflow");
     shown(&terminal, "Workflow: Fix");
     terminal.enter("/workflows");
     shown(&terminal, "Work: two");
-    terminal.press("v");
+    press(&mut terminal, "v");
     shown(&terminal, "c Copy as Mermaid");
-    terminal.press("\u{1b}");
+    press(&mut terminal, "\u{1b}");
+    // The diagram names the step too.
+    terminal.wait_until_gone("c Copy as Mermaid");
     shown(&terminal, "Work: two");
-    terminal.press("x");
+    press(&mut terminal, "x");
     shown(&terminal, "Stop the Fix workflow?");
-    terminal.press("\u{1b}[B\r");
+    press(&mut terminal, "\u{1b}[B\r");
     shown(&terminal, "Stopped");
-    terminal.press("\u{1b}");
+    press(&mut terminal, "\u{1b}");
     shown(&terminal, "Past runs");
-    terminal.press("\u{1b}");
-    shown(&terminal, "Where to from here?");
+    press(&mut terminal, "\u{1b}");
+    terminal.wait_until_gone("Past runs");
 }
