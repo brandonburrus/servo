@@ -296,7 +296,8 @@ impl Store {
     /// has both for its parents.
     pub(crate) async fn is_merge_of(&self, commit: &str, one: &str, other: &str) -> bool {
         let made = format!("{commit}^{{tree}}");
-        let parents = self.run(&["rev-list", "--parents", "--max-count=1", commit], HERE);
+        let args = ["rev-list", "--parents", "--max-count=1", commit];
+        let parents = self.run(&args, HERE);
         let Ok(parents) = parents.await else {
             return false;
         };
@@ -340,20 +341,16 @@ impl Store {
         let mut not = vec!["--not"];
         not.extend(known);
         let log = |options: &[&'static str]| {
-            let mut args = vec!["log", tip.as_str()];
-            args.splice(1..1, options.iter().copied());
+            let mut args = vec!["log"];
+            args.extend(options);
+            args.push(&tip);
             args.extend(&not);
             args.into_iter().map(str::to_owned).collect::<Vec<_>>()
         };
-        let run = async |options: &[&'static str]| {
-            let args = log(options);
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            self.ran(&args, AWAY).await
-        };
-        let (commits, _) = worked(run(&["--format=%h %s"]).await?)?;
-        let (files, _) = worked(run(&["--format=", "--name-only", "--cc", "-z"]).await?)?;
+        let (commits, _) = worked(self.told(&log(&["--format=%h %s"])).await?)?;
+        let (files, _) = worked(self.told(&log(&["--format=", "--name-only", "--cc", "-z"])).await?)?;
         let (patch, cut) = worked(
-            run(&[
+            self.told(&log(&[
                 "--format=%n%an %ae%n%B",
                 "--patch",
                 "--cc",
@@ -362,7 +359,7 @@ impl Store {
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-renames",
-            ])
+            ]))
             .await?,
         )?;
         let mut files: Vec<String> = files
@@ -450,6 +447,12 @@ impl Store {
 
     async fn run(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
         worked(self.ran(args, limit).await?).map(|(printed, _)| printed)
+    }
+
+    /// [`ran`](Self::ran) with what may have to be asked of GitHub.
+    async fn told(&self, args: &[String]) -> Result<(Result<(), Failed>, String, bool), Failed> {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.ran(&args, AWAY).await
     }
 
     /// Run git: how it ended with what it said of that, what it printed, and whether that was
@@ -671,6 +674,63 @@ const IN: &str = r#"
 set -eu
 git fetch --quiet --no-tags --no-write-fetch-head "$EXCHANGE/in" "$@"
 "#;
+
+/// Prints the start of the file `$1`.
+const FILE: &str = r#"
+set -eu
+[ -f "$1" ] || { echo "$1 is not a file"; exit 1; }
+head -c 65536 -- "$1"
+"#;
+
+/// Says whether anything is changed, or committed beyond the default branch `$1`.
+const WORK: &str = r#"
+set -eu
+if [ -n "$(git status --porcelain | head -n 1)" ]; then echo work; exit 0; fi
+git rev-parse --verify --quiet HEAD >/dev/null || exit 0
+if [ -n "$(git rev-list --max-count=1 HEAD --not --glob="refs/remotes/*/$1")" ]; then echo work; fi
+"#;
+
+/// What the file at `path` says, as far as the session's commands can read it.
+pub(crate) async fn read_file(ctx: &SessionCtx, home: &Path, path: &Path) -> Result<String, Failed> {
+    let path = path.to_string_lossy();
+    Exchange::new(home)?.run(ctx, FILE, &[&path]).await
+}
+
+/// Whether the project has something that a pull request into `base` could hold.
+pub(crate) async fn has_work(ctx: &SessionCtx, home: &Path, base: &str) -> bool {
+    let Ok(exchange) = Exchange::new(home) else {
+        return true;
+    };
+    // The model looks again, so nobody is told wrongly that there is nothing.
+    let said = exchange.run(ctx, WORK, &[base]).await;
+    said.is_ok_and(|said| said.trim() == "work")
+}
+
+/// The branch that the checkout around `cwd` is on.
+pub(crate) fn branch_of(cwd: &Path) -> Option<String> {
+    let dot = cwd.ancestors().map(|dir| dir.join(".git")).find(|dot| dot.exists())?;
+    let dir = if dot.is_dir() {
+        dot
+    } else {
+        // A worktree has a file there, which says where the rest is.
+        let says = std::fs::read_to_string(&dot).ok()?;
+        dot.parent()?.join(says.trim().strip_prefix("gitdir:")?.trim())
+    };
+    let head = std::fs::read_to_string(dir.join("HEAD")).ok()?;
+    let branch = head.trim_end().strip_prefix("ref: refs/heads/")?;
+    is_branch(branch).then(|| branch.to_owned())
+}
+
+/// Whether `name` can be the name of a branch and nothing else.
+fn is_branch(name: &str) -> bool {
+    let odd = |letter: char| letter.is_control() || " ~^:?*[\\".contains(letter);
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.starts_with(['-', '/', '.'])
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains(odd)
+}
 
 /// Prints the addresses of the project's remotes.
 const REMOTES: &str = r"git config --get-regexp '^remote\..*\.(push)?url$' || true";

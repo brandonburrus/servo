@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{Error, NarrowRule, PluginConfig, Result, Role};
 
 /// The plugin id, which is also the config entry it is switched off under.
-pub(crate) const ID: &str = "auto_merge";
+pub const ID: &str = "auto_merge";
 
 /// Each of them has Servo change GitHub with the owner's login, which no project decides.
 pub(crate) const NARROW: &[NarrowRule] = &[
