@@ -358,7 +358,6 @@ fn an_owner_question_is_edited_as_it_was() {
         Vec::new(),
         false,
         false,
-        servo_agent_sdk::QuestionLook::default(),
     ));
     app.question.as_mut().expect("it is up").standing.stand();
     keys(&mut app, "dd");
@@ -480,7 +479,6 @@ fn the_transcript_scrolls_behind_a_question() {
         vec!["one".to_owned(), "two".to_owned()],
         false,
         false,
-        servo_agent_sdk::QuestionLook::default(),
     ));
     drawn(&mut app);
     app.question.as_mut().expect("it is up").standing.stand();

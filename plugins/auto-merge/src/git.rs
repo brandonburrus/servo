@@ -248,7 +248,7 @@ impl Store {
         } else if self.is_within(&tip, &base).await {
             return Ok(Compared::Same);
         }
-        self.new(tip, &known).await.map(Compared::New)
+        self.added(tip, &known).await.map(Compared::New)
     }
 
     /// Give the project the commits that GitHub has of `branches`, each as the ref that
@@ -349,7 +349,7 @@ impl Store {
             .await
     }
 
-    async fn new(&self, tip: String, known: &[&str]) -> Result<New, Failed> {
+    async fn added(&self, tip: String, known: &[&str]) -> Result<New, Failed> {
         let mut not = vec!["--not"];
         not.extend(known);
         let log = |options: &[&'static str]| {

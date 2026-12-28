@@ -1411,7 +1411,6 @@ impl Question {
         choices: Vec<String>,
         multiple: bool,
         allow_blank: bool,
-        look: QuestionLook,
     ) -> Self {
         let selected = vec![false; choices.len()];
         Self {
@@ -1421,7 +1420,7 @@ impl Question {
             choices,
             multiple,
             allow_blank,
-            look,
+            look: QuestionLook::default(),
             answer: Input::default(),
             context: Input::default(),
             context_focused: false,
@@ -1430,6 +1429,12 @@ impl Question {
             blank: false,
             standing: Standing::default(),
         }
+    }
+
+    /// Show `look` beside its words.
+    pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
+        self.look = look;
+        self
     }
 
     pub(crate) fn is_choice(&self) -> bool {

@@ -342,7 +342,7 @@ pub(crate) fn checks_say(pull: &Pull) -> String {
     let mut says = Vec::new();
     match failed.as_slice() {
         [] => {}
-        [names @ ..] if names.len() <= 2 => says.push(format!("{} failed", names.join(" and "))),
+        names if names.len() <= 2 => says.push(format!("{} failed", names.join(" and "))),
         names => says.push(format!("{} failed", names.len())),
     }
     if passed > 0 {

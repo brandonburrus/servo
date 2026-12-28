@@ -65,8 +65,8 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `11` and carry the fields listed in the reference.
-Servo reads versions 1 through 11, upgrading older records on read. Each of these versions
+Records name schema version `12` and carry the fields listed in the reference.
+Servo reads versions 1 through 12, upgrading older records on read. Each of these versions
 changes nothing about how a log of the version before it reads:
 
 | Version | Adds |
@@ -76,6 +76,7 @@ changes nothing about how a log of the version before it reads:
 | 9 | `permission.reviewed` and the `typed` text of `user.message` |
 | 10 | `agent.directed`, `agent.directions`, and the `quiet` of `developer.message` |
 | 11 | `hook.context`, `model.unfinished`, and the `cache_ttl` of `model.side_request` |
+| 12 | The `plugin` kind of a `developer.message`'s `trigger` |
 
 Credentials are redacted before an event is written.
 

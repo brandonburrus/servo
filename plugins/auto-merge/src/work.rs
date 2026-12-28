@@ -306,7 +306,7 @@ impl Track {
         let runs = pull.runs();
         // One fix covers all the checks that fail, so the others are waited for. A conflict
         // keeps them from running.
-        let wait = runs && !ours.iter().any(|cause| *cause == Cause::Conflict);
+        let wait = runs && !ours.contains(&Cause::Conflict);
         if !ours.is_empty() && !wait {
             if self.state().running.is_none() && self.state().opening.is_none() {
                 self.fix(way, &pull, ours).await?;
@@ -791,7 +791,7 @@ impl Track {
             for note in notes.iter().filter(|note| !own_words(note)) {
                 let handed = followed.handed.contains(&note.id);
                 let seen = what == Said::Conversation && followed.seen.contains(&note.id);
-                if (seen && !handed) || !(handed || self.counts(way, &note.by, &owner).await?) {
+                if !handed && (seen || !self.counts(way, &note.by, &owner).await?) {
                     continue;
                 }
                 causes.push(Cause::Comment {

@@ -13,6 +13,7 @@ export const pageIcons: Record<string, IconName> = {
   'use/sessions': 'history',
   'use/detach': 'log-out',
   'use/models': 'graph-star',
+  'use/auto-merge': 'git-merge',
   'use/worktrees': 'folder-git-2',
   'use/checkpoints': 'undo-2',
   'use/background-jobs': 'monitor-cog',

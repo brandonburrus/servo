@@ -24,6 +24,12 @@ pull() {
 }
 case "$*" in
   *branchProtectionRule*) echo '{"data":{"repository":{"ref":{"branchProtectionRule":null}}}}' ;;
+  *graphql*number=*)
+    commits=
+    for commit in $(hub rev-list main..retry); do
+      commits="$commits${commits:+,}"'{"commit":{"oid":"'$commit'","author":{"user":{"login":"you"}}}}'
+    done
+    echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]},"latestReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":['"$commits"']},"stack":null}}}}' ;;
   *headRefName:*|*'pullRequest(number: '*)
     printf '%s' '{"data":{"viewer":{"login":"you"},"repository":{"defaultBranchRef":{"name":"main"},"viewerDefaultMergeMethod":"SQUASH","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false'
     at=0
@@ -41,12 +47,6 @@ case "$*" in
       done < "$here/pulls"
     done
     echo '}}}' ;;
-  *graphql*number=*)
-    commits=
-    for commit in $(hub rev-list main..retry); do
-      commits="$commits${commits:+,}"'{"commit":{"oid":"'$commit'","author":{"user":{"login":"you"}}}}'
-    done
-    echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]},"latestReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":['"$commits"']},"stack":null}}}}' ;;
   *merge-async*) touch "$here/merged"; echo '{"status":"merged","details":{"sha":"77d01bf0000"}}' ;;
   */logs*) echo 'assertion failed: LOG-OF-THE-JOB' ;;
   *'POST repos/acme/shop/pulls'*) echo '312 retry' >> "$here/pulls"; echo '{"number":312}' ;;
@@ -150,6 +150,12 @@ impl Desk {
     }
 }
 
+/// Take the form as it stands. It ignores a yes until it has been up long enough to be read.
+fn confirm(surface: &mut Surface) {
+    surface.settle(Duration::from_millis(700));
+    surface.type_at("\r");
+}
+
 /// The first `/auto-merge` asks for the settings and keeps them. From there on Servo does
 /// everything between the failed check and the merge but the fix.
 #[test]
@@ -160,7 +166,7 @@ fn a_failed_check_is_fixed_and_merged_after_a_yes() {
     surface.type_at("/auto-merge ci merge=ask\r");
     surface.wait_for("✓ Fix failed checks");
     surface.wait_for("○ Fix merge conflicts");
-    surface.type_at("\r");
+    confirm(&mut surface);
     surface.wait_for("Auto-Merge is on for #312");
     surface.wait_for("Servo activated from a failed check on #312: tests");
     surface.wait_for("Merge #312 into main?");
@@ -204,7 +210,7 @@ fn a_pull_request_is_opened_for_work_without_one() {
     let mut surface = desk.open(&[]);
     surface.type_at("/auto-merge ci\r");
     surface.wait_for("✓ Fix failed checks");
-    surface.type_at("\r");
+    confirm(&mut surface);
     surface.wait_for("Servo activated from Auto-Merge, to open a pull request");
     surface.wait_for("PRs: #312 ✓");
     let [ours, theirs] = desk.heads();

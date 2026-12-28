@@ -2012,15 +2012,8 @@ impl Conversation {
             return counted;
         }
         if self.question.is_none() && self.approval.is_none() {
-            self.question = Some(Question::new(
-                question_id,
-                question,
-                title,
-                choices,
-                multiple,
-                allow_blank,
-                look,
-            ));
+            let asked = Question::new(question_id, question, title, choices, multiple, allow_blank);
+            self.question = Some(asked.with_look(look));
         } else {
             self.questions.push_back(WaitingQuestion {
                 id: question_id,
@@ -2081,15 +2074,15 @@ impl Conversation {
             return;
         }
         if let Some(next) = self.questions.pop_front() {
-            self.question = Some(Question::new(
+            let asked = Question::new(
                 next.id,
                 next.text,
                 next.title,
                 next.choices,
                 next.multiple,
                 next.allow_blank,
-                next.look,
-            ));
+            );
+            self.question = Some(asked.with_look(next.look));
         }
     }
 
