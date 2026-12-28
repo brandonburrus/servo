@@ -741,6 +741,7 @@ fn planned_tui_keys_are_rejected_with_their_owner_hint() {
             "max_width": "full",
             "tips": false,
             "max_completions": 0,
+            "key_names": "words",
             "components": { "titleline": { "left": ["{cwd}"] } }
         } }))
     .expect("current TUI keys are accepted");
@@ -1168,6 +1169,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.thinking_verbosity", json!("x"), Project, Reload),
         ("tui.max_width", json!(80), UserOnly("tui.max_width"), Reload),
         ("tui.tips", json!(false), UserOnly("tui.tips"), Reload),
+        ("tui.key_names", json!("x"), UserOnly("tui.key_names"), Reload),
         ("tui.max_completions", json!(0), UserOnly("tui.max_completions"), Reload),
         ("tui.components", json!({}), Project, Reload),
         ("tui.components.titleline", json!({}), Project, Reload),
@@ -1208,7 +1210,11 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("update.check", json!(false), UserOnly("update"), Restart),
         ("update.auto", json!(true), UserOnly("update"), Restart),
         ("packages", json!({}), UserOnly("packages"), Reload),
+        ("packages.auto_update", json!(true), UserOnly("packages"), Reload),
+        ("packages.min_age_days", json!(1), UserOnly("packages"), Reload),
         ("packages.overrides", json!({}), UserOnly("packages"), Reload),
+        ("packages.overrides.any.auto_update", json!(true), UserOnly("packages"), Reload),
+        ("packages.overrides.any.min_age_days", json!(1), UserOnly("packages"), Reload),
         ("packages.overrides.any.disabled", json!(true), UserOnly("packages"), Reload),
         ("packages.overrides.any.env", json!({}), UserOnly("packages"), Reload),
         ("trust", json!({}), UserOnly("trust"), Restart),

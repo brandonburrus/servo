@@ -28,7 +28,7 @@ platforms commands run with your own user permissions, and
 | Your environment | Only the variables that `sandbox.env_allow` names. |
 
 Some places stay closed even inside the project. A command cannot change git hooks or
-git configuration, or write a `.servo.json`, because those decide what runs later
+git configuration, or write a `.servo.json` or `.mcp.json`, because those decide what runs later
 outside the sandbox.
 
 `~/.ssh`, `~/.gnupg`, your keychains, and your Servo config are always protected.
@@ -206,14 +206,11 @@ job start --port 5173 -- npm run dev
 The first time, Servo asks in every permission mode whether to allow that port for once,
 for this session, or always in this project. `Yes, always in this project` is kept in
 `~/.servo/grants.json` by project root, which commands cannot read or write. To avoid the
-question, list the port in your own configuration under `experimental` until the feature is
-released:
+question, list the port in your own configuration:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "sandbox": { "network": { "listen": [5173] } }
-  }
+  "sandbox": { "network": { "listen": [5173] } }
 }
 ```
 

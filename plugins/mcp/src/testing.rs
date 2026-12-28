@@ -286,11 +286,13 @@ pub(crate) fn entry_with_env(
             timeout_s: None,
             disabled: false,
             packaged: None,
+            template: None,
         },
         scope,
         file: PathBuf::from(file),
         default_cwd: (scope == ConfigScope::User).then(|| PathBuf::from("/home/me/.servo")),
         approved: true,
+        fixed: false,
     }
 }
 
@@ -308,6 +310,7 @@ pub(crate) fn resolved(names: &[&str]) -> Resolved {
             .collect(),
         shadowed: Vec::new(),
         left_out: Vec::new(),
+        project_file: Default::default(),
         project_root: None,
         lock_dir: None,
         pid_dir: None,
@@ -323,6 +326,7 @@ pub(crate) fn shadowed(name: &str, scope: ConfigScope, file: &str, by: &str) -> 
         file: PathBuf::from(file),
         by: PathBuf::from(by),
         disabled: false,
+        fixed: false,
     }
 }
 

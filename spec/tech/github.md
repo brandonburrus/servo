@@ -33,7 +33,7 @@ executor and the [command permissions](permissions.md) as any command is.
   session [reads the files a message names](sessions.md#names-in-a-message).
 - **Auth is used from the host.** It is the owner's [sign-in](#signing-in), and `gh`'s login where there is none, for which the
   plugin runs `gh` from the host, outside the executor. No sandboxed command can read either one, so the plugin,
-  and the planned [auto-merge](auto-merge.md#logins), are the host-side paths that use them; an MCP server is the same kind of host-side program
+  and [auto-merge](auto-merge.md#logins), are the host-side paths that use them; an MCP server is the same kind of host-side program
   ([executors](executors.md)).
 - **A trusted project only.** A remote is project content a clone controls, and it decides
   which repository is asked about with the owner's login. The plugin is active only in a project
@@ -208,7 +208,7 @@ with, also when it is opened again. Auto-merge uses the same roles.
 
 ### Pull requests by branch
 
-**Not built** (`S882`).
+[Auto-merge](auto-merge.md) asks by GraphQL for the pull requests of each branch the session had checked out, with their checks, through `GitHubReader`. The rest of this section is **not built** (`S882`).
 
 For the [Mac app](mac-app.md#pull-requests). The plugin reads `repos/<owner>/<name>/pulls` with `state=all`,
 `sort=updated`, `direction=desc`, and `per_page=100`, under the rules of the completion list: from the host, for a trusted
@@ -218,7 +218,7 @@ older than those 100 shows none.
 
 ### One pull request
 
-**Not built** (`S964`).
+**Not built** (`S977`).
 
 For the [pull requests view](mac-app.md#the-pull-requests-view) of the Mac app, through [`servo rpc`](rpc.md#about-workspaces). The same rules hold: from the host, for a trusted project
 only, and with the login that reads.

@@ -135,6 +135,7 @@ written to the shell.
 | `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
 | `fill_prompt` | Put text in the field the person types in once the command returns, with the cursor at its end. The default refuses, and so does a field that has something in it. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
+| `submit_as` | The same, and the conversation shows the `line` you give in place of the command's own. The default calls `submit`. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. Nothing is added to the transcript or the log. See [An answer beside the conversation](#an-answer-beside-the-conversation). |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
@@ -339,7 +340,7 @@ pub trait NameSource: Send + Sync + 'static {
     fn holds(&self, name: &str, quoted: bool) -> bool;
     async fn complete(&self, typed: &str) -> Completions;
     async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
-    async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<String>;
+    async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<NameNote>;
 }
 ```
 
@@ -356,7 +357,9 @@ pub trait NameSource: Send + Sync + 'static {
 - `resolve` reads the name when the turn that carries the message starts. `None` is for a name with
   nothing to read. An error leaves the name as typed and shows a warning.
 - `note` (default `None`) tells the model something about the names, right after the message, as Servo's
-  own words. Put no text in it that a person, a model, or a file wrote.
+  own words. Put no text in it that a person, a model, or a file wrote. `NameNote::new(text)` is the note.
+  `with_manual` adds what the model has to have read to act on it, such as a command's help. Servo sends that
+  as a message of its own, and again only when it has left the conversation.
 
 A `NamedLine` has the `text` and the `names` that this source holds in it. A `Reference` has a `tag`, `attributes`, and an optional `body`.
 Servo writes them after the words of the message as one `<tag name="value">` block,
@@ -371,9 +374,9 @@ one of four slots from the live session state:
 | Type | Surface |
 |---|---|
 | `PromptAdornmentSlot` | `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight`; `ALL` lists all four, and `as_str()` spells them `above-left`, `above-right`, `below-left`, `below-right`. |
-| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. |
+| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. `with_link` makes it a link, `with_item` marks the start of one of several listed things, so that a narrow terminal can leave out the last ones and count them, and `with_turning` draws the turning wedge in place of the text. |
 | `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, `agents` (queued or working below the session), and `tick`. |
-| `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), and `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`. |
+| `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`, and `shown(&dyn SessionOps)`, which a surface calls every now and then while it shows the session. |
 
 Rendering must be a pure function of the environment: the same environment
 renders the same spans, and drawing a frame changes nothing. `render` returns
@@ -565,7 +568,7 @@ changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
 `transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, `notifications`, `thinking`,
-`max_width`, `tips`, `max_completions`, and `rows`. A frontend asks
+`max_width`, `tips`, `max_completions`, `key_names`, and `rows`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.
@@ -663,6 +666,13 @@ applicability), and `edit_plugin_setting`. `plugins_for_session` lists them for
 one session: each `PluginListing` then has `needed`, a sentence that says why the
 session can't do without the plugin.
 
+`PluginAdmin::packages` answers a `PackageAdmin` for the person's
+[Agent Plugins](/docs/customize/agent-plugins/), or `None` where they can't be changed.
+`find_package` and `find_update` fetch and describe one without installing it. What they
+answer holds a `PackageOffer`, and only its `install` changes anything, with the variables
+and the npm answer that the person gave. `change_package` writes one setting, and
+`remove_package` takes the plugin away.
+
 `ConfigAdmin` reads and writes the user config file with `config_list`, `config_get`,
 `config_set`, `config_unset`, and the `_for_session` forms of the last two.
 `config_settings` lists every setting the build reads as a `ConfigSetting`: its `key`,
@@ -751,6 +761,12 @@ pub trait SessionOps: SessionRef {
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
     async fn complete(&self, typed: &str) -> Result<Completions>;
     async fn complete_reference(&self, typed: &str) -> Result<Completions>;
+    fn plugin_ctx(&self, plugin: &str) -> Option<SessionCtx>;
+    async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId>;
+    async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>>;
+    fn tell_owner(&self, news: OwnerNews);
+    fn stay_open(&self) -> Option<StayOpen>;
+    fn goes_on(&self) -> bool;
 }
 
 #[async_trait]
@@ -799,6 +815,18 @@ pub trait SessionDriver: SessionOps {
 
 pub trait SessionHandle: SessionDriver {}
 ```
+
+The last five of `SessionOps` are for a plugin that sees to something in the background, as
+[`/auto-merge`](/reference/built-in-plugins/auto-merge/) does:
+
+| Method | Does |
+|---|---|
+| `plugin_ctx` | Gives a plugin's slash command the `SessionCtx` that its hooks get. |
+| `start_turn` | Queues a turn that nobody typed. `OwnTurn::new(plugin, cause, text)` holds the words for the model, and `with_outside` adds text that somebody else wrote, which the model reads as theirs. The terminal shows `Servo activated from <cause>`. |
+| `ask_owner` | Asks the person something outside of any command. `None` means that nobody was there. Dropping the future takes the question back. |
+| `tell_owner` | Sends a notification with a fixed line. |
+| `stay_open` | Keeps a session that nobody has open from ending, until the returned value is dropped. |
+| `goes_on` | Whether something will start another turn once the one that runs is over, such as a job, an agent, or a message that waits. Ask it before `start_turn`, so that you start none too many. |
 
 `send` takes an `Input`: the message `text` and any `attachments`. Each
 attachment is a file read with `Attachment::new`; `Input::new(text)` is a
@@ -1252,7 +1280,8 @@ A free-form question accepts only `Answered(String)`, and the answer must be
 non-blank unless the question's `allow_blank` is set. A choice question accepts
 only `AnsweredChoices { choices, context }`, with exactly one offered choice for
 single-select or one or more distinct offered choices for multi-select, plus
-optional non-blank context. Unknown, already-resolved, wrong-surface question
+optional non-blank context. When the question's `own_words` is set, `choices` can be
+empty and the context is the whole answer. Unknown, already-resolved, wrong-surface question
 IDs, and invalid answers are refused.
 
 Only the handle a frontend drives on an owner-capable surface implements it; the
@@ -1314,7 +1343,6 @@ with `spawn` and an [agent](#agents) with `start_child`.
 | `label` | What listings call an agent. |
 | `definition` | The `AgentDefinition` (`name`, `sha256`) an agent is started from. |
 | `max_running` | How many agents may work at once below the top session. Only the top session's value counts. |
-| `awaited` | The caller takes the answer from `wait`, so nothing is delivered to the session. |
 
 `spawn` refuses a spec that sets a field marked agent only.
 

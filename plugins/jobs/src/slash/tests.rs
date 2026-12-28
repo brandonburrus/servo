@@ -204,3 +204,21 @@ fn slash_subcommands_are_the_forms_it_takes() {
         ["/list", "/logs <id> [--tail N | --from BYTE]", "/kill <id>"]
     );
 }
+
+#[tokio::test]
+async fn a_timed_wake_is_listed_and_stopped_by_its_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let (session, fake) = StubSession::new(temp.path());
+    let arm = || {
+        let timer = servo_agent_sdk::WakeTimer::new(std::time::Duration::from_secs(600), now_ms());
+        *fake.timer.lock().unwrap() = Some(timer);
+    };
+    arm();
+    assert_eq!(jobs(&session, "list").await, "Timed wake in 10m");
+    start(&session, temp.path()).await;
+    let table = jobs(&session, "list").await;
+    assert!(table.starts_with(MARKDOWN_HEADER), "{table}");
+    assert!(table.ends_with("\n\nTimed wake in 10m"), "{table}");
+    assert_eq!(jobs(&session, "kill wake").await, "Stopped the timed wake");
+    assert_eq!(jobs(&session, "kill wake").await, "No timed wake is armed");
+}

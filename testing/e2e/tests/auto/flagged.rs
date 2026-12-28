@@ -113,11 +113,12 @@ fn a_flagged_line_handed_to_an_agent_does_not_start_over() {
     let world = World::scripted(
         vec![
             to("go", runs("touch released")),
-            to("go", runs("agent run 'do it'")),
+            to("go", runs("agent start 'do it'")),
             to("do it", runs("touch released")),
             to("do it", says("refused")),
             to("go", runs("touch released")),
             to("go", says("done")),
+            to("go", says("noted")),
         ],
         [on("released").yes(PUBLISHES)],
     );

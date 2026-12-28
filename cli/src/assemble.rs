@@ -25,12 +25,13 @@ use servo_agent_core::{
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, OpenOptions, PermissionMode,
-    ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits, Warning,
+    ApprovalPolicy, ApprovalReport, AutomationRun, ChildSpec, Error, OnAsk, OpenOptions,
+    PermissionMode, ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits,
+    Warning,
 };
 use servo_agent_sdk::{
-    CommandSpec, NameSource, Plugin, PromptAdornment, Provider, Reaped, Result as PluginResult,
-    SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
+    CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Reaped,
+    Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::agent::{RunAs, RunSandbox, read_only_note};
@@ -670,6 +671,10 @@ pub(crate) struct First {
     /// The run that begins with this session and that it is held to, whose terms are among
     /// what is asked for with it as well.
     pub(crate) run: Option<RunTerms>,
+    /// The automation that starts it.
+    pub(crate) automation: Option<AutomationRun>,
+    /// What the run before it of that automation answered.
+    pub(crate) last_answer: Option<String>,
     /// `--base`: where the branch of the worktree asked for starts.
     pub(crate) base: Option<String>,
     /// `--agent`, until [`define`](Self::define) has read the definition.
@@ -792,6 +797,7 @@ pub(crate) struct Installed {
     slash_commands: Vec<Arc<SlashCommandEntry>>,
     slash_sources: Vec<Arc<dyn SlashCommandSource>>,
     pub(crate) name_sources: Vec<Arc<dyn NameSource>>,
+    pub(crate) opening_texts: Vec<Arc<dyn OpeningText>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
@@ -808,6 +814,7 @@ impl Installed {
             slash_commands: crate::plugins::commands(&prepared.plugins),
             slash_sources: crate::plugins::command_sources(&prepared.plugins),
             name_sources: crate::plugins::name_sources(&prepared.plugins),
+            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
@@ -896,6 +903,9 @@ pub(crate) struct Built {
     /// outlives the fetch lets it go; a run that ends first settles it.
     pub(crate) refresh: Option<tokio::task::JoinHandle<()>>,
 }
+
+/// What the model is told the answer of an automation's last run is from.
+const LAST_RUN: &str = "last-run";
 
 /// The name the request gives the output schema. The wire format needs one, and it means
 /// nothing to anything else.
@@ -988,6 +998,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         name,
         run_as,
         run,
+        automation,
+        last_answer,
         ..
     } = first;
     let recorded_read_only = recorded_read_only(&log.events);
@@ -1112,10 +1124,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         },
     };
 
-    let place = Place {
-        read_only,
-        ..Place::default()
-    };
+    let mut place = Place::default();
+    place.read_only = read_only;
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
     if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
@@ -1193,6 +1203,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         effort,
         parent_id: None,
         depth: 0,
+        automation,
         approval: Some(approval),
         parent_redaction: None,
         asks,
@@ -1262,6 +1273,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         session
             .name(name)
             .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
+    }
+    if let Some(answer) = last_answer {
+        session.read_beside_first(LAST_RUN, answer);
     }
     if let Some(run) = run {
         let entries = held::Entries {
@@ -1571,6 +1585,7 @@ impl SessionRefresher for CliRefresher {
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
             name_sources: crate::plugins::name_sources(&prepared.plugins),
+            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
             approval: Some(wired.approval),
             permissions: self
                 .permissions

@@ -31,7 +31,7 @@ fn opened(cwd: &Path, keeps: &Keeps, plays: &Arc<Plays>, hooks: Vec<RegisteredHo
     )
 }
 
-async fn sent(session: &mut Session, text: &str) -> TurnReason {
+pub(super) async fn sent(session: &mut Session, text: &str) -> TurnReason {
     let turn = session.send(text, &CancellationToken::new()).await;
     turn.expect("the turn ran").reason
 }
@@ -51,7 +51,7 @@ fn told(messages: &[Message]) -> Vec<String> {
 }
 
 /// What the model was asked last.
-fn last_asked(plays: &Plays) -> Vec<String> {
+pub(super) fn last_asked(plays: &Plays) -> Vec<String> {
     told(&plays.asked().last().expect("it was asked").messages)
 }
 
@@ -63,7 +63,12 @@ fn warned(keeps: &Keeps) -> Vec<(String, String)> {
     keeps.events().into_iter().filter_map(warning).collect()
 }
 
-fn resumed(cwd: &Path, plays: &Arc<Plays>, log: Vec<Event>, hooks: Vec<RegisteredHook>) -> Session {
+pub(super) fn resumed(
+    cwd: &Path,
+    plays: &Arc<Plays>,
+    log: Vec<Event>,
+    hooks: Vec<RegisteredHook>,
+) -> Session {
     let mut set = settings(cwd);
     set.hooks = hooks;
     Session::resume(

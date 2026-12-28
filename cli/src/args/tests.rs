@@ -701,6 +701,60 @@ fn a_bad_skill_command_is_a_usage_error() {
 }
 
 #[test]
+fn memory_commands_take_their_words_and_flags() {
+    let show = |json, everywhere| {
+        Command::Memory(MemoryArgs::Show {
+            name: "port".to_owned(),
+            everywhere,
+            json,
+        })
+    };
+    for (argv, command) in [
+        (
+            &["memory"][..],
+            Command::Memory(MemoryArgs::Ls { json: false }),
+        ),
+        (
+            &["memory", "ls", "-j"][..],
+            Command::Memory(MemoryArgs::Ls { json: true }),
+        ),
+        (&["memory", "show", "port"][..], show(false, false)),
+        (
+            &["memory", "show", "--everywhere", "port", "--json"][..],
+            show(true, true),
+        ),
+        (
+            &["memory", "search", "staging", "port"][..],
+            Command::Memory(MemoryArgs::Search {
+                text: "staging port".to_owned(),
+                json: false,
+            }),
+        ),
+        (
+            &["memory", "rm", "port", "--everywhere"][..],
+            Command::Memory(MemoryArgs::Rm {
+                name: "port".to_owned(),
+                everywhere: true,
+                json: false,
+            }),
+        ),
+    ] {
+        assert_eq!(parse_args(argv).unwrap(), command, "{argv:?}");
+    }
+    for argv in [
+        &["memory", "show"][..],
+        &["memory", "rm", "a", "b"][..],
+        &["memory", "search"][..],
+        &["memory", "search", "a", "--everywhere"][..],
+        &["memory", "ls", "a"][..],
+        &["memory", "save", "a"][..],
+        &["memory", "show", "a", "--bogus"][..],
+    ] {
+        assert!(parse_args(argv).is_err(), "{argv:?} should be refused");
+    }
+}
+
+#[test]
 fn every_skill_help_topic_is_reachable() {
     for (argv, topic) in [
         (&["skill", "--help"][..], HelpTopic::Skill),
@@ -1333,7 +1387,7 @@ fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
     assert_eq!(error.problem, "plugin install is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, enable, disable, add, and rm"
+        "the sub-commands are ls, enable, disable, add, update, and rm"
     );
     assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
 }

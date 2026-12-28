@@ -61,15 +61,15 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
-    FileRule, HostPort, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
+    FileRule, HostPort, KeyNames, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
     PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
     ReasoningEffort, ReviewContext, Rows, SubmitWhileRunning, SystemRole, ThinkingVerbosity,
     TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{
-    ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, TrustError, TrustReview,
-    TrustStore,
+    KnownFiles, PendingSearch, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust,
+    SLOW_SEARCH, TrustError, TrustReview, TrustStore,
 };
 pub use files::ConfigEdit;
 use files::Origins;
@@ -96,7 +96,8 @@ pub use models_dev::{
     ModelFacts, URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use packages::{
-    forget_package, grant_to_package, load_packages_config, packages_key, set_package_disabled,
+    change_package, forget_package, grant_to_package, load_packages_config, packages_key,
+    set_package_disabled,
 };
 pub(crate) use presets::by_glob;
 pub use presets::{PRESETS, Preset};

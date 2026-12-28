@@ -89,7 +89,7 @@ fn an_sse_server_is_a_remote_server_of_its_own_kind() {
     .unwrap();
     assert_eq!(def.transport.kind(), "sse");
     assert_eq!(
-        def.transport.url().map(Url::as_str),
+        def.transport.url().map(Address::as_str),
         Some("http://localhost:9000/sse")
     );
     let Transport::Sse { insecure, .. } = def.transport else {
@@ -475,6 +475,7 @@ fn the_nearest_file_wins_whole_and_the_loser_is_reported() {
                 file: "/home/me/.servo/config.json".into(),
                 by: "/repo/.servo.json".into(),
                 disabled: false,
+                fixed: false,
             },
             Shadowed {
                 name: "github".into(),
@@ -482,6 +483,7 @@ fn the_nearest_file_wins_whole_and_the_loser_is_reported() {
                 file: "/repo/.servo.json".into(),
                 by: "/repo/pkg/.servo.json".into(),
                 disabled: false,
+                fixed: false,
             },
         ]
     );

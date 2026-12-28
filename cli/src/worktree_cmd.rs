@@ -65,15 +65,7 @@ impl Context {
     }
 
     fn shown(&self, path: &Path) -> String {
-        match self
-            .home
-            .as_deref()
-            .and_then(|home| path.strip_prefix(home).ok())
-        {
-            Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-            Some(rest) => format!("~/{}", rest.display()),
-            None => path.display().to_string(),
-        }
+        servo_agent_sdk::shown_path(path, self.home.as_deref())
     }
 }
 

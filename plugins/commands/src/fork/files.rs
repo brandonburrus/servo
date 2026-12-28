@@ -2,7 +2,7 @@
 
 use servo_agent_sdk::{ChangeStatus, ChangedFile, LineCounts, PagePart, Role};
 
-pub(super) fn counted(files: usize) -> String {
+pub(crate) fn counted(files: usize) -> String {
     match files {
         1 => "1 file".to_owned(),
         count => format!("{count} files"),
@@ -10,7 +10,7 @@ pub(super) fn counted(files: usize) -> String {
 }
 
 /// What became of a file, and the sign and tone it has.
-pub(super) fn became(status: ChangeStatus) -> (&'static str, &'static str, Role) {
+pub(crate) fn became(status: ChangeStatus) -> (&'static str, &'static str, Role) {
     match status {
         ChangeStatus::Added => ("New", "+", Role::User),
         ChangeStatus::Deleted => ("Deleted", "✗", Role::Alert),
@@ -19,7 +19,7 @@ pub(super) fn became(status: ChangeStatus) -> (&'static str, &'static str, Role)
     }
 }
 
-pub(super) fn sum(files: &[ChangedFile]) -> LineCounts {
+pub(crate) fn sum(files: &[ChangedFile]) -> LineCounts {
     let counts = files.iter().filter_map(|file| file.counts);
     counts.fold(LineCounts::default(), |sum, counts| {
         LineCounts::new(sum.added + counts.added, sum.removed + counts.removed)
@@ -27,7 +27,7 @@ pub(super) fn sum(files: &[ChangedFile]) -> LineCounts {
 }
 
 /// `files` a line each. Those in `misfits` say that they do not fit.
-pub(super) fn listed<'a>(
+pub(crate) fn listed<'a>(
     files: &'a [ChangedFile],
     misfits: &'a [String],
 ) -> impl Iterator<Item = PagePart> + 'a {
@@ -44,7 +44,7 @@ pub(super) fn listed<'a>(
 }
 
 /// Whether the name of any of `files` has `text`, which is in lower case.
-pub(super) fn say(files: &[ChangedFile], text: &str) -> bool {
+pub(crate) fn say(files: &[ChangedFile], text: &str) -> bool {
     files
         .iter()
         .any(|file| file.path.to_lowercase().contains(text))

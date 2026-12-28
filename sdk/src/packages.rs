@@ -6,6 +6,16 @@
 //! a *plugin* extends Servo itself.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+mod admin;
+
+pub use admin::{
+    ListedPackage, PackageAbout, PackageAdmin, PackageAnswers, PackageDifference, PackageFile,
+    PackageFound, PackageGrant, PackageInside, PackageListing, PackageNews, PackageOffer,
+    PackagePart, PackageRun, PackageSetting, PackageShelf, PackageState, PackageUpdate,
+    PackageVariable,
+};
 
 /// The packages that may load, in the order they were installed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +79,7 @@ pub struct Package {
     pub commands: Vec<PackageCommand>,
     pub agents: Vec<PackageAgent>,
     pub servers: Vec<PackageServer>,
+    pub hooks: Vec<PackageHook>,
     /// The folder of the programs that `bash` finds by name, when there are any.
     pub programs: Option<PathBuf>,
 }
@@ -222,6 +233,97 @@ pub enum PackageTransport {
     },
 }
 
+/// A program that is asked when something happens in a session. It can refuse and never
+/// approve, whatever it answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PackageHook {
+    pub event: PackageEvent,
+    /// Whose rules its input and its answer follow.
+    pub dialect: PackageDialect,
+    pub program: PackageProgram,
+    /// What it gets beside [`BASE_ENV`](crate::BASE_ENV).
+    pub env: Vec<(String, PackageValue)>,
+    /// The starts of a session that it is asked at, `startup` or `resume`. It is asked at
+    /// every one when there are none here.
+    pub starts: Vec<String>,
+    /// The command lines that it is asked about, as Claude Code writes such a rule: `git *`.
+    pub only: Option<String>,
+    pub timeout: Duration,
+    /// Whether nothing waits for it, and nobody reads its answer.
+    pub in_background: bool,
+}
+
+impl PackageHook {
+    #[must_use]
+    pub fn new(event: PackageEvent, dialect: PackageDialect, program: PackageProgram) -> Self {
+        Self {
+            event,
+            dialect,
+            program,
+            env: Vec::new(),
+            starts: Vec::new(),
+            only: None,
+            timeout: Duration::from_secs(60),
+            in_background: false,
+        }
+    }
+}
+
+/// What a [`PackageHook`] is asked at, by the name that both formats have for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageEvent {
+    SessionStart,
+    UserPromptSubmit,
+    PreToolUse,
+    PostToolUse,
+    /// After a command that failed, which only Claude Code tells apart.
+    PostToolUseFailure,
+    Stop,
+}
+
+impl PackageEvent {
+    pub const ALL: [Self; 6] = [
+        Self::SessionStart,
+        Self::UserPromptSubmit,
+        Self::PreToolUse,
+        Self::PostToolUse,
+        Self::PostToolUseFailure,
+        Self::Stop,
+    ];
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SessionStart => "SessionStart",
+            Self::UserPromptSubmit => "UserPromptSubmit",
+            Self::PreToolUse => "PreToolUse",
+            Self::PostToolUse => "PostToolUse",
+            Self::PostToolUseFailure => "PostToolUseFailure",
+            Self::Stop => "Stop",
+        }
+    }
+}
+
+/// The format whose rules a [`PackageHook`] was written for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageDialect {
+    Claude,
+    /// The Agent Plugins specification.
+    Standard,
+}
+
+/// What a [`PackageHook`] runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PackageProgram {
+    Direct {
+        program: String,
+        args: Vec<String>,
+    },
+    /// A line that `bash` reads.
+    Shell(String),
+}
+
 /// A text with values in it that are looked up only when a program or a request gets them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PackageValue(pub Vec<PackagePiece>);
@@ -264,6 +366,56 @@ impl std::fmt::Display for PackageValue {
             PackagePiece::Secret(name) => write!(formatter, "(secret {name})"),
         })
     }
+}
+
+/// A `${NAME}` or `${NAME:-default}` in a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Placeholder<'a> {
+    pub name: &'a str,
+    pub default: Option<&'a str>,
+    /// Where it starts, and where the text after it does.
+    pub from: usize,
+    pub to: usize,
+}
+
+/// The placeholders in `text`, in order. Anything else after a `$` is text.
+#[must_use]
+pub fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = text[at..].find("${").map(|start| at + start) {
+        let Some(end) = text[start..].find('}').map(|end| start + end) else {
+            break;
+        };
+        let inner = &text[start + 2..end];
+        let (name, default) = match inner.split_once(":-") {
+            Some((name, default)) => (name, Some(default)),
+            None => (inner, None),
+        };
+        if is_variable(name) {
+            found.push(Placeholder {
+                name,
+                default,
+                from: start,
+                to: end + 1,
+            });
+            at = end + 1;
+        } else {
+            at = start + 2;
+        }
+    }
+    found
+}
+
+/// Whether `name` can be the name of an environment variable.
+#[must_use]
+pub fn is_variable(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]

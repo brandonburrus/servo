@@ -92,6 +92,10 @@ A turn's `UserMessage` comes before its `TurnStart`. `TurnEndHook` gets the turn
 how it ended, also for a turn that was stopped before it started, and `TurnEnd` handlers from
 config run after it.
 
+A `UserMessagePatch` changes the `input`. Its `context` is what the model reads after the message, as the
+plugin's words and not the person's. The terminal shows a line for it, but for a patch with `quiet`, which is
+for a `context` about something the person sees anyway.
+
 `UserMessageInput` holds the `input` and, in `from`, where it came from when it is not the
 owner's own. Never take one with `from` as something the owner asked for. In a `HookPayload`
 the same message has the `source` `outside` and that name in `name`.
@@ -122,10 +126,13 @@ when the host has one. From a hook, `spawn`, `start_child`, `context`,
 It also gives `warn(message, hint)`, which commits a `session.warning` event whose
 `code` is the plugin's id, and `notice(kind, message)`, which commits a neutral
 `session.notice` for an outcome that needs no action. `NoticeKind` is
-`Compaction`, or `Feedback` for a short status. `progress(kind, message)` says
+`Compaction`, `Feedback` for a short status, or `Goal` for the [goals plugin](/reference/built-in-plugins/goals/). `progress(kind, message)` says
 what the plugin is busy with now: it broadcasts a `session.progress` that is
 never logged, and a surface shows it until a notice of the same kind or a warning
 says how it went.
+
+`record(kind, data)` keeps a [`plugin.event`](/reference/servo-events/#pluginevent) in the log, which the
+model never reads. Write facts such as ids in it, and no text from somebody else.
 
 It also gives `session_id()`, `cwd()`, and `info()`, a `SessionView` that the
 host publishes:

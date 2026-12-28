@@ -10,7 +10,7 @@ use reqwest::Url;
 use serde_json::{Map, Value};
 
 use super::contents::{self, Contents, Format, Http, SKILL_FILE, Stdio, Transport, unreadable};
-use super::{PackageError, files, frontmatter, names};
+use super::{PackageError, files, frontmatter, hooks, names};
 
 pub(super) const MANIFEST: &str = "plugin.json";
 const SERVERS: &str = "mcp.json";
@@ -60,6 +60,7 @@ pub(super) fn read(root: &Path, manifest: &str, version: &str) -> Result<Content
     let field = |key| fields.get(key).and_then(Value::as_str).map(str::to_owned);
     contents.version = field("version");
     contents.description = field("description");
+    contents.author = contents::author(&fields);
 
     read_skills(root, &mut contents);
     read_servers(root, version, &mut contents);
@@ -200,16 +201,7 @@ fn stdio(root: &Path, server: &Map<String, Value>) -> Result<Stdio, String> {
     let command = server.get("command").and_then(Value::as_str);
     let command = command.filter(|command| !command.is_empty());
     let command = command.ok_or("it has no command")?;
-    if command.starts_with("./") {
-        let path = files::path_within(command)?;
-        if !root.join(path).is_file() {
-            return Err(format!("its program {command} is not in the package"));
-        }
-    } else if command.contains(['/', '\\']) {
-        return Err(format!(
-            "its command {command} is no name and does not start with ./"
-        ));
-    }
+    check_command(root, command)?;
     let env = texts(server, "env")?;
     if let Some(name) = env
         .keys()
@@ -231,6 +223,21 @@ fn stdio(root: &Path, server: &Map<String, Value>) -> Result<Stdio, String> {
         env,
         cwd,
     })
+}
+
+/// Refuse a command that is neither a name to look for nor a file of the package.
+fn check_command(root: &Path, command: &str) -> Result<(), String> {
+    if command.starts_with("./") {
+        let path = files::path_within(command)?;
+        if !root.join(path).is_file() {
+            return Err(format!("its program {command} is not in the package"));
+        }
+    } else if command.contains(['/', '\\']) {
+        return Err(format!(
+            "its command {command} is no name and does not start with ./"
+        ));
+    }
+    Ok(())
 }
 
 /// Where a server may start: in the package, or in its data folder.
@@ -332,13 +339,10 @@ fn read_hooks(root: &Path, version: &str, contents: &mut Contents) {
         return;
     }
     match enclosed(root, HOOKS, &schema_of(version, "hooks"), "hooks") {
-        Ok(hooks) => {
-            for event in hooks.unwrap_or_default().keys() {
-                contents.skip(format!("the {event} hooks"), NO_HOOKS);
-            }
+        Ok(events) => {
+            let check = |command: &str| check_command(root, command);
+            hooks::add_standard(contents, &events.unwrap_or_default(), &check);
         }
         Err(problem) => contents.skip(HOOKS, problem),
     }
 }
-
-pub(super) const NO_HOOKS: &str = "Servo does not run the hooks of Agent Plugins";

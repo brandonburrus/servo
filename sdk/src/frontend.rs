@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::attachment::Attachment;
-use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
+use crate::browser::{Browser, BrowserCell, BrowserSheets, BrowserSource, Sheet};
 use crate::changes::{ChangeStatus, FileDiff, LineCounts};
 use crate::dictation::Dictation;
 use crate::library::SessionLibrary;
@@ -159,6 +159,9 @@ pub struct FrontendStart {
     pub attachments: Vec<Attachment>,
     /// A line about this start that stays on screen for as long as the surface is open.
     pub notice: Option<String>,
+    /// What happened since the last start, as pieces of one line that goes away with the
+    /// first line that is sent.
+    pub news: Vec<BrowserCell>,
     /// Whether to let the person choose among the sessions of
     /// [`FrontendHost::library`] rather than open one. Until they have, there is no session,
     /// and leaving opens none. A host sets it only when it has a library, and with nothing
@@ -178,6 +181,7 @@ impl FrontendStart {
         with_theme => theme: Theme,
         with_attachments => attachments: Vec<Attachment>,
         with_notice => notice: Option<String>,
+        with_news => news: Vec<BrowserCell>,
         with_sessions => sessions: bool,
     );
 }
@@ -271,6 +275,42 @@ impl EditingMode {
 impl fmt::Display for EditingMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// How the terminal names the keys it teaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum KeyNames {
+    /// The way the keyboards of the platform have it: symbols on a Mac, else words.
+    #[default]
+    Auto,
+    /// Modifiers as Apple's symbols, such as `⌃⇧Up`.
+    Symbols,
+    /// Modifiers in words, such as `Ctrl+Shift+Up`.
+    Words,
+}
+
+impl KeyNames {
+    /// Every way.
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Symbols, Self::Words];
+
+    /// The way a config value names, or `None` when it names none.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|names| names.as_str() == name)
+    }
+
+    /// The name config and an error message spell it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Symbols => "symbols",
+            Self::Words => "words",
+        }
     }
 }
 
@@ -465,6 +505,17 @@ pub struct PromptAdornmentSpan {
     pub text: String,
     /// The semantic palette role it is drawn in.
     pub role: Role,
+    /// The `https` address it leads to, for a surface that can open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// Whether it begins one of several things that the adornment lists. A surface that
+    /// lacks the room for all of them can leave out the last ones and say how many.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item: bool,
+    /// Whether it is the sign of something that goes on. A surface that has one draws its
+    /// own turning sign in place of the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turning: bool,
 }
 
 impl PromptAdornmentSpan {
@@ -474,8 +525,17 @@ impl PromptAdornmentSpan {
         Self {
             text: text.into(),
             role,
+            link: None,
+            item: false,
+            turning: false,
         }
     }
+
+    with_fields!(
+        with_link => link: Option<String>,
+        with_item => item: bool,
+        with_turning => turning: bool,
+    );
 }
 
 /// The live state a prompt adornment renders from.
@@ -550,6 +610,14 @@ pub trait PromptAdornment: Send + Sync {
     /// Defaults to `0`.
     fn order(&self) -> i32 {
         0
+    }
+
+    /// A surface shows `session`, which it says every now and then for as long as it does.
+    ///
+    /// For an adornment that has to look something up, which it does apart from this: a
+    /// surface waits for the answer. Does nothing by default.
+    fn shown(&self, session: &dyn crate::SessionOps) {
+        let _ = session;
     }
 
     /// The spans to draw, or `None` to draw nothing in this state.
@@ -943,6 +1011,22 @@ pub enum PagePart {
         row: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sheet: Option<Sheet>,
+    },
+    /// One of several things on a line, which the person goes through and takes. The command
+    /// is told of it with a [`PageAct`](crate::PageAct) of `action` and `id`.
+    Entry {
+        mark: BrowserCell,
+        /// What it is called, in a column of its own, such as when it was.
+        name: String,
+        /// What there is to say of it. This gives way when there is no room.
+        text: String,
+        /// What is said at the right of the line, such as what it cost.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        value: String,
+        action: String,
+        id: String,
+        /// What taking it does, in a word or two.
+        label: String,
     },
     /// One record of the log, for a surface to lay out or to show as it is stored.
     Record {
@@ -1763,6 +1847,14 @@ pub trait FrontendServices: Send + Sync {
         Err(crate::Error::Invalid(
             "this surface cannot send a turn from a command".to_owned(),
         ))
+    }
+
+    /// [`submit`](Self::submit) `text`, and have the conversation show `line` for it, as if
+    /// the person had typed that. It is for what they filled in after a command that has
+    /// words of its own for the same. The default shows the line of the command.
+    fn submit_as(&self, text: String, line: String) -> Result<()> {
+        let _ = line;
+        self.submit(text)
     }
 
     /// Put `text` in the field the person types in once the command has returned, for them

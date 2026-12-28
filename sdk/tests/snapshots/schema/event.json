@@ -28,6 +28,17 @@
           "description": "The encoder implementation serving `provider`.",
           "type": "string"
         },
+        "automation": {
+          "description": "The automation that started this session. A fork of it was started by a person.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "cwd": {
           "type": "string"
         },
@@ -733,6 +744,10 @@
         "name": {
           "description": "What a person knows the hook by, such as the name of its script.",
           "type": "string"
+        },
+        "quiet": {
+          "description": "Whether only the model needs it, because the owner sees what it is about in\nanother way. A surface shows no line for it.",
+          "type": "boolean"
         },
         "type": {
           "type": "string",
@@ -2444,6 +2459,7 @@
       ]
     },
     {
+      "description": "What a surface shows of a question beside its words.",
       "type": "object",
       "properties": {
         "allow_blank": {
@@ -2463,6 +2479,24 @@
           "type": "boolean",
           "default": false
         },
+        "only_choices": {
+          "description": "Whether the choices are all there is to answer, so that no field offers more.",
+          "type": "boolean"
+        },
+        "own_words": {
+          "description": "Whether the owner may answer in their own words instead of with a choice.",
+          "type": "boolean"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "question": {
           "type": "string"
         },
@@ -2478,6 +2512,13 @@
         "type": {
           "type": "string",
           "const": "question.requested"
+        },
+        "warning": {
+          "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2611,6 +2652,15 @@
             }
           ]
         },
+        "ask_timeout_ms": {
+          "description": "How long a question waits before it is refused, also while somebody is there.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "from": {
           "description": "What started the run, in the words of whoever did.",
           "type": [
@@ -2621,6 +2671,15 @@
         "limits": {
           "description": "What the session and everything below it may spend.",
           "$ref": "#/$defs/SpendLimits"
+        },
+        "max_active_ms": {
+          "description": "How long the run may work, without the time in which a question of it\nwaits for the owner. After a crash it starts over with the session.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         },
         "max_time_ms": {
           "description": "How long the run may take, counted from when it began.",
@@ -3292,6 +3351,25 @@
             "type"
           ]
         }
+      ]
+    },
+    "AutomationRun": {
+      "description": "What a session is a run of, when an automation started it.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "The `id` of the item that started it. Absent for one that a time or a person started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ]
     },
     "BlobRef": {
@@ -4410,6 +4488,117 @@
       "description": "Identifies one question from the model, separate from an approval.",
       "type": "string"
     },
+    "QuestionLine": {
+      "description": "What a [`QuestionSection`] says.",
+      "oneOf": [
+        {
+          "description": "One thing and what it is.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "field"
+            },
+            "value": {
+              "type": "string"
+            },
+            "warns": {
+              "description": "Whether it deserves a second look.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ]
+        },
+        {
+          "description": "Text exactly as it is, of any number of lines.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "Words of Servo's own about the rest.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "note"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "A line that a change adds.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "added"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "A line that a change takes away.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "removed"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "Something that this version does not know.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
     "QuestionOutcome": {
       "description": "How the owner answered a question.",
       "oneOf": [
@@ -4428,6 +4617,53 @@
           "type": "string",
           "const": "cancelled"
         }
+      ]
+    },
+    "QuestionPage": {
+      "description": "The page of a question whose choices are only taken once it was read.\n\nThe last choice is the one that changes nothing. It is selected when the page opens, and\nit can be taken at once. A surface takes the others only after the end of the page was on\nscreen.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "description": "What it is about, on one line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The way to it, such as `Proposed automation` and then its name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "about",
+        "sections"
+      ]
+    },
+    "QuestionSection": {
+      "description": "A part of a [`QuestionPage`] under a title of its own.",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          }
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
       ]
     },
     "QueueId": {

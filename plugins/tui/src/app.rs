@@ -6,23 +6,24 @@
 //! everything here can be tested without either.
 
 use crossterm::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseButton, MouseEvent,
-    MouseEventKind,
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode, MouseEvent, MouseEventKind,
 };
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, Routed};
+use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed};
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
-    EventPayload, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer,
-    PermissionId, QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
+    Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
+    PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply, ReapOutcome,
+    StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
     TranscriptVerbosity, TurnOutcome,
 };
+use servo_agent_sdk::{MemoryCounts, MemoryTouch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::aside::Outcome as AsideOutcome;
+use crate::browser::reading::ReadFirst;
+use crate::clicks::{Clicks, Press};
 use crate::compose::ComposingCall;
 use crate::dictation::Dictating;
 use crate::figures::Lines;
@@ -85,8 +88,8 @@ pub(crate) const WHEEL: usize = 2;
 ///
 /// The mark names the kind and the tone says how much it matters, so neither has
 /// to be inferred from the words: `~` is the machine talking about itself, `?` is
-/// the surface waiting on the person, `▰` is a compaction outcome, and `↵` is a
-/// harness wake.
+/// the surface waiting on the person, `▰` is a compaction outcome, `↵` is a
+/// harness wake, and `◎` is the session's goal.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NoteKind {
     /// The harness talking: what a command did or why it did nothing, a session
@@ -98,6 +101,8 @@ pub(crate) enum NoteKind {
     Compaction,
     /// The harness activated itself, such as when a background job settled.
     Wake,
+    /// What became of the session's goal.
+    Goal(GoalNote),
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -466,8 +471,8 @@ pub(crate) struct Tool {
     pub(crate) mcp_calls: usize,
     /// How many agents this call started, counted as [`Tool::background_jobs`] is.
     pub(crate) agents_started: usize,
-    /// How many agents this call started, waited for, and had an answer from.
-    pub(crate) agents_completed: usize,
+    /// What this call did to memories.
+    pub(crate) memories: Vec<MemoryTouch>,
 }
 
 /// How a command ended.
@@ -516,7 +521,7 @@ impl Tool {
             background_jobs: 0,
             mcp_calls: 0,
             agents_started: 0,
-            agents_completed: 0,
+            memories: Vec::new(),
         }
     }
 
@@ -552,6 +557,16 @@ impl Tool {
             return None;
         };
         servo_agent_sdk::is_skill_name(name).then_some(name)
+    }
+}
+
+impl Tool {
+    /// What this call did to memories, when that is all it did.
+    pub(crate) fn memory_sentence(&self) -> Option<String> {
+        match self.state {
+            ToolState::Ok => servo_agent_sdk::memory_sentence(&self.command, &self.memories),
+            _ => None,
+        }
     }
 }
 
@@ -792,6 +807,8 @@ pub(crate) struct Summary {
     pub(crate) agents_started: usize,
     /// How many agents finished and gave their answer.
     pub(crate) agents_completed: usize,
+    /// What became of memories.
+    pub(crate) memories: MemoryCounts,
 }
 
 impl Summary {
@@ -805,6 +822,7 @@ impl Summary {
             || self.mcp_calls > 0
             || self.agents_started > 0
             || self.agents_completed > 0
+            || !self.memories.is_empty()
     }
 }
 
@@ -837,13 +855,20 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
     for block in blocks {
+        if let Block::Tool(tool) = block {
+            // Whatever became of the rest of the call.
+            tool.memories
+                .iter()
+                .for_each(|touch| summary.memories.add(touch));
+        }
         match block {
             Block::Reply {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
             Block::Tool(tool) if matches!(tool.state, ToolState::Ok | ToolState::Job) => {
-                let mut ordinary = true;
+                let mut ordinary =
+                    tool.memories.is_empty() || !servo_agent_sdk::is_memory_alone(&tool.command);
                 if tool.skill_load().is_some() {
                     summary.skills += 1;
                     ordinary = false;
@@ -860,9 +885,8 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
-                if tool.agents_started + tool.agents_completed > 0 {
+                if tool.agents_started > 0 {
                     summary.agents_started += tool.agents_started;
-                    summary.agents_completed += tool.agents_completed;
                     ordinary = false;
                 }
                 if ordinary {
@@ -896,7 +920,7 @@ pub(crate) fn unit_expandable(
     busy: bool,
     turn_start: usize,
     transcript: TranscriptVerbosity,
-    expanded_group: Option<usize>,
+    open: &Opened,
     unit: Unit,
 ) -> bool {
     match unit {
@@ -905,7 +929,7 @@ pub(crate) fn unit_expandable(
             if transcript == TranscriptVerbosity::Full {
                 return false;
             }
-            if expanded_group == Some(start) {
+            if open.has(Spot::Group(start)) {
                 return true;
             }
             let normal = group_normal_start(blocks, busy, turn_start, unit);
@@ -1001,6 +1025,14 @@ impl Status {
     }
 }
 
+/// Text to put on the clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Copying {
+    pub(crate) text: String,
+    /// What it is, for the line that says how it went: `the reply`.
+    pub(crate) what: &'static str,
+}
+
 /// What a keypress asked the surface to do next.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -1052,8 +1084,8 @@ pub(crate) enum Action {
     Sessions(crate::sessions::Ask),
     /// Do what was decided about messages that wait.
     Queue(editing::Ask),
-    /// Copy an answer that is not in the conversation.
-    Copy(String),
+    /// Copy something from the conversation, or an answer that is not in it.
+    Copy(Copying),
 }
 
 /// The refusals an approval box names, at most.
@@ -1393,6 +1425,8 @@ pub(crate) struct Question {
     pub(crate) choices: Vec<String>,
     pub(crate) multiple: bool,
     pub(crate) allow_blank: bool,
+    /// What stands beside its words.
+    pub(crate) look: QuestionLook,
     pub(crate) answer: Input,
     pub(crate) context: Input,
     /// Whether a choice question's optional context field has the keyboard.
@@ -1401,7 +1435,9 @@ pub(crate) struct Question {
     pub(crate) selected: Vec<bool>,
     /// Whether the person just tried to submit without an answer.
     pub(crate) blank: bool,
-    standing: Standing,
+    /// What has to be read first. It has the whole screen.
+    pub(crate) reading: Option<ReadFirst>,
+    pub(crate) standing: Standing,
 }
 
 impl Question {
@@ -1421,14 +1457,36 @@ impl Question {
             choices,
             multiple,
             allow_blank,
+            look: QuestionLook::default(),
             answer: Input::default(),
             context: Input::default(),
             context_focused: false,
             pick: 0,
             selected,
             blank: false,
+            reading: None,
             standing: Standing::default(),
         }
+    }
+
+    /// Show `look` beside its words.
+    pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
+        self.look = look;
+        self
+    }
+
+    /// Whether an answer can let something through: Servo asks it before it goes on, where
+    /// the model asks for something it wants to know.
+    pub(crate) fn consents(&self) -> bool {
+        self.look.only_choices || self.reading.is_some()
+    }
+
+    /// Ask with `page` over the conversation. What is selected first changes nothing.
+    fn on_page(mut self, page: Option<Box<QuestionPage>>) -> Self {
+        if let Some(page) = page {
+            self.reading = Some(ReadFirst::of(*page, self.choices.clone()));
+        }
+        self
     }
 
     pub(crate) fn is_choice(&self) -> bool {
@@ -1438,6 +1496,9 @@ impl Question {
     /// Move to the next choice, or the next line of a written answer, stopping at
     /// the ends. `None` when there is nothing here for the wheel to move.
     fn wheel(&mut self, down: bool) -> Option<bool> {
+        if let Some(reading) = &self.reading {
+            return Some(reading.scroll_by(down, WHEEL));
+        }
         if self.is_choice() {
             let last = self.choices.len() - 1;
             let next = match down {
@@ -1466,6 +1527,23 @@ pub(crate) struct WaitingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+    look: QuestionLook,
+    page: Option<Box<QuestionPage>>,
+}
+
+impl From<WaitingQuestion> for Question {
+    fn from(asked: WaitingQuestion) -> Self {
+        Self::new(
+            asked.id,
+            asked.text,
+            asked.title,
+            asked.choices,
+            asked.multiple,
+            asked.allow_blank,
+        )
+        .with_look(asked.look)
+        .on_page(asked.page)
+    }
 }
 
 /// Which way a notch of the wheel turns, `true` for down, or `None` for any other
@@ -1603,6 +1681,8 @@ pub(crate) struct App {
     expand: Vec<Range<usize>>,
     /// What stays on screen about this start of the surface, whichever session is shown.
     pub(crate) notice: Option<String>,
+    /// What happened since the last start, until a line is sent.
+    pub(crate) news: Vec<BrowserCell>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1697,6 +1777,8 @@ pub(crate) struct App {
     pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
+    /// How the Markdown of the prompt looks, for the text it was last read in.
+    pub(crate) written: std::cell::RefCell<crate::written::Written>,
     /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
     /// How many ticks the surface has seen, for prompt adornments; unlike the
@@ -1716,6 +1798,14 @@ pub(crate) struct App {
     /// Whether what the session asks stays behind the message that is being written, as it
     /// does in the preview of a session.
     pub(crate) held_back: bool,
+    /// The cursor is in the transcript, and the keyboard with it.
+    pub(crate) browse: Option<Browse>,
+    /// What the next draw brings into the window.
+    pub(crate) reveal: Option<(Spot, Reveal)>,
+    /// What the rows of the last draw hold, for a click.
+    pub(crate) hits: crate::view::Hits,
+    /// Where the last draw put what else takes a click.
+    pub(crate) clicks: Clicks<Press>,
 }
 
 impl std::ops::Deref for App {
@@ -1783,6 +1873,7 @@ impl App {
             numbers: Numbers::default(),
             expand: Vec::new(),
             notice: None,
+            news: Vec::new(),
             unsent: None,
             sending: None,
             reads: Reads::default(),
@@ -1817,6 +1908,7 @@ impl App {
             sessions: None,
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            written: std::cell::RefCell::default(),
             reading: Reading::default(),
             aim: None,
             recall: None,
@@ -1827,6 +1919,10 @@ impl App {
             force_stop_standing: Standing::default(),
             answer_top: None,
             held_back: false,
+            browse: None,
+            reveal: None,
+            hits: Default::default(),
+            clicks: Clicks::default(),
         }
     }
 
@@ -1949,6 +2045,7 @@ impl App {
         self.sending = from.sending.take();
         self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
+        self.news = std::mem::take(&mut from.news);
         self.closed = from.closed;
         self.keep_lines(from);
         self.carry_tips(from);
@@ -2041,6 +2138,7 @@ impl App {
                 self.paste_into_prompt(text);
                 None
             }
+            crossterm::event::Event::Mouse(mouse) => self.startup_mouse(mouse),
             _ => None,
         }?;
         self.startup = None;
@@ -2314,7 +2412,9 @@ impl App {
         self.line_width = settled.line;
         self.screen_height = settled.screen;
         self.furthest = settled.furthest;
-        self.command = settled.command;
+        self.newest = settled.newest;
+        self.hits = settled.hits;
+        self.stands_on(settled.stood);
         self.near_first(settled.near_first);
         if settled.reached {
             self.reaches_aim();
@@ -2350,8 +2450,26 @@ impl App {
         self.touched.clear();
     }
 
-    /// What has the keyboard, which is what the view draws in front.
+    /// What has the keyboard.
     pub(crate) fn front(&self) -> Front {
+        match self.drawn() {
+            // What the session asks waits until the person is done reading.
+            Front::Approval
+            | Front::Leaving
+            | Front::Grant
+            | Front::Permission
+            | Front::Question
+            | Front::ForceStop
+                if self.browses() =>
+            {
+                Front::Prompt
+            }
+            front => front,
+        }
+    }
+
+    /// What the view draws in front, which has the keyboard unless that is in the transcript.
+    pub(crate) fn drawn(&self) -> Front {
         match () {
             () if self.held_back => Front::Prompt,
             () if self.startup.is_some() => Front::Startup,
@@ -2531,16 +2649,8 @@ impl App {
                 Action::None
             }
             crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
+            crate::agents::Outcome::Copy(copying) => Action::Copy(copying),
         }
-    }
-
-    /// Give a click to the `/agents` screen while it is in front, and say what it came to.
-    pub(crate) fn click(&mut self, event: &MouseEvent) -> Option<Action> {
-        if event.kind != MouseEventKind::Down(MouseButton::Left) || self.front() != Front::Agents {
-            return None;
-        }
-        let outcome = self.agents.as_mut()?.click(event);
-        Some(self.agents_said(outcome))
     }
 
     /// What the wheel does. A box that has something to move takes it; otherwise
@@ -2548,10 +2658,6 @@ impl App {
     /// on. Says whether anything moved, so a notch that changed nothing draws no
     /// frame.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
-        if event.kind == MouseEventKind::Down(MouseButton::Left) && self.modal_seen() == Some(true)
-        {
-            return self.modal_click(event);
-        }
         let Some(down) = notch(event) else {
             return false;
         };
@@ -2599,7 +2705,9 @@ impl App {
     /// the choice of an approval, a grant request or a permission question: a scroll nobody meant
     /// must not change what `Enter` grants. Nor does it move a box nobody has seen.
     fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
-        let over_answer = self.answer_top.is_some_and(|top| row >= top);
+        let paged = |question: &Question| question.reading.is_some();
+        let over_answer = self.answer_top.is_some_and(|top| row >= top)
+            || self.front() == Front::Question && self.question.as_ref().is_some_and(paged);
         if let Some(approval) = &self.approval {
             let scrolls = over_answer && approval.max_scroll() > 0 && approval.standing.seen();
             return scrolls.then(|| {
@@ -2754,6 +2862,16 @@ impl App {
             return;
         }
         if matches!(self.front(), Front::Cost | Front::Usage) {
+            return;
+        }
+        if self.browses() {
+            if !self.find_paste(text) {
+                // It is meant for the message.
+                self.ends_browsing();
+                if self.front() == Front::Prompt {
+                    self.paste_into_prompt(text);
+                }
+            }
             return;
         }
         if self.approval.is_some() || self.leaving.is_some() || !self.grants.is_empty() {
@@ -2990,7 +3108,11 @@ impl App {
     /// goes there.
     pub(crate) fn sent_by_command(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
-        self.show_command();
+        match conversation::is_command_with(line, &input.text) {
+            // The message is shown as this line once it is read.
+            true => self.own.held = None,
+            false => drop(self.show_command()),
+        }
         self.enqueue(self.typed(line), input)
     }
 
@@ -3106,6 +3228,7 @@ impl App {
     /// Take what the session opened with off the screen as a line goes to it, once the
     /// person has had it in front of them, and the marks of what they searched for.
     fn put_startup_warnings_away(&mut self) {
+        self.news.clear();
         self.aim = None;
         if self.seen {
             self.clear_startup_warnings();
@@ -3472,10 +3595,10 @@ impl App {
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.ended(Work::Turn, Ending::of_turn(outcome.reason));
         self.last = Some(outcome.reason);
-        self.turn = None;
+        let open = self.turn.take().is_some();
         self.turn_start = self.blocks.end();
         self.status = Status::Idle;
-        self.abandoned();
+        self.abandoned(open);
     }
 
     /// The turn is over, and the session could not say how it went.
@@ -3486,10 +3609,10 @@ impl App {
     pub(crate) fn unreported(&mut self) {
         self.ended(Work::Turn, Ending::Unsaid);
         self.last = Some(TurnReason::Error);
-        self.turn = None;
+        let open = self.turn.take().is_some();
         self.turn_start = self.blocks.end();
         self.status = Status::Idle;
-        self.abandoned();
+        self.abandoned(open);
     }
 
     /// Settle what a turn that ended without saying so left in flight.
@@ -3501,7 +3624,10 @@ impl App {
     /// so the surface would have no word to say over a transcript that does.
     /// Nothing here claims a command succeeded: a block whose end was never
     /// reported shows as stopped, which is the one thing that is known.
-    fn abandoned(&mut self) {
+    ///
+    /// `open` says that the turn's end never arrived. A turn that did end took its questions
+    /// with it, so one that is up now was asked after it, by a plugin, and still waits.
+    fn abandoned(&mut self, open: bool) {
         if let Some(at) = self.reply.take() {
             self.mark(at);
             if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
@@ -3525,7 +3651,9 @@ impl App {
             self.stand_permission();
         }
         self.drop_call_permissions();
-        self.clear_questions();
+        if open {
+            self.clear_questions();
+        }
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.
@@ -3655,6 +3783,9 @@ impl App {
             }
             return Action::None;
         }
+        if self.browses() && self.front() == Front::Prompt {
+            return self.browse_key(&keymap, &key);
+        }
         // In the order of [`Front`]: whichever box is on top is the one that answers, and
         // what it does not take is dropped rather than passed to the view behind it.
         if let Some(approval) = &self.approval {
@@ -3715,6 +3846,7 @@ impl App {
                     Action::None
                 }
                 crate::sessions::Outcome::Ask(ask) => Action::Sessions(ask),
+                crate::sessions::Outcome::Copy(copying) => Action::Copy(copying),
             };
         }
         if self.force_stop {
@@ -3741,7 +3873,12 @@ impl App {
                     self.aside_note = Some("Stopped the side question".to_owned());
                 }
                 AsideOutcome::Close | AsideOutcome::Stop => self.put_aside_away(),
-                AsideOutcome::Copy(text) => return Action::Copy(text),
+                AsideOutcome::Copy(text) => {
+                    return Action::Copy(Copying {
+                        text,
+                        what: "the answer",
+                    });
+                }
                 AsideOutcome::Insert(text) => {
                     self.put_aside_away();
                     self.input.accept_dictation();
@@ -3785,6 +3922,13 @@ impl App {
             }
             return Action::None;
         }
+        if self
+            .question
+            .as_ref()
+            .is_some_and(|question| question.reading.is_some())
+        {
+            return self.reading_key(keymap, key, settled);
+        }
         if self.scroll_behind(keymap, key, Context::Question) {
             return Action::None;
         }
@@ -3799,7 +3943,9 @@ impl App {
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            if let Some(question) = &mut self.question {
+            if let Some(question) = &mut self.question
+                && !question.look.only_choices
+            {
                 question.context_focused = !question.context_focused;
             }
             return Action::None;
@@ -3909,6 +4055,43 @@ impl App {
                 _ => Action::None,
             },
         }
+    }
+
+    /// A key while the question on screen has a page.
+    fn reading_key(&mut self, keymap: &Keymap, key: &KeyEvent, settled: bool) -> Action {
+        match keymap.question(key) {
+            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => {
+                return match settled {
+                    true => self.submit_reading(),
+                    false => Action::None,
+                };
+            }
+            Some(KeyAction::QuestionDecline | KeyAction::Cancel) => {
+                return self.decline_question();
+            }
+            Some(KeyAction::Interrupt) => {
+                if self.status.busy() {
+                    self.status = Status::Stopping;
+                    return Action::Interrupt;
+                }
+            }
+            _ => {
+                let question = self.question.as_ref();
+                if let Some(reading) = question.and_then(|question| question.reading.as_ref()) {
+                    reading.key(keymap, key);
+                }
+            }
+        }
+        Action::None
+    }
+
+    fn submit_reading(&mut self) -> Action {
+        if let Some(question) = &mut self.question
+            && let Some(reading) = &question.reading
+        {
+            question.pick = reading.pick();
+        }
+        self.submit_question()
     }
 
     fn move_question_pick(&mut self, down: bool) {
@@ -4183,6 +4366,9 @@ impl App {
     /// What a key of the field or the transcript does, once nothing in front of
     /// them has taken it.
     pub(crate) fn route(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
+        if self.browses() {
+            return self.browse_key(keymap, key);
+        }
         if self.recalling().is_some() {
             self.recall_prompts_key(keymap, key);
             return Action::None;
@@ -4389,7 +4575,7 @@ impl App {
                 self.force_stop_standing = Standing::default();
             }
             KeyAction::Cancel => self.collapse(),
-            KeyAction::ToggleOutput => self.toggle_output(),
+            KeyAction::Browse => self.begins_browsing(),
             // Scrolling, in the three steps a reader reaches for: a page for the
             // whole screen, half of one for the arrow with a shift, and a single
             // row for the same gesture with a control. A hand on the vim keys pages
@@ -4448,6 +4634,18 @@ impl App {
             | KeyAction::AsidePageDown
             | KeyAction::AsideTop
             | KeyAction::AsideBottom
+            | KeyAction::BrowsePrevious
+            | KeyAction::BrowseNext
+            | KeyAction::BrowsePreviousMessage
+            | KeyAction::BrowseNextMessage
+            | KeyAction::BrowseToggle
+            | KeyAction::BrowseOpen
+            | KeyAction::BrowseClose
+            | KeyAction::BrowseCopy
+            | KeyAction::BrowseFind
+            | KeyAction::BrowseNextMatch
+            | KeyAction::BrowsePreviousMatch
+            | KeyAction::BrowseBack
             | KeyAction::QuestionSubmit
             | KeyAction::QuestionNewline
             | KeyAction::QuestionDecline
@@ -4540,95 +4738,10 @@ impl App {
         Action::None
     }
 
-    /// Open or close the block the transcript is showing.
-    ///
-    /// One block, not every block: opening the whole session's output at once
-    /// scrolled away the turn the reader was looking at. The draw names the
-    /// newest expandable block on the screen, so a reader scrolled back to an
-    /// earlier reply or command opens that one, and opening it closes whatever
-    /// was open before. The block that opens reads the end of its capture, which
-    /// is the part a failure is in.
-    fn toggle_output(&mut self) {
-        let Some(at) = self.command else {
-            return;
-        };
-        let Some(unit) = units(self.blocks.all(), self.transcript)
-            .into_iter()
-            .find(|unit| unit.start() == at)
-        else {
-            return;
-        };
-        if let Unit::Group { start, .. } = unit {
-            if self.expanded_group == Some(start) {
-                self.expanded_group = None;
-                self.touch(start);
-                self.refresh_frozen();
-                return;
-            }
-            if !unit_expandable(
-                self.blocks.all(),
-                self.status.busy(),
-                self.turn_start,
-                self.transcript,
-                self.expanded_group,
-                unit,
-            ) {
-                return;
-            }
-            self.collapse_expanded();
-            self.touch(start);
-            self.expanded_group = Some(start);
-            self.refresh_frozen();
-            return;
-        }
-        let Some(at) = self
-            .command
-            .filter(|&at| self.blocks.get(at).is_some_and(expandable))
-        else {
-            return;
-        };
-        let open = match self.blocks.get(at) {
-            Some(Block::Tool(tool)) => tool.expanded,
-            Some(Block::Report { expanded, .. }) => *expanded,
-            Some(Block::Reply { .. }) => self.expanded_reply == Some(at),
-            _ => false,
-        };
-        if open {
-            match self.blocks.get_mut(at) {
-                Some(Block::Tool(tool)) => tool.expanded = false,
-                Some(Block::Report { expanded, .. }) => *expanded = false,
-                Some(Block::Reply { .. }) => self.expanded_reply = None,
-                _ => {}
-            }
-            self.touch(at);
-            self.refresh_frozen();
-            return;
-        }
-        self.collapse_expanded();
-        self.touch(at);
-        match self.blocks.get_mut(at) {
-            Some(Block::Tool(tool)) => {
-                tool.expanded = true;
-                if !tool.output_whole
-                    && let Some(path) = &tool.output_path
-                    && let Some((more, read_whole)) = read_tail(path, EXPAND)
-                {
-                    tool.output = more;
-                    tool.output_whole = read_whole;
-                }
-            }
-            Some(Block::Report { expanded, .. }) => *expanded = true,
-            Some(Block::Reply { .. }) => self.expanded_reply = Some(at),
-            _ => {}
-        }
-        self.refresh_frozen();
-    }
-
-    /// Close every expanded block, which is what escape does before a new one
-    /// opens.
-    fn collapse_expanded(&mut self) {
+    /// Close every block that is open, which is what escape does.
+    fn collapse(&mut self) {
         self.closes_all();
-        let mut closed = Vec::new();
+        let mut closed = Arc::make_mut(&mut self.open).clear();
         for (at, block) in self.blocks.numbered_mut() {
             if let Block::Tool(Tool { expanded, .. }) | Block::Report { expanded, .. } = block
                 && std::mem::take(expanded)
@@ -4636,19 +4749,12 @@ impl App {
                 closed.push(at);
             }
         }
-        closed.extend(self.expanded_reply.take());
-        closed.extend(self.expanded_group.take());
         if !closed.is_empty() {
             for at in closed {
                 self.touch(at);
             }
             self.refresh_frozen();
         }
-    }
-
-    /// Close every expanded block, which is what escape does.
-    fn collapse(&mut self) {
-        self.collapse_expanded();
     }
 }
 
@@ -4680,13 +4786,8 @@ fn cwd() -> String {
 /// A path as the title row shows it, with the home directory as `~`. A name in it may
 /// come from a repository, so nothing in it can reorder the row or drive the terminal.
 pub(crate) fn shorten(path: &Path) -> String {
-    let rest = std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok());
-    let shown = match rest {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    };
-    display_safe(&shown).into_owned()
+    let home = servo_agent_sdk::home_dir();
+    display_safe(&servo_agent_sdk::shown_path(path, home.as_deref())).into_owned()
 }
 
 /// The branch the working tree the surface was started in is on.
@@ -4892,15 +4993,20 @@ mod agent_steps;
 mod aim;
 pub(crate) mod attaching;
 mod blocks;
+mod browse;
+pub(crate) mod clicking;
 mod conversation;
 pub(crate) mod editing;
 pub(crate) mod grant;
 pub(crate) mod modal;
 mod older;
+mod open;
 pub(crate) use aim::Aimed;
+pub(crate) use browse::{Browse, Reveal, Stood};
 #[cfg(test)]
 pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
+pub(crate) use open::{Opened, Spot};
 pub(crate) mod permission;
 mod queue;
 pub(crate) mod recall;

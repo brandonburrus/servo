@@ -14,7 +14,7 @@ use servo_agent_core::{
     project_config_files,
 };
 use servo_agent_sdk::protocol::rpc::TrustNeed;
-use servo_agent_sdk::{StartupQuestion, Warning};
+use servo_agent_sdk::{PROJECT_MCP_FILE, StartupQuestion, Warning};
 
 use crate::app;
 use crate::args::{Fail, TrustArgs};
@@ -89,7 +89,7 @@ impl Question {
             }
             let store = TrustStore::for_env(&self.sources.env).map_err(trust_fail)?;
             store.grant(&current).map_err(trust_fail)?;
-            // Walked again by this read, not taken for what was just granted: a config
+            // Searched in full by this read, not taken for what was just granted: a config
             // written since that walk is not the one that was accepted.
             let loaded = read_answered(&self.sources, ProjectConfigPolicy::RequireTrust)?;
             return Ok(Decision::Continue {
@@ -124,12 +124,19 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
     Ok(inspect(sources)?.question)
 }
 
+/// Whether the project at `cwd` has anything that needs the owner's trust.
+pub(crate) fn asks_about(cwd: &Path) -> bool {
+    in_repository(cwd)
+        || !project_config_files(cwd).is_empty()
+        || cwd.join(PROJECT_MCP_FILE).is_file()
+}
+
 pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
     let mut reviewed = sources.clone();
     match LoadedConfig::read_reviewed(&mut reviewed) {
         Ok(loaded) => {
             let setup = loaded.prompt_setup();
-            if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
+            if !asks_about(&sources.cwd) {
                 return Ok(Inspection {
                     question: None,
                     loaded,
@@ -213,8 +220,8 @@ fn read_under(sources: &Sources, policy: ProjectConfigPolicy) -> Result<LoadedCo
 /// Read what an answer decided on, holding the review it was read under whether or not the
 /// config needed one: the first session may be opened in another process, which is given it.
 fn read_answered(sources: &Sources, policy: ProjectConfigPolicy) -> Result<LoadedConfig, Fail> {
-    LoadedConfig::read_reviewed(&mut sources.clone().with_project_config(policy))
-        .map_err(app::fail_from)
+    let sources = sources.clone().with_project_config(policy);
+    LoadedConfig::read_reviewed(&mut sources.searched_in_full()).map_err(app::fail_from)
 }
 
 fn decline(

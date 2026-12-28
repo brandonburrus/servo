@@ -289,7 +289,7 @@ sent. The fields were checked against each vendor's documentation on 2026-12-24.
 | `model.request` records those and the digest, and `thinking.dropped` is a new event | A resume has to decide the same way |
 | `ProviderFactory` can list models | [ADR-0053](../adr/0053-discover-models-and-capabilities.md) |
 | `caching.ttl` in config | Above |
-| A provider's error can state its kind, and `ErrorKind` gains `rate_limit`, `overloaded`, `server`, `invalid_key`, and `invalid_request` | Only the provider can read an API's own codes. `ApiError.error_kind` carries it, so a provider plugin can state one too |
+| A provider's error can state its kind, and `ErrorKind` gains `rate_limit`, `overloaded`, `server`, `invalid_key`, `no_model`, and `invalid_request` | Only the provider can read an API's own codes. `ApiError.error_kind` carries it, so a provider plugin can state one too |
 
 **The first two changed published types** and are made: the text and reasoning variants of
 `AssistantBlock` and `ModelDelta` hold structs, so a later field breaks no plugin. The third can be
@@ -314,6 +314,7 @@ use. `chat_completions` does the same, by the words gateways copy from the APIs 
 | `quota` | `billing_error`, or `enforced_spend_limit_reached` | `credit_balance_exhausted`, a spend or usage limit, `billing_not_active` | `payment_required`, `quota_exceeded` | 402 |
 | `context_length` | `invalid_request_error` that says the prompt is too long, or 413 | `context_length_exceeded` | Not documented | Not told apart from `server` ([above](#generate_content)) |
 | `server` | Any other 5xx | Same | Same | Same |
+| `no_model` | 404 with `not_found_error` | 404 with `model_not_found` or `not_found_error` | 404 with `model_not_found` | 404 with `NOT_FOUND` |
 | `invalid_request` | Any other 4xx | Same | Same | Same |
 
 - **The API's own code decides over the status.** A 429 also means that there is no credit, and

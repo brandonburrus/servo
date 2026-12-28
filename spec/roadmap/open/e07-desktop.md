@@ -19,15 +19,17 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S722** — Show every session in a sidebar, with those that need the owner first, then those pinned, then grouped by workspace or by status, with filters and the pull request of each branch, in windows and tabs, where closing one stops nothing.
   - [ ] **S723** — Show and drive the whole conversation: steering, waiting messages, slash commands, completion, search, buttons that help after a failed turn, questions with their choices on a card, and approvals that show the rule they would save and that no stray key can answer.
   - [ ] **S188** — Attach files by drop and paste, and show pictures.
-  - [ ] **S323** — Show changes under the list of files, in the panel or the whole window, with hunks, colors, and one or two columns, comment on lines, and show the tree of agents and the background jobs.
+  - [ ] **S323** — Show changes beside a tree of the files, in the panel or the whole window, with hunks, colors, and one or two columns, comment on lines, and show the tree of agents and the background jobs.
   - [ ] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change.
   - [ ] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project.
   - [ ] **S872** — Find sessions, files, commands, and settings from one field with a shortcut.
   - [ ] **S873** — Dictate into the message field with the voice plugin.
   - [ ] **S874** — Change every setting of Servo and of the app in a settings window, with one page for each workspace that holds all about it: its look, what its `.servo.json` sets, and the project's own agents, skills, and MCP servers.
   - [ ] **S883** — Offer signing in to GitHub as a step of the first start that can be left out, show the pull requests of each branch with it, and hide them without it.
-  - [ ] **S963** — Open several terminals for each session in the panel, which go on while others are in view, and attach their output, with nothing of them seen by Servo otherwise ([ADR-0134](../../adr/0134-terminals-in-the-mac-app-are-the-owners.md)).
-  - [ ] **S966** — Show the repository's pull requests in the panel, and one with its checks, reviews, comments, and files. Hand a failed check or a comment to the session, and start a session from one.
+  - [ ] **S976** — Open several terminals for each session in the panel, which go on while others are in view, and attach their output, with nothing of them seen by Servo otherwise ([ADR-0136](../../adr/0136-terminals-in-the-mac-app-are-the-owners.md)).
+  - [ ] **S978** — Show the repository's pull requests in the panel, and one with its checks, reviews, comments, and files. Hand a failed check or a comment to the session, and start a session from one.
+  - [ ] **S979** — Show all sessions, or those of one workspace, on a page with a search, filters, and groups, and act on several at once. Hide the terminal's sessions until the owner asks for them.
+  - [ ] **S980** — Add, look at, update, and remove Agent Plugins and MCP servers in the settings, with everything that config has for a server.
   - [ ] **S881** — Show what a session cost and the budget it has, what undoing would change, side questions, and the backup model at work. Fork with a choice of files, bring a fork's changes over, archive, export, and delete a session, and show what storage takes and what is new.
   - [ ] **S879** — Draw GitHub's Markdown with `mermaid` diagrams in replies and in files, which open formatted or as source.
   - [ ] **S724** — Notify the owner with actions, where a command that is shown whole and stays in the sandbox can be approved once.

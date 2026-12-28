@@ -345,6 +345,7 @@ impl<'a> Observation<'a> {
                 handler,
                 name,
                 content,
+                quiet: _,
             } => new("hook.context", LogLevel::Info)
                 .log("msg_id", msg_id.as_str())
                 .log("event", event.as_str())

@@ -2,8 +2,8 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
-    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, outside_words, skill_turns,
-    split_mentions, wake_caption,
+    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
+    memory_touches, outside_words, skill_turns, split_mentions, wake_caption,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -32,9 +32,12 @@ pub(crate) struct Conversation {
     pub(crate) status: Status,
     /// What waits for the session to read it.
     pub(crate) queue: Queue,
-    pub(crate) expanded_reply: Option<usize>,
-    pub(crate) expanded_group: Option<usize>,
-    pub(crate) command: Option<usize>,
+    /// The thoughts and the folded work that the person opened.
+    pub(crate) open: Arc<Opened>,
+    /// The newest item the last draw showed, which is where the cursor starts.
+    pub(crate) newest: Option<Spot>,
+    /// The item the cursor is on, while it is in the transcript.
+    pub(crate) cursor: Option<Spot>,
     pub(crate) transcript: TranscriptVerbosity,
     pub(crate) frozen: Option<crate::view::Snapshot>,
     pub(crate) frozen_high: usize,
@@ -124,8 +127,6 @@ pub(crate) enum Nested {
     JobStart,
     McpCall,
     AgentStart,
-    /// One that waits for the agent and prints its answer.
-    AgentRun,
 }
 
 impl Nested {
@@ -137,11 +138,7 @@ impl Nested {
             return Some(Self::JobStart);
         }
         if name == "agent" && !help {
-            return match first.as_str() {
-                "start" => Some(Self::AgentStart),
-                "run" => Some(Self::AgentRun),
-                _ => None,
-            };
+            return (first == "start").then_some(Self::AgentStart);
         }
         // Listing a server's tools, searching them, and reading one's help call
         // nothing on the server.
@@ -204,6 +201,15 @@ impl Own {
     }
 }
 
+/// Whether `line` is a command that has all of `message` after its name, so that showing the
+/// line shows the message.
+pub(crate) fn is_command_with(line: &str, message: &str) -> bool {
+    let after = line
+        .strip_prefix('/')
+        .and_then(|line| line.split_once(char::is_whitespace));
+    !message.trim().is_empty() && after.is_some_and(|(_, words)| words.trim() == message.trim())
+}
+
 impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
@@ -218,9 +224,9 @@ impl Conversation {
             usage: None,
             status: Status::Idle,
             queue: Queue::default(),
-            expanded_reply: None,
-            expanded_group: None,
-            command: None,
+            open: Arc::default(),
+            newest: None,
+            cursor: None,
             transcript: TranscriptVerbosity::default(),
             frozen: None,
             frozen_high: 0,
@@ -648,7 +654,8 @@ impl Conversation {
                 Self::safe(reason);
             }
             EventPayload::SessionRenamed { title, .. } => Self::safe(title),
-            EventPayload::UserMessage { content, .. } => {
+            EventPayload::UserMessage { content, typed, .. } => {
+                Self::safe_option(typed);
                 for part in content {
                     Self::safe_content(part);
                 }
@@ -807,6 +814,7 @@ impl Conversation {
                 question,
                 title,
                 choices,
+                // The page spells out what a terminal would act on, and does not take it out.
                 ..
             } => {
                 Self::safe(question);
@@ -941,6 +949,8 @@ impl Conversation {
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::HookContext { quiet: true, .. } => false,
+            EventPayload::HookContext { handler, .. } if is_opening_text(&handler) => false,
             EventPayload::HookContext {
                 event,
                 name,
@@ -949,6 +959,7 @@ impl Conversation {
             } => self.hook_context(event, &name, &content),
             EventPayload::UserMessage {
                 msg_id,
+                typed,
                 steered,
                 queue_id,
                 ..
@@ -956,7 +967,7 @@ impl Conversation {
                 self.heard.push(msg_id);
                 let listed = queue_id.is_some();
                 self.queue.heard(queue_id, steered);
-                self.user_message(change, steered, listed)
+                self.user_message(change, typed.as_deref(), steered, listed)
             }
             EventPayload::OutsideMessage {
                 msg_id,
@@ -1058,8 +1069,24 @@ impl Conversation {
                 self.tool_output(&call_id, &data)
             }
             EventPayload::ToolFinished {
-                call_id, outcome, ..
-            } => self.tool_finished(&call_id, outcome, person),
+                call_id,
+                outcome,
+                annotations,
+                ..
+            } => {
+                let mut memories = memory_touches(&annotations);
+                for memory in &mut memories {
+                    Self::safe(&mut memory.name);
+                    Self::safe(&mut memory.about);
+                }
+                if !memories.is_empty()
+                    && let Some(at) = self.tool(&call_id)
+                    && let Some(Block::Tool(tool)) = self.blocks.get_mut(at)
+                {
+                    tool.memories = memories;
+                }
+                self.tool_finished(&call_id, outcome, person)
+            }
             // A session that was closed mid-turn leaves a process group behind,
             // and the next surface to open it either stopped it or could not say
             // it did. Both are worth a line: the second one may still be changing
@@ -1229,6 +1256,14 @@ impl Conversation {
                 self.feedback(message);
                 true
             }
+            EventPayload::Notice {
+                kind: NoticeKind::Goal(note),
+                message,
+                ..
+            } => {
+                self.goal(note, message);
+                true
+            }
             EventPayload::Notice { .. } => false,
             EventPayload::Transient(TransientPayload::Progress {
                 kind: NoticeKind::Compaction,
@@ -1304,6 +1339,9 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                look,
+                page,
+                ..
             } => self.question_requested(
                 &call_id,
                 WaitingQuestion {
@@ -1313,6 +1351,8 @@ impl Conversation {
                     choices,
                     multiple,
                     allow_blank,
+                    look,
+                    page,
                 },
             ),
             EventPayload::QuestionResolved { question_id, .. } => {
@@ -1437,7 +1477,14 @@ impl Conversation {
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
-    fn user_message(&mut self, change: Change, steered: bool, listed: bool) -> bool {
+    /// A message of the person's, for which they may have typed `line`.
+    fn user_message(
+        &mut self,
+        change: Change,
+        line: Option<&str>,
+        steered: bool,
+        listed: bool,
+    ) -> bool {
         let content = match self.appended(change) {
             Some(Message::User { content, .. }) => content.clone(),
             _ => return false,
@@ -1474,12 +1521,15 @@ impl Conversation {
         } else if !typed.trim().is_empty() || !attachments.is_empty() {
             // A message of files alone is still a turn: dropping it
             // would leave the reply that answers it with nothing above.
+            // One line for a command and the message that it is.
+            let line = line.filter(|line| is_command_with(line, &typed));
+            let name = line.map(|line| line.find(char::is_whitespace).unwrap_or(line.len()));
             self.push_block(Block::User {
-                text: typed,
+                text: line.map_or(typed, str::to_owned),
                 ran: true,
                 files,
                 attachments,
-                marks: Vec::new(),
+                marks: name.map(|end| 0..end).into_iter().collect(),
                 agents: Vec::new(),
             });
         }
@@ -2021,36 +2071,14 @@ impl Conversation {
 
     /// Ask the owner now, or queue the question behind what is on screen.
     fn question_requested(&mut self, call_id: &CallId, asked: WaitingQuestion) -> bool {
-        let WaitingQuestion {
-            id: question_id,
-            text: question,
-            title,
-            choices,
-            multiple,
-            allow_blank,
-        } = asked;
         let counted = self.count_question(call_id);
         if self.replaying {
             return counted;
         }
         if self.question.is_none() && self.approval.is_none() {
-            self.question = Some(Question::new(
-                question_id,
-                question,
-                title,
-                choices,
-                multiple,
-                allow_blank,
-            ));
+            self.question = Some(asked.into());
         } else {
-            self.questions.push_back(WaitingQuestion {
-                id: question_id,
-                text: question,
-                title,
-                choices,
-                multiple,
-                allow_blank,
-            });
+            self.questions.push_back(asked);
         }
         true
     }
@@ -2101,14 +2129,7 @@ impl Conversation {
             return;
         }
         if let Some(next) = self.questions.pop_front() {
-            self.question = Some(Question::new(
-                next.id,
-                next.text,
-                next.title,
-                next.choices,
-                next.multiple,
-                next.allow_blank,
-            ));
+            self.question = Some(next.into());
         }
     }
 
@@ -2141,7 +2162,6 @@ impl Conversation {
             Nested::JobStart => tool.background_jobs += 1,
             Nested::McpCall => tool.mcp_calls += 1,
             Nested::AgentStart => tool.agents_started += 1,
-            Nested::AgentRun => tool.agents_completed += 1,
         }
         self.touch(at);
         true
@@ -2335,7 +2355,7 @@ impl Conversation {
                     background_jobs: 0,
                     mcp_calls: 0,
                     agents_started: 0,
-                    agents_completed: 0,
+                    memories: Vec::new(),
                 }));
                 self.mark(self.blocks.end());
                 true
@@ -2390,13 +2410,9 @@ impl Conversation {
         let group = group_start_at(self.blocks.all(), self.transcript, at);
         let removed = self.blocks.remove(at);
         self.reply = shifted(self.reply, at);
-        self.expanded_reply = shifted(self.expanded_reply, at);
-        if self.expanded_group == Some(at) {
-            self.expanded_group = None;
-        } else {
-            self.expanded_group = shifted(self.expanded_group, at);
-        }
-        self.command = shifted(self.command, at);
+        Arc::make_mut(&mut self.open).shift(at);
+        self.newest = self.newest.and_then(|item| item.shifted(at));
+        self.cursor = self.cursor.and_then(|item| item.shifted(at));
         self.compacting.shift(at);
         self.said.shift(at);
         self.own.shift(at);
@@ -2445,11 +2461,7 @@ impl Conversation {
             return;
         }
         self.mark(at);
-        let in_group = self.expanded_group.is_some_and(|start| {
-            units(self.blocks.all(), self.transcript).iter().any(|unit| {
-                matches!(unit, Unit::Group { start: group, end } if *group == start && *group <= at && at < *end)
-            })
-        });
+        let group = Spot::Group(group_start_at(self.blocks.all(), self.transcript, at));
         if at + 1 == self.blocks.end() {
             self.remove_block(at);
         } else if let Some(Block::Reply {
@@ -2471,16 +2483,9 @@ impl Conversation {
             *thinking = false;
             *running = false;
             // A reply with no reasoning is not open to `Ctrl+O` any more.
-            if self.expanded_reply == Some(at) {
-                self.expanded_reply = None;
-            }
-            if self.command == Some(at) {
-                self.command = None;
-            }
+            Arc::make_mut(&mut self.open).set(Spot::Block(at), false);
         }
-        if in_group {
-            self.expanded_group = None;
-        }
+        Arc::make_mut(&mut self.open).set(group, false);
     }
 
     /// Where the reply being written goes, appending one when it is not open.
@@ -2536,6 +2541,11 @@ impl Conversation {
     /// command stopped — rather than anything the person has to act on.
     pub(crate) fn feedback(&mut self, text: impl Into<String>) {
         self.note(NoteKind::Feedback, text);
+    }
+
+    /// What became of the session's goal.
+    pub(crate) fn goal(&mut self, note: GoalNote, text: impl Into<String>) {
+        self.note(NoteKind::Goal(note), text);
     }
 
     /// A compaction is running: one note, which its outcome takes the place of.

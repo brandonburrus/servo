@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 use crate::mention::{GithubState, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
-    CallId, ContentPart, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint, MsgId,
-    PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionOutcome, QueueId,
-    QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
+    CallId, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint,
+    MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook,
+    QuestionOutcome, QuestionPage, QueueId, QueuedInput, SessionId, StoppedBy, TurnId, TurnReason,
+    UnsentInput,
 };
+use crate::protocol::{MemoryCounts, MemoryTouch};
 
 /// How many blocks a page has when nobody says.
 pub const VIEW_LIMIT: usize = 200;
@@ -217,6 +219,9 @@ pub struct Counts {
     pub commands: u64,
     #[serde(skip_serializing_if = "is_zero")]
     pub skills: u64,
+    /// What became of memories.
+    #[serde(skip_serializing_if = "MemoryCounts::is_empty")]
+    pub memories: MemoryCounts,
     /// Questions that a command asked the owner.
     #[serde(skip_serializing_if = "is_zero")]
     pub questions: u64,
@@ -481,6 +486,9 @@ pub struct CommandBlock {
     /// The first of the Servo commands that it ran, such as those of an MCP server.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub servo: Vec<ServoCommand>,
+    /// What it did to memories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memories: Vec<MemoryTouch>,
 }
 
 /// How far a command is, or how it ended.
@@ -632,6 +640,15 @@ pub struct QuestionBlock {
     pub multiple: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_blank: bool,
+    /// Whether the owner may answer in their own words instead of with a choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_words: bool,
+    #[serde(flatten)]
+    pub look: QuestionLook,
+    /// What has to be read before it can be answered. The last of `choices` then changes
+    /// nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<QuestionPage>,
     /// Absent while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<QuestionOutcome>,
@@ -649,6 +666,9 @@ impl QuestionBlock {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            own_words: false,
+            look: QuestionLook::default(),
+            page: None,
             outcome: None,
         }
     }
@@ -823,6 +843,16 @@ pub struct WarningBlock {
 pub struct FailureBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// What went wrong with the model, in the words of `error_kind` in `model.error`:
+    /// `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`,
+    /// `no_model`, and others. Absent when it was not the model that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<ErrorKind>,
+    /// The provider and the model that it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Whether the same message can go through when it is sent again as it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retryable: bool,

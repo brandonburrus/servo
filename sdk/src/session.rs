@@ -24,8 +24,9 @@ use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayl
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
     ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision, GrantId, ModelRole,
-    PermissionId, PermissionMode, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort,
-    SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
+    PermissionId, PermissionMode, QuestionId, QuestionReply, QuestionRequest, QueueId, QueuedInput,
+    ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason,
+    UnsentInput,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -35,7 +36,9 @@ use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result};
+use crate::{
+    GlobCheck, PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result,
+};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -104,10 +107,6 @@ pub struct ChildSpec {
     /// session asks counts.
     #[serde(default)]
     pub max_running: Option<usize>,
-    /// The caller waits for the agent and takes its answer itself, so nothing is
-    /// delivered.
-    #[serde(default)]
-    pub awaited: bool,
 }
 
 impl ChildSpec {
@@ -134,7 +133,6 @@ impl ChildSpec {
             allow_unenforced_read_only: false,
             limits: SpendLimits::default(),
             max_running: None,
-            awaited: false,
         }
     }
 
@@ -150,7 +148,6 @@ impl ChildSpec {
         with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
         with_limits => limits: SpendLimits,
         with_max_running => max_running: Option<usize>,
-        with_awaited => awaited: bool,
     );
 
     /// Run the child on a system prompt of its own.
@@ -240,6 +237,23 @@ impl Activity {
         with_last => last: Option<Arc<TurnOutcome>>,
         with_surfaces => surfaces: Option<usize>,
     );
+}
+
+/// Whose work a session's running turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WorkOrigin {
+    /// The owner's, in a session that they started.
+    Owner,
+    /// An agent's, in a session that another session started.
+    Agent,
+    /// A `servo run` that a command of another session started.
+    Nested,
+    /// An automation's, in a run that a time started.
+    Automation,
+    /// Text from somewhere else, such as an issue, is part of the turn, or a plugin
+    /// started it.
+    Outside,
 }
 
 /// Read-only facts about a session.
@@ -362,6 +376,11 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo {
         ReasoningInfo::default()
     }
+    /// The automation whose run this session is, when it is one and the handle can say.
+    /// Nobody is there then, until the owner comes to see it.
+    fn automation(&self) -> Option<crate::AutomationRun> {
+        None
+    }
     /// What a listing calls the session: the name a person gave it, else a generated
     /// one, else the first line of its first message. A handle that cannot say, and a
     /// session with nothing in it, answers `None`.
@@ -393,6 +412,12 @@ pub trait SessionOps: SessionRef {
     /// session mailbox, which would refuse the reentrant call.
     async fn fire_hook(&self, _payload: HookPayload) -> HookOutcome {
         HookOutcome::Continue
+    }
+
+    /// The context that the hooks of `plugin` get in this session, for a part of that plugin
+    /// that is no hook, such as its slash command. `None` for a handle that has none.
+    fn plugin_ctx(&self, _plugin: &str) -> Option<crate::SessionCtx> {
+        None
     }
 
     /// Ask the session to resolve an MCP elicitation request from inside a
@@ -457,6 +482,10 @@ pub trait SessionOps: SessionRef {
     fn read_only(&self) -> bool {
         false
     }
+    /// Whose work the running turn is, or `None` for a handle that cannot say.
+    fn work_origin(&self) -> Option<WorkOrigin> {
+        None
+    }
     /// Whether an `allow` entry of the owner covers the command `argv` and spells out
     /// its name and its first argument, with no wildcard in either.
     ///
@@ -519,6 +548,51 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot keep a warning".to_owned(),
         ))
     }
+    /// Have the session take a turn that nobody typed, once what it does now and what waits
+    /// for it is done, and say which turn that will be.
+    ///
+    /// The model reads the plugin's words as the harness's, never as the owner's. It is
+    /// for work that the owner asked the plugin to see to, and the turn runs under the
+    /// session's own permissions like any other. A session that has ended, and a handle
+    /// that cannot, answer with an error.
+    async fn start_turn(&self, _turn: OwnTurn) -> Result<TurnId> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot start a turn".to_owned(),
+        ))
+    }
+    /// Ask the owner something that belongs to no command, and wait for what they say.
+    ///
+    /// `None` when nobody was there to answer. Dropping the future takes the question
+    /// back. The question holds a session that goes on by itself, as any other does.
+    async fn ask_owner(&self, _question: QuestionRequest) -> Result<Option<QuestionReply>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot ask the owner".to_owned(),
+        ))
+    }
+    /// Tell the owner something that they want to know also while they look elsewhere.
+    ///
+    /// A surface that they have in front of them shows nothing, so this stands beside what
+    /// the plugin says in the session. Does nothing for a handle that cannot.
+    fn tell_owner(&self, _news: crate::OwnerNews) {}
+
+    /// Whether something will have the session take another turn, or may, once the one that
+    /// runs is over: a message that waits, a wake, an agent that works, a question to the
+    /// owner, or a plugin that keeps the session open.
+    ///
+    /// A plugin that would have the session go on by itself asks this first, so that it does
+    /// not start a turn while there is something to wait for. A handle that cannot say
+    /// answers with `false`.
+    fn goes_on(&self) -> bool {
+        false
+    }
+
+    /// Keep the session from being empty for as long as what this gives is held, because
+    /// something goes on that is part of its work and no process of its own.
+    ///
+    /// It keeps no session from being finished. `None` for a handle that cannot.
+    fn stay_open(&self) -> Option<StayOpen> {
+        None
+    }
     /// The messages `ids` name, as text a model can read: each with its id and
     /// role, and for an assistant message the calls it made and their results.
     ///
@@ -576,6 +650,60 @@ pub trait SessionOps: SessionRef {
     /// where a `#` names nothing.
     async fn complete_reference(&self, _typed: &str) -> Result<Completions> {
         Ok(Completions::default().with_absent(true))
+    }
+}
+
+/// A turn that a plugin has a session take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OwnTurn {
+    /// The plugin's id.
+    pub plugin: String,
+    /// What it is about, for the owner, such as `a failed check on #312: macOS`. A surface
+    /// writes it after `Servo activated from`.
+    pub cause: String,
+    /// What the model reads, in the plugin's words.
+    pub text: String,
+    /// What somebody else wrote, each with the name of where it came from: at most 40
+    /// letters, digits, and `-_./#:`. The model reads it as theirs, after `text`.
+    pub outside: Vec<(String, String)>,
+}
+
+impl OwnTurn {
+    #[must_use]
+    pub fn new(
+        plugin: impl Into<String>,
+        cause: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            plugin: plugin.into(),
+            cause: cause.into(),
+            text: text.into(),
+            outside: Vec::new(),
+        }
+    }
+
+    with_fields!(with_outside => outside: Vec<(String, String)>);
+}
+
+/// Keeps a session from being empty until it is dropped. See [`SessionOps::stay_open`].
+#[derive(Debug)]
+#[must_use]
+pub struct StayOpen(Arc<std::sync::atomic::AtomicUsize>);
+
+impl StayOpen {
+    /// One more that `count` counts, until it is dropped.
+    #[cfg(any(feature = "host", test))]
+    pub fn counted(count: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        count.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for StayOpen {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
 
@@ -674,6 +802,18 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot check a command".to_owned(),
         ))
     }
+    /// Say whether `glob` would cover item `item` of the permission question that waits as
+    /// `permission_id`, by the rules that decide a command.
+    async fn check_glob(
+        &self,
+        permission_id: &PermissionId,
+        _item: usize,
+        _glob: &str,
+    ) -> Result<GlobCheck> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot check a glob for permission {permission_id}"
+        )))
+    }
     /// Choose the permission mode for this session and the sessions it started,
     /// from their next command. The choice is recorded, so a resume keeps it.
     async fn set_permission_mode(&self, _mode: PermissionMode) -> Result<()> {
@@ -764,6 +904,9 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot read its history".to_owned(),
         ))
     }
+    /// The person at this surface has the session in view from here on, or has not. A surface
+    /// that never says is taken to have it in view.
+    fn set_in_view(&self, _in_view: bool) {}
     /// The conversation as blocks that a surface can draw as they are: about `limit` of the
     /// newest, and what changes after that.
     async fn view(&self, _limit: usize) -> Result<Viewed> {
@@ -798,6 +941,16 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot send message {id}"
         )))
+    }
+    /// Go on with the newest turn, which failed, as a turn of its own and without a new
+    /// message.
+    ///
+    /// Refused as [`Error::Busy`](crate::Error::Busy) while a turn runs, and as
+    /// [`Error::NotAvailable`](crate::Error::NotAvailable) when the newest turn did not fail.
+    async fn retry_turn(&self) -> Result<TurnId> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot try a turn again".to_owned(),
+        ))
     }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
     async fn snapshot(&self) -> Result<SessionSnapshot>;

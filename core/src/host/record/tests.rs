@@ -19,6 +19,8 @@ pub(in crate::host) fn record(session: &str) -> HostRecord {
         line: None,
         agents: 0,
         surfaces: 0,
+        attended: false,
+        automation: false,
         news: None,
     }
 }
@@ -54,7 +56,7 @@ fn a_record_is_written_as_every_version_of_servo_reads_it() {
             r#""program":"/home/me/.servo/programs/0.13.0-0123456789abcdef/servo","#,
             r#""socket":"/home/me/.servo/run/servo-501/01JF.sock","cwd":"/home/me/api","#,
             r#""title":"Billing export","state":"needs_you","since":"2026-12-24T16:20:11Z","#,
-            r#""line":"Run `git push origin main`?","agents":2,"surfaces":0,"#,
+            r#""line":"Run `git push origin main`?","agents":2,"surfaces":0,"attended":false,"#,
             r#""news":{"at":"2026-12-24T16:20:11Z","kind":"needs_you","line":"Needs you: permission"}}"#,
         )
     );

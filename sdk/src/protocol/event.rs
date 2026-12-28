@@ -10,12 +10,13 @@ use serde_json::{Map, Value};
 use crate::attention::AttentionKind;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
-    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkWorkspace,
-    ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, ModelRef, OutputAnnotation,
-    PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueueId, QueuedInput,
-    ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext, ReviewResult, RunTerms, ServedBy,
-    ToolCall, UnsentInput, Usage, Withdrawal, display_safe, id_type,
+    AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
+    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, ModelRef,
+    OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
+    PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
+    QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
+    ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
+    id_type,
 };
 
 id_type! {
@@ -283,6 +284,8 @@ impl ErrorKind {
     pub const SERVER: &'static str = "server";
     /// The endpoint did not accept the API key.
     pub const INVALID_KEY: &'static str = "invalid_key";
+    /// The provider has no model by that name, or not for this account.
+    pub const NO_MODEL: &'static str = "no_model";
     /// The endpoint refused the request for a reason no other kind names.
     pub const INVALID_REQUEST: &'static str = "invalid_request";
     /// A failure the provider could not classify. Never retried.
@@ -325,9 +328,82 @@ pub enum NoticeKind {
     /// A short status the harness tells the person, such as what a command did
     /// or why it did nothing.
     Feedback,
+    /// What became of the goal that the owner set for the session.
+    Goal(GoalNote),
     /// A kind this build does not know, preserved verbatim.
     #[doc(hidden)]
     Other(String),
+}
+
+/// What a notice about the session's goal says.
+///
+/// The message is the whole line, and starts with [`head`](Self::head), so a surface can
+/// tell the two parts apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GoalNote {
+    /// The owner set it.
+    Set,
+    /// It is worked on again, after it had stopped.
+    GoesOn,
+    /// The owner changed what it asks for, or its limits.
+    Changed,
+    /// The model said that it is met, and it is not.
+    NotMet,
+    /// It waits for the owner.
+    NeedsInput,
+    /// It is not worked on until the owner says so.
+    Paused,
+    Met,
+    /// The owner gave it up.
+    Ended,
+    /// Another one took its place.
+    Replaced,
+}
+
+impl GoalNote {
+    /// Every one there is.
+    pub const ALL: [Self; 9] = [
+        Self::Set,
+        Self::GoesOn,
+        Self::Changed,
+        Self::NotMet,
+        Self::NeedsInput,
+        Self::Paused,
+        Self::Met,
+        Self::Ended,
+        Self::Replaced,
+    ];
+
+    const fn wire(self) -> &'static str {
+        match self {
+            Self::Set => "goal_set",
+            Self::GoesOn => "goal_goes_on",
+            Self::Changed => "goal_changed",
+            Self::NotMet => "goal_not_met",
+            Self::NeedsInput => "goal_needs_input",
+            Self::Paused => "goal_paused",
+            Self::Met => "goal_met",
+            Self::Ended => "goal_ended",
+            Self::Replaced => "goal_replaced",
+        }
+    }
+
+    /// The words that the message starts with.
+    #[must_use]
+    pub const fn head(self) -> &'static str {
+        match self {
+            Self::Set => "Goal set",
+            Self::GoesOn => "Goal goes on",
+            Self::Changed => "Goal changed",
+            Self::NotMet => "Goal not met",
+            Self::NeedsInput => "Goal needs input",
+            Self::Paused => "Goal paused",
+            Self::Met => "Goal met",
+            Self::Ended => "Goal ended",
+            Self::Replaced => "Goal replaced",
+        }
+    }
 }
 
 impl NoticeKind {
@@ -338,7 +414,10 @@ impl NoticeKind {
         match value.as_str() {
             "compaction" => Self::Compaction,
             "feedback" => Self::Feedback,
-            _ => Self::Other(value),
+            _ => match GoalNote::ALL.into_iter().find(|note| note.wire() == value) {
+                Some(note) => Self::Goal(note),
+                None => Self::Other(value),
+            },
         }
     }
 
@@ -348,6 +427,7 @@ impl NoticeKind {
         match self {
             Self::Compaction => "compaction",
             Self::Feedback => "feedback",
+            Self::Goal(note) => note.wire(),
             Self::Other(raw) => raw,
         }
     }
@@ -675,6 +755,19 @@ pub enum WakeTrigger {
         /// The job's id.
         job: String,
     },
+    /// The time that a wake waited for, and nothing else, was up.
+    Timer {
+        /// How long it waited.
+        seconds: u64,
+    },
+    /// A plugin had the session do something for the owner.
+    Plugin {
+        /// The plugin's id.
+        plugin: String,
+        /// What it was about, such as `a failed check on #312: macOS`. It follows
+        /// `activated from`.
+        cause: String,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -713,6 +806,19 @@ impl Serialize for WakeTrigger {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "job_output")?;
                 map.serialize_entry("job", job)?;
+                map.end()
+            }
+            Self::Timer { seconds } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "timer")?;
+                map.serialize_entry("seconds", seconds)?;
+                map.end()
+            }
+            Self::Plugin { plugin, cause } => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("kind", "plugin")?;
+                map.serialize_entry("plugin", plugin)?;
+                map.serialize_entry("cause", cause)?;
                 map.end()
             }
             Self::Unknown { kind, fields } => {
@@ -759,6 +865,25 @@ impl<'de> Deserialize<'de> for WakeTrigger {
                 .ok_or_else(|| D::Error::missing_field("job"))?;
             let job = serde_json::from_value::<String>(job).map_err(D::Error::custom)?;
             return Ok(Self::JobOutput { job });
+        }
+        if kind == "timer" {
+            let seconds = map
+                .remove("seconds")
+                .ok_or_else(|| D::Error::missing_field("seconds"))?;
+            let seconds = serde_json::from_value::<u64>(seconds).map_err(D::Error::custom)?;
+            return Ok(Self::Timer { seconds });
+        }
+        if kind == "plugin" {
+            let mut text = |name: &'static str| {
+                let value = map
+                    .remove(name)
+                    .ok_or_else(|| D::Error::missing_field(name))?;
+                serde_json::from_value::<String>(value).map_err(D::Error::custom)
+            };
+            return Ok(Self::Plugin {
+                plugin: text("plugin")?,
+                cause: text("cause")?,
+            });
         }
         Ok(Self::Unknown {
             kind,
@@ -1261,6 +1386,9 @@ event_payload! {
         /// Absent for a session started from nothing.
         @serde(default, skip_serializing_if = "Option::is_none")
         forked_from: Option<ForkedFrom>,
+        /// The automation that started this session. A fork of it was started by a person.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        automation: Option<AutomationRun>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -1530,6 +1658,10 @@ event_payload! {
         /// The text between two lines with a token, which
         /// [`hook_words`](crate::protocol::hook_words) reads.
         content: String,
+        /// Whether only the model needs it, because the owner sees what it is about in
+        /// another way. A surface shows no line for it.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        quiet: bool,
     },
     /// The owner started an agent of this session or told it something, past this session's
     /// model. It adds nothing to the conversation: the `agent.directions` that names its
@@ -2072,6 +2204,13 @@ event_payload! {
         /// Whether a free-form answer may be empty or whitespace-only.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         allow_blank: bool,
+        /// Whether the owner may answer in their own words instead of with a choice.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        own_words: bool,
+        @serde(flatten)
+        look: crate::protocol::QuestionLook,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        page: Option<Box<QuestionPage>>,
     },
     /// The pending question was answered, declined, or cancelled.
     QuestionResolved("question.resolved") {

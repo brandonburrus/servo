@@ -16,12 +16,14 @@ use crate::frontend::{
     Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     SlashCommandSource,
 };
+use crate::github::{GitHubHandle, GitHubReader};
 use crate::hooks::{
     ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
     SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
 };
 use crate::manifest::Manifest;
 use crate::name_source::NameSource;
+use crate::opening_text::OpeningText;
 use crate::prompt::PromptContribution;
 use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
@@ -139,11 +141,14 @@ pub struct HostContext {
     cwd: Option<PathBuf>,
     project_root: Option<PathBuf>,
     project_trusted: bool,
+    main_checkout: Option<PathBuf>,
+    refused: bool,
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
     approvals: Vec<ProjectApproval>,
     build_info: Option<BuildInfo>,
     secrets: Option<SecretsHandle>,
+    github: Option<GitHubHandle>,
     extensions: Extensions,
 }
 
@@ -231,6 +236,23 @@ impl HostContext {
         self
     }
 
+    /// The main checkout of the project, when it is a linked worktree that the repository
+    /// there lists.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_main_checkout(mut self, checkout: impl Into<PathBuf>) -> Self {
+        self.main_checkout = Some(checkout.into());
+        self
+    }
+
+    /// Say that the project has something to trust, and that the owner did not trust it.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_refused_project(mut self) -> Self {
+        self.refused = true;
+        self
+    }
+
     /// Add one approval for a project-scoped plugin entry.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -282,6 +304,14 @@ impl HostContext {
         self
     }
 
+    /// Hand plugins the way to ask GitHub about the project's repository.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_github(mut self, github: GitHubHandle) -> Self {
+        self.github = Some(github);
+        self
+    }
+
     /// The host build description.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -300,6 +330,24 @@ impl HostContext {
     #[must_use]
     pub fn project_root(&self) -> Option<&Path> {
         self.project_root.as_deref()
+    }
+
+    /// The canonical path that every checkout of this project shares: the main checkout for
+    /// a linked worktree that its repository lists, and the project root for anything else.
+    ///
+    /// A plugin that keeps something for a project keeps it under this. A `.git` file that
+    /// only claims a repository is no worktree of it.
+    #[must_use]
+    pub fn project_identity(&self) -> Option<&Path> {
+        self.main_checkout.as_deref().or(self.project_root())
+    }
+
+    /// Whether the project has content that needs trust and does not have it.
+    ///
+    /// A plain folder with no configuration of its own is neither trusted nor refused.
+    #[must_use]
+    pub fn project_refused(&self) -> bool {
+        self.refused
     }
 
     /// Whether the project's own content may register contributions.
@@ -332,6 +380,14 @@ impl HostContext {
     #[must_use]
     pub fn secrets(&self) -> SecretsHandle {
         self.secrets.clone().unwrap_or_default()
+    }
+
+    /// What asks GitHub about the project's repository, reachable once registration is over.
+    ///
+    /// Empty when no enabled plugin does or the set is still registering.
+    #[must_use]
+    pub fn github(&self) -> GitHubHandle {
+        self.github.clone().unwrap_or_default()
     }
 
     /// Approvals recorded for the current project content.
@@ -432,6 +488,8 @@ pub struct SettingsLayer {
     pub file: PathBuf,
     /// The plugin's block in that file, minus the keys the host reserves.
     pub settings: Map<String, Value>,
+    /// Whether the file is the user config that tools share, which Servo never writes.
+    pub shared: bool,
 }
 
 impl SettingsLayer {
@@ -442,8 +500,11 @@ impl SettingsLayer {
             scope,
             file: file.into(),
             settings,
+            shared: false,
         }
     }
+
+    with_fields!(with_shared => shared: bool,);
 }
 
 impl PluginConfig {
@@ -774,6 +835,15 @@ impl Registry {
         ));
     }
 
+    /// Install a text that a conversation starts with.
+    pub fn opening_text(&mut self, text: Arc<dyn OpeningText>) {
+        self.contributions.opening_texts.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            text,
+        ));
+    }
+
     /// Install an adornment a prompt surface draws around its input field.
     ///
     /// Adornments are ordered by [`PromptAdornmentSlot`], then by
@@ -902,6 +972,18 @@ impl Registry {
         ));
     }
 
+    /// Answer other plugins' questions about the project's repository on GitHub.
+    ///
+    /// They reach it through [`HostContext::github`]. The first one that a plugin
+    /// registered is asked.
+    pub fn github_reader(&mut self, reader: Arc<dyn GitHubReader>) {
+        self.contributions.github_readers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            reader,
+        ));
+    }
+
     /// Install a source of what changed in the session's files.
     ///
     /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
@@ -961,6 +1043,7 @@ pub struct Contributions {
     slash_commands: Vec<RegisteredSlashCommand>,
     slash_command_sources: Vec<RegisteredSlashCommandSource>,
     name_sources: Vec<RegisteredNameSource>,
+    opening_texts: Vec<RegisteredOpeningText>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
@@ -972,6 +1055,7 @@ pub struct Contributions {
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
     dictations: Vec<RegisteredDictation>,
+    github_readers: Vec<Registered<dyn GitHubReader>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
@@ -991,6 +1075,7 @@ impl Contributions {
             slash_commands,
             slash_command_sources,
             name_sources,
+            opening_texts,
             prompt_adornments,
             secret_stores,
             redactors,
@@ -1002,6 +1087,7 @@ impl Contributions {
             context_policies,
             statuses,
             dictations,
+            github_readers,
             change_sources,
             spending_sources,
             external_commands,
@@ -1016,6 +1102,7 @@ impl Contributions {
         self.slash_commands.extend(slash_commands);
         self.slash_command_sources.extend(slash_command_sources);
         self.name_sources.extend(name_sources);
+        self.opening_texts.extend(opening_texts);
         self.prompt_adornments.extend(prompt_adornments);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
@@ -1027,6 +1114,7 @@ impl Contributions {
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
         self.dictations.extend(dictations);
+        self.github_readers.extend(github_readers);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
@@ -1090,6 +1178,12 @@ impl Contributions {
         &self.name_sources
     }
 
+    /// Every text a conversation starts with, in the order the plugins registered them.
+    #[must_use]
+    pub fn opening_texts(&self) -> &[RegisteredOpeningText] {
+        &self.opening_texts
+    }
+
     /// Every prompt adornment, in the order the plugins registered them.
     #[must_use]
     pub fn prompt_adornments(&self) -> &[RegisteredPromptAdornment] {
@@ -1121,6 +1215,13 @@ impl Contributions {
     #[must_use]
     pub fn dictations(&self) -> &[RegisteredDictation] {
         &self.dictations
+    }
+
+    /// What answers for the project's repository on GitHub: the first that a plugin
+    /// registered.
+    #[must_use]
+    pub fn github_reader(&self) -> Option<Arc<dyn GitHubReader>> {
+        self.github_readers.first().map(Registered::item_arc)
     }
 
     /// Every source of what changed in the files, in the order the plugins registered
@@ -1387,6 +1488,8 @@ pub type RegisteredSlashCommand = Registered<SlashCommandEntry>;
 pub type RegisteredSlashCommandSource = Registered<dyn SlashCommandSource>;
 /// A [`NameSource`] and the plugin that registered it.
 pub type RegisteredNameSource = Registered<dyn NameSource>;
+/// See [`Registered`].
+pub type RegisteredOpeningText = Registered<dyn OpeningText>;
 /// A [`PromptAdornment`] and the plugin that registered it.
 pub type RegisteredPromptAdornment = Registered<dyn PromptAdornment>;
 /// A [`PromptContribution`] and the plugin that registered it.

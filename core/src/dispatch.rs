@@ -1676,6 +1676,11 @@ impl QuestionHost for ModelQuestionHost {
             for choice in &mut request.choices {
                 pass.text(choice);
             }
+            if let Some(page) = request.page.as_mut() {
+                for text in page.texts_mut() {
+                    pass.text(text);
+                }
+            }
         }
         let request = request.validate()?;
         let question_id = QuestionId::new(self.wiring.ids.next("q"));
@@ -1689,9 +1694,7 @@ impl QuestionHost for ModelQuestionHost {
         let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
-            request.choices.clone(),
-            request.multiple,
-            request.allow_blank,
+            &request,
             self.emitter.clone(),
             release,
         )?;
@@ -1704,6 +1707,9 @@ impl QuestionHost for ModelQuestionHost {
             choices: request.choices,
             multiple: request.multiple,
             allow_blank: request.allow_blank,
+            own_words: request.own_words,
+            look: request.look,
+            page: request.page,
         });
         if self.emitter.failure().is_some() {
             return Err(Error::Invalid(
@@ -1784,7 +1790,7 @@ impl Server {
     /// may not run.
     async fn check(
         &self,
-        params: &InvokeParams,
+        (params, stdin): (&InvokeParams, &[u8]),
         caller: &Caller,
         call: Option<&Interrupt>,
         shutdown: &CancellationToken,
@@ -1801,8 +1807,12 @@ impl Server {
         let cancel = CancellationToken::new();
         let mut argv = vec![params.name.clone()];
         argv.extend(params.argv.iter().cloned());
-        let mut admitted =
-            std::pin::pin!(checkpoint.admit(caller, &argv, Path::new(&params.cwd), &cancel));
+        let mut admitted = std::pin::pin!(checkpoint.admit(
+            caller,
+            (&argv, stdin),
+            Path::new(&params.cwd),
+            &cancel
+        ));
         let interrupted = async {
             match call {
                 Some(call) => call.cancelled().await,
@@ -1877,7 +1887,7 @@ impl Server {
         let wants_help = wants_help(&params.argv);
         if let Err(refusal) = self
             .check(
-                params,
+                (params, stdin.as_deref().unwrap_or_default()),
                 caller,
                 call.as_ref(),
                 &tracked.cancel,

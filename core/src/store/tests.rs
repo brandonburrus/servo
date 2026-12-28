@@ -172,6 +172,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
             forked_from: None,
+            automation: None,
         },
     )
 }
@@ -3464,6 +3465,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.21.0",
         include_bytes!("../../tests/fixtures/logs/0.21.0.jsonl"),
     ),
+    (
+        "0.22.0",
+        include_bytes!("../../tests/fixtures/logs/0.22.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -4193,6 +4198,9 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     };
     let settled = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
@@ -4206,6 +4214,9 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     };
     let extra = [
         Event::committed(11, "2026-12-18T10:00:11.000Z", open),

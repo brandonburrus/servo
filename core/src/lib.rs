@@ -111,7 +111,7 @@ pub use config::{
     ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, ReviewerModel,
     RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig,
     Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
-    TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry, default_sandbox_mode,
+    TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry, change_package, default_sandbox_mode,
     diagnose as diagnose_config, edit_plugin_setting, edit_project_key, forget_package,
     grant_to_package, in_repository, list_themes, load, load_packages_config,
     load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,
@@ -127,7 +127,8 @@ pub use config::{
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, set_default_model,
     set_user_key_if as set_user_config_key_if, settings as config_settings,
-    unset_user_key_if as unset_user_config_key_if, written_key as written_config_key,
+    unset_user_key_if as unset_user_config_key_if, user_file_setting,
+    written_key as written_config_key,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -187,7 +188,7 @@ pub use shell::{
 pub use socket::Strangers;
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, ForkPlace, ForkPoint, LOCK_FILE, Listed,
-    LockedDir, META_FILE, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionIndex,
+    LockedDir, META_FILE, ModelInUse, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionIndex,
     SessionStore, Skipped, StoreError, TurnLock, UnsavedRun,
 };
 pub use telemetry::{
@@ -198,8 +199,8 @@ pub use tree::{Seat, Tree, Used};
 #[cfg(any(test, feature = "testing"))]
 pub use trust::project_walks;
 pub use trust::{
-    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, Standing,
-    TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
+    PendingSearch, ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk,
+    RunTrust, Standing, TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };
 pub use view::StoredConversation;
 pub use wake::has_something_to_wake_on;

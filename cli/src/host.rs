@@ -31,7 +31,7 @@ use servo_agent_core::host::{
     HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
 };
 use servo_agent_core::{NotifyDetached, SessionStore};
-use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
+use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Input, OpenOptions, Opened, OwnerNeed, SessionHandle,
@@ -49,12 +49,12 @@ use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 pub(crate) use hosted::Own;
 use keep::{Beside, Kept};
-pub(crate) use library::Library;
+pub(crate) use library::{Library, unseen};
 use moving::{Mover, Next};
-pub(crate) use notify::by_name as notify_by_name;
 use notify::{Notify, Program, Telling};
+pub(crate) use notify::{by_name as notify_by_name, is_by_name, notify};
 pub(crate) use open::{CHECK_IT, Hosts, Joining};
-pub(crate) use run::Run;
+pub(crate) use run::{Run, StartedBy};
 use start::{Answer, Ready};
 pub(crate) use start::{Asked, Start};
 use staying::{Patience, Staying};
@@ -144,6 +144,35 @@ pub(crate) fn hosts() -> Result<Hosts, Fail> {
     Ok(Hosts::new(sessions::home()?, program))
 }
 
+/// The `servo` that this process is, for a host in place of the copy that it runs from.
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the `servo` is that this process is, which is where an update puts the next one.
+pub(crate) fn program() -> io::Result<PathBuf> {
+    if let Some(program) = PROGRAM.get() {
+        return Ok(program.clone());
+    }
+    let program = std::env::current_exe()?;
+    // Linux says so of one that was replaced while it runs.
+    let replaced = program
+        .to_str()
+        .and_then(|path| path.strip_suffix(" (deleted)"));
+    let program = replaced.map_or(program.clone(), PathBuf::from);
+    // A link to it on `PATH` stays where it is when a package manager moves the program.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    Ok(linked(&program, &path).unwrap_or(program))
+}
+
+/// The first in the folders of `path` that is `program`, itself or by a link.
+fn linked(program: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let name = program.file_name()?;
+    let file = std::fs::canonicalize(program).ok()?;
+    let mut found = std::env::split_paths(path)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(name));
+    found.find(|path| std::fs::canonicalize(path).is_ok_and(|there| there == file))
+}
+
 /// Be the host of the session that standard input names, until that session ends.
 pub(crate) fn run() -> ExitCode {
     if Access::from_env() == Access::AgentBash {
@@ -184,12 +213,16 @@ fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {
 
 async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let home = sessions::home()?;
+    if let Some(program) = &start.program {
+        let _ = PROGRAM.set(program.clone());
+    }
     // Held to the end, so that no other process clears it away as unused.
     let program = std::env::current_exe()
         .map_err(|error| failure("the session's process could not find its program", &error))?;
     let what = "the session's process could not keep its program";
     let runs = Runs::from(&home, program, what).await?;
     let copies = ProgramCopies::new(&home);
+    let started_by = start.run.as_ref().and_then(|run| run.started_by.clone());
     let Some((manager, opened, task)) = open(start).await? else {
         return Ok(Some(Answer::Locked));
     };
@@ -209,6 +242,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         program: runs.program.clone(),
         manager,
         stop,
+        started_by,
     });
     let mut serving = match host.announce(opened, task).await {
         Ok(serving) => serving,
@@ -240,10 +274,16 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     }
 }
 
+/// What a person's screen that is this process lends to the commands of a session.
+pub(crate) fn surface_env() -> SurfaceEnv {
+    SurfaceEnv::of(|name| std::env::var(name).ok())
+}
+
 /// Open the session `start` asks for, with the task it has for it, or `None` when another
 /// process has it.
 async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
     let run = start.run.as_ref();
+    let by = run.and_then(|run| run.started_by.as_ref());
     let mut manager = Manager::new(start.project, start.given)
         .starting_with(First {
             permissions: StartPermissions {
@@ -256,6 +296,8 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input
             agent: start.agent,
             run_as: run.and_then(|run| run.run_as.clone()).map(Arc::new),
             run: run.map(|run| run.terms.clone()),
+            automation: by.map(|by| by.automation.clone()),
+            last_answer: by.and_then(|by| by.last_answer.clone()),
         })
         .after_walk(start.walk);
     let mut as_asked = OpenOptions::interactive();
@@ -334,6 +376,8 @@ struct Host {
     /// Cancelled by a signal to stop. For a moment there can be two sessions, and it is for
     /// both.
     stop: CancellationToken,
+    /// The automation whose run this process is for.
+    started_by: Option<StartedBy>,
 }
 
 /// A session that clients can find, and nobody answers yet.
@@ -425,6 +469,8 @@ impl Host {
             line: None,
             agents: 0,
             surfaces: 0,
+            attended: false,
+            automation: self.started_by.is_some(),
             news: None,
         };
         let file = {
@@ -468,7 +514,7 @@ impl Host {
         }
         self.manager.log_panics(session.id());
         let attendance = listener.server().attendance();
-        let counted = attendance.clone();
+        let (counted, seen) = (attendance.clone(), attendance.clone());
         let (manager, of) = (Arc::clone(&self.manager), Arc::clone(&session));
         let (statuses, whose) = (Arc::clone(&manager), Arc::clone(&of));
         let (store, whom) = (SessionStore::new(&self.home), session.id());
@@ -477,6 +523,7 @@ impl Host {
                 let _ = store.note_ended(&whom, &ended);
             }),
             surfaces: Box::new(move || counted.borrow().surfaces),
+            attended: Box::new(move || seen.borrow().in_view > 0),
             closing: Box::new(move || manager.is_closing(&of)),
             needs: Box::new(move || need_of(&statuses.statuses(&whose).unwrap_or_default())),
         };
@@ -525,7 +572,11 @@ impl Host {
             NotifyDetached::System => Some(Arc::new(Program::HERE)),
             NotifyDetached::Off => None,
         };
-        Telling::new(by, tui.notifications)
+        let of = match &self.started_by {
+            Some(automation) => automation.tells_of(tui.notifications),
+            None => tui.notifications,
+        };
+        Telling::new(by, of)
     }
 }
 

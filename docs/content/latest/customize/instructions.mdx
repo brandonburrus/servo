@@ -1,6 +1,6 @@
 ---
 title: Context Files
-description: "Give the model your repository's conventions through AGENTS.md, nested files, and scoped rules."
+description: "Give the model your repository's conventions and your own through AGENTS.md, nested files, and scoped rules."
 order: 23
 ---
 
@@ -13,7 +13,7 @@ Servo reads them for you. The model starts a session with the repository's main
 conventions, then picks up the rest when a command reaches the part of the code
 they describe, so you do not paste instructions into every prompt.
 
-## Three kinds of file
+## Four kinds of file
 
 ### Whole-repository files
 
@@ -24,6 +24,19 @@ the model on every turn.
 A `CLAUDE.md` that is a symlink to `AGENTS.md` counts once. Two files with the
 same text also count once, so copying a file into a second name does not double
 its cost.
+
+### Your own files
+
+Put instructions that you want in every project in `~/.servo/AGENTS.md`, and
+background about you or your work in `~/.servo/CONTEXT.md`. For example:
+
+```md title="~/.servo/AGENTS.md"
+- Use British spelling in documentation.
+- Ask before you add a dependency.
+```
+
+The model gets them before the repository's files. Where the two differ, it is told
+to follow the repository, and what you ask for in the session wins over both.
 
 ### Nested files
 
@@ -70,8 +83,8 @@ Each file is cut at `max_context_read_tokens` (default 3500) or
 with a footer naming it and the lines it showed, so the model knows where to
 read the rest.
 
-Servo reads nothing outside the workspace, and configured paths must be relative
-paths inside it. Context files load even before you
+Apart from your own two files, Servo reads nothing outside the workspace, and
+configured paths must be relative paths inside it. Context files load even before you
 [trust the project](/docs/customize/configuration-and-trust/#trust-a-project),
 because they are repository text the model could already read with `cat`. Trust
 gates configuration; an untrusted project cannot change the `context_files`
@@ -103,7 +116,8 @@ every option and default.
 
 ## Recap
 
-- `AGENTS.md` and the other top-level context files reach the model every turn.
+- `AGENTS.md` and the other top-level context files reach the model every turn, and
+  so do your own `~/.servo/AGENTS.md` and `~/.servo/CONTEXT.md`.
 - Nested files and pattern-scoped rules attach once, when a command touches
   their directory or a matching file.
 - Each file is read once and capped at 3500 tokens or 200 lines by default.

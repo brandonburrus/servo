@@ -8,8 +8,8 @@ use std::process::{Child, Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Workspace, after, kinds, messages, never, offers, runs, runs_within, says, stderr, text, to,
-    told, tool_result, wait_until,
+    Workspace, after, asks, kinds, messages, never, offers, runs, says, stderr, text, to, told,
+    tool_result, wait_until,
 };
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
@@ -27,13 +27,14 @@ fn helped(fields: &str) -> Workspace {
 }
 
 #[test]
-fn run_prints_the_agents_answer_where_the_command_was_called() {
+fn an_agent_knows_only_its_task_and_its_answer_is_a_message() {
     let mock = Mock::start(vec![
-        runs("agent run 'say hi'"),
+        asks("ask 'say hi'"),
         says("hi from the agent"),
         says("done"),
     ]);
-    let output = servo(&mock, &["run", "greet me"]);
+    let workspace = Workspace::new();
+    let output = workspace.succeeds(&mock, &["run", "greet me"]);
     assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
 
     let requests = mock.requests();
@@ -48,7 +49,37 @@ fn run_prints_the_agents_answer_where_the_command_was_called() {
     );
     let result = tool_result(&requests[2]);
     assert!(result.starts_with("exit=0 "), "{result}");
-    assert!(result.ends_with("\nhi from the agent\n"), "{result}");
+    assert!(!result.contains("hi from the agent"), "{result}");
+    assert!(
+        told(&requests[2], "user")
+            .join("\n")
+            .contains("\nhi from the agent\n")
+    );
+    let ended = endings(&workspace);
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0]["reported"], false);
+}
+
+/// An agent is started and answers by message, so there is no form that prints the answer.
+#[test]
+fn there_is_no_agent_run() {
+    let mock = Mock::start(vec![
+        runs("agent run 'say hi'; echo code $?; agent --help; agent list"),
+        says("done"),
+    ]);
+    servo(&mock, &["run", "greet me"]);
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "nothing started");
+    let result = tool_result(&requests[1]);
+    let (refusal, help) = result.split_once("\ncode 2\n").expect("a refusal");
+    assert!(
+        refusal.contains("agent: unknown subcommand run\nusage: agent start "),
+        "{result}"
+    );
+    assert!(!help.contains("agent run"), "{result}");
+    assert!(result.ends_with("\nno agents\n"), "{result}");
+    assert!(!requests[0].to_string().contains("agent run"));
 }
 
 #[test]
@@ -87,7 +118,7 @@ fn a_started_agent_is_listed_and_its_answer_reaches_the_session() {
 #[test]
 fn a_definition_is_offered_by_name_and_an_unknown_one_is_refused() {
     let mock = Mock::start(vec![
-        runs("agent start --agent nobody hi; echo code $?; agent run --agent helper hi"),
+        asks("agent start --agent nobody hi; echo code $?; ask --agent helper hi"),
         says("hi"),
         says("done"),
     ]);
@@ -108,7 +139,7 @@ fn a_definition_is_offered_by_name_and_an_unknown_one_is_refused() {
         result.contains("agent: no agent definition is called nobody; there is helper\ncode 2\n"),
         "{result}"
     );
-    assert!(result.ends_with("\nhi\n"), "{result}");
+    assert_eq!(told(&requests[1], "user"), ["hi"]);
 }
 
 /// The commands the system prompt of `request` lists.
@@ -289,74 +320,32 @@ fn two_started_agents_each_report_back() {
 }
 
 #[test]
-fn run_outlasts_the_timeout_of_the_call_it_is_in() {
+fn an_agent_a_limit_ended_says_so() {
     let mock = Mock::start(vec![
-        runs_within(1, "agent run 'take your time'"),
-        to(
-            "take your time",
-            Reply {
-                delay_ms: 1_500,
-                ..says("worth the wait")
-            },
-        ),
-        runs_within(1, "sleep 5"),
-        says("done"),
-    ]);
-    servo(&mock, &["run", "greet me"]);
-
-    let results = told(&last_of_the_parent(&mock), "tool");
-    assert!(results[0].starts_with("exit=0 "), "{results:?}");
-    assert!(results[0].ends_with("\nworth the wait\n"), "{results:?}");
-    // The same timeout does end a call that only takes long.
-    assert!(results[1].contains(" timeout "), "{results:?}");
-}
-
-#[test]
-fn run_delivers_nothing_besides_its_output() {
-    let mock = Mock::start(vec![
-        runs("agent run 'say hi'"),
-        to("say hi", says("hi from the agent")),
-        says("done"),
-    ]);
-    let workspace = Workspace::new();
-    let output = workspace.succeeds(&mock, &["run", "greet me"]);
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
-
-    let last = last_of_the_parent(&mock);
-    assert!(tool_result(&last).ends_with("\nhi from the agent\n"));
-    assert_eq!(told(&last, "user"), ["greet me"]);
-    assert!(!facts(&last).contains("agent 1"), "{}", facts(&last));
-    let ended = endings(&workspace);
-    assert_eq!(ended.len(), 1);
-    assert_eq!(ended[0]["reported"], true);
-    assert!(!kinds(&workspace.log_of("greet me")).contains(&"agent.report"));
-}
-
-#[test]
-fn run_exits_4_when_a_limit_ended_its_agent() {
-    let mock = Mock::start(vec![
-        runs("agent run --max-requests 1 'count to ten'; echo code $?"),
+        asks("ask --max-requests 1 'count to ten'; echo code $?"),
         to("count to ten", runs("true")),
         says("done"),
     ]);
     servo(&mock, &["run", "greet me"]);
 
     assert_eq!(mock.requests_to("count to ten").len(), 1);
-    let result = tool_result(&last_of_the_parent(&mock));
+    let last = last_of_the_parent(&mock);
+    let result = tool_result(&last);
+    assert!(result.ends_with("\ncode 0\n"), "it started: {result}");
     assert!(
-        result.contains("\nagent: agent 1 was stopped by a limit: "),
-        "{result}"
+        facts(&last).contains("agent 1 (agent) was stopped by a limit after 1 request"),
+        "{}",
+        facts(&last)
     );
-    assert!(result.ends_with("\ncode 4\n"), "{result}");
 }
 
 #[test]
 fn a_task_can_come_from_standard_input_and_has_to_say_something() {
-    let command = "agent run <<'TASK'\n\
+    let command = "ask <<'TASK'\n\
                    say \"hi\" & 'bye'\n\
                    TASK\n\
-                   echo ' ' | agent run; echo code $?";
-    let mock = Mock::start(vec![runs(command), says("hi and bye"), says("done")]);
+                   echo ' ' | ask; echo code $?";
+    let mock = Mock::start(vec![asks(command), says("hi and bye"), says("done")]);
     servo(&mock, &["run", "greet me"]);
 
     let requests = mock.requests();
@@ -365,8 +354,7 @@ fn a_task_can_come_from_standard_input_and_has_to_say_something() {
     let result = tool_result(&requests[2]);
     assert!(
         result.ends_with(
-            "\nhi and bye\nagent: an agent needs a task, as one argument or on standard input\n\
-             code 2\n"
+            "\nagent: an agent needs a task, as one argument or on standard input\ncode 2\n"
         ),
         "{result}"
     );
@@ -440,7 +428,7 @@ fn a_failed_agent_says_why_and_a_message_tries_again() {
         ..Reply::default()
     };
     let mock = Mock::start(vec![
-        runs("agent run 'read the page'; echo code $?\nagent start 'read the book'"),
+        asks("ask 'read the page'\nagent start 'read the book'"),
         says("waiting"),
         runs("agent send 2 'try again'"),
         says("waiting again"),
@@ -452,16 +440,14 @@ fn a_failed_agent_says_why_and_a_message_tries_again() {
     servo(&mock, &["run", "greet me"]);
 
     let parent = last_of_the_parent(&mock);
-    let ran = told(&parent, "tool").remove(0);
-    assert!(ran.contains("\nagent: agent 1 failed: "), "{ran}");
-    assert!(ran.contains("scenario failure"), "{ran}");
-    assert!(ran.contains("\ncode 1\n"), "{ran}");
     let said = told(&parent, "developer").join("\n");
+    assert!(said.contains("agent 1 (agent) failed after"), "{said}");
     assert!(said.contains("agent 2 (agent) failed after"), "{said}");
     assert!(said.contains("agent 2 (agent) finished after"), "{said}");
     let heard = told(&parent, "user");
     assert!(heard[1].contains("scenario failure"), "{heard:?}");
-    assert!(heard[2].contains("\nit is a novel\n"), "{heard:?}");
+    assert!(heard[2].contains("scenario failure"), "{heard:?}");
+    assert!(heard[3].contains("\nit is a novel\n"), "{heard:?}");
 }
 
 #[test]
@@ -538,17 +524,17 @@ fn an_unknown_id_is_refused_with_the_ids_there_are() {
 #[test]
 fn an_id_reaches_only_what_is_below_the_session_that_uses_it() {
     let command = "agent start --name neighbour 'stay busy'\n\
-                   agent run 'the outer task'\n\
+                   ask 'the outer task'\n\
                    agent transcript 2.1\n\
                    agent stop 1";
     let from_below = "agent stop 2; echo code $?\n\
-                      agent run 'the inner task'\n\
+                      ask 'the inner task'\n\
                       agent transcript 2; echo code $?";
     let mock = Mock::start(vec![
-        runs(command),
+        asks(command),
         says("done"),
         to("stay busy", never()),
-        to("the outer task", runs(from_below)),
+        to("the outer task", asks(from_below)),
         to("the outer task", says("outer answer")),
         to("the inner task", says("inner answer")),
     ]);
@@ -564,25 +550,9 @@ fn an_id_reaches_only_what_is_below_the_session_that_uses_it() {
     }
     let result = tool_result(&last_of_the_parent(&mock));
     assert!(
-        result.ends_with(
-            "\nouter answer\nuser: the inner task\n\nagent: inner answer\nagent 1 is stopped\n"
-        ),
+        result.ends_with("\nuser: the inner task\n\nagent: inner answer\nagent 1 is stopped\n"),
         "{result}"
     );
-}
-
-#[test]
-fn an_interrupt_stops_the_agent_a_run_waits_for() {
-    let mock = Mock::start(vec![
-        runs("agent run --name helper 'stay busy'"),
-        to("stay busy", never()),
-    ]);
-    let workspace = Workspace::new();
-    let output = interrupted_at(2, &workspace, &mock);
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
-    let ended = endings(&workspace);
-    assert_eq!(ended.len(), 1);
-    assert_eq!(ended[0]["state"], "stopped");
 }
 
 #[test]
@@ -1232,8 +1202,8 @@ fn queued_agents_start_in_order_and_take_messages_meanwhile() {
 #[test]
 fn an_agent_at_the_depth_limit_is_not_offered_the_command() {
     let mock = Mock::start(vec![
-        runs("agent run 'the outer task'"),
-        to("the outer task", runs("agent run 'the inner task'")),
+        asks("ask 'the outer task'"),
+        to("the outer task", asks("ask 'the inner task'")),
         to("the inner task", says("the bottom")),
         to("the outer task", says("the middle")),
         says("done"),
@@ -1276,7 +1246,7 @@ fn an_agent_that_could_only_start_one_too_deep_is_refused() {
     // A copy of the conversation keeps the prompt it was copied with, so it is still
     // offered the command.
     let mock = Mock::start(vec![
-        runs("agent run --fork 'go deeper'"),
+        asks("ask --fork 'go deeper'"),
         to(
             "go deeper",
             runs("agent start 'deeper still'; echo code $?"),
@@ -1303,12 +1273,13 @@ fn an_agent_that_could_only_start_one_too_deep_is_refused() {
 
 #[test]
 fn agents_waiting_on_agents_at_a_full_cap_still_finish() {
-    // One slot for four agents. One of the two that hold it waits inside `agent run`,
+    // One slot for four agents. One of the two that hold it waits inside `ask`,
     // the other by ending its turn.
     let mock = Mock::start(vec![
         runs("agent start 'the first pair'\nagent start 'the second pair'"),
         says("waiting"),
-        to("the first pair", runs("agent run 'help the first'")),
+        to("the first pair", runs("agent start 'help the first'")),
+        to("the first pair", says("waiting")),
         to("help the first", says("first helped")),
         to("the first pair", says("first pair done")),
         to("the second pair", runs("agent start 'help the second'")),

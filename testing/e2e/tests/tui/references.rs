@@ -180,7 +180,9 @@ fn an_issue_is_picked_from_the_list_and_sent_with_its_text() {
     let typed: Vec<String> = typed.collect();
     assert_eq!(typed, ["fix #123 with #45 and README @README, not #123 "]);
     let everywhere = "--method GET --hostname github.com repos/acme/api/issues";
-    let asked = desk.asked();
+    let mut asked = desk.asked();
+    // Auto-Merge looks for the pull request of the branch in every session.
+    asked.retain(|asked| !asked.starts_with("api graphql"));
     assert!(
         asked.iter().all(|asked| asked.contains(everywhere)),
         "{asked:?}"

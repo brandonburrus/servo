@@ -27,6 +27,7 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 | `thinking_verbosity` | No | `line` \| `block` | `"line"` | How much of a thought shows while the model has it. `line` keeps to one row and shows the start of the thought's newest line; `block` shows the thought as it arrives, in at most half the height of the terminal. | after `/reload` |
 | `max_width` | Yes | any | `120` | The most columns the conversation takes, 60 or more. In a wider terminal it sits in the middle. `"full"` takes the whole width. A screen that a command opens, such as `/diff`, always takes the whole width. | after `/reload` |
 | `tips` | Yes | boolean | `true` | Whether a new session shows a tip above the prompt until the first message. | after `/reload` |
+| `key_names` | Yes | `auto` \| `symbols` \| `words` | `"auto"` | How the terminal names the keys it teaches, in `/keybinds` and under the prompt. `symbols` draws Ctrl, Option and Shift as `⌃`, `⌥` and `⇧`, as in `⌃⇧Up`. `words` writes `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` elsewhere. | after `/reload` |
 | `max_completions` | Yes | integer | `8` | The most options the list over the prompt shows at once while you type a command, a skill, or a file, up to 32. The rest scroll. `0` turns the list off. | after `/reload` |
 | `components.titleline.left` | No | any | `["{cwd} {branch}"]` | Templates at the left edge, such as `"{model}"`, or programs. | after `/reload` |
 | `components.titleline.center` | No | any | `[]` | Templates in the middle, or programs. | after `/reload` |
@@ -192,8 +193,11 @@ and never quotes the conversation:
 | `Needs you: permission` | `needs_you` | A command of the session or of an agent waits for your permission. |
 | `Needs you: question` | `needs_you` | The model asks you something. |
 | `Needs you: keychain` | `needs_you` | The OS keychain waits to be unlocked. |
+| `Needs you: Auto-Merge is paused` | `needs_you` | [Auto-Merge](/docs/use/auto-merge/) does nothing more until you have looked. |
+| `Needs you: the goal needs input` | `needs_you` | A [goal](/docs/use/goals/) waits for your answer. |
 | `Stopped: error` | `error` | A turn failed, or a limit or a failed hook stopped it. |
 | `Finished in 4m 12s` | `finished` | The work is done, when it took at least `min_work_s` seconds or an agent worked. |
+| `Auto-Merge merged a pull request` | `finished` | It is merged, after your yes or by itself. |
 
 A session is finished once no turn, agent, or `wake` is left, so agents that work side by
 side give one notification at the end. An empty `on` turns every notification off, including the

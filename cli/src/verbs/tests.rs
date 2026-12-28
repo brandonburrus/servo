@@ -402,6 +402,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::PluginLs,
         HelpTopic::PluginEnable,
         HelpTopic::PluginAdd,
+        HelpTopic::PluginUpdate,
         HelpTopic::PluginRm,
         HelpTopic::PluginDisable,
         HelpTopic::Sandbox,
@@ -421,6 +422,11 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::Skill,
         HelpTopic::SkillLs,
         HelpTopic::SkillLoad,
+        HelpTopic::Memory,
+        HelpTopic::MemoryLs,
+        HelpTopic::MemoryShow,
+        HelpTopic::MemorySearch,
+        HelpTopic::MemoryRm,
         HelpTopic::Usage,
         HelpTopic::Storage,
         HelpTopic::StorageTrim,
@@ -437,6 +443,16 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::ConfigEdit,
         HelpTopic::Voice,
         HelpTopic::VoiceRm,
+        HelpTopic::Automation,
+        HelpTopic::AutomationLs,
+        HelpTopic::AutomationShow,
+        HelpTopic::AutomationAdd,
+        HelpTopic::AutomationEnable,
+        HelpTopic::AutomationDisable,
+        HelpTopic::AutomationRun,
+        HelpTopic::AutomationLog,
+        HelpTopic::AutomationRm,
+        HelpTopic::AutomationServe,
     ];
     let mut names = BTreeSet::new();
     for topic in &topics {
@@ -488,6 +504,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::PluginLs => "plugin ls",
             HelpTopic::PluginEnable => "plugin enable",
             HelpTopic::PluginAdd => "plugin add",
+            HelpTopic::PluginUpdate => "plugin update",
             HelpTopic::PluginRm => "plugin rm",
             HelpTopic::PluginDisable => "plugin disable",
             HelpTopic::Sandbox => "sandbox",
@@ -507,6 +524,11 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::Skill => "skill",
             HelpTopic::SkillLs => "skill ls",
             HelpTopic::SkillLoad => "skill load",
+            HelpTopic::Memory => "memory",
+            HelpTopic::MemoryLs => "memory ls",
+            HelpTopic::MemoryShow => "memory show",
+            HelpTopic::MemorySearch => "memory search",
+            HelpTopic::MemoryRm => "memory rm",
             HelpTopic::Usage => "usage",
             HelpTopic::Storage => "storage",
             HelpTopic::StorageTrim => "storage trim",
@@ -523,6 +545,16 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::ConfigEdit => "config edit",
             HelpTopic::Voice => "voice",
             HelpTopic::VoiceRm => "voice rm",
+            HelpTopic::Automation => "automation",
+            HelpTopic::AutomationLs => "automation ls",
+            HelpTopic::AutomationShow => "automation show",
+            HelpTopic::AutomationAdd => "automation add",
+            HelpTopic::AutomationEnable => "automation enable",
+            HelpTopic::AutomationDisable => "automation disable",
+            HelpTopic::AutomationRun => "automation run",
+            HelpTopic::AutomationLog => "automation log",
+            HelpTopic::AutomationRm => "automation rm",
+            HelpTopic::AutomationServe => "automation serve",
         };
         assert!(names.insert(name), "duplicate help topic: {name}");
     }
@@ -704,7 +736,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         (
             &["plugin", "bogus"][..],
             "plugin bogus is not a sub-command (the sub-commands are ls, enable, \
-             disable, add, and rm)",
+             disable, add, update, and rm)",
         ),
         (
             &["config", "bogus"][..],
@@ -744,7 +776,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
 fn an_agent_refusal_names_the_verbs_it_covers() {
     assert_eq!(
         Denial::PluginToggle.fail().message(),
-        "servo plugin enable|disable|add|rm is not available from a bash tool call (ask a person \
+        "servo plugin enable|disable|add|update|rm is not available from a bash tool call (ask a person \
          to change plugins; servo plugin ls shows what is on)"
     );
     assert_eq!(
@@ -883,6 +915,7 @@ const LINES: &[&str] = &[
     "plugin enable a",
     "plugin disable a",
     "plugin add a/b",
+    "plugin update",
     "plugin rm a",
     "sandbox status",
     "mcp ls",
@@ -897,6 +930,10 @@ const LINES: &[&str] = &[
     "mcp disable github",
     "skill ls",
     "skill load a",
+    "memory ls",
+    "memory show a",
+    "memory search a b",
+    "memory rm a --everywhere",
     "usage",
     "config get a",
     "config set a b",
@@ -904,6 +941,15 @@ const LINES: &[&str] = &[
     "config unset a",
     "config edit",
     "voice rm",
+    "automation ls",
+    "automation show a",
+    "automation add a",
+    "automation enable a",
+    "automation disable a",
+    "automation run a",
+    "automation log a --limit 3",
+    "automation rm a --yes",
+    "automation serve",
     "doctor",
     "docs",
     "docs use/sessions",
@@ -928,9 +974,12 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
     ("sandbox --json", "sandbox status"),
     ("mcp", "mcp ls"),
     ("skill", "skill ls"),
+    ("memory", "memory ls"),
     ("config", "config ls"),
     ("config --json", "config ls"),
     ("config --resolved", "config ls"),
+    ("automation", "automation ls"),
+    ("automation --json", "automation ls"),
 ];
 
 fn invoked(line: &str) -> args::Invocation {
@@ -1081,7 +1130,7 @@ fn the_override_refusal_names_every_command_that_writes_the_user_config() {
     assert_eq!(
         overrides_refused().message(),
         "-c does not apply to servo config, servo mcp add|add-json|rm|enable|disable, servo plugin \
-         enable|disable|add|rm, or servo provider add|rm (-c changes one run; these read and write the user config file)"
+         enable|disable|add|update|rm, or servo provider add|rm (-c changes one run; these read and write the user config file)"
     );
 }
 

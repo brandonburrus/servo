@@ -96,10 +96,7 @@ fn place(agents: &Agents, path: &Path) -> String {
     if let Some(inside) = within(dirs.project_root.as_deref()) {
         return inside.display().to_string();
     }
-    match within(dirs.home.as_deref()) {
-        Some(inside) => format!("~/{}", inside.display()),
-        None => path.display().to_string(),
-    }
+    servo_agent_sdk::shown_path(path, dirs.home.as_deref())
 }
 
 fn cut(text: &str) -> String {

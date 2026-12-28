@@ -344,3 +344,15 @@ fn a_wake_on_output_names_the_job() {
         Some("Background job 3 printed the text waited for")
     );
 }
+
+#[test]
+fn a_timed_wake_is_told_by_how_long_it_waited() {
+    for (seconds, says) in [(600, "10m"), (7_200, "2h"), (5_400, "90m"), (90, "90s")] {
+        let trigger = WakeTrigger::Timer { seconds };
+        assert_eq!(
+            wake_caption(&trigger),
+            format!("Servo activated from a wake: {says} is up")
+        );
+        assert_eq!(ended_caption(&trigger), Some(format!("{says} is up")));
+    }
+}

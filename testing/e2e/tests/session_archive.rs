@@ -33,6 +33,18 @@ fn an_archived_session_is_passed_over_found_and_brought_back_by_use() {
     );
     let shown = out(&work, &mock, &["session", "ls", "--all"]);
     assert!(!shown.contains("lexer"), "{shown}");
+    let above = work.project.parent().expect("a folder above it");
+    let listed = |set: &[(&str, &str)]| {
+        let mut command = work.command(&mock);
+        command.args(["session", "ls", "--all"]).env("HOME", above);
+        let output = command.envs(set.iter().copied()).output();
+        String::from_utf8(output.expect("servo runs").stdout).expect("text")
+    };
+    let shown = listed(&[]);
+    assert!(shown.contains("  ~/project  "), "for a person: {shown}");
+    let whole = work.project.display().to_string();
+    let shown = listed(&[("SERVO_BASH", "1")]);
+    assert!(shown.contains(&whole), "for a model: {shown}");
     let shown = out(&work, &mock, &["session", "ls", "--archived", "--json"]);
     let row: Value = serde_json::from_str(&shown).expect("one session");
     assert_eq!(

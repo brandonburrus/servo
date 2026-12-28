@@ -1,21 +1,25 @@
 use std::collections::VecDeque;
 use std::fs;
+use std::path::Path;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use super::update::update_in;
 use super::*;
+use crate::args::UpdatePackages;
 
 /// A servo home, and a folder `demo` that is a package.
-struct World {
+pub(super) struct World {
     dir: TempDir,
-    env: Vec<(&'static str, &'static str)>,
+    pub(super) env: Vec<(&'static str, &'static str)>,
 }
 
-const MANIFEST: &str = r#"{"name":"demo","version":"1.0","description":"Does \u001b[2J things"}"#;
+pub(super) const MANIFEST: &str =
+    r#"{"name":"demo","version":"1.0","description":"Does \u001b[2J things"}"#;
 
 impl World {
-    fn new(files: &[(&str, &str)]) -> Self {
+    pub(super) fn new(files: &[(&str, &str)]) -> Self {
         let world = Self {
             dir: tempfile::tempdir().unwrap(),
             env: Vec::new(),
@@ -28,13 +32,17 @@ impl World {
         world
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub(super) fn write(&self, path: &str, text: &str) {
         let path = self.dir.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn context(&self) -> Context {
+    pub(super) fn context(&self) -> Context {
         let root = self.dir.path();
         let mut sources = Sources::new(root);
         sources.user_config = Some(root.join("home/config.json"));
@@ -83,7 +91,7 @@ impl World {
             .is_empty()
     }
 
-    fn config(&self) -> Value {
+    pub(super) fn config(&self) -> Value {
         let text = fs::read_to_string(self.dir.path().join("home/config.json"));
         text.map_or(Value::Null, |text| serde_json::from_str(&text).unwrap())
     }
@@ -98,8 +106,8 @@ fn request(source: &str) -> AddPackage {
     }
 }
 
-const SKILL: (&str, &str) = ("skills/a/SKILL.md", "a");
-const SERVERS: (&str, &str) = (
+pub(super) const SKILL: (&str, &str) = ("skills/a/SKILL.md", "a");
+pub(super) const SERVERS: (&str, &str) = (
     ".mcp.json",
     r#"{"db":{"command":"npx","args":["-y","db","a b","${TOKEN}","${MODE:-x}"],"env":{"K":"${GONE}"},"cwd":"sub"},
         "far":{"type":"http","url":"https://x.org/mcp","headers":{"X-A":"b"}}}"#,
@@ -112,7 +120,13 @@ fn everything_is_shown_before_the_question() {
         SERVERS,
         ("commands/go.md", "Go"),
         ("agents/x.md", "---\ndescription: d\n---\n"),
-        ("hooks/hooks.json", r#"{"hooks":{"Stop":[{}]}}"#),
+        (
+            "hooks/hooks.json",
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say \u001b[2J done"}]}],
+              "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"node","args":["a b"],"if":"Bash(git *)"}]},
+                {"matcher":"Write","hooks":[{"type":"command","command":"x"}]}],
+              "SessionEnd":[{}]}}"#,
+        ),
         (".gitmodules", "[submodule \"m\"]\n\tpath = vendor/m\n"),
     ]);
     world.env = vec![("TOKEN", "t")];
@@ -130,8 +144,12 @@ fn everything_is_shown_before_the_question() {
         "Commands (1):\n  /demo:go",
         "TOKEN: your environment has it",
         "MODE: it is not set, and there is a default",
-        "GONE: it is not set; give it a value with experimental.packages.overrides.demo.env.GONE",
-        "the Stop hooks",
+        "GONE: it is not set; give it a value with packages.overrides.demo.env.GONE",
+        "Hooks, which are not in the sandbox:",
+        "Stop runs say \\u{1b}[2J done",
+        "PreToolUse runs node \"a b\"\n    only for the command git *",
+        "Not loaded:\n  the PreToolUse hook for Write: it is for tools that Servo does not have",
+        "the SessionEnd hooks: Servo does not have that event",
         "Nothing was installed",
     ] {
         assert!(said.contains(part), "{part:?} is not in:\n{said}");
@@ -150,7 +168,7 @@ fn each_variable_has_a_question_of_its_own() {
     assert_eq!(done.unwrap(), 0);
     assert!(asked[1].contains("variable A of"), "{asked:?}");
     assert!(asked[2].contains("variable B of"), "{asked:?}");
-    let given = &world.config()["experimental"]["packages"]["overrides"]["demo"]["env"];
+    let given = &world.config()["packages"]["overrides"]["demo"]["env"];
     assert_eq!(given, &json!({ "A": { "env": "A" } }));
     let rows = listing(&world.context().sources, false).unwrap();
     assert!(rows[0].contains("on; it needs B"), "{rows:?}");
@@ -286,7 +304,7 @@ fn removing_asks_about_what_the_programs_saved() {
     set_in(&world.context(), "demo", false, false, &mut Vec::new()).unwrap();
     assert_eq!(rm(&[]).0.unwrap(), 0);
     assert!(!world.installed());
-    let overrides = &world.config()["experimental"]["packages"]["overrides"];
+    let overrides = &world.config()["packages"]["overrides"];
     assert!(overrides.get("demo").is_none(), "{overrides}");
     assert_eq!(rm(&[]).0.unwrap_err().code(), 2);
 
@@ -323,7 +341,7 @@ fn a_name_that_is_part_of_servo_is_refused() {
 
 #[test]
 fn a_package_with_nothing_for_servo_is_not_installed() {
-    let world = World::new(&[("hooks/hooks.json", r#"{"hooks":{"Stop":[{}]}}"#)]);
+    let world = World::new(&[("hooks/hooks.json", r#"{"hooks":{"SessionEnd":[{}]}}"#)]);
     let yes = AddPackage {
         yes: true,
         ..request("./demo")
@@ -381,4 +399,120 @@ fn a_source_says_where_it_led() {
         "https://x.org/a/b@v1 c"
     );
     assert_eq!(from(At::Commit, None), "https://x.org/a/b@0123456789ab");
+}
+
+fn updates(name: Option<&str>, yes: bool) -> UpdatePackages {
+    UpdatePackages {
+        name: name.map(str::to_owned),
+        yes,
+        ..UpdatePackages::default()
+    }
+}
+
+#[test]
+fn an_update_shows_what_differs_and_asks() {
+    let mut world = World::new(&[
+        SKILL,
+        SERVERS,
+        ("commands/go.md", "Go"),
+        ("hooks/hooks.json", r#"{"hooks":{"SessionEnd":[{}]}}"#),
+    ]);
+    world.env = vec![("TOKEN", "t"), ("NEW", "n")];
+    assert_eq!(world.add(&["y", "n"]).0.unwrap(), 0);
+    let update = |answers: &[&str]| {
+        world.answering(answers, |context, ask, out| {
+            update_in(context, &updates(None, false), ask, out)
+        })
+    };
+    let (done, said, _) = update(&[]);
+    assert_eq!((done.unwrap(), said.as_str()), (0, "demo is up to date\n"));
+
+    let manifest = MANIFEST.replace("1.0", "1.1");
+    world.write("demo/.claude-plugin/plugin.json", &manifest);
+    let servers = SERVERS
+        .1
+        .replace("a b", "c")
+        .replace("X-A\":\"b", "X-A\":\"${NEW}");
+    world.write("demo/.mcp.json", &servers);
+    world.write("demo/skills/b/SKILL.md", "b");
+    fs::remove_file(world.dir.path().join("demo/commands/go.md")).unwrap();
+    let (done, said, asked) = update(&["n"]);
+    assert_eq!(done.unwrap(), 0);
+    assert_eq!(asked, ["Update demo? [y/N] "]);
+    for part in [
+        "demo 1.0 to 1.1\n",
+        "  + mcp-demo-db runs npx -y db c ${TOKEN}",
+        "  - mcp-demo-db runs npx -y db \"a b\" ${TOKEN}",
+        "  + skill demo:b\n  - command /demo:go\n",
+        "NEW: your environment has it",
+        "Changed files (2):\n  .claude-plugin/plugin.json\n  .mcp.json\n",
+        "New files (1):\n  skills/b/SKILL.md\n",
+        "Removed files (1):\n  commands/go.md\n",
+        "demo was not changed",
+    ] {
+        assert!(said.contains(part), "{part:?} is not in:\n{said}");
+    }
+    for part in ["TOKEN: ", "skill demo:a", "Not loaded"] {
+        assert!(!said.contains(part), "{part:?} is nothing new:\n{said}");
+    }
+
+    let mut out = Vec::new();
+    let refused = update_in(&world.context(), &updates(None, false), None, &mut out);
+    assert!(refused.unwrap_err().hint().contains("--yes"));
+    assert!(String::from_utf8(out).unwrap().contains("1.0 to 1.1"));
+
+    let (done, said, asked) = update(&["y", "y"]);
+    assert_eq!(done.unwrap(), 0);
+    assert!(said.contains("Updated demo"), "{said}");
+    assert!(asked[1].contains("the variable NEW"), "{asked:?}");
+    let given = &world.config()["packages"]["overrides"]["demo"]["env"];
+    assert_eq!(given, &json!({ "NEW": { "env": "NEW" } }));
+    assert_eq!(update(&[]).1, "demo is up to date\n");
+}
+
+#[test]
+fn an_update_names_what_it_cannot_do() {
+    let world = World::new(&[SKILL]);
+    let run = |name: Option<&str>, yes: bool| {
+        let mut out = Vec::new();
+        let done = update_in(&world.context(), &updates(name, yes), None, &mut out);
+        (done, String::from_utf8(out).unwrap())
+    };
+    assert_eq!(run(None, false).1, "No Agent Plugin is installed\n");
+    assert!(
+        run(Some("demo"), false)
+            .0
+            .unwrap_err()
+            .hint()
+            .contains("plugin ls")
+    );
+    assert_eq!(world.add(&["y"]).0.unwrap(), 0);
+    world.write("demo/skills/a/SKILL.md", "b");
+    let (done, said) = run(Some("demo"), true);
+    assert_eq!(done.unwrap(), 0);
+    assert!(said.contains("Changed files (1):") && said.contains("Updated demo"));
+    fs::rename(world.dir.path().join("demo"), world.dir.path().join("gone")).unwrap();
+    assert_eq!(run(None, true).0.unwrap(), 1);
+}
+
+#[test]
+fn the_daily_look_is_once_a_day_and_only_when_it_may() {
+    let world = World::new(&[SKILL]);
+    assert_eq!(world.add(&["y"]).0.unwrap(), 0);
+    let home = world.context().home;
+    let tried = || fs::read_to_string(home.join("cache/agent-plugins.json")).ok();
+    let mut config = PackagesConfig::default();
+    let noon = 1_800_000_000;
+    assert_eq!(update::by_itself_in(&home, &config, noon), None);
+    assert_eq!(tried(), None, "nobody asked for it");
+    config.auto_update = true;
+    for (now, last) in [
+        (noon, noon),
+        (noon + 60, noon),
+        (noon + 86_400, noon + 86_400),
+    ] {
+        // A folder is never copied again by itself, so there is no line.
+        assert_eq!(update::by_itself_in(&home, &config, now), None);
+        assert_eq!(tried(), Some(last.to_string()));
+    }
 }

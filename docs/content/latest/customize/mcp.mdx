@@ -32,7 +32,7 @@ sandbox. A remote server is reached from your host directly, not through the
 sandbox's network proxy.
 
 Servers in your user config are your own choice. A server in a project's
-`.servo.json` needs two decisions from you: a
+`.servo.json` or `.mcp.json` needs two decisions from you: a
 [project trust grant](/docs/customize/configuration-and-trust/#trust-a-project)
 for the project's current content, and an approval for that exact server
 definition:
@@ -51,7 +51,7 @@ sandbox, so read the definition before you trust or approve it.
 The model cannot add or approve a server. `servo mcp add`, `add-json`, `rm`,
 `login`, `logout`, and `approve` are refused inside commands the model runs.
 
-On macOS the sandbox also write-protects `.servo.json`, so a confined command
+On macOS the sandbox also write-protects both files, so a confined command
 cannot plant a server. That protection has a known gap: a command can build a
 folder outside the workspace and move it into place. A new or changed definition
 still needs your approval. The
@@ -126,8 +126,8 @@ servo mcp ls
 
 ```text
 NAME    TYPE   SCOPE  STATUS       TOOLS  SOURCE
-github  stdio  user   ready        12     /home/me/.servo/config.json
-linear  http   user   needs login  -      /home/me/.servo/config.json
+github  stdio  user   ready        12     ~/.servo/config.json
+linear  http   user   needs login  -      ~/.servo/config.json
 ```
 
 A remote server that asks for authorization shows `needs login`. Run
@@ -149,6 +149,28 @@ servo mcp approve <name>
 ```
 
 Until you approve it, `servo mcp ls` shows the server as `needs approval`.
+
+### Use a project's `.mcp.json`
+
+A project that already has a `.mcp.json` for Claude Code needs nothing more. Servo reads the
+one in the project root, and its servers wait for the same two decisions. For example:
+
+```json title=".mcp.json"
+{
+  "mcpServers": {
+    "issues": {
+      "command": "npx",
+      "args": ["-y", "@acme/issues-mcp"],
+      "env": { "ISSUES_TOKEN": "${ISSUES_TOKEN}" }
+    }
+  }
+}
+```
+
+`${ISSUES_TOKEN}` is filled from your environment when the server starts, so the file holds
+no secret. To replace a server for yourself, define one with the same name in your user
+config, which wins. Servo never writes a `.mcp.json`.
+[The reference](/reference/built-in-plugins/mcp/#a-projects-mcpjson) lists what is read.
 
 A server you add in a terminal reaches a running session after `/reload`, and a new
 session picks it up at start. From then on you can ask for work that needs it:

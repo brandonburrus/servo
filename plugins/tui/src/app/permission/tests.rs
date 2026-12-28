@@ -542,6 +542,9 @@ fn an_approval_comes_first_then_a_permission_then_an_owner_question() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     }));
     drawn(&mut app, 80, 24);
     type_in(&mut app, "servo");

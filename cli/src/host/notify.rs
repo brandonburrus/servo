@@ -115,6 +115,16 @@ pub(super) enum Program {
     NotifySend,
 }
 
+/// Whether what comes with the system is found on `PATH`, as tests have it.
+pub(crate) fn is_by_name() -> bool {
+    BY_NAME.load(Ordering::Relaxed)
+}
+
+/// Show `line` under `title`, where no session has something to say.
+pub(crate) async fn notify(title: &str, line: &str) {
+    Program::HERE.notify(title, line).await;
+}
+
 impl Program {
     /// The one this system has, if it has any.
     pub(super) const HERE: Self = if cfg!(target_os = "macos") {

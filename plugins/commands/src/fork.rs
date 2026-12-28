@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 
 use crate::turn::running;
 
-mod files;
+pub(crate) mod files;
 mod question;
 mod take;
 

@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PagePart, Sheet};
+use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PageAct, PagePart, Sheet};
 
 use crate::changed::Body;
 use crate::list::{cells, fit, mid};
@@ -75,6 +75,8 @@ pub(super) enum Act {
     Turn(Vec<usize>),
     /// Look at the rows this one is among.
     Into,
+    /// Have the command do it, which is called this.
+    Tell(PageAct, String),
 }
 
 #[derive(Clone, Debug)]
@@ -298,6 +300,37 @@ impl Layout {
                 PagePart::Link { text, row, sheet } => {
                     self.target(Act::Go(*row, *sheet));
                     self.push(vec![(fit(&one_line(text), width), ink(Role::Accent))]);
+                }
+                PagePart::Entry {
+                    mark,
+                    name,
+                    text,
+                    value,
+                    action,
+                    id,
+                    label,
+                } => {
+                    let named = |part: &PagePart| match part {
+                        PagePart::Entry { name, .. } => Some(cells(&one_line(name))),
+                        _ => None,
+                    };
+                    let run = parts[..at].iter().rev().map_while(named);
+                    let run = run.chain(parts[at..].iter().map_while(named));
+                    let names = run.max().unwrap_or(0) + 2;
+                    let act = PageAct::new(action, vec![id.clone()]);
+                    self.target(Act::Tell(act, one_line(label)));
+                    let value = one_line(value);
+                    let room = width.saturating_sub(names + 4 + cells(&value));
+                    let text = pad(&fit(&one_line(text), room), room);
+                    self.push(vec![
+                        (
+                            format!("{} ", fit(&one_line(&mark.text), 1)),
+                            ink(mark.tone),
+                        ),
+                        (pad(&one_line(name), names), ink(Role::Prose)),
+                        (format!("{text}  "), ink(Role::Dim)),
+                        (value, ink(Role::Prose)),
+                    ]);
                 }
                 PagePart::Record {
                     seq,
@@ -677,7 +710,7 @@ fn bar(fill: &[(u16, u16)], room: usize) -> String {
     drawn.into_iter().collect()
 }
 
-fn pad(text: &str, width: usize) -> String {
+pub(super) fn pad(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width.saturating_sub(cells(text))))
 }
 
@@ -704,31 +737,36 @@ fn uncoloured(text: &str) -> String {
     out
 }
 
+/// Prose of a page: spelled, with paths written from the home folder.
+fn said(text: &str) -> String {
+    spell(&servo_agent_sdk::tilde_said(text))
+}
+
 /// A part with everything a terminal would act on spelled out. A record and an
 /// output keep theirs as they are, since that is what is copied, and are spelled where
 /// they are drawn.
 fn spelled(part: PagePart) -> PagePart {
     match part {
         PagePart::Text { text, marker } => PagePart::Text {
-            text: spell(&text),
+            text: said(&text),
             marker: marker.map(|marker| one_line(&marker)),
         },
-        PagePart::Note { text } => PagePart::Note { text: spell(&text) },
-        PagePart::Markdown { text } => PagePart::Markdown { text: spell(&text) },
+        PagePart::Note { text } => PagePart::Note { text: said(&text) },
+        PagePart::Markdown { text } => PagePart::Markdown { text: said(&text) },
         PagePart::Heading {
             text,
             note,
             tone,
             counts,
         } => PagePart::Heading {
-            text: spell(&text),
-            note: note.map(|note| spell(&note)),
+            text: said(&text),
+            note: note.map(|note| said(&note)),
             tone,
             counts,
         },
         PagePart::Field { name, value, tone } => PagePart::Field {
             name: one_line(&name),
-            value: spell(&value),
+            value: said(&value),
             tone,
         },
         PagePart::Command { text } => PagePart::Command { text: spell(&text) },

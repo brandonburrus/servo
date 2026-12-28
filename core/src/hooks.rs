@@ -17,7 +17,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use futures::FutureExt;
@@ -111,6 +111,20 @@ pub(crate) trait ElicitationHandler: Send + Sync {
     async fn handle(&self, chain: &HookChain, request: ElicitationRequest) -> ElicitationOutcome;
 }
 
+/// Writes down what a session's log opens with, unless that is there.
+type Begins = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
+
+fn lock_all(said: &Mutex<Vec<HookText>>) -> std::sync::MutexGuard<'_, Vec<HookText>> {
+    said.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A plugin can have something to say before the first turn.
+fn begun(begins: &Begins) {
+    if let Some(begin) = begins.get() {
+        begin();
+    }
+}
+
 struct SharedChain {
     /// Each point's hooks, ascending phase then by plugin id. A point with no
     /// hooks is absent rather than empty, which is what makes a chain with no
@@ -124,6 +138,7 @@ struct SharedChain {
     session: SessionId,
     cwd: PathBuf,
     emitter: Emitter,
+    begins: Begins,
     /// The session's elicitation service, shared by chains a reload makes.
     elicitation: Mutex<Option<Arc<dyn ElicitationHandler>>>,
     /// Which hooks and plugins are off after a fault. Shared by the chains a
@@ -159,6 +174,11 @@ impl HookRunner for ChainRunner {
             return ElicitationOutcome::declined("policy", Some("no_owner".to_owned()));
         };
         (HookChain { inner }).elicit(request).await
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<SessionCtx> {
+        let inner = self.inner.upgrade()?;
+        Some(inner.state.ctx(&inner.session, &inner.cwd, plugin))
     }
 
     fn runs_at(&self, point: HookPoint) -> bool {
@@ -295,10 +315,13 @@ impl HookChain {
         emitter: Emitter,
     ) -> Self {
         let state = SessionState::new();
+        let begins: Begins = Arc::default();
         // A plugin's warning is the session's: it goes through the same emitter, so
         // it is in the log and on the surface like any other.
         let warnings = emitter.clone();
+        let begin = Arc::clone(&begins);
         state.set_warner(Arc::new(move |plugin: &str, warning: Warning| {
+            begun(&begin);
             warnings.commit(CommittedPayload::Warning {
                 code: plugin.to_owned(),
                 message: warning.message,
@@ -306,13 +329,27 @@ impl HookChain {
             });
         }));
         let notices = emitter.clone();
+        let begin = Arc::clone(&begins);
         state.set_noticer(Arc::new(move |kind: NoticeKind, message: &str| {
+            begun(&begin);
             notices.commit(CommittedPayload::Notice {
                 kind,
                 message: message.to_owned(),
                 models: Vec::new(),
             });
         }));
+        let records = emitter.clone();
+        let begin = Arc::clone(&begins);
+        state.set_recorder(Arc::new(
+            move |plugin: &str, kind: &str, data: serde_json::Value| {
+                begun(&begin);
+                records.commit(CommittedPayload::PluginEvent {
+                    plugin: plugin.to_owned(),
+                    kind: kind.to_owned(),
+                    data,
+                });
+            },
+        ));
         let progress = emitter.clone();
         state.set_progress(Arc::new(move |kind: NoticeKind, message: &str| {
             progress.transient(TransientPayload::Progress {
@@ -327,6 +364,7 @@ impl HookChain {
             session,
             cwd,
             emitter,
+            begins,
             elicitation: Mutex::new(None),
             off: RwLock::new(HookFaults::default()),
         });
@@ -401,6 +439,7 @@ impl HookChain {
                 session: self.inner.session.clone(),
                 cwd: self.inner.cwd.clone(),
                 emitter: self.inner.emitter.clone(),
+                begins: Arc::clone(&self.inner.begins),
                 elicitation: Mutex::new(
                     self.inner
                         .elicitation
@@ -411,6 +450,11 @@ impl HookChain {
                 off: RwLock::new(self.faults()),
             }),
         }
+    }
+
+    /// Have `begin` open the log before anything that a plugin says or records.
+    pub(crate) fn begin_log_with(&self, begin: impl Fn() + Send + Sync + 'static) {
+        let _ = self.inner.begins.set(Box::new(begin));
     }
 
     /// Hand every plugin's context the handle a command in this session gets.
@@ -764,15 +808,40 @@ impl HookChain {
         input: UserMessageInput,
         cancel: Option<&CancellationToken>,
     ) -> (UserMessageInput, Verdict) {
-        self.drive(
+        let (input, verdict, _) = self.run_user_message_for_model(input, cancel).await;
+        (input, verdict)
+    }
+
+    /// [`run_user_message`](Self::run_user_message), with what the hooks have the model read
+    /// after the message.
+    pub(crate) async fn run_user_message_for_model(
+        &self,
+        input: UserMessageInput,
+        cancel: Option<&CancellationToken>,
+    ) -> (UserMessageInput, Verdict, Vec<HookText>) {
+        let said: Arc<Mutex<Vec<HookText>>> = Arc::default();
+        let hears = Arc::clone(&said);
+        let asked = self.drive(
             HookPoint::UserMessage,
             input,
             cancel,
-            |hook, input, ctx| {
+            move |hook, input, ctx| {
                 let hook = hook
                     .user_message_hook()
                     .expect("a UserMessage entry holds a UserMessage hook");
-                Box::pin(async move { hook.call(input, &ctx).await })
+                let hears = Arc::clone(&hears);
+                Box::pin(async move {
+                    let answer = hook.call(input, &ctx).await?;
+                    if let UserMessageAnswer::Continue { patch: Some(patch) } = &answer
+                        && let Some(text) = &patch.context
+                    {
+                        let text = ctx.redact(text);
+                        let (point, plugin) = (HookPoint::UserMessage, ctx.plugin());
+                        let text = HookText::of_plugin(point, plugin, &text, patch.quiet);
+                        lock_all(&hears).extend(text);
+                    }
+                    Ok(answer)
+                })
             },
             |input, answer| match answer {
                 UserMessageAnswer::Continue { patch } => {
@@ -789,8 +858,10 @@ impl HookChain {
                 }
                 _ => Step::Continue,
             },
-        )
-        .await
+        );
+        let (input, verdict) = asked.await;
+        let said = std::mem::take(&mut *lock_all(&said));
+        (input, verdict, said)
     }
 
     /// Ask every hook at [`HookPoint::ModelRequest`], in order.

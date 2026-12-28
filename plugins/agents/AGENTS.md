@@ -9,13 +9,14 @@
 - Core does the work (`core/src/agents.rs`): IDs, the queue, the session, delivery,
   and the log. This crate turns input into one `ChildSpec` and prints what core
   reports. It keeps no state, so nothing here can be out of step with the log.
-- `start.rs` is the one path to a start. `agent start`, `agent run`, and
-  `/agents start` all go through `Agents::start`, so they obey the same limits.
+- `start.rs` is the one path to a start. `agent start` and
+  `/agents start` both go through `Agents::start`, so they obey the same limits.
 - `definition(config, name, model)` at the crate root gives `servo run --agent` a
   definition as a `ChildSpec` with an empty task.
 - `mention.rs` is `@reviewer` in a message (`NameSource`). It starts nothing: the session's model does
   the delegating, from the note that goes with the message. The contract is `spec/tech/agent-mentions.md`. Its note is read with developer authority, so it
-  holds definition names, IDs, and fixed words only.
+  holds definition names, IDs, and fixed words only. The help of `agent start` goes with it as
+  `NameNote::manual`, which core sends only when the conversation no longer has it.
 - `/agents` is the text form. The terminal frontend draws its own screen for the
   bare command, so keep the name.
 
@@ -23,9 +24,8 @@
 
 - **Precedence is option, then definition, then `agents.limits`**, joined in
   `Agents::spec`. `definition()` leaves `agents.limits` out: that is for agents only.
-- **The ID is all `agent start` prints on stdout**, and the answer is all `agent run`
-  does. Cautions, notes, and reasons go to stderr, so `$(...)` stays usable. The model
-  reads both.
+- **The ID is all `agent start` prints on stdout.** Cautions, notes, and reasons go to
+  stderr, so `$(...)` stays usable. The model reads both.
 - **`Error::Invalid` and `Error::Locked` exit 2, every other error 1.** Core has to
   use `Invalid` for a refusal, or the exit code lies.
 - An agent just started is still queued for a moment, so the caution counts queued

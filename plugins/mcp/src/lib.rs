@@ -16,6 +16,7 @@ mod offers;
 mod packaged;
 mod pids;
 mod plugin;
+mod project_file;
 mod prompts;
 mod remote;
 mod render;
@@ -29,15 +30,16 @@ mod surface;
 mod testing;
 
 pub use admin::{
-    Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, logout, overview, remove_edit,
-    toggle_edit, tools,
+    Row, RowStatus, Toggle, ToolInfo, add_edit, forget_login, login, logout, overridden, overview,
+    remove_edit, toggle_edit, tools,
 };
 pub use config::{
-    Entry, MAX_NAME_LEN, OAuthConfig, Resolved, ServerDef, Shadowed, Transport, ValueSource,
-    is_valid_name, is_valid_secret_name, parse_server, resolve,
+    Address, Entry, MAX_NAME_LEN, OAuthConfig, Resolved, ServerDef, Shadowed, Transport,
+    ValueSource, is_valid_name, is_valid_secret_name, parse_server, resolve,
 };
 pub use error::{Kind, McpError};
 pub use plugin::plugin;
+pub use project_file::Report as ProjectFileReport;
 pub use surface::{
     AddRequest, forget_removed_login, login_report, logout_report, parse_scope, server_from_json,
     status_text, tool_listing,

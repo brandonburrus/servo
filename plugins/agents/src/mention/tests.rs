@@ -73,8 +73,14 @@ async fn the_note_says_what_is_at_work_and_nothing_a_definition_wrote() {
     }
     let text = "ask @reviewer, @idle @busy @lost @lost and @reviewer";
     let note = source.note(&line(text), Arc::new(session)).await.unwrap();
+    let manual = note.manual.unwrap();
+    let help = crate::pages::start();
+    assert!(
+        manual.ends_with(&help) && help.contains("--worktree"),
+        "{manual}"
+    );
     assert_eq!(
-        note,
+        note.text,
         "The owner's message names these agents, and you do the delegating. Give each the part \
          of the message meant for it, when that part is due, with what it needs to know from \
          this conversation. If the message has no task for one, take the task from the \

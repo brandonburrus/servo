@@ -1,7 +1,7 @@
 //! `/cost` over a real session: what it adds up, and where its rows lead.
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{after, says, to};
+use servo_agent_e2e::common::agents::{after, asks, says, to};
 
 use super::diff::wide;
 use super::*;
@@ -40,7 +40,7 @@ fn it_adds_up_the_session_and_its_agents_and_leads_to_their_steps() {
     let mock = Mock::start(vec![
         to(
             "lead the work",
-            uses(100_000, runs("agent run --name digger 'dig here'")),
+            uses(100_000, asks("ask --name digger 'dig here'")),
         ),
         to("dig here", uses(50_000, says("a bone"))),
         to("lead the work", uses(20_000, says("the work is done"))),
@@ -97,7 +97,7 @@ fn it_follows_a_turn_and_gives_no_total_once_a_model_has_no_price() {
     let mock = Mock::start(vec![
         uses(
             100_000,
-            runs("until test -e go; do sleep 0.05; done; agent run --model mock/other 'dig here'"),
+            asks("until test -e go; do sleep 0.05; done; ask --model mock/other 'dig here'"),
         ),
         to("dig here", uses(50_000, says("a bone"))),
         after(2, uses(20_000, says("the work is done"))),

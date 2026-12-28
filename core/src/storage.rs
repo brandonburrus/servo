@@ -28,7 +28,7 @@ use crate::clock::{millis_of, rfc3339_millis};
 use crate::config::{OverLimit, StorageConfig};
 use crate::store::{LockedDir, SessionStore, StoreError, last_activity};
 
-pub use archiving::{Marks, archive, marks};
+pub use archiving::{Marks, archive, marks, pin};
 pub(crate) use deleting::going;
 pub use deleting::{Contents, Deleting, Going, GoingBranch, GoingRef, GoingWorktree, contents};
 use index::Index;
@@ -39,7 +39,7 @@ pub(crate) use kinds::{OUTPUTS, hold_output_number, output_number};
 use kinds::{empty_temporary, temporary};
 pub use over::{Deletes, Gone, Holding, Plan};
 pub(crate) use record::Record;
-pub use room::Room;
+pub use room::{Room, full};
 
 /// How long after a pass the next one is due.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);

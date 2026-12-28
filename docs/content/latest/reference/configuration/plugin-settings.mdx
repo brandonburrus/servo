@@ -108,6 +108,21 @@ with an error naming it. The
 [plugin reference](/reference/built-in-plugins/agents/#settings) has the rules for
 the directory lists.
 
+## `automations`
+
+Settings of the [`automations`](/reference/built-in-plugins/automations/) plugin, which starts tasks
+at set times. Unknown keys are refused.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": { "automations": { "day_cost": 40 } }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `day_cost` | number | `25` | What all automations together may cost in a day, in US dollars, above 0. Only user config may set it, under [`experimental`](/reference/configuration/config-json/#experimental). |
+
 ## `budgeting`
 
 Settings of the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin.
@@ -220,6 +235,24 @@ Context files load regardless of project trust.
 }
 ```
 
+## `memory`
+
+Settings of the [`memory`](/reference/built-in-plugins/memory/) plugin, which keeps short notes from one session
+to the next. Both are user-only.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "memory": { "approve": "model" }
+  }
+}
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/). It works only as `experimental.memory.approve` in this version, and is refused outside [`experimental`](/reference/configuration/config-json/#experimental). |
+| `disabled` | boolean | `false` | Turns the plugin off. The notes stay on disk. |
+
 ## `github`
 
 Settings of the [`github`](/reference/built-in-plugins/github/) plugin, which brings the issues and
@@ -235,6 +268,51 @@ pull requests you name with `#` into a prompt. Unknown keys are refused.
 |---|---|---|---|
 | `repo` | string | from the remotes | The repository on `github.com`, as `owner/name`. Only a project's `.servo.json` may set it. |
 | `include_body` | boolean | `true` | Whether the text of an issue goes with its title. Only user config may set it. |
+
+## `auto_merge`
+
+Settings of the [`auto_merge`](/reference/built-in-plugins/auto-merge/) plugin, which takes a pull
+request to a merge. `/auto-merge configure` writes them. Only user config may set them, and unknown
+keys are refused.
+
+```jsonc
+{
+  "auto_merge": {
+    "ci": true,
+    "comments": false,
+    "merge": "ask",
+    "limits": { "fixes": 3 }
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `conflicts` | boolean | `true` | Fix merge conflicts. |
+| `ci` | boolean | `true` | Fix failed checks. |
+| `comments` | boolean | `true` | Fix review comments. |
+| `resolve` | boolean | `true` | Resolve a comment once it is fixed. Does nothing without `comments`. |
+| `reply` | boolean | `false` | Reply to a comment with what was done. Does nothing without `comments`. |
+| `merge` | string | `"ask"` | `"none"` leaves the merge to you, `"ask"` asks you first, `"auto"` merges by itself. |
+| `limits.fixes` | integer | `5` | How many fixes it makes before it pauses. At least 1. |
+| `limits.cost` | number | `10` | What those fixes may cost together, in US dollars. |
+| `limits.same_check` | integer | `3` | How many times it tries to fix the same check. At least 1. |
+
+## `goals`
+
+Settings of the [`goals`](/reference/built-in-plugins/goals/) plugin, which starts turns until a goal is
+met. Only user config may set them, and unknown keys are refused.
+
+```jsonc
+{
+  "goals": { "limits": { "cost": 10, "turns": 30 } }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `limits.cost` | number | `5` | What a goal may cost before Servo asks you, its agents included, in US dollars. Above 0. |
+| `limits.turns` | integer | `50` | How many turns Servo starts for it before it asks you. At least 1. |
 
 ## `hooks`
 

@@ -1,0 +1,18 @@
+---
+source: plugins/automations/src/slash/tests.rs
+expression: said
+---
+# When
+Runs: Once, on January 2, 2090 at 09:00
+Next: Mon Jan 2 2090, at 09:00
+# Last runs
+✓ Jan 2 2020 | Two need you. | $0.00 -> sess_old
+# Task
+Read it.
+# Settings
+Folder: ~/news
+Commands: Asks you first, unless a rule allows it. Waits up to 24 hours for your answer, then takes it as no
+Limits: $2.00 a run, $10.00 and 20 runs a day, 1 hour
+Session: A new one for each run, without a worktree
+Model: Yours: test/model
+Tells you: About problems and questions

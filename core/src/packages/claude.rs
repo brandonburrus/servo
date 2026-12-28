@@ -8,12 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::packages::placeholders;
 
 use super::contents::{
     self, CommandText, Contents, Format, Http, SKILL_FILE, Stdio, Transport, unreadable,
 };
-use super::standard::{self, NO_HOOKS, texts};
-use super::{PackageError, files, names};
+use super::standard::{self, texts};
+use super::{PackageError, files, hooks, names};
 
 pub(super) const MANIFEST: &str = ".claude-plugin/plugin.json";
 const SERVERS: &str = ".mcp.json";
@@ -84,6 +85,7 @@ pub(super) fn read(
     let text = |key: &str| manifest.get(key).and_then(Value::as_str).map(str::to_owned);
     contents.version = text("version");
     contents.description = text("description");
+    contents.author = contents::author(&manifest);
 
     let reader = Reader {
         root,
@@ -105,7 +107,7 @@ fn has_layout(root: &Path) -> bool {
     ["skills", "commands", "agents"]
         .iter()
         .any(|folder| root.join(folder).is_dir())
-        || [SKILL_FILE, SERVERS]
+        || [SKILL_FILE, SERVERS, HOOKS]
             .iter()
             .any(|file| root.join(file).is_file())
 }
@@ -135,7 +137,7 @@ fn joined(
         ));
     }
     // The list may describe a plugin that does not describe itself.
-    for key in ["name", "version", "description"] {
+    for key in ["name", "version", "description", "author"] {
         if !manifest.contains_key(key)
             && let Some(value) = entry.get(key)
         {
@@ -390,13 +392,12 @@ impl Reader<'_> {
     }
 
     fn hooks(&self, contents: &mut Contents) {
-        let mut events = BTreeSet::new();
         match contents::read_object(self.root, HOOKS) {
             Ok(Some(file)) => {
                 if file.contains_key("modules") {
                     contents.skip("the mods", "Servo does not have them");
                 }
-                events.extend(events_of(&file));
+                hooks::add_claude(contents, &file);
             }
             Ok(None) => {}
             Err(problem) => contents.skip(HOOKS, problem),
@@ -408,21 +409,22 @@ impl Reader<'_> {
             };
             for entry in entries {
                 match entry {
-                    Value::Object(inline) => events.extend(events_of(inline)),
+                    Value::Object(inline) => hooks::add_claude(contents, inline),
                     Value::String(path) => {
-                        let file = files::path_within(path)
-                            .and_then(|path| contents::read_object(self.root, &path));
+                        // The usual file may be named too, and has been read.
+                        let file = files::path_within(path).and_then(|path| match &*path {
+                            HOOKS => Ok(Some(Map::new())),
+                            path => contents::read_object(self.root, path),
+                        });
                         match file {
-                            Ok(file) => events.extend(events_of(&file.unwrap_or_default())),
+                            Ok(Some(file)) => hooks::add_claude(contents, &file),
+                            Ok(None) => contents.skip(path.clone(), "it is not in the package"),
                             Err(problem) => contents.skip(path.clone(), problem),
                         }
                     }
-                    _ => {}
+                    _ => contents.skip("hooks in the manifest", "it is not a path or an object"),
                 }
             }
-        }
-        for event in events {
-            contents.skip(format!("the {event} hooks"), NO_HOOKS);
         }
     }
 
@@ -472,19 +474,6 @@ fn unwrapped(mut file: Map<String, Value>) -> Map<String, Value> {
         Some(_) => Map::new(),
         None => file,
     }
-}
-
-fn events_of(file: &Map<String, Value>) -> Vec<String> {
-    let events = match file.get("hooks") {
-        Some(Value::Object(events)) => events,
-        _ => file,
-    };
-    events
-        .iter()
-        .filter(|(_, handlers)| handlers.as_array().is_some_and(|it| !it.is_empty()))
-        .map(|(event, _)| event.clone())
-        .filter(|event| event != "modules")
-        .collect()
 }
 
 fn is_bundle(path: &str) -> bool {
@@ -578,51 +567,4 @@ fn variables_of(transport: &Transport) -> Vec<(String, bool)> {
         .filter(|placeholder| !OWN_VARIABLES.contains(&placeholder.name))
         .map(|placeholder| (placeholder.name.to_owned(), placeholder.default.is_some()))
         .collect()
-}
-
-/// A `${NAME}` or `${NAME:-default}` in a text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Placeholder<'a> {
-    pub(crate) name: &'a str,
-    pub(crate) default: Option<&'a str>,
-    /// Where it starts, and where the text after it does.
-    pub(crate) from: usize,
-    pub(crate) to: usize,
-}
-
-/// The placeholders in `text`, in order. Anything else after a `$` is text.
-pub(crate) fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(start) = text[at..].find("${").map(|start| at + start) {
-        let Some(end) = text[start..].find('}').map(|end| start + end) else {
-            break;
-        };
-        let inner = &text[start + 2..end];
-        let (name, default) = match inner.split_once(":-") {
-            Some((name, default)) => (name, Some(default)),
-            None => (inner, None),
-        };
-        if is_variable(name) {
-            found.push(Placeholder {
-                name,
-                default,
-                from: start,
-                to: end + 1,
-            });
-            at = end + 1;
-        } else {
-            at = start + 2;
-        }
-    }
-    found
-}
-
-/// Whether `name` can be the name of an environment variable.
-pub(crate) fn is_variable(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

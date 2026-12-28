@@ -1,6 +1,6 @@
 //! The two prompt blocks: root context files, and rules.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -8,7 +8,7 @@ use servo_agent_sdk::protocol::PromptEnv;
 use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution};
 
 use crate::Config;
-use crate::files::{self, Excerpt};
+use crate::files::{self, Excerpt, Seen};
 use crate::rules::{self, Kind, Mode, Problem, Rule};
 
 /// Follows the command index (100), so the model reads what it can run before
@@ -16,9 +16,14 @@ use crate::rules::{self, Kind, Mode, Problem, Rule};
 const FILES_ORDER: i32 = 200;
 const RULES_ORDER: i32 = 210;
 
-/// Root context files, verbatim and capped, plus a hint that nested ones exist.
+/// The user's own context files and the root ones, verbatim and capped, plus a hint
+/// that nested ones exist.
 #[derive(Debug)]
-pub(crate) struct RootFiles(pub(crate) Arc<Config>);
+pub(crate) struct RootFiles {
+    pub(crate) config: Arc<Config>,
+    /// Where the user's own files are.
+    pub(crate) servo_home: Option<PathBuf>,
+}
 
 #[async_trait]
 impl PromptContribution for RootFiles {
@@ -32,23 +37,48 @@ impl PromptContribution for RootFiles {
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         let root = Path::new(&env.workspace_root);
-        let found = files::root_files(root, &self.0.files, self.0.limits);
-        let nested = self.0.read_nested && files::has_nested(root, &self.0.nested_names);
-        if found.is_empty() && !nested {
+        let limits = self.config.limits;
+        let mut read = Seen::default();
+        let own = self
+            .servo_home
+            .as_deref()
+            .map(|home| files::user_files(home, limits, &mut read))
+            .unwrap_or_default();
+        let found = files::root_files(root, &self.config.files, limits, &mut read);
+        let nested = self.config.read_nested && files::has_nested(root, &self.config.nested_names);
+        if own.is_empty() && found.is_empty() && !nested {
             return None;
         }
-        let mut out = String::from(
-            "# Repository context files\n\nInstructions for working in this repository. The user's \
-             own request wins where they differ.\n",
-        );
-        let mut loaded = Vec::new();
-        for (label, excerpt) in &found {
-            loaded.push(
-                InstructionSource::new(label.clone(), "files", "context_file", excerpt.total)
-                    .with_truncated(excerpt.truncated()),
+        let mut out = String::new();
+        if !own.is_empty() {
+            out.push_str(
+                "# User context files\n\nThe user's own instructions for every project. The \
+                 repository's context files win where they differ, and the user's own request wins \
+                 over both.\n",
             );
-            out.push_str(&section(label, excerpt));
+            own.iter()
+                .for_each(|(label, excerpt)| out.push_str(&section(label, excerpt)));
         }
+        if !found.is_empty() || nested {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(
+                "# Repository context files\n\nInstructions for working in this repository. The \
+                 user's own request wins where they differ.\n",
+            );
+        }
+        found
+            .iter()
+            .for_each(|(label, excerpt)| out.push_str(&section(label, excerpt)));
+        let loaded = own
+            .iter()
+            .chain(&found)
+            .map(|(label, excerpt)| {
+                InstructionSource::new(label.clone(), "files", "context_file", excerpt.total)
+                    .with_truncated(excerpt.truncated())
+            })
+            .collect();
         if nested {
             out.push_str(
                 "\nContext files in subdirectories are auto-attached to a bash command's output \

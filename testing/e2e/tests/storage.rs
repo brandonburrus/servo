@@ -7,7 +7,9 @@ use std::process::Output;
 use std::time::Duration;
 
 use serde_json::Value;
-use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, runs_within, says, wait_until};
+use servo_agent_e2e::common::agents::{
+    Terminal, Workspace, asks, runs, runs_within, says, wait_until,
+};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -391,10 +393,10 @@ fn an_open_session_drops_the_saved_output_of_agents_that_have_ended() {
     let work = Workspace::new();
     let count = |lines: u32| runs(&format!("seq 1 {lines}"));
     let mock = Mock::start(vec![
-        runs("agent run 'count one'"),
+        asks("ask 'count one'"),
         count(60_000),
         says("counted one"),
-        runs("agent run 'count two'"),
+        asks("ask 'count two'"),
         count(60_001),
         says("counted two"),
         runs("true"),

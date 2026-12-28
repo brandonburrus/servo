@@ -268,6 +268,20 @@ pub(super) struct Layers {
     pub(super) waiting: Vec<Waiting>,
 }
 
+impl Layers {
+    /// Merge what the user's file `path` says over what is here.
+    pub(super) fn add_user(&mut self, path: &Path, shared: bool, value: Value, origins: &Origins) {
+        self.sources.push(files::LayerSource {
+            scope: ConfigScope::User,
+            shared,
+            path: path.to_path_buf(),
+            value: value.clone(),
+            origins: origins.clone(),
+        });
+        files::merge_origins(&mut self.value, value, &mut self.origins, origins);
+    }
+}
+
 /// One value of a project file that is left out until the project is trusted.
 #[derive(Clone)]
 pub(super) struct Waiting {
@@ -295,6 +309,22 @@ fn hold_gated(layer: &mut files::ProjectLayer) -> Vec<Waiting> {
             value,
         })
         .collect()
+}
+
+/// The key by which a plugin is told which of the project's directories to look in.
+const PROJECT_DIRS: &str = "project_dirs";
+
+/// Whether `value` sets [`PROJECT_DIRS`] for any plugin. A start then opens files there too,
+/// and only a walk of the whole project finds one that is new. The key counts wherever it is,
+/// because this is asked before anything says which plugins there are.
+fn names_directories(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .any(|(name, value)| name == PROJECT_DIRS || names_directories(value)),
+        Value::Array(items) => items.iter().any(names_directories),
+        _ => false,
+    }
 }
 
 pub(super) fn trust_error(error: TrustError) -> ConfigError {
@@ -327,6 +357,28 @@ pub(super) fn leaf_paths<'a>(layers: impl IntoIterator<Item = &'a Value>) -> Vec
     paths
 }
 
+/// Read those of `paths` that exist as layers of the user, lowest first.
+pub(super) fn read_user_layers(
+    sources: &Sources,
+    paths: &[PathBuf],
+) -> Result<Layers, ConfigError> {
+    let mut layers = Layers {
+        value: Value::Object(Map::new()),
+        origins: Origins::new(),
+        sources: Vec::new(),
+        skipped: Vec::new(),
+        waiting: Vec::new(),
+    };
+    for path in paths {
+        if let Some((layer, _)) = files::read_layer(path, false)? {
+            let layer = experimental::apply(sources, &layers.value, layer, path);
+            let shared = Some(path) != sources.user_config.as_ref();
+            layers.add_user(path, shared, layer.value, &layer.origins);
+        }
+    }
+    Ok(layers)
+}
+
 /// Read every layer, oldest first, merging values and tracking their sources.
 ///
 /// Project plugin/built-in keys are gated by the trust store. Security-owned
@@ -334,22 +386,12 @@ pub(super) fn leaf_paths<'a>(layers: impl IntoIterator<Item = &'a Value>) -> Vec
 /// this layer only decides whether the remaining gated keys may load. The review that
 /// decides it stays in `sources`, for what is decided next from the same read.
 pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> {
-    let mut merged = Value::Object(Map::new());
-    let mut origins = Origins::new();
-
-    let mut merged_from = Vec::new();
-    if let Some(path) = &sources.user_config
-        && let Some((layer, _)) = files::read_layer(path, false)?
-    {
-        let layer = experimental::apply(sources, &merged, layer, path);
-        merged_from.push(files::LayerSource {
-            scope: ConfigScope::User,
-            path: path.clone(),
-            value: layer.value.clone(),
-            origins: layer.origins.clone(),
-        });
-        files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
-    }
+    let Layers {
+        value: mut merged,
+        mut origins,
+        sources: mut merged_from,
+        ..
+    } = read_user_layers(sources, &sources.user_files())?;
 
     let mut project_layers = Vec::new();
     let mut gated_keys: Vec<Vec<String>> = Vec::new();
@@ -366,6 +408,19 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
             }
             project_layers.push(layer);
         }
+    }
+
+    let layers = merged_from.iter().map(|layer| &layer.value);
+    let mut given = layers
+        .chain(project_layers.iter().map(|layer| &layer.value))
+        .chain(sources.overrides.iter().map(|item| &item.value));
+    if given.any(names_directories)
+        || (sources.overrides.iter()).any(|item| item.key.iter().any(|name| name == PROJECT_DIRS))
+    {
+        if sources.start != Start::Not {
+            sources.start = Start::WithoutList;
+        }
+        sources.walk = ProjectWalk::default();
     }
 
     let mut skipped = Vec::new();
@@ -402,6 +457,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
         narrow_project_rows(&mut layer.value, &merged, &layer.path)?;
         merged_from.push(files::LayerSource {
             scope: ConfigScope::Project,
+            shared: false,
             path: layer.path.clone(),
             value: layer.value.clone(),
             origins: layer.origins.clone(),
@@ -419,6 +475,7 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
         // sees what the command line said as the last word.
         merged_from.push(files::LayerSource {
             scope: ConfigScope::User,
+            shared: false,
             path: source.to_path_buf(),
             value: layer.value.clone(),
             origins: layer.origins.clone(),

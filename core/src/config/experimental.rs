@@ -25,10 +25,20 @@ pub(super) const ROOT: &str = "experimental";
 /// Add a setting here with the code that reads it, whether core's or a plugin's, and take
 /// it out when its feature is released. The published schema leaves these out.
 pub(super) const UNRELEASED: &[&[&str]] = &[
-    &["packages"],
-    &["update", "auto"],
-    &["sandbox", "network", "listen"],
-    &["sandbox", "network", "connect"],
+    &["auto_merge", "conflicts"],
+    &["auto_merge", "ci"],
+    &["auto_merge", "comments"],
+    &["auto_merge", "resolve"],
+    &["auto_merge", "reply"],
+    &["auto_merge", "merge"],
+    &["auto_merge", "limits"],
+    &["automations", "day_cost"],
+    &["goals", "limits"],
+    &["memory", "approve"],
+    &["packages", "auto_update"],
+    &["packages", "min_age_days"],
+    &["packages", "overrides", "*", "auto_update"],
+    &["packages", "overrides", "*", "min_age_days"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.
@@ -238,8 +248,25 @@ impl Offer<'_> {
 /// `experimental` while its feature is not released.
 #[must_use]
 pub fn written_key(key: &str) -> String {
-    let unreleased = UNRELEASED.iter().any(|path| path.join(".") == key);
-    match unreleased {
+    placed_key(key, UNRELEASED)
+}
+
+/// The same for a key that is given name by name, whatever the names in it hold.
+pub(super) fn placed_path(path: &[&str]) -> Vec<String> {
+    let is = |pattern: &&&[&str]| {
+        let names = pattern.iter().zip(path);
+        pattern.len() == path.len()
+            && names
+                .into_iter()
+                .all(|(want, name)| *want == "*" || want == name)
+    };
+    let root = UNRELEASED.iter().find(is).map(|_| ROOT);
+    let path = root.into_iter().chain(path.iter().copied());
+    path.map(str::to_owned).collect()
+}
+
+fn placed_key(key: &str, unreleased: &[&[&str]]) -> String {
+    match unreleased.iter().any(|path| path.join(".") == key) {
         true => format!("{ROOT}.{key}"),
         false => key.to_owned(),
     }

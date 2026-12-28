@@ -339,7 +339,7 @@ pub(super) fn private_dir_all(path: &Path) -> io::Result<()> {
         .create(path)
 }
 
-fn is_executable(meta: &fs::Metadata) -> bool {
+pub(super) fn is_executable(meta: &fs::Metadata) -> bool {
     meta.permissions().mode() & 0o111 != 0
 }
 
@@ -366,6 +366,7 @@ pub(crate) fn fingerprint(
         brought: BTreeSet::new(),
         hasher: Sha256::new(),
         entries: 0,
+        files: None,
     };
     walk.hasher.update(b"servo-package-v1\0");
     walk.folder("", 0)?;
@@ -381,6 +382,8 @@ struct Hashing<'a> {
     brought: BTreeSet<String>,
     hasher: Sha256,
     entries: usize,
+    /// What each file and link is, when that is asked for.
+    files: Option<BTreeMap<String, Vec<u8>>>,
 }
 
 impl Hashing<'_> {
@@ -388,6 +391,12 @@ impl Hashing<'_> {
     fn field(&mut self, bytes: &[u8]) {
         self.hasher.update((bytes.len() as u64).to_le_bytes());
         self.hasher.update(bytes);
+    }
+
+    fn list(&mut self, path: String, kind: &[u8], content: &[u8]) {
+        if let Some(files) = &mut self.files {
+            files.insert(path, [kind, b"\0", content].concat());
+        }
     }
 
     fn folder(&mut self, below: &str, depth: usize) -> io::Result<()> {
@@ -423,6 +432,7 @@ impl Hashing<'_> {
                 self.field(b"link");
                 self.field(path.as_bytes());
                 self.field(target.as_os_str().as_encoded_bytes());
+                self.list(path, b"link", target.as_os_str().as_encoded_bytes());
             } else {
                 let mut options = OpenOptions::new();
                 let mut file = durable::open_private(&entry.path(), options.read(true))?;
@@ -430,16 +440,80 @@ impl Hashing<'_> {
                 if !meta.is_file() {
                     return Err(io::Error::other(format!("{path} is not a file")));
                 }
-                self.field(match is_executable(&meta) {
+                let kind: &[u8] = match is_executable(&meta) {
                     true => b"program",
                     false => b"file",
-                });
+                };
+                let content = content_hash(&mut file)?;
+                self.field(kind);
                 self.field(path.as_bytes());
-                self.field(&content_hash(&mut file)?);
+                self.field(&content);
+                self.list(path, kind, &content);
             }
         }
         Ok(())
     }
+}
+
+/// Which files of a package another version has otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileChanges {
+    pub added: Vec<String>,
+    pub changed: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// What differs between the files at `old`, which came with the folders `brought`, and those
+/// at `new`. Nothing at `old` is a package without files.
+pub(super) fn changes(
+    old: &Path,
+    brought: &BTreeSet<String>,
+    new: &Path,
+) -> io::Result<FileChanges> {
+    let list = |root: &Path, given| {
+        let mut walk = Hashing {
+            root,
+            given,
+            brought: BTreeSet::new(),
+            hasher: Sha256::new(),
+            entries: 0,
+            files: Some(BTreeMap::new()),
+        };
+        walk.folder("", 0)?;
+        io::Result::Ok(walk.files.unwrap_or_default())
+    };
+    let mut before = match old.exists() {
+        true => list(old, Some(brought))?,
+        false => BTreeMap::new(),
+    };
+    let mut changes = FileChanges::default();
+    for (path, content) in list(new, None)? {
+        match before.remove(&path) {
+            None => changes.added.push(path),
+            Some(old) if old != content => changes.changed.push(path),
+            Some(_) => {}
+        }
+    }
+    changes.removed = before.into_keys().collect();
+    Ok(changes)
+}
+
+/// Copy the folder `from` to `to`, which must not exist, with each link as it is.
+pub(super) fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    private_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let to = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &to)?;
+        } else if kind.is_symlink() {
+            symlink(fs::read_link(entry.path())?, to)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 fn content_hash(file: &mut File) -> io::Result<[u8; 32]> {

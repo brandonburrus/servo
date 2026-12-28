@@ -12,15 +12,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e02-cli.md](../delivered/e02-cli.md)
 
 - [ ] **F100 — Local automations** (M15) (P3) (after `F136`, `F91`, `F38`) ([ADR-0083](../../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../../adr/0104-an-automation-can-use-auto.md), [spec](../../tech/automations.md))
-  - [ ] **S337** — Define an automation as one file in the owner's Servo home, with what starts it, where it goes, its limits, and the task.
-  - [ ] **S338** — Start runs at repeated times or once, from a small service that is there only while an automation is on, and make up for missed times once.
+  - [x] **S337** — Define an automation as one file in the owner's Servo home, with what starts it, where it goes, its limits, and the task.
+  - [x] **S338** — Start runs at repeated times or once, from a small service that is there only while an automation is on, and make up for missed times once.
   - [ ] **S732** — Start a run for each new item that a check finds: a script, GitHub, a branch, files, or a session that ends.
   - [ ] **S733** — Send a run to a new session or to one that goes on, or let a small model choose with `dispatch` among the automation's own.
-  - [ ] **S340** — Hold every run to the owner's rules and to limits for a run and a day, and wait or refuse when it asks, as the automation says.
-  - [ ] **S734** — Let the model propose an automation that the owner sees whole and turns on, and turn one off when its content changes.
-  - [ ] **S339** — Add `servo automation` and `/automation`, with a log of every item, where it went, how it ended, and what it cost.
+  - [x] **S340** — Hold every run to the owner's rules and to limits for a run and a day, and wait or refuse when it asks, as the automation says.
+  - [x] **S734** — Let the model propose an automation that the owner sees whole and turns on, and turn one off when its content changes.
+  - [x] **S339** — Add `servo automation` and `/automation`, with a log of every item, where it went, how it ended, and what it cost.
   - [ ] **S779** — Run an automation's check once with `servo automation test`, showing what it finds, starting nothing, and marking nothing as seen.
-  - [ ] **S848** — Let a plugin ask its host for sessions (`RunHost`), send a message with its own `RunTerms`, and run a check script in a sandbox that reads only what it is given (`ReadScope`). Python and Node are tried in a prototype first. The other slices build on this one.
+  - [ ] **S848** — Let a plugin ask its host for sessions (`RunHost`), send a message with its own `RunTerms`, and run a check script in a sandbox that reads only what it is given (`ReadScope`). A prototype showed that Python and Node run in it. The other slices build on this one.
   - [ ] **S849** — Send a check that fails on a run's own commit back to the session that made it, with two more tries for each branch, and then tell the owner.
   - [ ] **S850** — Let an automation use the permission mode `auto` when its file says so, and give the reviewer only what the owner said for that run, with the fact that something from outside started it.
 - [ ] **F157 — `servo rpc`** (M14) (P3) (after `F136`, `F139`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/rpc.md))
@@ -30,12 +30,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S720** — Offer config, a project's own included, providers, prompt history, usage, storage, and diagnosis over the same process.
   - [ ] **S876** — List, find, read, and watch a workspace's files, keep the names of workspaces, make new ones, open chats, and make one a project, with nothing readable that an attachment could not name.
   - [ ] **S877** — Take lines of a file with a message, as the owner saw them ([spec](../../tech/terminal-attachments.md#lines-of-a-file)).
-  - [ ] **S878** — Offer a session's records and requests, and voice input, to an app.
+  - [x] **S878** — Offer a session's records and requests, and voice input, to an app.
   - [ ] **S880** — List and write the agent definitions of the owner and of a trusted project, say what the card about a session shows, set the budget of one session, fork one and bring a fork's changes over, export one, and read the changelog, for an app.
-  - [ ] **S965** — Say why a turn failed, try it again without a new message, tell whether an edited permission glob covers the command, and take an answer in the owner's own words to a question with choices, for an app.
+  - [x] **S965** — Say why a turn failed, try it again without a new message, tell whether an edited permission glob covers the command, and take an answer in the owner's own words to a question with choices, for an app.
+  - [ ] **S981** — List, look at, approve, update, and remove Agent Plugins, and list, check, save, and sign in to MCP servers, for an app ([spec](../../tech/rpc.md#about-agent-plugins-and-mcp-servers)).
   - [x] **S721** — Generate Swift and TypeScript types from the schema, with a name for every event, block, and call, and compile and try them in CI.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
   - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
   - [ ] **S358** — Open the Mac app on the current folder with `servo app`, and say where to get it when there is none.
-- [ ] **F200 — Home-relative paths in human-facing text** (P3) ([spec](../../tech/surfaces.md#showing-paths))
-  - [ ] **S945** — Show paths under the user's home as `~/...` in CLI tables, errors, hints, terminal text, questions, and `servo doctor`'s diagnostic bundle, leaving `--json` and model-facing text absolute.

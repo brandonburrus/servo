@@ -27,6 +27,7 @@ mod backup;
 mod cache_key;
 mod every_api;
 mod hook_texts;
+mod opening_texts;
 mod thinking;
 
 /// A spill that could not be written leaves `output_path` empty while the text
@@ -100,6 +101,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         session_id: "sess_1".into(),
         parent_id: None,
         depth: 0,
+        automation: None,
         cwd: cwd.display().to_string(),
         model: "test".to_owned(),
         provider: "test".to_owned(),
@@ -10635,6 +10637,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         dispatcher: None,
         slash_commands: Vec::new(),
         name_sources: Vec::new(),
+        opening_texts: Vec::new(),
         approval: None,
         permissions: None,
         review: None,

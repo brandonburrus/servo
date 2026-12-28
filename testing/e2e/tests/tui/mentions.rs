@@ -588,3 +588,32 @@ fn the_field_shows_agents_and_files_for_what_they_are() {
     surface.wait_for("\u{25c6} @tester look");
     surface.wait_for_paint(PURPLE);
 }
+
+/// The model gets the help of `agent start` with the first agent that a message names, so
+/// that it starts one without asking for the help first, and only once.
+#[test]
+fn the_first_mention_brings_the_help_of_agent_start_once() {
+    let desk = Desk::new(vec![
+        to("@reviewer look", says("I will.")),
+        to("@reviewer look", says("I will again.")),
+    ]);
+    let mut surface = desk.open();
+    surface.type_at("@reviewer look at the parser\r");
+    surface.wait_for("I will.");
+    surface.wait_until_idle();
+    surface.type_at("now have @tester run it\r");
+    surface.wait_for("I will again.");
+    let said = |request: &Value| {
+        let facts = all(request, "developer");
+        (
+            facts
+                .matches("This is what `agent start --help` prints:")
+                .count(),
+            facts.matches(NOTE).count(),
+        )
+    };
+    let requests = desk.mock.requests_to("@reviewer look");
+    assert_eq!(said(&requests[0]), (1, 1));
+    assert_eq!(said(&requests[1]), (1, 2), "the second mention adds a note");
+    desk.leave(surface);
+}

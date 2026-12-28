@@ -1,5 +1,6 @@
 //! Voice input: speech becomes editable text in the prompt field, on this machine.
 
+mod app;
 mod command;
 mod download;
 #[cfg(test)]
@@ -19,6 +20,8 @@ use std::sync::Arc;
 use servo_agent_sdk::{
     HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
 };
+
+pub use app::AppVoice;
 
 use command::VoiceCommand;
 use models::Kit;
@@ -83,18 +86,7 @@ impl Plugin for VoicePlugin {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
-        let home = config.host().servo_home().map(Path::to_owned);
-        let launch = home.clone().and_then(|servo_home| {
-            Some(Launch {
-                program: std::env::current_exe().ok()?,
-                args: Vec::new(),
-                servo_home,
-            })
-        });
-        // A host without a home has nowhere to keep the model.
-        let kit = home.as_ref().and_then(|_| Kit::of(settings.language));
-        let dir = home.as_deref().map(models_dir).unwrap_or_default();
-        let setup = Arc::new(Setup::new(settings, kit, dir));
+        let (setup, launch) = parts(settings, config, std::env::current_exe().ok());
         // The microphone, the model, and the field are the terminal's, and a session can be in
         // a process of its own that has none of them.
         registry.slash_command_with(
@@ -112,6 +104,24 @@ impl Plugin for VoicePlugin {
     fn config_schema(&self) -> Option<serde_json::Value> {
         Some(servo_agent_sdk::settings_schema::<settings::Raw>())
     }
+}
+
+/// The files that `settings` need, and how to start `helper`, in the home of `config`.
+fn parts(
+    settings: Settings,
+    config: &PluginConfig,
+    helper: Option<PathBuf>,
+) -> (Arc<Setup>, Option<Launch>) {
+    let home = config.host().servo_home().map(Path::to_owned);
+    // A host without a home has nowhere to keep the model.
+    let kit = home.as_ref().and_then(|_| Kit::of(settings.language));
+    let dir = home.as_deref().map(models_dir).unwrap_or_default();
+    let launch = home.zip(helper).map(|(servo_home, program)| Launch {
+        program,
+        args: Vec::new(),
+        servo_home,
+    });
+    (Arc::new(Setup::new(settings, kit, dir)), launch)
 }
 
 #[cfg(test)]

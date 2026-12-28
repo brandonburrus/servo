@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-28. Nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md), [ADR-0136](../adr/0136-terminals-in-the-mac-app-are-the-owners.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
 while they work elsewhere, or show changes and pictures as a window can. This app does, and is
@@ -44,7 +44,7 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
 +---------------+-----------------------------------+------------------+
 ```
 
-- **The sidebar** has every session, below.
+- **The sidebar** has the sessions of the app's workspaces, below.
 - **`⌘N` starts a session**, in the workspace of the one in view. So does the button over the
   sidebar. [A new session](#a-new-session) says what it shows.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
@@ -52,12 +52,15 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
   can be closed, made wider, and shown in the whole window. While it is narrow only the chosen one keeps its name.
   [Canvases](canvases.md) join it later.
 - **The toolbar** has the way to what is in view, the branch, a button for background jobs with how
-  many run, and the panel's button. The way starts with the workspace, then the session, then each
+  many run, and, while the panel is closed, the button that opens it. The way starts with the workspace, then the session, then each
   agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
   name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens a
   list to switch, to start a new one, and to move into a worktree.
+- **Buttons that stand together look alike.** Those at the top of the sidebar and in the toolbar have icons of one size and
+  weight on one line, and no ground of their own until the pointer is on them. In the toolbar, those that belong together share one
+  piece of glass.
 - **Back and forward** stand before the way, also as `⌘[` and `⌘]`. They go through what this window showed: sessions, agents, the
-  inspector, and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
+  inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
 - **A model is named without its provider**, whose logo stands beside it. Once a session has messages, the menu
@@ -81,7 +84,13 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
 
 - **It is there once there is a session.** Until then the window has no sidebar, and the button for the settings
   is at its bottom left.
-- **`Needs you` is first**, with every session that waits for the owner, whatever its workspace and however the rest is
+- **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
+  continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by `servo app`.
+- **The terminal's sessions are hidden at first.** `Terminal sessions`, under `Show` below and in the menu `View`, shows them in the same
+  workspaces. A workspace that has only such ones says how many, such as `2 in the terminal`, with `Show`. What is hidden is also left out
+  of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
+  continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
+- **`Needs you` is first**, with every shown session that waits for the owner, whatever its workspace and however the rest is
   grouped. The one that waits longest is on top. A row has its workspace's icon and the line of what it asks. The session is
   only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the
   group is not there.
@@ -94,14 +103,16 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
   left is the [pull request](#pull-requests) of its branch. Under the pointer the time shows, and then [a card](#a-card-about-a-session).
 - **A workspace shows its 10 latest sessions**, with one that works always among
   them, and the rest on a click. One without a session says so, and one whose only sessions are under `Needs you` says how many.
+- **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
+  keeps the new one, and `Esc` the old. The heading `Sessions` opens those of every workspace.
 - **Under the pointer a workspace has three buttons**: [its settings](#settings), `Create from…`,
   and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
 - **One menu groups, sorts, and filters.** Groups are by workspace, by status, or none. The order is
   by last activity, name, status, or the state of the pull request: open, draft, merged, closed, and then none. The filters are status, branch, the state of its pull request (draft, open,
-  merged, closed, or none), and where a session was started: the app, a terminal, or an automation. Each filter takes several
+  merged, closed, or none), and where a session was started: the app, an automation, or, when they are shown, a terminal. Each filter takes several
   choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
   belong to the app, not to Servo.
-- **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also lists the archived sessions.
+- **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also has `Archived` and `Terminal sessions`, which add those.
 - **A context menu** on a session pins, renames, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
@@ -147,6 +158,22 @@ Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted pro
   GitHub…` in the place of its pull requests, and that is the only reminder.
 - **A lookup that fails shows nothing** in the sidebar. The [page for GitHub](#github) says why.
 - **An existing `gh` login does as well.** Servo uses it when the owner has not signed in, and needs no `gh` otherwise.
+
+### All sessions
+
+A page in the place of the conversation and the panel, for finding one session among many. It opens from the name of a workspace, in the sidebar
+or in the toolbar, with only the sessions of that one, and from the heading `Sessions`, `⌘K`, or `⇧⌘A` with all.
+
+- **At the top are a search**, in names and messages, the workspace, the state, and the grouping: by state, workspace, or date. The workspace it was
+  opened from is one of these filters, with a button that takes it away.
+- **`Needs you` and `Working` are cards**, with what the session does or asks, the last message, and what [its card](#a-card-about-a-session) says. A
+  command can be allowed with `Once` or refused there, under the rules of [the card in the conversation](#being-asked): the whole of it has to be in
+  view, and nothing can be pressed in the first 500 ms. Any other question opens the session.
+- **`Finished` and `Idle` are rows**, with the workspace, the branch or pull request, the changes, the cost, and the time. A click opens one, and the
+  context menu is that of the sidebar.
+- **Several can be selected**, to stop, archive, export, or delete them. Deleting says once what goes and what stays, for all of them.
+- **At the end it says how many of the terminal's sessions are hidden**, with `Show`.
+- **It stops nothing**, and is a step for back and forward. `Esc` leaves the search, and then the page.
 
 ### Workspaces
 
@@ -218,7 +245,8 @@ opens the session there. The arrows and
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
-- **The colors are the terminal's**, in dark and in light ([DESIGN](../DESIGN.md)). The theme is
+- **The colors are the terminal's** in dark ([DESIGN](../DESIGN.md)). In light they keep the hues, on a paler page, because a window has large areas and
+  small icons that a terminal has not. Text has a contrast of at least 4.5 to 1 there, and an icon of 3 to 1. The theme is
   light, dark, or the system's. How solid the sidebar and menus are can be set, and `Reduce transparency` makes
   them solid.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
@@ -245,15 +273,16 @@ How these pages work:
 
 ## The conversation
 
+- **All of it is one column**, at most 820 points wide and with 24 at each side. Messages, cards, code, and the message field have the same left and right
+  edge. The text under the field stands on solid ground, so nothing shows through it.
 - **The newest 200 blocks are shown first**, and older ones load as the owner scrolls up. The view
   stays at the end while it is there, and stays put when the owner has scrolled away, with a button
   that says how much is new.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
-  right under the pointer. The time of what runs now is always there. One folded command shows its description.
+  right under the pointer. The time of what runs now is always there. One folded command shows its description, and
+  one folded thought opens to its text, without a second line that says how long it took.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
-- **The question stays in view.** While an answer is longer than the window, the message it answers is pinned at the top,
-  and a click goes back to it.
 - **A message has buttons under the pointer**: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the
@@ -287,11 +316,13 @@ How these pages work:
   [its dialog](#undo), `/fork` and `/fork take` [theirs](#forks), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
-- **Files are attached** by dropping or pasting them, or with a button. They are shown as small
-  pictures that can be removed. The limits and the paths that are never read are those of [terminal
+- **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. What is sent is what was typed.
+- **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
+  owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
+  other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal
   attachments](terminal-attachments.md).
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
-  shown in the field with the file's name and the line numbers. The model gets the lines [as the owner
+  a mention with the file's name and the line numbers. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
 - **Waiting messages** are listed above the field, and can be edited or taken back.
 - **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
@@ -392,8 +423,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   it to the end with VoiceOver counts.
 - **The card says what and why, and then shows the command.** The first line is what the command does, in the
   description that the model gave it. The second has the folder, and the rule, mode, or reviewer that asks.
-- **The card shows the rule that `Always` would save**, in words and as it is written: `From now on, allow git push` and what that covers, `Any
-  push, to any branch`. The owner can edit it there, and it is what `This session` remembers too. When it does not cover the
+- **The card shows the rule that `Always` would save**, as it is written, in a field: `From now on, allow` and then `git push`. A
+  sentence of its own under it says what that covers, such as `This covers every push, to any branch.` or `This covers only this exact command.` The owner can edit it there, and it is what `This session` remembers too. When it does not cover the
   command, the card says so, and only `No` and `Once` work. A line with several commands has one rule for each. A question
   that [has no `Always`](permissions.md#asking-the-owner) has no rule to edit for it.
 - **The choices are those of [permissions](permissions.md#asking-the-owner)**, in its words. `No` is alone at the
@@ -401,6 +432,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   a sandbox rerun, which the terminal calls `Deny` today.
 - **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
+- **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks `Let this job listen on port 4321?`, with its command, the address
+  `localhost:4321`, and who can open it: programs on this Mac, and nothing outside it. The choices are `No`, `Always in this project`, `This session`, and `Once`.
 - **A [question of the model](#a-question-of-the-model)** has its choices on the card.
 - **The card is safe to look at**: control characters are spelled out, and text that reverses
   direction is made visible.
@@ -422,13 +455,15 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **It is closed until there is something to see.** It opens at the session's first changed file, with `Changes`. When the owner closes
   it, it stays closed for that session, and when they open it, it stays open. A new session starts without it, and it can be opened there for `Files`, `Terminal`, and `Pull requests`.
 - **`⌘1`, `⌘2`, and `⌘5` open `Changes`, `Files`, and `Pull requests`**, and `⌃` with the backtick key [the terminal](#terminals). All are in the menu `View`, with one that opens and closes the panel.
-- **A button shows it in the whole window**, in the place of the conversation, for a review. The list of files is at the side then,
-  changes are in two columns when they fit, and comments and attached lines are counted in a button that leads back to the message. `Esc`
+- **Its own two buttons are at its top right**: one shows it in the whole window, and one closes it. While it is closed, the one that opens it is at the
+  same place in the toolbar.
+- **The whole window** has it in the place of the conversation, for a review. The changes are in two columns when they fit, and comments and attached lines are counted in a button that leads back to the message. `Esc`
   goes back, and so does the same button.
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
-  and the branch. The changed files are listed with the lines added and removed, and
-  under the list are their changes, in one column or two, colored, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
-  lines, and comments on them or attaches them. The comments go to the field as they do in the terminal. A menu goes back
+  and the branch. The changed files stand in a tree, each with a mark for
+  new, changed, or deleted, and beside it are the changes of the chosen one, in one column or two, colored, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
+  lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
+  What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views. The app edits no file itself.
 - **`Files`** has the workspace's files, with an icon for each kind. A click shows one with its
@@ -437,8 +472,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
-- **The files are above the code**, so that code has the panel's whole width: a flat list in `Changes` and a tree in `Files`. A line over it
-  says how many there are and folds it up. A setting puts it at the left or right instead.
+- **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
+  only a flat list or a menu. The tree is left of the code. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back.
@@ -456,7 +491,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **The shell is the owner's login shell**, with their settings and [environment](#carrying-servo), in no sandbox, just as in Terminal. The app
   starts it, not Servo.
 - **Servo sees nothing of it.** No session can read a terminal, write to one, or learn that it is there. The only way is the
-  owner's: they attach a command's output, or lines that they selected, to the message, where it stands as a file does and can be taken out
+  owner's: they attach a command's output, or lines that they selected, to the message, where it stands as `@terminal`, like a file, and can be taken out
   again. What is attached goes [through the redactor](protocols.md) like any other message.
 - **A command's output is known as one piece** when the shell marks where a command starts and ends (`OSC 133`). The app turns that on for zsh, bash, and
   fish, for its own shells only and without changing a file of the owner's. Without the marks, lines can still be selected.
@@ -480,16 +515,21 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
   that still run, with their time. When all are done only the mark is left.
 - **One of them has GitHub's layout**, without copying its look: the title, the state, and `sam wants to merge 2 commits into main from webhook-retry`, then the
   tabs `Conversation`, `Commits`, `Checks`, and `Files changed`, each with its count.
-- **`Conversation` is a timeline** of the text, the commits, the reviews, and the comments, oldest first. Comments on the code are in the review that they came with, with the
-  lines they are about. Reviewers, labels, and the issue that it closes are above it, and in a column at the side when there is room.
-- **The box at its end says what stands in the way of merging**: reviews, checks, a draft or a conflict, and Auto-Merge.
-- **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub. **`Files changed`** shows the changes of each file, folded but for the first.
+- **`Conversation` has the text and then what stands in the way of merging**, both always at the top: reviews, checks, a draft or a conflict, and Auto-Merge.
+- **`Activity` follows, the newest first**, with a button that turns the order around: the commits, reviews, comments, and changes of state. What one person did several times in
+  a row is one line, such as `You pushed 3 commits`, and opens on a click.
+- **A review is one card**: who, whether they approved or asked for changes, how many of its comments are open, and those, each with 3 lines of the code that it is
+  about. Each has `Ask to fix`, and the card has it for all that are open.
+- **Reviewers, labels, and the issue that it closes** are over the text, and in a column at the side when there is room.
+- **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub.
+- **`Files changed` is the view of `Changes`**, with the same tree, code, and settings. A menu chooses all commits or one.
 - **`Ask to fix`** beside a failed check writes the request into the message field, with the check's name, and sends nothing. A comment
   is attached the same way, with its file and lines.
 - **`Comment in Changes`** goes to `Changes`, with the view of the branch, when it is this session's.
 - **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request.
 - **`Auto-Merge is off`, with `Turn on…`**, is in that box for one that is this session's. It opens [the form](auto-merge.md#the-command) of `/auto-merge`,
-  and once it is on, the line says what it waits for, and has `Pause` and `Stop`.
+  and once it is on, the line says what it waits for, and has `Pause` and `Stop`. The pull request then has an icon of its own
+  wherever its state is shown, the sidebar included: the one for its state, with a bolt.
 - **It creates, changes, and merges nothing itself.** To open a pull request the owner asks Servo in the conversation. Everything else is behind `Open on GitHub`.
 - **What others wrote is data.** Titles, texts, and comments are drawn as [Markdown](#markdown) without loading pictures from elsewhere, and reach the model only when the
   owner attaches them, [marked as from outside](github.md#the-reference-block).
@@ -530,7 +570,7 @@ The pages:
 | Page | Holds | For one workspace |
 |---|---|---|
 | General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
-| Appearance | Theme, how solid the sidebar and menus are, text size, where the list of files is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| Appearance | Theme, how solid the sidebar and menus are, text size, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | On its page, without the backup |
@@ -538,10 +578,10 @@ The pages:
 | [GitHub](#github) | Signing in and out, and which workspaces' repositories Servo can see | No |
 | Permissions | The mode, what `Auto` checks with and whether it skips commands that only read, the rules for commands and files, the sandbox, and the network | On its page, only stricter, without the mode's reviewer |
 | Budgets | What was spent, and the limits on cost, tokens, requests, and turns | On its page, only lower |
-| Agents | [The owner's agents](#agents), and how many run and how deep | On its page |
+| Agents | [What holds for all agents, and the owner's own](#agents) | On its page |
 | Skills | The owner's skills, and those of plugins with their name | On its page |
-| Plugins | Each plugin with whether it is on, those that are off last | No |
-| MCP servers | The owner's servers, each with its state, tools, and sign-in | On its page |
+| Plugins | [Agent Plugins](#agent-plugins), and the built-in plugins with whether each is on | No |
+| MCP servers | [The owner's servers](#mcp-servers), each with its state, tools, and sign-in | On its page |
 | Storage | [What sessions take](#storage), the limits, and trimming | No |
 | One for each workspace | [Everything about it](#a-workspace) | It is one |
 
@@ -550,7 +590,7 @@ workspace in the sidebar opens the window there. The other pages are about every
 have nothing for a single one.
 
 - **What the terminal shares is Servo's config**, read and written with `config.*` of [`servo
-  rpc`](rpc.md#about-servo). What only the app knows, such as its theme and where the list of files is, is
+  rpc`](rpc.md#about-servo). What only the app knows, such as its theme and where the file tree is, is
   in its own preferences.
 - **A project can have defaults of its own**, in the first release, on its [workspace's page](#a-workspace).
 - **What the owner has and what a project brings are never in one list.** The pages for agents, skills, and MCP servers show the
@@ -561,8 +601,6 @@ have nothing for a single one.
   MCP server that the owner adds here is approved by that.
 - **A value that a flag, a variable, or a project's file decides** says so and cannot be changed here.
 - **A key is typed into a secure field**, goes to the keychain, and is never shown again.
-- **An MCP server is added step by step**: its name, whether it runs on the web or on this Mac, its address or command, and
-  how it signs in. Servo connects and shows what the server offers before anything is saved.
 
 ### A workspace
 
@@ -593,13 +631,40 @@ first start. Signed in, it has:
 
 ### Agents
 
-The page lists the owner's [definitions](subagents.md#definition-files), and each workspace's page those of its project.
+The page has [the owner's config for agents](subagents.md) first, and then the owner's [definitions](subagents.md#definition-files). Each workspace's page has those of its project.
 
+- **`For all agents`**: how many run at once, how many levels of agents can start others, and from how many running ones Servo points it out.
+- **`Stop an agent at`**: cost, tokens, and requests, for each agent that has no limit of its own.
+- **`Your agents`** come last, with `New agent`.
 - **`New agent` asks for** a name, when to use it, the model, whether it can change files (`Yes`, `In a worktree`, or `No`), a cost
   to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too, or from a
   workspace's page the same file under the project's `.servo/agents/`.
 - **Agents can be changed and deleted here**, and [fields that the page does not show](rpc.md#about-agents) stay in the
   file. A project's can be only while the project is trusted.
+
+### Agent Plugins
+
+The page `Plugins` has three parts: the [Agent Plugins](agent-plugins.md) that the owner added, how those are updated, and the plugins that are built in.
+
+- **A row has the name, the version, what the plugin brings** in one line, and whether it is on. One whose update needs [approval](agent-plugins.md#approval) says why, with
+  `Review…`. One that was switched off because its files changed says so, with `What changed`.
+- **`Updates by themselves` is off at first**, and `Skip versions newer than` is 7 days, as in [updates](agent-plugins.md#updates).
+- **A click opens a page for one**: its version, source, and commit, how it is updated when that differs from the others, everything it brings, with the command of each
+  program, the variables that it may see, what Servo left out and why, and `Remove…`.
+- **Adding one has two steps.** The owner gives a repository or a folder, and `Look at it` fetches it and runs nothing. Then the page lists what they approve: each program with its
+  arguments, the variables, the packages from npm, and the rest, with a warning on a program whose version is not fixed, such as `@latest`. Only `Approve and add` installs it, and nothing is pressed by `Return`.
+
+### MCP servers
+
+- **A click on a server opens its page**: whether it is on, its connection with the reason when there is none, `Sign in…` or `Sign out`, its settings, its tools and prompts, and `Remove…`.
+- **The form for a new one has [everything that config has](mcp.md#configuration)**, and shows first what most need: a name, and `On the web` or `On this Mac`. The rest is folded under `More`.
+  A server's JSON from its own instructions can be pasted, and fills in the form.
+- **On the web** it asks for the address and the protocol, Streamable HTTP or SSE, how to sign in, and headers. Signing in is what the server asks for, an app that the owner registered (`client_id`,
+  secret, scopes, and callback port), or none. An address without encryption has to be allowed with a switch.
+- **On this Mac** it asks for the command, its arguments, its folder, and its variables.
+- **Both have** what the server is for, which the model reads, whether it starts when it is first needed or with the session, and after how long a call is given up.
+- **A header or variable can be a secret.** It is typed into a secure field and goes to the keychain, and config holds only [the reference to it](mcp.md#configuration).
+- **Servo connects and shows what the server offers** before anything is saved. It can be saved without that, for one that is not running.
 
 ### Storage
 
@@ -781,15 +846,17 @@ meet the scrolling target before the rest is built on it.
 
 | Area | Cases |
 |---|---|
-| Sidebar | `Needs you` with one, several, and none, over each grouping and filter, and a session that is answered elsewhere while it is there; each grouping, order, and filter; the card for a session in each state, with the keyboard, over a menu, and for one that is deleted while it shows; two choices in one filter; each part of `Show`; no session, then the first one; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
+| All sessions | From a name, the heading, and `⇧⌘A`; each filter and grouping; 2,000 sessions; a command allowed there, and one too long to be; several stopped, archived, exported, and deleted, one of them running; back and forward |
+| Sidebar | The terminal's sessions hidden and shown, one that is continued in the app, one that needs the owner while hidden, and a workspace that has only such ones; a click and a double click on a name; `Needs you` with one, several, and none, over each grouping and filter, and a session that is answered elsewhere while it is there; each grouping, order, and filter; the card for a session in each state, with the keyboard, over a menu, and for one that is deleted while it shows; two choices in one filter; each part of `Show`; no session, then the first one; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
 | New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
-| Panel | Closed at first, opened by a first change, closed by the owner and left so, for each session; in the whole window and back, with comments under way; the list of files above, left, and right |
+| Panel | Closed at first, opened by a first change, closed by the owner and left so, for each session; in the whole window and back, with comments under way; the tree left, right, above, and folded; a folder of 10,000 files |
 | Terminals | Two at once in two sessions; a full-screen program; 100 MB of output; closed with something running, each choice; quitting; sequences that ask for the clipboard, a title, or a link; output attached with and without the shell's marks, with a secret in it; nothing of it in a log |
-| Pull requests | Each group empty and full; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field already; another one's pull request; signed out while it shows; GitHub slow, gone, and out of requests |
+| Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field already; another one's pull request; signed out while it shows; GitHub slow, gone, and out of requests |
 | Failed turns | Each cause and its buttons; a key fixed, then tried again; tried again after a restart; one that fails again |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
+| Agent Plugins and MCP servers | Each kind of part; an update that asks and one that does not; files that changed; a source that cannot be reached; pasted JSON, whole and broken; each way to sign in; a secret that is in no file, log, or answer; a server that does not answer |
 | Settings | Each page against `servo config`; an agent made, renamed, and deleted, for the owner and for a project, trusted and not; one with fields the page does not show, and a name that exists; each part of a workspace's page set and put back to the owner's, with the project still trusted; a looser choice refused; one that a flag decides; no key in a log |
 | Window | Each part of the way in the toolbar, whole and cut; back and forward over agents, the inspector, and a deleted session; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
@@ -824,7 +891,12 @@ only when the app or the protocol changes, within the 10 minute cap.
 | The sign-in to GitHub can only read | The owner's choice. A login that shows an icon should not be able to write |
 | Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | Sessions that need the owner are in one group on top | The owner's choice. They are the only ones that wait for a person, and were spread over the workspaces |
-| The panel is closed until something changed, and lists files above the code | The owner's choice. An empty panel takes a third of the window, and a tree beside the code cut its lines |
+| The panel is closed until something changed | The owner's choice. An empty panel takes a third of the window |
+| Files are always a tree, left of the code | The owner's choice. They have to be seen in the structure that they have in the project. The tree can be folded when the code needs the width |
+| The terminal's sessions are hidden until the owner asks for them | The owner's choice. The app starts with what was opened in it, and a long history from the terminal would bury that |
+| No message stays pinned over the conversation | The owner's choice, after using it. It covered text and felt awkward |
+| An attachment is a mention in the text | The owner's choice. The sentence says what the file is for, and its picture over the field says what it is |
+| A pull request's activity is newest first | The owner's choice. What changed last is what they came for |
 | Terminals in the panel, several for each session | The owner's choice. A quick look or a server needs no second app |
 | Servo cannot see a terminal | It is the owner's, with their keys and without a sandbox. A session that could type there would have neither rules nor a sandbox |
 | A pull request can be read and handed to Servo, and nothing else | The owner's choice. Opening one, committing, and merging are asked for in the conversation, or by [auto-merge](auto-merge.md) |

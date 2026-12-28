@@ -58,7 +58,7 @@ The owner's message names these agents, and you do the delegating. Give each the
 - **The line is an ordinary message**: it waits or steers while a turn runs, runs the `user_message` hooks, can carry
   attached files, and names the session.
 - The note holds only definition names, IDs, and states, and no words from a definition or a model.
-- **The first agent-mention note in a conversation also carries the `agent start` help** (planned with `S942`): a separate quiet harness (`developer`) message holds the `agent start` help page, so the model has its options without asking. It is sent once while it stays in context, also across a resume; when a compaction or a context edit has dropped it, the next note sends it again. It is harness-authored text and agrees with the note's rule.
+- **The first agent-mention note in a conversation also carries the `agent start` help**: a separate quiet harness (`developer`) message holds the `agent start` help page, so the model has its options without asking. It is sent once while it stays in context, also across a resume; when a compaction or a context edit has dropped it, the next note sends it again. It is harness-authored text and agrees with the note's rule.
 - It is written when the message is delivered, right after it, also when it joins a running turn. So a
   line that waited names what is running then, and a line that was taken back leaves no note.
 - An agent that the line names more than once has one line in the note, which also says how often, and that the owner

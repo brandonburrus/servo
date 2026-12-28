@@ -180,13 +180,16 @@ mode, after row 4 of the table and before the rows that let it run. It is asked 
 write the workflow first. It does not count as an entry, so in the mode `all` lines are still not read. An `allow` entry or an answer settles it, and a project cannot allow it.
 `/permissions` lists it among the entries as built in. The question shows [the workflow](workflows.md#when-the-model-starts-one) in place of the line.
 
-**A command that only the model's own line can use** (`F166`; `browser` will use it when built, `F164`). `job start`
+**A command that only the model's own line can use** (`F166`, `F131`; `browser` will use it when built, `F164`). `job start`
 with `--port` reaches further than the sandbox that a script runs in, so a script must not be able to use it. Such a
 command says so (`Command::model_only`), and then:
 
 - A line that names it is parsed in every mode, `all` without rules included.
 - When it is invoked, its name and all of its arguments have to be those of a command on the line of the
-  running `bash` call. Anything else is refused, and so is every call from a job.
+  running `bash` call. Anything else is refused, and so is every call from a job, a line that
+  [became one](agent-loop.md) included, with the hint to run it again on a line of its own.
+- What it reads from standard input has to be on the line too, in a here-document with a quoted end such as
+  `<<'END'`. Input from a pipe, a file, or a here-document that expands something is refused with that hint.
 - **Each place on the line allows one invocation.** A second one with the same arguments is refused, so a loop
   has to be written out.
 - An argument that is only known when the line runs, such as `"$URL"` or `$(cat address)`, cannot be
@@ -498,8 +501,8 @@ nobody, and what would ask is refused in it.
 The `permission_request` hook runs for a command question as it does for a sandbox rerun,
 with a new kind and the parsed commands. It can answer `deny`, `allow` once, or leave it to
 the owner. It runs only when the result is `ask`, so it cannot override a `deny`. `allow`
-counts only from a handler in the user's config, because a project may not loosen anything. From
-a project's handler it leaves the question to the owner.
+counts only from a handler in the user's config, for a rerun too, because a project may not loosen anything.
+From a project's handler it leaves the question to the owner.
 A hook that fails leaves the question to the owner.
 
 ## Records

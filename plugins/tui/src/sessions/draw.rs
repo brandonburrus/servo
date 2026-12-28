@@ -11,6 +11,7 @@ use super::compose::{Compose, Folders};
 use super::rows::{Group, Mark, Row};
 use super::{Over, Screen, range};
 use crate::app::shorten;
+use crate::clicks::Zone;
 use crate::input::Input;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
@@ -65,6 +66,7 @@ pub(crate) fn draw(
     // Clearing puts back the terminal's own background, which would leave a hole in a page
     // that the theme paints.
     frame.buffer_mut().set_style(area, palette.page_style());
+    screen.clicks.clear();
     if let Some(compose) = &screen.compose {
         return match &compose.folders {
             Some(folders) => draw_folders(frame, area, screen, folders, palette, keymap),
@@ -94,11 +96,19 @@ pub(crate) fn draw(
         return Some(draw_rename(frame, area, was, name, palette));
     }
     let caret = draw_list(frame, area, screen, palette, keymap);
+    if screen.over.is_some() {
+        // What is over the list has the keyboard, and so the clicks.
+        screen.clicks.clear();
+    }
     if let Some(Over::More { picker, .. }) = &screen.over {
-        picker::draw(frame, area, picker, palette, keymap);
+        let (area, rows) = picker::draw(frame, area, picker, palette, keymap);
+        for (at, row) in rows.into_iter().enumerate() {
+            screen.clicks.add_row(area, at + 1, Zone::Row(row));
+        }
     }
     if let Some(Over::Delete(question)) = &screen.over {
-        question.draw(frame, area, screen.now_ms, palette, keymap);
+        let answers = question.draw(frame, area, screen.now_ms, palette, keymap);
+        screen.clicks.take(answers);
     }
     caret.filter(|_| screen.over.is_none())
 }
@@ -207,6 +217,7 @@ fn draw_folders(
         (false, None) => String::new(),
     };
     let (search, caret) = field_row(width, &folders.search, &empty, palette);
+    screen.clicks.add_row(area, lines.len(), Zone::Find);
     lines.push(search);
     if airy {
         lines.push(blank());
@@ -225,6 +236,7 @@ fn draw_folders(
     folders.first.set(window.first);
     let rows = shown.iter().enumerate().skip(window.first).take(room);
     for (at, dir) in rows {
+        screen.clicks.add_row(area, lines.len(), Zone::Row(at));
         let name = list::mid(&shorten(dir), width.saturating_sub(4));
         let name = vec![Span::styled(name, palette.style(Role::Prose))];
         lines.push(list::row(
@@ -280,6 +292,7 @@ fn draw_list(
     if screen.searching {
         search = scoped(width, screen, &empty, search, palette);
     }
+    screen.clicks.add_row(area, lines.len(), Zone::Find);
     lines.push(search);
     if airy {
         lines.push(blank());
@@ -296,6 +309,9 @@ fn draw_list(
     let columns = Columns::of(screen, width.saturating_sub(4));
     let mut shown: Vec<usize> = Vec::new();
     for line in all.iter().skip(first).take(room) {
+        if let Drawn::Session(at) | Drawn::Said(at) = line {
+            screen.clicks.add_row(area, lines.len(), Zone::Row(*at));
+        }
         lines.push(match line {
             Drawn::Blank => blank(),
             Drawn::Heading(text) => plain_row(width, text, Role::Dim, palette),

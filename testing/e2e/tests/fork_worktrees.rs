@@ -20,16 +20,23 @@ fn fork(work: &Workspace, mock: &Mock, args: &[&str]) -> Forked {
     let mut line = vec!["session", "fork"];
     line.extend(args);
     let output = work.succeeds(mock, &line);
-    Forked(String::from_utf8_lossy(&output.stdout).into_owned())
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    Forked {
+        said,
+        home: work.home.clone(),
+    }
 }
 
 /// What a fork printed.
 #[derive(Debug)]
-struct Forked(String);
+struct Forked {
+    said: String,
+    home: PathBuf,
+}
 
 impl Forked {
     fn after(&self, label: &str) -> Option<&str> {
-        self.0.lines().find_map(|line| line.strip_prefix(label))
+        self.said.lines().find_map(|line| line.strip_prefix(label))
     }
 
     fn id(&self) -> &str {
@@ -38,7 +45,9 @@ impl Forked {
     }
 
     fn worktree(&self) -> PathBuf {
-        PathBuf::from(self.after("Worktree: ").expect("a worktree"))
+        let shown = self.after("Worktree: ").expect("a worktree");
+        let below = shown.strip_prefix("~/").expect("one below the home");
+        self.home.join(below)
     }
 
     fn branch(&self) -> &str {
@@ -175,7 +184,7 @@ fn a_fork_opens_in_the_subfolder_its_source_was_in() {
         result.contains(&place.join("app").display().to_string()),
         "{result}"
     );
-    assert!(said.contains(&place.display().to_string()), "{said}");
+    assert!(said.contains(&work.shown(place)), "{said}");
     assert_eq!(second["source"], json!(first.worktree().join("app")));
     let requests = mock.requests_to("beside");
     let told = requests[0].to_string();
@@ -197,7 +206,7 @@ fn a_fork_works_in_place_when_asked_or_when_there_is_no_worktree() {
             workspace_of(&work, forked.id()),
             json!({"source": work.project, "files": "here"})
         );
-        forked.0
+        forked.said
     };
 
     let said = in_place(&[&source, "--here"]);
@@ -398,7 +407,10 @@ fn a_removed_worktree_is_made_again_on_a_resume() {
     work.git(&["worktree", "add", "--quiet", there, branch]);
     let refused = work.servo(&mock, &["run", &resume, "go on"]);
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
-    assert!(stderr(&refused).contains(there), "{refused:?}");
+    assert!(
+        stderr(&refused).contains(&work.shown(&elsewhere)),
+        "{refused:?}"
+    );
     work.git(&["worktree", "remove", "--force", there]);
 
     work.succeeds(&mock, &["run", &resume, "go on"]);

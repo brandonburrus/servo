@@ -28,6 +28,16 @@ pub const AGENT_DEFINITION_PARENTS: [&str; 7] = [
     ".copilot",
 ];
 
+/// The folders of a project, and of the owner's home, whose `skills` are searched by default,
+/// in order. The first is Servo's own, and the others belong to other harnesses, so a skill
+/// written for one of them loads with no configuration.
+///
+/// A trust review looks these up by name, since a file system can open one under a name that
+/// is not the listed one.
+pub const SKILL_PARENTS: [&str; 9] = [
+    ".servo", ".agents", ".claude", ".pi", ".codex", ".gemini", ".github", ".copilot", ".cursor",
+];
+
 /// How a list marks an agent that may not write to its project, and one that is only
 /// asked not to.
 #[must_use]
@@ -242,8 +252,8 @@ pub trait ChildHandle: Send + Sync {
 
     /// Wait until it ends.
     ///
-    /// The session that waits holds no slot meanwhile. For an agent started with
-    /// [`awaited`](crate::ChildSpec::awaited) this is where its answer goes.
+    /// The session that waits holds no slot meanwhile. The answer still reaches the
+    /// session that started the agent as well.
     async fn wait(&self) -> Result<AgentOutcome>;
 
     /// Everything its session has committed, oldest first. Empty for an agent that

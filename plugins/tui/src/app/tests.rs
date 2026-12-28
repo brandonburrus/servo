@@ -1594,6 +1594,77 @@ fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
     );
 }
 
+/// What a call did to memories is said in place of the call, and stays said when the rest of
+/// the line did something else.
+#[test]
+fn a_group_counts_the_memories_apart_from_the_commands_run() {
+    use servo_agent_sdk::{MemoryDid, MemoryTouch, memory_annotation};
+
+    let touched = |id: &str, command: &str, touch: &MemoryTouch| {
+        let mut said = memory_annotation(std::slice::from_ref(touch));
+        said.plugin = "memory".to_owned();
+        let mut done = finished_payload(id, Some(0), "ok\n");
+        if let CommittedPayload::ToolFinished { annotations, .. } = &mut done {
+            annotations.push(said);
+        }
+        let [start, _] = skill_load_run(id, command, 0);
+        [start, event(done)]
+    };
+    let loaded = MemoryTouch::new(MemoryDid::Loaded, "port", "Staging is on\u{1b} port 8443");
+    let saved = MemoryTouch::new(MemoryDid::Saved, "short", "Likes short replies");
+    let mut app = app();
+    for item in [
+        touched("c1", "memory show port", &loaded),
+        touched("c2", "memory save short 'Likes short replies'", &saved),
+        touched("c3", "ls && memory show port", &loaded),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        app.apply(item);
+    }
+    let stats = summary_stats(&app.blocks[..]).expect("something to say");
+    assert_eq!(
+        stats.memories.parts(),
+        ["loaded 2 memories", "saved 1 memory"]
+    );
+    assert_eq!(stats.commands, 1);
+    let said: Vec<Option<String>> = app
+        .blocks
+        .iter()
+        .map(|block| match block {
+            Block::Tool(tool) => tool.memory_sentence(),
+            _ => None,
+        })
+        .collect();
+    let first = said[0].as_deref().expect("a sentence");
+    assert!(
+        first.starts_with("Loaded 1 memory: Staging is on"),
+        "{first}"
+    );
+    assert!(!first.contains('\u{1b}'), "{first:?}");
+    assert_eq!(
+        said[1].as_deref(),
+        Some("Saved 1 memory: Likes short replies")
+    );
+    assert_eq!(said[2], None);
+}
+
+/// What a session starts with is not told of, whichever plugin added it.
+#[test]
+fn a_text_that_a_conversation_starts_with_shows_nothing() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::HookContext {
+        msg_id: MsgId::from("msg_1"),
+        event: servo_agent_sdk::HookPoint::SessionStart,
+        handler: "memory".to_owned(),
+        name: "memory".to_owned(),
+        content: "[k3 hook memory begins]\nnotes\n[k3 hook memory ends]".to_owned(),
+        quiet: false,
+    }));
+    assert!(app.blocks.is_empty());
+}
+
 fn warnings_in(app: &App) -> Vec<&str> {
     app.blocks
         .iter()
@@ -1773,7 +1844,9 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1926,7 +1999,9 @@ fn what_a_command_says_is_a_new_revision() {
             window: 0,
             follow: true,
             height: 0,
-            command: None,
+            newest: None,
+            stood: None,
+            hits: crate::view::Hits::default(),
             near_first: false,
             reached: false,
             frozen: None,
@@ -2211,7 +2286,9 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3108,7 +3185,9 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         window: 0,
         follow: false,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3132,7 +3211,9 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3160,7 +3241,9 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3203,7 +3286,9 @@ fn a_wheel_notch_moves_two_rows() {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3257,7 +3342,9 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3322,10 +3409,7 @@ fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
     std::fs::write(&path, &body).expect("the capture is written");
     let mut app = app();
     app.apply(started("c1"));
-    // The draw is what says which command the screen holds, and this test
-    // calls the toggle without one.
-    app.command = Some(0);
-    app.toggle_output();
+    app.sets_open(Spot::Block(0), true);
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
@@ -3383,8 +3467,7 @@ fn a_capture_is_read_however_short_the_output_it_previews() {
         .with_binary(false),
         annotations: Vec::new(),
     }));
-    app.command = Some(0);
-    app.toggle_output();
+    app.sets_open(Spot::Block(0), true);
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
     assert!(tool.expanded);
@@ -3595,8 +3678,7 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
         tool.output_head, note,
         "and its head, without opening the capture"
     );
-    app.command = Some(0);
-    app.toggle_output();
+    app.sets_open(Spot::Block(0), true);
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
     assert!(tool.expanded);
@@ -4091,7 +4173,9 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -5431,7 +5515,9 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         window: 0,
         follow: false,
         height: 10,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -5540,6 +5626,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
     std::fs::write(&path, "line one\nline two\nline three\n").expect("write");
 
     let tool = |id: &str, output_whole: bool, output_path: Option<String>| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -5565,7 +5652,6 @@ fn a_command_is_opened_in_full_and_closed_again() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5580,8 +5666,9 @@ fn a_command_is_opened_in_full_and_closed_again() {
     assert_eq!(app.blocks.len(), 2, "closing a command drops no block");
 
     // The draw says the newest command is the one on screen.
-    app.command = Some(1);
+    app.newest = Some(Spot::Block(1));
     ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let opened = tools(&app);
     assert!(
         opened[1].expanded,
@@ -5593,6 +5680,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         "one with no file keeps what it has"
     );
 
+    key(&mut app, KeyCode::Esc);
     app.collapse();
     app.blocks = vec![Block::Tool(tool(
         "read",
@@ -5600,8 +5688,9 @@ fn a_command_is_opened_in_full_and_closed_again() {
         Some(path.display().to_string()),
     ))]
     .into();
-    app.command = Some(0);
+    app.newest = Some(Spot::Block(0));
     ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let opened = tools(&app);
     assert_eq!(
         opened[0].output, "line one\nline two\nline three\n",
@@ -5609,6 +5698,8 @@ fn a_command_is_opened_in_full_and_closed_again() {
     );
     assert!(opened[0].output_whole, "a whole output says so");
 
+    key(&mut app, KeyCode::Esc);
+    assert!(tools(&app)[0].expanded, "it stays open on the way back");
     key(&mut app, KeyCode::Esc);
     assert!(
         tools(&app).iter().all(|tool| !tool.expanded),
@@ -5645,6 +5736,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         system_prompt_blob: BlobRef::new("sha256:abc"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }));
     assert!(
         app.committed(),
@@ -5655,6 +5747,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
 #[test]
 fn ctrl_o_opens_the_command_the_transcript_is_showing() {
     let tool = |id: &str| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -5680,15 +5773,15 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))].into();
 
     // The reader scrolled back to the older command, which is what the
     // draw last said the transcript holds.
-    app.command = Some(0);
+    app.newest = Some(Spot::Block(0));
     ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let opened = tools(&app);
     assert!(opened[0].expanded, "the one on screen opens");
     assert!(
@@ -5704,6 +5797,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
 #[test]
 fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     let tool = |id: &str| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -5729,7 +5823,6 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let finish = || {
         event(CommittedPayload::TurnFinished {
@@ -5743,10 +5836,12 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     moved.blocks = vec![Block::Tool(tool("old"))].into();
     moved.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
     moved.blocks.push(Block::Tool(tool("below")));
-    moved.command = Some(2);
-    moved.apply(finish());
-    assert_eq!(moved.command, Some(1), "the block below moved up with it");
+    moved.newest = Some(Spot::Block(2));
     ctrl(&mut moved, 'o');
+    moved.apply(finish());
+    let below = Some(Spot::Block(1));
+    assert_eq!(moved.cursor, below, "the block below moved up with it");
+    key(&mut moved, KeyCode::Enter);
     let opened = tools(&moved);
     assert!(!opened[0].expanded, "the block above is not the target");
     assert!(opened[1].expanded, "the block that was on screen opens");
@@ -5754,13 +5849,13 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     let mut restarted = app();
     restarted.blocks = vec![Block::Tool(tool("old"))].into();
     restarted.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
-    restarted.command = Some(1);
+    restarted.newest = Some(Spot::Block(1));
     restarted.apply(finish());
-    assert_eq!(restarted.command, None, "the target went with its block");
+    assert_eq!(restarted.newest, None, "the item went with its block");
     ctrl(&mut restarted, 'o');
     assert!(
         tools(&restarted).iter().all(|tool| !tool.expanded),
-        "a stale target opens nothing"
+        "nothing opens"
     );
 }
 
@@ -5770,8 +5865,9 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
 fn a_retry_drops_the_targets_that_named_the_reply() {
     let mut app = app();
     app.apply(delta("Hello"));
-    app.expanded_reply = Some(0);
-    app.command = Some(0);
+    let reply = Spot::Block(0);
+    Arc::make_mut(&mut app.open).set(reply, true);
+    app.newest = Some(reply);
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
@@ -5781,13 +5877,14 @@ fn a_retry_drops_the_targets_that_named_the_reply() {
         retry_in_ms: 1,
         message: None,
     }));
-    assert_eq!(app.expanded_reply, None);
-    assert_eq!(app.command, None);
+    assert!(!app.open.has(reply));
+    assert_eq!(app.newest, None);
 }
 
 #[test]
-fn opening_a_reply_or_command_closes_the_other_one() {
+fn several_items_are_open_at_once_until_escape_in_the_prompt() {
     let tool = |id: &str| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -5813,7 +5910,6 @@ fn opening_a_reply_or_command_closes_the_other_one() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5828,28 +5924,25 @@ fn opening_a_reply_or_command_closes_the_other_one() {
     ]
     .into();
 
-    app.command = Some(0);
+    app.newest = Some(Spot::Block(1));
     ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, Some(0));
-    assert!(!tools(&app)[0].expanded);
-
-    app.command = Some(1);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Up);
     ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, None, "the reply closes for the command");
-    assert!(tools(&app)[0].expanded, "the command opens");
-
-    app.command = Some(0);
-    ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, Some(0));
-    assert!(!tools(&app)[0].expanded, "the command closes for the reply");
+    let thought = Spot::Block(0);
+    assert!(app.open.has(thought), "ctrl-o opens the thought");
+    assert!(tools(&app)[0].expanded, "and the command stays open");
 
     ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, None, "ctrl-o toggles the open reply");
-    assert!(!tools(&app)[0].expanded);
+    assert!(!app.open.has(thought), "the same key closes it");
+    key(&mut app, KeyCode::Enter);
 
-    ctrl(&mut app, 'o');
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.expanded_reply, None, "escape closes it");
+    assert!(app.browse.is_none(), "the keyboard is with the prompt");
+    assert!(app.open.has(thought) && tools(&app)[0].expanded);
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.open.has(thought), "escape closes them all");
+    assert!(!tools(&app)[0].expanded);
 }
 
 #[test]
@@ -5884,7 +5977,9 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             window: 0,
             follow: app.follow,
             height: app.viewport,
-            command: app.command,
+            newest: app.newest,
+            stood: None,
+            hits: crate::view::Hits::default(),
             near_first: false,
             reached: false,
             frozen: app.frozen.clone(),
@@ -5910,7 +6005,8 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
     app.scroll = app.scroll.saturating_sub(2);
     draw(&mut app);
     assert!(app.frozen.is_some(), "scrolling back freezes the rows");
-    assert_eq!(app.command, Some(6), "the reply on screen is the target");
+    let reply = Spot::Block(6);
+    assert_eq!(app.newest, Some(reply), "the reply on screen is the newest");
 
     app.blocks.push(Block::User {
         text: "arrived later".to_owned(),
@@ -5925,23 +6021,22 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
     assert!(unseen > 0, "rows added behind the reader are counted");
     let scroll = app.scroll;
 
-    ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, Some(6));
+    app.sets_open(reply, true);
     assert!(
         app.frozen.is_none(),
         "the frozen copy is stale once expanded"
     );
     assert_eq!(app.frozen_high, 0);
-    assert_eq!(app.scroll, scroll);
     assert_eq!(app.unseen, unseen);
 
     draw(&mut app);
     assert!(app.frozen.is_some(), "the expanded rows are frozen again");
     assert_eq!(app.unseen, unseen, "the counter does not double-count");
-    assert_eq!(app.scroll, scroll);
+    assert_eq!(app.scroll, scroll + 2, "no further than to show it whole");
+    let scroll = app.scroll;
 
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.expanded_reply, None);
+    assert!(!app.open.has(reply));
     assert!(app.frozen.is_none(), "closing also drops the frozen rows");
     assert_eq!(app.scroll, scroll);
     assert_eq!(app.unseen, unseen);
@@ -6102,27 +6197,29 @@ fn only_the_turn_in_flight_has_a_current_action() {
     );
 }
 
-/// `Ctrl+O` opens one group and closes it on the same key; a running lone
-/// command is not something to open.
+/// The same key opens a group and closes it; a lone command that runs is in none.
 #[test]
-fn ctrl_o_toggles_an_expandable_group_but_not_a_running_command() {
+fn a_key_toggles_a_group_and_a_command_that_runs_is_none() {
     let mut app = condensed();
     app.apply(reply_event(Some("think"), "", Some(1_200)));
     app.apply(started("c1"));
     app.apply(finished("c1", Some(0), "ok\n"));
     app.apply(turn_finished("t1"));
-    app.command = Some(0);
-    app.toggle_output();
-    assert_eq!(app.expanded_group, Some(0));
-    app.toggle_output();
-    assert_eq!(app.expanded_group, None);
+    let group = Spot::Group(0);
+    app.newest = Some(group);
+    ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
+    assert!(app.open.has(group));
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.open.has(group));
 
     let mut running = condensed();
     running.apply(started("c1"));
-    running.command = Some(0);
-    running.toggle_output();
-    assert_eq!(running.expanded_group, None);
-    assert!(!tools(&running)[0].expanded);
+    running.newest = Some(Spot::Block(0));
+    ctrl(&mut running, 'o');
+    key(&mut running, KeyCode::Enter);
+    assert_eq!(*running.open, Opened::default());
+    assert!(tools(&running)[0].expanded, "what it says so far opens");
 }
 
 /// Removing any block of a group dirties the group from its head, and
@@ -6133,16 +6230,17 @@ fn removing_a_group_member_invalidates_the_whole_group() {
     app.apply(reply_event(Some("think"), "", Some(1_200)));
     app.apply(started("c1"));
     app.apply(finished("c1", Some(0), "ok\n"));
-    app.expanded_group = Some(0);
+    let group = Spot::Group(0);
+    Arc::make_mut(&mut app.open).set(group, true);
     app.dirty = app.blocks.len();
     app.remove_block(1);
     assert_eq!(app.dirty, 0, "the group head is rebuilt");
-    assert_eq!(app.expanded_group, Some(0));
+    assert!(app.open.has(group));
 
     app.dirty = app.blocks.len();
     app.remove_block(0);
     assert_eq!(app.dirty, 0);
-    assert_eq!(app.expanded_group, None);
+    assert!(!app.open.has(group));
 }
 
 #[test]
@@ -6188,6 +6286,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
     assert_eq!(
         group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
+            memories: servo_agent_sdk::MemoryCounts::default(),
             thought: Some(Duration::from_millis(6_576)),
             commands: 5,
             questions: 0,
@@ -6253,6 +6352,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     assert_eq!(
         group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
+            memories: servo_agent_sdk::MemoryCounts::default(),
             thought: Some(Duration::from_millis(6_600)),
             commands: 6,
             questions: 2,
@@ -6398,6 +6498,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
     assert_eq!(
         summary_stats(&app.blocks),
         Some(Summary {
+            memories: servo_agent_sdk::MemoryCounts::default(),
             thought: None,
             commands: 0,
             questions: 1,
@@ -7207,7 +7308,10 @@ fn copying_the_answer_asks_for_the_answer_as_it_was_written() {
     app.landed(Ok("**because**".to_owned()));
     assert_eq!(
         pressed(&mut app, KeyCode::Char('c')),
-        Action::Copy("**because**".to_owned())
+        Action::Copy(Copying {
+            text: "**because**".to_owned(),
+            what: "the answer",
+        })
     );
     assert!(app.aside.is_some());
 }
@@ -7325,7 +7429,9 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -7351,7 +7457,9 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -7498,7 +7606,7 @@ fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
 fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
     let mut app = keyed(
         r#"{ "prompt": { "newline": "alt+n" },
-                 "transcript": { "toggle_output": "ctrl+q" },
+                 "transcript": { "browse": "ctrl+q" },
                  "picker": { "next": "n" } }"#,
     );
     app.input.insert("draft");
@@ -7551,7 +7659,33 @@ fn owner_question_full(
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
         allow_blank,
+        own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     })
+}
+
+/// The session says how a turn went a moment after the turn has ended, and a plugin can have
+/// asked something in between.
+#[test]
+fn a_question_that_follows_a_turn_outlives_its_outcome() {
+    for ends in [true, false] {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        if ends {
+            finished_turn(&mut app, "t1", TurnReason::Completed);
+        }
+        app.apply(owner_question_full(
+            "q",
+            "Go on?",
+            None,
+            &["Yes", "No"],
+            false,
+            false,
+        ));
+        app.finished(&over());
+        assert_eq!(app.question.is_some(), ends, "the turn's own goes with it");
+    }
 }
 
 fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
@@ -7840,6 +7974,100 @@ fn a_single_choice_question_submits_the_picked_offered_choice() {
                 && context.is_none()
     ));
     assert!(app.question.is_none());
+}
+
+/// A question whose page is one line long.
+fn paged_question(id: &str) -> StreamItem {
+    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+
+    let text = "Look at the issues".to_owned();
+    let task = QuestionSection::new("Task", vec![QuestionLine::Text { text }]);
+    let page = QuestionPage::new(vec!["Proposed".to_owned()], "about", vec![task]);
+    event(CommittedPayload::QuestionRequested {
+        question_id: QuestionId::from(id.to_owned()),
+        call_id: "call_q".into(),
+        question: "Save it?".to_owned(),
+        title: None,
+        choices: vec!["Save".to_owned(), "No".to_owned()],
+        multiple: false,
+        allow_blank: false,
+        own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: Some(Box::new(page)),
+    })
+}
+
+/// Draw the whole screen, as the terminal does.
+fn drawn_question(app: &App) -> String {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("a terminal");
+    let drawn = terminal
+        .draw(|frame| {
+            crate::view::draw(frame, &crate::view::View::from(app));
+        })
+        .expect("drawn");
+    let rows = drawn.buffer.content().chunks(80);
+    let rows = rows.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>());
+    rows.collect::<Vec<_>>().join("\n")
+}
+
+fn chosen(action: Action) -> Option<String> {
+    match action {
+        Action::ResolveQuestion(_, QuestionReply::AnsweredChoices { mut choices, .. }) => {
+            choices.pop()
+        }
+        _ => None,
+    }
+}
+
+/// What is asked for is on the page, so `Enter` alone changes nothing, and the other choice
+/// has to be gone to.
+#[test]
+fn a_question_with_a_page_is_answered_with_what_is_selected_under_it() {
+    let mut app = app();
+    ask(&mut app, paged_question("q1"));
+    app.apply(paged_question("q2"));
+    let screen = drawn_question(&app);
+    assert!(screen.contains("Look at the issues"), "{screen}");
+    let answer = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(chosen(answer).as_deref(), Some("No"));
+
+    app.read_the_box();
+    drawn_question(&app);
+    pressed(&mut app, KeyCode::Left);
+    let answer = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(chosen(answer).as_deref(), Some("Save"));
+}
+
+#[test]
+fn a_question_with_a_page_is_declined_with_escape_and_only_marked_by_clicks() {
+    let mut app = app();
+    ask(&mut app, paged_question("q1"));
+    assert!(matches!(
+        pressed(&mut app, KeyCode::Esc),
+        Action::ResolveQuestion(_, QuestionReply::Declined)
+    ));
+
+    ask(&mut app, paged_question("q2"));
+    let screen = drawn_question(&app);
+    let place = screen.lines().enumerate().find_map(|(y, row)| {
+        let at = row.find(" Save  ")?;
+        Some((row[..at].chars().count() as u16 + 1, y as u16))
+    });
+    let (column, row) = place.unwrap_or_else(|| panic!("no choice in\n{screen}"));
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    for _ in 0..3 {
+        assert_eq!(app.click(&click).and_then(chosen), None);
+    }
+    assert_eq!(
+        chosen(pressed(&mut app, KeyCode::Enter)).as_deref(),
+        Some("Save")
+    );
 }
 
 /// A multi-select question needs at least one checked choice and answers
@@ -8531,8 +8759,8 @@ fn an_answer_in_another_shape_is_shown_whole() {
     assert!(!words.contains('\u{1b}'), "{words:?}");
 }
 
-/// A long answer folds to its first line as a command's output does, and `Ctrl+O`
-/// opens and closes it.
+/// A long answer folds to its first line as a command's output does, and opens and
+/// closes as that does.
 #[test]
 fn a_long_answer_folds_until_it_is_opened() {
     let mut app = app();
@@ -8542,23 +8770,27 @@ fn a_long_answer_folds_until_it_is_opened() {
          The second is a leak.\n[k3 agent 1 ends]",
         &["1"],
     ));
-    let toggle = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
     let folded = drawn(&mut app, 80, 24);
     assert!(folded.contains("reviewer agent answered"), "{folded}");
     assert!(folded.contains("Two bugs in the lexer."), "{folded}");
     assert!(folded.contains("(+ 2 lines)"), "{folded}");
     assert!(!folded.contains("The second is a leak."), "{folded}");
 
-    app.key(toggle);
+    ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let open = drawn(&mut app, 80, 24);
     assert!(open.contains("The second is a leak."), "{open}");
     assert!(!open.contains("(+ 2 lines)"), "{open}");
 
-    app.key(toggle);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Esc);
     assert_eq!(drawn(&mut app, 80, 24), folded);
-    app.key(toggle);
-    drawn(&mut app, 80, 24);
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Esc);
+    let still = drawn(&mut app, 80, 24);
+    assert!(still.contains("The second is a leak."), "{still}");
+    key(&mut app, KeyCode::Esc);
     assert_eq!(drawn(&mut app, 80, 24), folded, "Esc closes it too");
 }
 
@@ -8931,7 +9163,9 @@ fn answering(app: &mut App) {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -9154,14 +9388,8 @@ fn a_call_that_started_agents_counts_them_and_not_itself() {
         ])),
         (2, 0, 0)
     );
-    // It prints the answer itself, so the agent has come and gone.
-    assert_eq!(
-        counted(rolled_up(&[("agent", &["run", "look"], 0)])),
-        (0, 1, 0)
-    );
     for (argv, exit) in [
         (["start", "look"].as_slice(), 2),
-        (&["run", "look"], 3),
         (&["start", "--help"], 0),
         (&["list"], 0),
         (&["wake"], 0),
@@ -10205,7 +10433,7 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
         other => panic!("{:?}", other.is_ok()),
     };
 
-    assert!(app.wheel(&click(left, at, y)));
+    assert_eq!(app.click(&click(left, at, y)), Some(Action::None));
     assert_eq!(asked(), [Ask::Sheet(1, Sheet::Details)]);
     assert!(app.wheel(&click(MouseEventKind::ScrollUp, at, y)));
     assert_eq!(asked(), [Ask::Sheet(0, Sheet::Details)]);
@@ -10358,6 +10586,34 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
     assert_eq!(named, ["@reviewer", "@reviewer", "@explorer,"]);
 }
 
+/// A command whose words are the message is one line, with the name in its color, when it was
+/// typed and when it was filled in.
+#[test]
+fn a_command_and_the_message_that_it_is_are_one_line() {
+    for typed in ["/goal be good", "/goal"] {
+        let mut app = app();
+        app.begin_command(Some(typed.to_owned()));
+        app.sent_by_command("/goal be good", &"be good".into());
+        assert!(app.blocks.is_empty(), "the message is on its way");
+        app.apply(event(CommittedPayload::UserMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![ContentPart::Text {
+                text: "be good".to_owned(),
+            }],
+            typed: Some("/goal be good".to_owned()),
+            steered: false,
+            queue_id: None,
+        }));
+        let blocks: Vec<&Block> = app.blocks.iter().collect();
+        let [Block::User { text, marks, .. }] = blocks.as_slice() else {
+            panic!("one line: {}", blocks.len());
+        };
+        assert_eq!(text, "/goal be good");
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0], 0..5, "the name of the command");
+    }
+}
+
 /// The command that told an agent something says so itself.
 #[test]
 fn what_agents_are_told_is_not_drawn_twice() {
@@ -10376,7 +10632,7 @@ fn what_agents_are_told_is_not_drawn_twice() {
 fn a_hooks_text_is_one_dim_line_that_names_it() {
     use servo_agent_sdk::HookPoint;
 
-    let told = |point: HookPoint, words: &str| {
+    let says = |point: HookPoint, words: &str, quiet: bool| {
         event(CommittedPayload::HookContext {
             msg_id: MsgId::from("msg_2"),
             event: point,
@@ -10385,9 +10641,12 @@ fn a_hooks_text_is_one_dim_line_that_names_it() {
             content: format!(
                 "The hook check.sh, which ran.\n\n[k3 hook check.sh begins]\n{words}\n[k3 hook check.sh ends]"
             ),
+            quiet,
         })
     };
+    let told = |point, words: &str| says(point, words, false);
     let mut app = app();
+    app.apply(says(HookPoint::UserMessage, "Only for the model.", true));
     app.apply(told(HookPoint::PreTurnEnd, "The tests have not run."));
     app.apply(told(HookPoint::SessionStart, "\nUse staging.\nAlways."));
     app.apply(told(HookPoint::ToolAfter, &"é".repeat(200)));
@@ -10514,6 +10773,41 @@ fn a_wedge_turns_while_github_is_asked() {
     }
 }
 
+/// A page can open on a question, which is then all of it that is ever on screen, and it
+/// hears the keys that answer it.
+#[test]
+fn a_page_that_opens_on_a_question_is_answered() {
+    use servo_agent_sdk::{FormSwitch, Page, PageAnswer, PageForm, PageQuestion};
+
+    use crate::app::modal::{PageId, Shown};
+    use crate::pager::Pager;
+
+    let page = Page::parts("Follow", Vec::new());
+    let mut pager = Box::new(Pager::new(page, 24));
+    let (to, mut answer) = tokio::sync::oneshot::channel();
+    let form = PageForm::new(vec![FormSwitch::new("Fix checks", false)]);
+    pager.ask(PageQuestion::new("What?").with_form(Some(form)), to);
+    let (heard, _read) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = app();
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+    assert_eq!(app.modal_seen(), Some(false), "nothing is drawn yet");
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("○ Fix checks"), "{screen}");
+    let up = app.modal.as_mut().map(|modal| &mut modal.shown);
+    let Some(Shown::Page { pager, .. }) = up else {
+        panic!("it is up");
+    };
+    pager.question_mut().expect("the form").standing.stand();
+    assert_eq!(app.modal_seen(), Some(true));
+    pressed(&mut app, KeyCode::Char(' '));
+    pressed(&mut app, KeyCode::Enter);
+    let Ok(PageAnswer::Filled(filled)) = answer.try_recv() else {
+        panic!("it was not answered");
+    };
+    assert_eq!(filled.on, [true]);
+}
+
 /// The arc that kitty and Ghostty show needs a blank after its cell, and an exact colour.
 #[test]
 fn the_wedge_of_the_issue_list_can_be_an_arc() {
@@ -10539,4 +10833,28 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
         assert_eq!(cells[at + 1].symbol(), " ", "{typed:?}");
         assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
+}
+
+/// A page can come up with a question already on it, and only the question is then seen.
+#[test]
+fn a_question_that_came_with_its_page_takes_the_keys() {
+    use servo_agent_sdk::{Page, PageAnswer, PageChoice, PageQuestion};
+
+    use crate::app::modal::{PageId, Shown};
+
+    let mut app = app();
+    let (heard, _read) = tokio::sync::mpsc::unbounded_channel();
+    let mut pager = Box::new(crate::pager::Pager::new(Page::text("Look", "text"), 24));
+    let choices = vec![PageChoice::new("Keep it"), PageChoice::new("Remove it")];
+    let (to, mut answer) = tokio::sync::oneshot::channel();
+    pager.ask(PageQuestion::new("Remove it?").with_choices(choices), to);
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+
+    drawn(&mut app, 80, 24);
+    pressed(&mut app, KeyCode::Down);
+    app.stands();
+    pressed(&mut app, KeyCode::Down);
+    pressed(&mut app, KeyCode::Enter);
+    assert_eq!(answer.try_recv(), Ok(PageAnswer::Chosen(1)));
 }

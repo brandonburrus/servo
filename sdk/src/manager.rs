@@ -24,7 +24,7 @@ use crate::changes::{ChangedFile, FileDiff};
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, EditingMode, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
+    CommandLevel, EditingMode, KeyNames, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
     ThinkingVerbosity, TranscriptVerbosity,
 };
 use crate::library::Skipped;
@@ -537,6 +537,9 @@ pub struct Presentation {
     /// The most options a completion list shows at once, or 0 for no list.
     #[serde(default = "most_completions")]
     pub max_completions: u8,
+    /// How the keys that the surface teaches are named.
+    #[serde(default)]
+    pub key_names: KeyNames,
     /// What the title line and the status line show. It never leaves the process: it can
     /// name programs to run, and a surface runs only those of the config it read itself.
     #[serde(skip)]
@@ -576,6 +579,7 @@ impl Default for Presentation {
             max_width: widest(),
             tips: true,
             max_completions: most_completions(),
+            key_names: KeyNames::default(),
             rows: Rows::default(),
         }
     }
@@ -593,6 +597,7 @@ impl Presentation {
         with_max_width => max_width: Option<u16>,
         with_tips => tips: bool,
         with_max_completions => max_completions: u8,
+        with_key_names => key_names: KeyNames,
         with_rows => rows: Rows,
     );
 }
@@ -729,7 +734,9 @@ impl StartupAnswer {
 }
 
 /// Which files a fork starts with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ForkFiles {
     /// As they were at the end of the turn it is forked at.
@@ -758,7 +765,8 @@ impl ForkFiles {
 }
 
 /// What a person chooses between when a session went on after the turn it is forked at.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ForkStart {
     /// The turn the fork ends on, counted from 1.
@@ -768,6 +776,7 @@ pub struct ForkStart {
     pub changed: Vec<ChangedFile>,
     /// Why the files as that turn left them are not known, as the end of a sentence. The
     /// fork can then only start with the files as they are now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown: Option<String>,
 }
 
@@ -865,7 +874,8 @@ impl Forked {
 
 /// What is new in a fork that has a worktree of its own, for a person to look at before it
 /// is taken.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ForkChanges {
     /// The fork.
@@ -882,8 +892,9 @@ pub struct ForkChanges {
     /// The files that do not fit what is in `to` now. With any, nothing can be taken.
     pub misfits: Vec<String>,
     /// What still runs in either session and may be writing files, as a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<String>,
-    /// What [`Sessions::fork_take`] is told was seen. Only the manager knows what it means.
+    /// What a take is told that the person saw. Only whoever made it knows what it means.
     pub seen: String,
 }
 
@@ -1264,6 +1275,10 @@ pub trait PluginAdmin: Send + Sync + 'static {
         Err(crate::Error::Invalid(
             "this manager keeps no approvals".to_owned(),
         ))
+    }
+    /// The owner's Agent Plugins, on a manager that has any.
+    fn packages(&self) -> Option<std::sync::Arc<dyn crate::packages::PackageAdmin>> {
+        None
     }
 }
 

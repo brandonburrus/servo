@@ -137,8 +137,20 @@ impl Recall {
             .max(1)
     }
 
-    /// Draw the list in `area`.
-    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect, palette: &Palette) {
+    /// Go to the prompt at `at` in the list. Says whether the cursor was on it already.
+    pub(super) fn marks(&mut self, at: usize) -> bool {
+        let before = self.picked == at;
+        self.moves(at);
+        before
+    }
+
+    /// Draw the list in `area`. Returns the prompt that each of its rows is of.
+    pub(crate) fn draw(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        palette: &Palette,
+    ) -> Vec<(usize, usize)> {
         let width = area.width as usize;
         let room = width.saturating_sub(4);
         let words = Words::parse(self.search.text());
@@ -150,6 +162,7 @@ impl Recall {
             title,
             palette.style(Role::Dim),
         )];
+        let mut shown = Vec::new();
         for (at, lines) in self.window(room, (area.height as usize).saturating_sub(1)) {
             let more = self.prompts[self.found[at]].lines().count() - 1;
             let more = match at != self.picked && more > 0 {
@@ -159,6 +172,7 @@ impl Recall {
             };
             let taken = list::cells(&more) + list::GAP * usize::from(!more.is_empty());
             for line in lines {
+                shown.push((rows.len(), at));
                 let line = list::fit(&line, room.saturating_sub(taken));
                 let left = vec![Span::styled(line, palette.style(Role::Prose))];
                 let left = words.marked(left, palette.match_style());
@@ -178,6 +192,7 @@ impl Recall {
             rows.push(list::row(width, left, Vec::new(), false, palette));
         }
         frame.render_widget(Paragraph::new(rows), area);
+        shown
     }
 
     /// Draw the search in the place of the prompt field, and say where its caret is.

@@ -110,7 +110,7 @@ A task can also come from standard input, so a long one needs no quoting. Each v
 `0` on success, `2` for a command that cannot be read or is refused, and `1` for any other
 failure.
 
-- **There is no `agent run`** (planned: `S943`, [ADR-0128](../adr/0128-no-agent-run.md)):
+- **There is no `agent run`** ([ADR-0128](../adr/0128-no-agent-run.md)):
   `agent start` is the only way the model starts an agent, and its answer arrives through
   [results](#results), never as command output. A call that names `agent run` is a usage
   refusal, and the separate exits `1` and `4` it had go with it.

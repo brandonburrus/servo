@@ -268,6 +268,7 @@ fn session_hooked(
         session_id: "sess_1".into(),
         parent_id: None,
         depth: 0,
+        automation: None,
         cwd: cwd.display().to_string(),
         model: "test".to_owned(),
         provider: "test".to_owned(),
@@ -1673,7 +1674,7 @@ async fn a_line_that_runs_again_may_use_its_own_commands_again() {
             .and_then(|dispatcher| dispatcher.running_call(&"call_1".into()))
             .expect("the call is running");
         let args = ["3000".to_owned()];
-        let twice = [(); 2].map(|()| caller.take_model_only("serve", &args).is_ok());
+        let twice = [(); 2].map(|()| caller.take_model_only("serve", &args, b"").is_ok());
         claims.lock().expect("claims").push(twice);
     }));
     executor.dispatcher = Some(dispatcher);

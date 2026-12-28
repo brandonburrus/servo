@@ -5,19 +5,41 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::claude::is_variable;
+use servo_agent_sdk::packages::is_variable;
+
+/// For how many days a version has to have been known when no setting says so. Most that
+/// were published by a thief are found and taken back within that.
+const MIN_AGE_DAYS: u16 = 7;
+const MOST_DAYS: u16 = 365;
 
 /// The `packages` settings.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackagesConfig {
+    /// Whether packages update by themselves.
+    pub auto_update: bool,
+    /// For how many days Servo has to have known a version before a package gets it.
+    pub min_age_days: u16,
     /// By the name of the package.
     pub overrides: BTreeMap<String, PackageOverride>,
+}
+
+impl Default for PackagesConfig {
+    fn default() -> Self {
+        Self {
+            auto_update: false,
+            min_age_days: MIN_AGE_DAYS,
+            overrides: BTreeMap::new(),
+        }
+    }
 }
 
 /// What the owner says of one package.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PackageOverride {
     pub disabled: bool,
+    /// What counts for it instead of what counts for all.
+    pub auto_update: Option<bool>,
+    pub min_age_days: Option<u16>,
     /// The variables that its programs get.
     pub env: BTreeMap<String, Grant>,
 }
@@ -39,7 +61,12 @@ pub(crate) type Wrong = (Vec<String>, &'static str);
 impl PackagesConfig {
     /// Read the `packages` block of a config.
     pub(crate) fn read(block: &Value) -> Result<Self, Wrong> {
-        let mut config = Self::default();
+        let own = |key: &str| vec![key.to_owned()];
+        let mut config = Self {
+            auto_update: read_auto_update(block, own)?.unwrap_or(false),
+            min_age_days: read_min_age(block, own)?.unwrap_or(MIN_AGE_DAYS),
+            ..Self::default()
+        };
         let overrides = block.get("overrides").and_then(Value::as_object);
         for (name, entry) in overrides.into_iter().flatten() {
             let key = |rest: &[&str]| -> Vec<String> {
@@ -75,9 +102,15 @@ impl PackagesConfig {
                 })?;
                 env.insert(variable.clone(), grant);
             }
-            config
-                .overrides
-                .insert(name.clone(), PackageOverride { disabled, env });
+            config.overrides.insert(
+                name.clone(),
+                PackageOverride {
+                    disabled,
+                    auto_update: read_auto_update(entry, |it| key(&[it]))?,
+                    min_age_days: read_min_age(entry, |it| key(&[it]))?,
+                    env,
+                },
+            );
         }
         Ok(config)
     }
@@ -87,10 +120,49 @@ impl PackagesConfig {
         self.overrides.get(name).is_some_and(|it| it.disabled)
     }
 
+    /// Whether the package `name` updates without being asked to.
+    #[must_use]
+    pub fn updates_by_itself(&self, name: &str) -> bool {
+        let given = self.overrides.get(name).and_then(|it| it.auto_update);
+        given.unwrap_or(self.auto_update)
+    }
+
+    /// How long a version has to have been known before the package `name` gets it.
+    #[must_use]
+    pub fn min_age_days(&self, name: &str) -> u16 {
+        let given = self.overrides.get(name).and_then(|it| it.min_age_days);
+        given.unwrap_or(self.min_age_days)
+    }
+
     /// The variables that the programs of the package `name` get.
     pub(crate) fn grants(&self, name: &str) -> BTreeMap<String, Grant> {
         let given = self.overrides.get(name);
         given.map(|it| it.env.clone()).unwrap_or_default()
+    }
+}
+
+fn read_auto_update(
+    block: &Value,
+    key: impl Fn(&str) -> Vec<String>,
+) -> Result<Option<bool>, Wrong> {
+    match block.get("auto_update") {
+        None => Ok(None),
+        Some(Value::Bool(given)) => Ok(Some(*given)),
+        Some(_) => Err((key("auto_update"), "must be true or false")),
+    }
+}
+
+fn read_min_age(block: &Value, key: impl Fn(&str) -> Vec<String>) -> Result<Option<u16>, Wrong> {
+    let Some(given) = block.get("min_age_days") else {
+        return Ok(None);
+    };
+    let days = given.as_u64().and_then(|days| u16::try_from(days).ok());
+    match days.filter(|days| *days <= MOST_DAYS) {
+        Some(days) => Ok(Some(days)),
+        None => Err((
+            key("min_age_days"),
+            "must be a whole number of days from 0 to 365",
+        )),
     }
 }
 
@@ -141,9 +213,36 @@ mod tests {
     }
 
     #[test]
+    fn what_is_said_of_one_package_counts_before_what_is_said_of_all() {
+        let config = PackagesConfig::read(&json!({
+            "auto_update": true, "min_age_days": 3,
+            "overrides": { "a": { "auto_update": false, "min_age_days": 0 } },
+        }))
+        .unwrap();
+        assert_eq!(
+            (config.updates_by_itself("a"), config.min_age_days("a")),
+            (false, 0)
+        );
+        assert_eq!(
+            (config.updates_by_itself("b"), config.min_age_days("b")),
+            (true, 3)
+        );
+        let unset = PackagesConfig::default();
+        assert_eq!(
+            (unset.updates_by_itself("a"), unset.min_age_days("a")),
+            (false, 7)
+        );
+        let (wrong, _) = PackagesConfig::read(&json!({ "min_age_days": -1 })).unwrap_err();
+        assert_eq!(wrong, ["min_age_days"]);
+    }
+
+    #[test]
     fn a_wrong_setting_is_named() {
         for (block, key) in [
             (json!({ "disabled": 1 }), "overrides.a.disabled"),
+            (json!({ "auto_update": 1 }), "overrides.a.auto_update"),
+            (json!({ "min_age_days": 366 }), "overrides.a.min_age_days"),
+            (json!({ "min_age_days": 1.5 }), "overrides.a.min_age_days"),
             (json!({ "env": [] }), "overrides.a.env"),
             (json!({ "env": { "X": 1 } }), "overrides.a.env.X"),
             (

@@ -15,7 +15,7 @@ use servo_agent_sdk::{HostContext, SessionMeta};
 use super::{Candidate, Context};
 use crate::args::HelpTopic;
 use crate::takes::Value;
-use crate::{app, docs, packages, plugins, servo_paths, sessions, verbs, worktree_cmd};
+use crate::{app, automation, docs, packages, plugins, servo_paths, sessions, verbs, worktree_cmd};
 
 /// The names of the kind `value` that may complete `typed`, or `None` where they
 /// cannot be read.
@@ -38,6 +38,12 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
             servo_agent_plugin_skills::PLUGIN_ID,
             servo_agent_plugin_skills::skills,
         )?),
+        Value::Memory => {
+            let host = app::host_context(&read.sources()?);
+            let memories = servo_agent_plugin_memory::Memories::open(&host)?;
+            let listed = memories.list().ok()?.into_iter();
+            described(listed.map(|memory| (memory.name, memory.about)))
+        }
         Value::McpServer => {
             let resolved = read.plugin("mcp", servo_agent_plugin_mcp::resolve)?;
             described(
@@ -60,6 +66,7 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
             let verb = verbs::page(HelpTopic::WorktreeRm)?;
             described(worktree_cmd::removable(verb, &context.overrides).ok()?)
         }
+        Value::Automation => Some(words(automation::names().ok()?)),
         Value::Secret => read.secrets(),
         Value::ConfigKey => {
             let config = read_user_config(&read.sources()?).ok()?;

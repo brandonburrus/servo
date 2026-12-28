@@ -12,7 +12,7 @@ use super::{Nobody, OwnerRequests};
 use crate::events::Emitter;
 
 /// The outcome of one owner question.
-pub(in crate::session) enum Asked {
+pub(crate) enum Asked {
     Answered(QuestionReply),
     Declined,
     /// Nobody was there to answer.
@@ -22,7 +22,7 @@ pub(in crate::session) enum Asked {
 
 /// Put `request` to the owner at `owner`, and record both it and its end through `emitter`.
 /// Dropping the future takes the question back.
-pub(in crate::session) async fn ask(
+pub(crate) async fn ask(
     owner: &Arc<OwnerRequests>,
     emitter: &Emitter,
     ids: &Ids,
@@ -33,9 +33,7 @@ pub(in crate::session) async fn ask(
     let (mut receiver, mut attempt) = match owner.begin_question_with_choices(
         question_id.clone(),
         call_id.clone(),
-        request.choices.clone(),
-        request.multiple,
-        request.allow_blank,
+        &request,
         emitter.clone(),
         None,
     ) {
@@ -55,6 +53,9 @@ pub(in crate::session) async fn ask(
         choices: request.choices,
         multiple: request.multiple,
         allow_blank: request.allow_blank,
+        own_words: request.own_words,
+        look: request.look,
+        page: request.page,
     });
     if emitter.failure().is_some() {
         return Asked::Cancelled("the session log cannot record a question".to_owned());

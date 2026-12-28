@@ -110,8 +110,8 @@ impl Drop for Asking {
 
 /// Lets a session start agents from inside its own turn, as a command would.
 ///
-/// `start N: task` starts N and ends the turn. `run: task` waits for one, as
-/// `agent run` does, and `stop:` ends the turn for a limit.
+/// `start N: task` starts N and ends the turn. `run: task` waits for
+/// one inside the turn, and `stop:` ends the turn for a limit.
 struct Delegate;
 
 #[async_trait]
@@ -133,9 +133,7 @@ impl UserMessageHook for Delegate {
             }
         }
         if let Some(task) = input.input.strip_prefix("run: ") {
-            let agent = session
-                .start_child(ChildSpec::new(task).with_awaited(true))
-                .await?;
+            let agent = session.start_child(ChildSpec::new(task)).await?;
             agent.wait().await?;
         }
         Ok(UserMessageAnswer::unchanged())
@@ -246,6 +244,8 @@ pub(crate) struct World {
     pub(crate) jobs: AtomicBool,
     /// What the next top session to open is held to, over what its log says.
     pub(crate) run: Mutex<Option<HeldRun>>,
+    /// What the model is to read with the first message.
+    pub(crate) beside: Mutex<Option<String>>,
     /// Every broadcast that wants the owner's attention, with the session it came from.
     pub(crate) wanted: Mutex<Vec<(SessionId, TransientPayload)>>,
     /// What each session asks its owner through, in the order they opened.
@@ -344,6 +344,7 @@ impl World {
             session_id: id.clone(),
             parent_id: parent,
             depth,
+            automation: None,
             cwd: cwd.display().to_string(),
             model: "talk".to_owned(),
             provider: "talk".to_owned(),
@@ -550,6 +551,9 @@ impl Top {
         let tree = place.tree.clone();
         let agents = place.agents.clone();
         let (mut session, fanout) = world.session(id.clone(), 0, None, place.clone());
+        if let Some(text) = world.beside.lock().expect("beside").take() {
+            session.read_beside_first("last-run", text);
+        }
         let new = world.run.lock().expect("run").take();
         if let Some(run) = new.or_else(|| HeldRun::left_open(&history)) {
             run.limit(&tree, &id);
@@ -1156,26 +1160,6 @@ async fn an_agent_reads_its_last_childs_answer_before_it_finishes() {
     assert!(report.contains("said hold:inner"), "{report}");
     let info = agent.info().await;
     assert_eq!(info.requests, 3, "its own two and its agent's one");
-}
-
-#[tokio::test]
-async fn an_agent_started_to_be_waited_for_is_not_told_as_well() {
-    let top = Top::new().await;
-    let agent = top
-        .model
-        .start_child(ChildSpec::new("quick").with_awaited(true))
-        .await
-        .expect("started");
-    let outcome = agent.wait().await.expect("an outcome");
-    assert_eq!(outcome.info.state, AgentState::Finished);
-    assert_eq!(outcome.answer.as_deref(), Some("said quick"));
-    top.session.send(Input::new("go on")).await.expect("sent");
-    top.session.wait_idle().await.expect("idle");
-    assert!(top.notices().is_empty());
-    assert!(top.events().iter().any(|event| matches!(
-        event.payload,
-        EventPayload::AgentEnded { reported: true, .. }
-    )));
 }
 
 #[tokio::test]

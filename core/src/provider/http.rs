@@ -67,13 +67,24 @@ fn with_kind(
         return error;
     }
     let named = named(error.error_type(), error.code());
+    let error_type = error.error_type().map(str::to_owned);
+    let code = error.code().map(str::to_owned);
     let Error::Status {
         status, api_error, ..
     } = &mut error
     else {
         return error;
     };
+    // Only one that says what it did not find: a wrong address is a 404 too.
+    let unknown = |word: &str| matches!(word, "model_not_found" | "not_found_error" | "NOT_FOUND");
     let kind = named.or(match *status {
+        404 if [&code, &error_type]
+            .into_iter()
+            .flatten()
+            .any(|word| unknown(word)) =>
+        {
+            Some(ErrorKind::NO_MODEL)
+        }
         401 => Some(ErrorKind::INVALID_KEY),
         429 => Some(ErrorKind::RATE_LIMIT),
         400..=499 => Some(ErrorKind::INVALID_REQUEST),

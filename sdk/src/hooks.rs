@@ -293,6 +293,13 @@ impl SessionState {
         *lock(&self.cells.noticer) = Some(Noticer(noticer));
     }
 
+    /// Say where the records that a plugin writes go: called with its id, the kind, and
+    /// the data.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_recorder(&self, recorder: RecordFn) {
+        *lock(&self.cells.recorder) = Some(Recorder(recorder));
+    }
+
     /// Say where a plugin's progress goes: called with the kind and the text.
     #[cfg(any(feature = "host", test))]
     pub fn set_progress(&self, progress: NoticeFn) {
@@ -559,6 +566,19 @@ impl SessionCtx {
         }
     }
 
+    /// Keep a record of this plugin's in the log, as a `plugin.event`.
+    ///
+    /// The model never reads it, and a surface that does not know the `kind` shows
+    /// nothing. `data` holds facts about what was done, such as ids, and never text that
+    /// somebody else wrote or a secret: it is written as it is. Dropped when the host has
+    /// nowhere to put it.
+    pub fn record(&self, kind: &str, data: serde_json::Value) {
+        let recorder = lock(&self.state.recorder).clone();
+        if let Some(recorder) = recorder {
+            (recorder.0)(&self.plugin, kind, data);
+        }
+    }
+
     /// Tell the person what this plugin is busy with now, for as long as it is.
     ///
     /// Nothing is recorded. A surface shows it, [redacted](Self::redact), until a
@@ -668,6 +688,8 @@ struct StateMap {
     noticer: Mutex<Option<Noticer>>,
     /// Where what a plugin is busy with now goes.
     progress: Mutex<Option<Noticer>>,
+    /// Where a plugin's records go.
+    recorder: Mutex<Option<Recorder>>,
     /// How the host scrubs text it records.
     redactor: Mutex<Option<Scrubber>>,
     /// Whether the session is closing for good.
@@ -707,6 +729,9 @@ pub type WarnFn = Arc<dyn Fn(&str, Warning) + Send + Sync>;
 /// How the host takes a plugin's notice: the kind, then the text.
 pub type NoticeFn = Arc<dyn Fn(NoticeKind, &str) + Send + Sync>;
 
+/// Where a plugin's records go: its id, the kind, and the data.
+pub type RecordFn = Arc<dyn Fn(&str, &str, serde_json::Value) + Send + Sync>;
+
 /// How the host scrubs one piece of text of what the session must not record.
 pub type RedactFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
@@ -740,6 +765,16 @@ struct Warner(WarnFn);
 impl fmt::Debug for Warner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Warner")
+    }
+}
+
+/// Where a plugin's records go, which has no useful `Debug` of its own.
+#[derive(Clone)]
+struct Recorder(RecordFn);
+
+impl fmt::Debug for Recorder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Recorder")
     }
 }
 
@@ -1066,6 +1101,11 @@ pub trait HookRunner: Send + Sync {
     fn runs_at(&self, _point: HookPoint) -> bool {
         true
     }
+
+    /// The context that the hooks of `plugin` get.
+    fn plugin_ctx(&self, _plugin: &str) -> Option<SessionCtx> {
+        None
+    }
 }
 
 /// Why a session ended, as [`HookPoint::SessionEnd`] reports it.
@@ -1315,6 +1355,14 @@ impl ToolAfterInput {
 #[non_exhaustive]
 pub struct UserMessagePatch {
     pub input: String,
+    /// What the model reads after the message, as the plugin's own words and not as the
+    /// owner's. It is there only when the message is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    /// Whether only the model needs the `context`, because the person sees what it is about
+    /// in another way. A surface shows no line for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 impl UserMessagePatch {
@@ -1322,8 +1370,15 @@ impl UserMessagePatch {
     pub fn new(input: impl Into<String>) -> Self {
         Self {
             input: input.into(),
+            context: None,
+            quiet: false,
         }
     }
+
+    with_fields!(
+        with_context => context: Option<String>,
+        with_quiet => quiet: bool,
+    );
 }
 
 /// A change a hook returns for the request about to be sent.

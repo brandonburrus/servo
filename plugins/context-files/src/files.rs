@@ -336,37 +336,72 @@ fn scan(mut file: File, limits: Limits, total: u64) -> Option<Excerpt> {
     Some(Excerpt { text, total, cut })
 }
 
-/// The root files that exist, in list order, as `(label, excerpt)`.
-///
-/// A file reached twice is shown once: a `CLAUDE.md` that is a symlink to
-/// `AGENTS.md` is one file, and two different files with the same text are one
-/// instruction, not two.
-pub(crate) fn root_files(root: &Path, names: &[String], limits: Limits) -> Vec<(String, Excerpt)> {
-    let mut paths = HashSet::new();
-    let mut texts = HashSet::new();
-    let mut found = Vec::new();
-    for name in names {
-        let path = root.join(name);
-        let Ok(canonical) = fs::canonicalize(&path) else {
-            continue;
-        };
-        if !contained(root, &canonical) || !paths.insert(canonical) {
-            continue;
+/// What was read already, so that a file or a text reached twice is shown once.
+#[derive(Debug, Default)]
+pub(crate) struct Seen {
+    paths: HashSet<PathBuf>,
+    texts: HashSet<String>,
+}
+
+impl Seen {
+    /// The file at `path`, whose links are followed to `canonical`, unless it has
+    /// nothing to say that was not read before.
+    ///
+    /// A `CLAUDE.md` that is a symlink to `AGENTS.md` is one file, and two different
+    /// files with the same text are one instruction, not two.
+    fn take(&mut self, path: &Path, canonical: PathBuf, limits: Limits) -> Option<Excerpt> {
+        if !self.paths.insert(canonical) {
+            return None;
         }
-        let Some(excerpt) = excerpt(&path, limits) else {
-            continue;
-        };
+        let excerpt = excerpt(path, limits)?;
         if excerpt.text.trim().is_empty() {
-            continue;
+            return None;
         }
         // Only a whole file can be the same instruction as another: two files that
         // merely start alike differ in what the model is told to go and read.
-        if !excerpt.truncated() && !texts.insert(excerpt.text.clone()) {
-            continue;
+        if !excerpt.truncated() && !self.texts.insert(excerpt.text.clone()) {
+            return None;
         }
-        found.push((name.clone(), excerpt));
+        Some(excerpt)
     }
-    found
+}
+
+/// The root files that exist, in list order, as `(label, excerpt)`, without what
+/// `read` has already.
+pub(crate) fn root_files(
+    root: &Path,
+    names: &[String],
+    limits: Limits,
+    read: &mut Seen,
+) -> Vec<(String, Excerpt)> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let path = root.join(name);
+            let canonical = fs::canonicalize(&path).ok()?;
+            if !contained(root, &canonical) {
+                return None;
+            }
+            Some((name.clone(), read.take(&path, canonical, limits)?))
+        })
+        .collect()
+}
+
+/// The user's own files in the Servo home, labelled with the whole path, because the
+/// model works in another directory.
+///
+/// A link is followed wherever it leads: the home is the user's writing and no
+/// command in the sandbox can write it, and dotfiles are often kept elsewhere.
+pub(crate) fn user_files(home: &Path, limits: Limits, read: &mut Seen) -> Vec<(String, Excerpt)> {
+    crate::USER_FILES
+        .iter()
+        .filter_map(|name| {
+            let path = home.join(name);
+            let canonical = fs::canonicalize(&path).ok()?;
+            let excerpt = read.take(&path, canonical, limits)?;
+            Some((path.to_string_lossy().into_owned(), excerpt))
+        })
+        .collect()
 }
 
 /// Whether any of `names` exists in a subdirectory of `root`.

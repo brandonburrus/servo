@@ -99,18 +99,13 @@ pub(super) fn ago(at: Option<u64>) -> String {
 
 /// A path on one line.
 pub(super) fn path(path: &Path) -> String {
-    plain(&path.display().to_string())
+    let home = servo_agent_sdk::home_dir();
+    plain(&servo_agent_sdk::shown_path(path, home.as_deref()))
 }
 
 /// A file that Servo reads or writes, as a person writes its path.
 pub(super) fn file(path: &str) -> String {
-    let home = std::env::home_dir().map(|home| home.display().to_string());
-    let within = home.filter(|home| !home.is_empty() && home != "/");
-    let within = within.and_then(|home| path.strip_prefix(&home));
-    match within.filter(|rest| rest.starts_with('/')) {
-        Some(rest) => plain(&format!("~{rest}")),
-        None => plain(path),
-    }
+    self::path(Path::new(path))
 }
 
 /// `count` of something that is `one` alone and `more` together.

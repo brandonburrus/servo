@@ -27,11 +27,17 @@ Later layers override earlier ones, key by key:
 
 | Order | Source | Applies to |
 |---|---|---|
-| 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
-| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
-| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
-| 4 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
-| 5 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|auto\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
+| 1 (lowest) | Shared user file: `~/.agents/servo.json`, when it exists | Everything, including user-only keys. |
+| 2 | User file: `~/.servo/config.json` | Everything, including user-only keys. |
+| 3 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` and `permissions` may only narrow the user's policy, plugin blocks apply only when the canonical project root is trusted, and settings a plugin declares narrow-only may only be kept or tightened. Nearer files override farther ones. Outside a repository only the working directory is checked. |
+| 4 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
+| 5 | `-c <key>=<value>` before the command, repeatable | Any key, including user-only keys, for that invocation only; never written to a file. A `-c` of a key beats the environment variable for the same key. See [`servo config`](/reference/commands/config/#one-run-overrides-with--c). |
+| 6 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, `--bash-verbosity LEVEL`, `--approve never\|always`, and `--permissions all\|auto\|manual` on `servo run`; the model, effort, and permission options on bare `servo` and `servo session resume` too | The default model role, the reasoning effort override, the command block verbosity (`description`, `command`, `output`), the headless approval policy, or the permission mode. |
+
+`~/.agents/servo.json` is for settings you share between tools or computers. It counts as
+your own config, so it may set user-only keys. Servo reads it and never writes it, and the
+sandbox protects it as it does the user file. `SERVO_CONFIG` and `SERVO_HOME` do not move
+it.
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo` for
 config, sessions, history, logs, the project trust store (`trust.json`), user
@@ -101,7 +107,7 @@ The published file describes the latest release.
 | [`budgets`](#budgets) | No | object | `system_prompt_warn_limit: 10000` |
 | [`sandbox`](/reference/configuration/sandbox-and-permissions/#sandbox) | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | [`bash`](/reference/configuration/sandbox-and-permissions/#bash) | `env_strip` is user-only; project limits may only be kept or lowered | object | limits on time and output |
-| [`tui`](/reference/configuration/terminal/#tui) | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, `start`, `max_width`, `max_completions`, `tips`, `notifications`, and programs in `components` are user-only | object | set key by key |
+| [`tui`](/reference/configuration/terminal/#tui) | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, `start`, `max_width`, `max_completions`, `key_names`, `tips`, `notifications`, and programs in `components` are user-only | object | set key by key |
 | [`theme`](/reference/configuration/terminal/#theme) | Yes | string | `"dark"` |
 | [`context_files`](/reference/configuration/plugin-settings/#context_files) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only | object | set key by key |
 | [`budgeting`](/reference/configuration/plugin-settings/#budgeting) | Trusted project only, and only to tighten; host-owned `disabled`, `hook_timeout_s` are user-only | object | no limits |
@@ -109,7 +115,8 @@ The published file describes the latest release.
 | [`voice`](/reference/configuration/plugin-settings/#voice) | Yes | object | `language: "en"`, `record: "toggle"` |
 | [`telemetry`](#telemetry) | Yes | object | disabled |
 | [`logging`](#logging) | Yes | object | `level: "info"`, `include_content: false` |
-| [`update`](#update) | Yes | object | `check: true` |
+| [`update`](#update) | Yes | object | `check: true`, `auto: false` |
+| [`packages`](#packages) | Yes | object | none |
 | [`session`](#session) | `storage`, `on_disconnect`, and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
 | [`experimental`](#experimental) | Yes | object | none |
 | [`trust`](#trust) | Yes | object | `deny_behavior: "quit"` |
@@ -117,8 +124,8 @@ The published file describes the latest release.
 | [`<plugin id>`](/reference/configuration/plugin-settings/#plugin-and-built-in-blocks) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
 
 These plugins have settings of their own too:
-[`agents`](/reference/configuration/plugin-settings/#agents), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
-[`compaction`](/reference/configuration/plugin-settings/#compaction), [`github`](/reference/configuration/plugin-settings/#github), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
+[`agents`](/reference/configuration/plugin-settings/#agents), [`automations`](/reference/configuration/plugin-settings/#automations), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
+[`compaction`](/reference/configuration/plugin-settings/#compaction), [`github`](/reference/configuration/plugin-settings/#github), [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge), [`goals`](/reference/configuration/plugin-settings/#goals), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
 [`skills`](/reference/built-in-plugins/skills/#configuration), and
 [`worktree`](/reference/configuration/plugin-settings/#worktree).
 
@@ -126,7 +133,7 @@ A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`github`, `mcp`, `budgeting`, and `hooks`.
+`github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, and `automations`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -188,8 +195,7 @@ A newer version is said once a day at most, in the terminal and not in the
 conversation. [`servo update`](/reference/commands/update/) installs it, and so does
 [`/update`](/reference/slash-commands/update/).
 
-`auto` works only as `experimental.update.auto` in this version, and is refused
-outside [`experimental`](#experimental). `/update auto on` writes it there for you.
+[`/update auto on`](/reference/slash-commands/update/#automatic-updates) turns on `auto` for you.
 
 ## `session`
 
@@ -301,22 +307,22 @@ Here `checkpoints.max_history` is `50`, and `jobs.max_log_bytes` is `1048576`, b
 `servo config ls --resolved` shows what is in force. Nothing is said when Servo starts, so keep settings that you rely
 on for safety, such as `sandbox` and `permissions`, at the root.
 
-### `packages`
+## `packages`
 
-`experimental.packages` holds the settings of the [Agent Plugins](/docs/customize/agent-plugins/) you installed. This
-version takes them only there, and refuses `packages` at the root.
+`packages` holds the settings of the [Agent Plugins](/docs/customize/agent-plugins/) you installed. It is user-only.
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "packages": {
-      "overrides": {
-        "team-tools": {
-          "env": {
-            "TRACKER_TOKEN": { "secret": "tracker" },
-            "TRACKER_USER": { "env": "USER" },
-            "TRACKER_PORT": "8080"
-          }
+  "packages": {
+    "auto_update": true,
+    "min_age_days": 7,
+    "overrides": {
+      "team-tools": {
+        "min_age_days": 14,
+        "env": {
+          "TRACKER_TOKEN": { "secret": "tracker" },
+          "TRACKER_USER": { "env": "USER" },
+          "TRACKER_PORT": "8080"
         }
       }
     }
@@ -324,9 +330,15 @@ version takes them only there, and refuses `packages` at the root.
 }
 ```
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto_update` | boolean | `false` | Looks for updates once a day when a terminal starts, and installs those that change nothing about what runs outside the sandbox. The others wait for you. `servo run` never looks. |
+| `min_age_days` | integer | `7` | How many days Servo has to have known a version before an update takes it, from 0 to 365. `servo plugin update --latest` does not wait. |
+
 | Key under `overrides.<name>` | Type | Default | Meaning |
 |---|---|---|---|
 | `disabled` | boolean | `false` | Turns the Agent Plugin off and keeps it installed. `servo plugin disable` writes it. |
+| `auto_update`, `min_age_days` | as above | as above | What counts for this Agent Plugin instead. |
 | `env` | object | none | Variables that its programs get besides the few that every program does. Each is text, `{ "secret": "name" }` for a stored secret, or `{ "env": "NAME" }` for a variable of the environment Servo runs in. |
 
 A change applies after `/reload`.
@@ -387,7 +399,9 @@ Every plugin and built-in defaults to
     "network": {
       "mode": "off",
       "allow": [],
-      "deny": []
+      "deny": [],
+      "listen": [],
+      "connect": []
     }
   },
 
@@ -411,6 +425,7 @@ Every plugin and built-in defaults to
     "max_width": 120,
     "tips": true,
     "max_completions": 8,
+    "key_names": "auto",
     "components": {
       "titleline": {
         "left": ["{cwd} {branch}"],
@@ -445,7 +460,14 @@ Every plugin and built-in defaults to
   },
 
   "update": {
-    "check": true
+    "check": true,
+    "auto": false
+  },
+
+  "packages": {
+    "auto_update": false,
+    "min_age_days": 7,
+    "overrides": {}
   },
 
   "session": {
@@ -484,7 +506,7 @@ Every plugin and built-in defaults to
     }
   },
 
-  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `github`, `hooks`, `jobs`, `mcp`,
+  // `agents`, `auto_merge`, `automations`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `github`, `goals`, `hooks`, `jobs`, `mcp`,
   // `voice`, and `worktree` are the default-build plugins with settings of their own; see the plugin settings reference.
   // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
   // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use servo_agent_core::{
     Endpoint, KeySource, ModelListing, NewProvider, PluginSet, Preset, ProviderCheck,
-    ProviderConfig, RuntimeSelection, SYSTEMONE_API, Sources, read_user_config,
+    ProviderConfig, RuntimeSelection, SYSTEMONE_API, Sources, user_file_setting,
 };
 use servo_agent_sdk::{Error, ErrorKind, ProviderFactory, SecretStore, SecretValue};
 
@@ -108,11 +108,19 @@ pub(crate) fn refuse(
 ) -> Result<Endpoint, Fail> {
     servo_agent_core::check_provider_name(&provider.name)?;
     let key = ["providers".to_owned(), provider.name.clone()];
-    if read_user_config(sources)?.get(&key).is_some() {
-        return Err(Fail::new(
-            format!("there is already a provider called {}", provider.name),
-            "choose another name with --name, or remove that one with servo provider rm",
-        ));
+    if let Some(file) = user_file_setting(sources, &key)? {
+        let name = &provider.name;
+        // Servo does not write the file that tools share, so it cannot take one out there.
+        return Err(match Some(&file) == sources.user_config.as_ref() {
+            true => Fail::new(
+                format!("there is already a provider called {name}"),
+                "choose another name with --name, or remove that one with servo provider rm",
+            ),
+            false => Fail::new(
+                format!("{} already has a provider called {name}", file.display()),
+                "choose another name with --name",
+            ),
+        });
     }
     let default = provider.model.as_deref().filter(|_| provider.default);
     if let Some(model) = default.filter(|model| decides(provider, model)) {

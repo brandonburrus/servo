@@ -1430,3 +1430,219 @@ fn a_page_says_what_it_is_under_and_why_it_is_empty() {
     assert_eq!((action.as_str(), rows.len()), ("add", 0));
     desk.closes();
 }
+
+/// What lets something in is done by its key, and a click on its word or its row does nothing.
+#[test]
+fn an_action_for_a_key_alone_takes_no_click() {
+    let key_only = |key: PageKey| PageAction::new("yes", Some(key), "Install").with_key_only(true);
+    let mut page = rules();
+    page.actions.push(key_only(PageKey::Letter('i')));
+    let desk = Desk::of(page.clone(), 140, 24);
+    assert!(desk.browser.takes_key("i", "Install"));
+    assert!(!desk.browser.takes_key("/", "Find"));
+
+    for row in &mut page.rows {
+        row.actions = vec![key_only(PageKey::Enter)];
+    }
+    let mut desk = Desk::of(page, 140, 24);
+    let at = desk.browser.at;
+    let spot = |browser: &Browser| {
+        let mut cells = (0..24).flat_map(|y| (0..140).map(move |x| (x, y)));
+        cells.find(|(x, y)| browser.under(*x, *y) == Some(Zone::Row(at)))
+    };
+    let (x, y) = spot(&desk.browser).expect("the row is on screen");
+    desk.browser.click(x, y);
+    assert!(desk.browser.take_act().is_none());
+    assert_eq!(desk.browser.told(), Some("Press Enter to install"));
+    let (action, _) = acted(desk.chord(KeyModifiers::NONE, KeyCode::Enter));
+    assert_eq!(action, "yes");
+}
+
+/// A yes that has to be read first does nothing until the end was on screen. Its key goes
+/// on reading instead, and it is not in the list of what can be done.
+#[test]
+fn an_action_that_is_read_first_waits_for_the_end() {
+    let mut page = rules();
+    for row in &mut page.rows {
+        let yes = PageAction::new("yes", Some(PageKey::Letter('y')), "Approve");
+        row.actions = vec![yes.with_read_first(true)];
+    }
+    let mut desk = Desk::of(page.clone(), 140, 24);
+    let approve = |desk: &Desk| {
+        let actions = desk.browser.actions();
+        let yes = actions.iter().find(|action| action.id == "yes");
+        desk.browser.is_unread(yes.expect("the row has it"))
+    };
+    assert!(approve(&desk));
+    desk.press(KeyCode::Char('y'));
+    assert_eq!(desk.browser.told(), Some("Read it to the end first"));
+    let mut pages = 0;
+    while approve(&desk) {
+        desk.press(KeyCode::Char('y'));
+        pages += 1;
+        assert!(pages < 9, "it comes to the end");
+    }
+    let (action, _) = acted(desk.chord(KeyModifiers::NONE, KeyCode::Char('y')));
+    assert_eq!(action, "yes");
+
+    // Beside nothing, a list alone says no more than the first line.
+    let mut desk = Desk::of(page, 60, 200);
+    assert!(approve(&desk));
+    desk.press(KeyCode::Char('y'));
+    assert_eq!(desk.browser.told(), Some("Read it to the end first"));
+}
+
+/// Two automations in a table that has the whole page. The first one has three runs, of
+/// which each can be taken.
+#[derive(Clone)]
+struct Runs(usize);
+
+impl BrowserSource for Runs {
+    fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
+        let run = |mark: (&str, Role), name: &str, text: &str, id: &str| PagePart::Entry {
+            mark: BrowserCell::new(mark.0, mark.1),
+            name: name.to_owned(),
+            text: text.to_owned(),
+            value: "$0.22".to_owned(),
+            action: "open".to_owned(),
+            id: id.to_owned(),
+            label: "Open its session".to_owned(),
+        };
+        let mut parts = vec![
+            PagePart::heading("When"),
+            PagePart::field("Runs", "Monday to Friday at 09:00"),
+            PagePart::heading("Last runs"),
+        ];
+        if row == 0 {
+            let long = "3 new issues.\nOne needs you, because it blocks the release that is \
+                        planned for the end of this week, and nobody has looked at it";
+            parts.extend([
+                run(("?", Role::Warn), "Fri 09:00", "Waits for you", "sess_3"),
+                run(("✓", Role::User), "Yesterday 09:00", long, "sess_2"),
+                run(("×", Role::Shell), "Wed 09:00", "At its limit", "sess_1"),
+            ]);
+        }
+        parts.push(PagePart::heading("Task"));
+        parts.extend((0..self.0).map(|n| PagePart::text(format!("line {n}"))));
+        parts
+    }
+
+    fn find(&self, text: &str) -> Vec<usize> {
+        let names = ["morning-issues", "nightly-tests"];
+        let found = names.iter().enumerate();
+        found
+            .filter(|(_, name)| name.contains(text))
+            .map(|(at, _)| at)
+            .collect()
+    }
+}
+
+fn table() -> sdk::Browser {
+    let cell = |text: &str| BrowserCell::new(text, Role::Prose);
+    let view = BrowserView::new("", vec![0, 1, 2]).with_table(Some("Name".to_owned()));
+    let columns = vec![
+        BrowserColumn::new("Next"),
+        BrowserColumn::new("Last run").with_optional(true),
+        BrowserColumn::new("Today"),
+    ];
+    let row = |name: &str, mark: (&str, Role), at: &str, cells: [&str; 3]| {
+        BrowserRow::new(name, BrowserCell::new(mark.0, mark.1), vec![0])
+            .with_id(name.to_owned())
+            .with_title(Some(format!("What {name} is for")))
+            .with_at(at.to_owned())
+            .with_cells(cells.map(cell).to_vec())
+            .with_actions(vec![PageAction::new("run", None, "Run it now")])
+    };
+    let waits = ["A run waits for you", "waits, Fri 09:00", "$0.22"];
+    let next = ["Tonight, 02:00", "completed, today 02:41", "$0.84"];
+    let rows = vec![
+        row("morning-issues", ("?", Role::Warn), "On", waits),
+        row("nightly-tests", ("●", Role::User), "On", next),
+    ];
+    sdk::Browser::new(vec![view], columns, rows).with_facts(vec![cell("Today $1.06 of $25.00")])
+}
+
+fn runs(width: u16, height: u16, lines: usize) -> Desk {
+    let source = Source::default();
+    let mut desk = Desk {
+        browser: Browser::new(
+            "Automations".to_owned(),
+            table(),
+            BrowserSheets::new(Runs(lines)),
+        ),
+        source,
+        width,
+        height,
+    };
+    let asks = desk.browser.wants();
+    desk.answers(asks);
+    desk.screen();
+    desk
+}
+
+#[test]
+fn a_table_has_the_whole_page_until_a_row_is_opened() {
+    let mut desk = runs(110, 16, 3);
+    insta::assert_snapshot!("a_table", desk.screen().join("\n"));
+    desk.press(KeyCode::Enter);
+    insta::assert_snapshot!("a_row_of_a_table", desk.screen().join("\n"));
+}
+
+#[test]
+fn a_narrow_table_goes_without_an_optional_column() {
+    let desk = runs(70, 12, 3);
+    desk.hides("Last run");
+    desk.shows(&["Name", "Next", "Today", "A run waits for you", "$0.84"]);
+    let desk = runs(44, 12, 3);
+    desk.shows(&["morning-issues", "$0.84"]);
+}
+
+#[test]
+fn an_entry_is_chosen_and_taken() {
+    let mut desk = runs(110, 16, 40);
+    desk.press(KeyCode::Enter);
+    assert!(desk.teaches("↑↓", "Choose"));
+    assert!(desk.teaches("Enter", "Open its session"));
+    let takes = |desk: &mut Desk| {
+        let control = desk.browser.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        );
+        match control {
+            Control::Act(act) => (act.action.clone(), act.row().map(str::to_owned)),
+            _ => panic!("nothing was taken"),
+        }
+    };
+    let opens = |id: &str| ("open".to_owned(), Some(id.to_owned()));
+    assert_eq!(takes(&mut desk), opens("sess_3"));
+    desk.press(KeyCode::Down);
+    assert_eq!(takes(&mut desk), opens("sess_2"));
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Up);
+    desk.press(KeyCode::Up);
+    assert_eq!(takes(&mut desk), opens("sess_3"));
+    // After the last one the rest is read, and going up again comes back to them.
+    for _ in 0..12 {
+        desk.press(KeyCode::Down);
+    }
+    desk.shows(&["line 9"]);
+    for _ in 0..12 {
+        desk.press(KeyCode::Up);
+    }
+    desk.shows(&["Fri 09:00"]);
+    assert_eq!(takes(&mut desk), opens("sess_3"));
+    desk.click("Wed 09:00");
+    let acted = desk.browser.act.take().expect("a click takes it");
+    assert_eq!(acted.row(), Some("sess_1"));
+}
+
+#[test]
+fn a_row_without_entries_is_only_read() {
+    let mut desk = runs(110, 12, 40);
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Enter);
+    assert!(desk.teaches("↑↓", "Scroll"));
+    desk.press(KeyCode::Down);
+    assert_eq!(desk.browser.focus.get(), None);
+    assert_eq!(desk.browser.scroll.get(), 1);
+}

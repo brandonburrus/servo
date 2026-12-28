@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
-use servo_agent_sdk::{EventPayload, TurnReason};
+use servo_agent_sdk::{
+    ErrorKind, EventPayload, MemoryDid, MemoryTouch, TurnReason, memory_annotation,
+};
 
 use super::*;
 
@@ -117,6 +119,10 @@ impl Script {
     }
 
     fn ends(&mut self, call: &str, outcome: Value) -> u64 {
+        self.ends_with(call, outcome, json!([]))
+    }
+
+    fn ends_with(&mut self, call: &str, outcome: Value, annotations: Value) -> u64 {
         let mut ended = json!({
             "timed_out": false, "interrupted": false, "duration_ms": 7, "output_inline": "",
             "output_bytes": 0, "output_lines": 0, "binary": false, "exit_code": 0,
@@ -127,6 +133,7 @@ impl Script {
         ended["type"] = "tool.finished".into();
         ended["call_id"] = call.into();
         ended["shell_reset"] = false.into();
+        ended["annotations"] = annotations;
         self.log(ended)
     }
 
@@ -508,6 +515,29 @@ fn what_an_attempt_wrote_goes_when_the_next_one_starts() {
 }
 
 #[test]
+fn a_failure_says_what_went_wrong_and_which_model_it_is_about() {
+    let mut script = Script::new();
+    script.says("Go");
+    script.turn("t");
+    script.asks();
+    script.log(json!({
+        "type": "model.error", "req_id": script.request(), "error_kind": "invalid_key",
+        "status": 401, "message": "no such key",
+    }));
+    script.log(json!({"type": "turn.finished", "turn_id": "t", "reason": "error"}));
+    let blocks = script.blocks();
+    let BlockKind::Failure(failure) = &blocks[1].kind else {
+        panic!("{:?}", blocks[1]);
+    };
+    assert_eq!(
+        failure.cause.as_ref().map(ErrorKind::as_str),
+        Some("invalid_key")
+    );
+    assert!(failure.provider.is_some() && failure.model.is_some());
+    assert!(!failure.retryable);
+}
+
+#[test]
 fn a_reply_that_was_cut_says_so() {
     let mut script = Script::new();
     script.turn("t");
@@ -622,6 +652,52 @@ fn a_command_that_loads_a_skill_becomes_that_skill() {
 }
 
 #[test]
+fn a_command_says_which_memories_it_loaded_and_saved() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    let lines = [
+        "memory show port",
+        "ls && memory show port",
+        "memory rm port",
+    ];
+    let calls: Vec<Value> = lines.iter().map(|line| call(line, line)).collect();
+    script.answers(json!(calls));
+    let loaded = MemoryTouch::new(MemoryDid::Loaded, "port", "Staging is on port 8443");
+    let mut said = memory_annotation(&[loaded]);
+    said.plugin = "memory".to_owned();
+    let said = serde_json::to_value(said).expect("an annotation");
+    for (line, exit_code) in lines.into_iter().zip([0, 0, 1]) {
+        script.starts(line, line);
+        script.ends_with(line, json!({"exit_code": exit_code}), json!([said]));
+    }
+    script.over("t");
+    assert_eq!(
+        script.lines()[..3],
+        [
+            "command: Loaded 1 memory: Staging is on port 8443",
+            "command: ls && memory show port",
+            "command: memory rm port",
+        ]
+    );
+    let counts: Vec<_> = script.blocks()[..3]
+        .iter()
+        .map(|block| (block.counts.commands, block.counts.memories.total()))
+        .collect();
+    assert_eq!(counts, [(0, 1), (1, 1), (0, 1)]);
+}
+
+#[test]
+fn what_a_conversation_starts_with_is_no_block() {
+    let mut script = Script::new();
+    script.log(json!({
+        "type": "hook.context", "msg_id": "m1", "event": "session_start",
+        "handler": "memory", "name": "memory", "content": "notes",
+    }));
+    assert!(script.lines().is_empty());
+}
+
+#[test]
 fn a_command_counts_what_the_commands_inside_it_did() {
     let mut script = Script::new();
     script.turn("t");
@@ -659,6 +735,28 @@ fn a_command_counts_what_the_commands_inside_it_did() {
     assert_eq!(servo.len(), 8, "the first are told by name");
     assert_eq!(servo[2].name, "mcp-linear");
     assert_eq!(servo[2].action.as_deref(), Some("search"));
+}
+
+#[test]
+fn what_has_to_be_read_before_an_answer_comes_with_the_question() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.answers(json!([call("c", "automation")]));
+    script.starts("c", "automation");
+    let page = json!({
+        "path": ["Proposed automation", "news"], "about": "Tell the news",
+        "sections": [{"title": "Task", "lines": [{"type": "text", "text": "a \u{202e}b"}]}],
+    });
+    script.log(json!({
+        "type": "question.requested", "question_id": "q1", "call_id": "c",
+        "question": "Turn it on?", "choices": ["Save", "No"], "page": page,
+    }));
+    let blocks = script.blocks();
+    let BlockKind::Question(asked) = &blocks[1].kind else {
+        panic!("{:?}", blocks[1]);
+    };
+    assert_eq!(serde_json::to_value(&asked.page).unwrap(), page);
 }
 
 #[test]
@@ -1141,6 +1239,15 @@ fn what_the_sandbox_stopped_is_asked_about_and_answered() {
     assert!(
         matches!(&block.kind, BlockKind::Sandbox(it) if it.answer.is_some() && it.by.is_some())
     );
+}
+
+#[test]
+fn what_became_of_the_goal_is_a_note() {
+    let mut script = Script::new();
+    script.log(
+        json!({"type": "session.notice", "kind": "goal_met", "message": "Goal met in 1 turn"}),
+    );
+    assert_eq!(script.lines(), ["note: Goal met in 1 turn"]);
 }
 
 #[test]

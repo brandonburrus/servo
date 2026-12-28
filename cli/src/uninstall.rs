@@ -15,6 +15,7 @@ use servo_agent_core::storage;
 use servo_agent_sdk::{SecretStore, StatusContribution, WORKTREES_DIR};
 
 use crate::args::{Fail, UninstallArgs};
+use crate::automation::service::Service;
 use crate::out::Out;
 use crate::sessions::exporting::FOLDER as EXPORTS_DIR;
 use crate::sessions::stopping::{self, Open};
@@ -155,6 +156,8 @@ struct Plan {
     /// What paths are shown from.
     user: Option<PathBuf>,
     data: Option<Data>,
+    /// What starts the runs of the automations, when it is installed.
+    service: Option<Service>,
 }
 
 impl Plan {
@@ -163,12 +166,7 @@ impl Plan {
     }
 
     fn shown(&self, path: &Path) -> String {
-        let user = self.user.as_deref();
-        match user.and_then(|user| path.strip_prefix(user).ok()) {
-            Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-            Some(rest) => printable(&format!("~/{}", rest.display())),
-            None => printable(&path.display().to_string()),
-        }
+        printable(&servo_agent_sdk::shown_path(path, self.user.as_deref()))
     }
 
     /// What goes, a line each. A folder's are one line.
@@ -176,6 +174,12 @@ impl Plan {
         let mut lines = Vec::new();
         if self.removes_program() {
             lines.push(self.shown(&self.installed.program));
+        }
+        if let Some(service) = &self.service {
+            let file = self.shown(service.file());
+            lines.push(format!(
+                "{file}, the background service of your automations"
+            ));
         }
         let Some(data) = &self.data else {
             return lines;
@@ -360,10 +364,15 @@ fn uninstall(
     let mut plan = Plan {
         data: args.data.then(|| Data::read(&home)).transpose()?,
         user: user.map(PathBuf::from),
+        service: Service::of(&home)
+            .ok()
+            .filter(|service| service.installed().is_some()),
         installed,
         home,
     };
-    let nothing = !plan.removes_program() && plan.data.as_ref().is_none_or(Data::is_empty);
+    let nothing = !plan.removes_program()
+        && plan.service.is_none()
+        && plan.data.as_ref().is_none_or(Data::is_empty);
     out.text(plan.text())?;
     if !nothing && let Some(warning) = warning(Open::read(&plan.home)?.len()) {
         out.line(warning)?;
@@ -375,6 +384,15 @@ fn uninstall(
         if !args.yes && !agreed(&plan, ask)? {
             out.line("Nothing was removed.")?;
             return Ok(1);
+        }
+        // Before the sessions, of which it would start others.
+        if let Some(service) = &plan.service {
+            service.remove().map_err(|fail| {
+                failed(
+                    format!("nothing was removed: {}", fail.problem()),
+                    fail.hint(),
+                )
+            })?;
         }
         // One may have been opened while the question waited, so this looks again.
         if Open::read(&plan.home)?.len() > 0 {

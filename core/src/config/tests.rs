@@ -4784,39 +4784,26 @@ fn sandbox_settings_parse_the_executor_and_network_policy() {
 }
 
 #[test]
-fn sandbox_network_local_ports_are_experimental_user_only_and_validated() {
+fn sandbox_network_local_ports_load_and_are_validated() {
     let dir = tree(&[(
         "home/config.json",
-        r#"{"experimental": {"sandbox": {"network": {"listen": [5173, 3000], "connect": [5432]}}}}"#,
+        r#"{"sandbox": {"network": {"listen": [5173, 3000], "connect": [5432]}}}"#,
     )]);
     let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
     let setup = load_sandbox_config(&sources).expect("local ports load");
     assert_eq!(setup.sandbox.network.listen, vec![5173, 3000]);
     assert_eq!(setup.sandbox.network.connect, vec![5432]);
 
-    let dir = tree(&[(
-        "home/config.json",
-        r#"{"sandbox": {"network": {"listen": [5173]}}}"#,
-    )]);
-    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
-    let error = load_sandbox_config(&sources).expect_err("experimental at root");
-    assert!(
-        error.problem().contains("experimental in this build"),
-        "{error}"
-    );
-    assert!(
-        error.hint().contains("experimental.sandbox.network.listen"),
-        "{error}"
-    );
-
     for bad in ["[0]", "[70000]", r#"["5173"]"#, r#"[5173.5]"#] {
-        let config =
-            format!(r#"{{"experimental": {{"sandbox": {{"network": {{"listen": {bad}}}}}}}}}"#);
+        let config = format!(r#"{{"sandbox": {{"network": {{"listen": {bad}}}}}}}"#);
         let dir = tree(&[("home/config.json", &config)]);
         let sources =
             Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
-        let setup = load_sandbox_config(&sources).expect("a refused experimental value is ignored");
-        assert!(setup.sandbox.network.listen.is_empty(), "{bad}");
+        let error = load_sandbox_config(&sources).expect_err(bad);
+        assert!(
+            error.problem().contains("sandbox.network.listen"),
+            "{bad}: {error}"
+        );
     }
 }
 
@@ -4825,7 +4812,7 @@ fn a_project_cannot_set_local_ports() {
     let dir = tree(&[
         (
             "home/config.json",
-            r#"{"experimental": {"sandbox": {"network": {"listen": [5173]}}}}"#,
+            r#"{"sandbox": {"network": {"listen": [5173]}}}"#,
         ),
         (
             ".servo.json",
@@ -7839,6 +7826,26 @@ fn changed_lines_are_tinted_until_the_user_config_says_no() {
 }
 
 #[test]
+fn how_keys_are_named_is_the_owners_to_set() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let names = |user: &str| read(user, "{}").expect("a setting").key_names;
+    assert_eq!(names("{}"), KeyNames::Auto);
+    assert_eq!(names(r#"{"tui": {"key_names": "words"}}"#), KeyNames::Words);
+    assert_eq!(
+        names(r#"{"tui": {"key_names": "symbols"}}"#),
+        KeyNames::Symbols
+    );
+    let error = read(r#"{"tui": {"key_names": "emoji"}}"#, "{}").expect_err("no such way");
+    assert!(error.problem().contains("tui.key_names is emoji"));
+    let error = read("{}", r#"{"tui": {"key_names": "words"}}"#).expect_err("a project's");
+    assert!(error.problem().contains("only user config may set"));
+}
+
+#[test]
 fn how_the_terminal_is_read_is_the_owners_to_set() {
     let read = |user: &str, project: &str| {
         let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
@@ -7915,4 +7922,112 @@ fn only_the_user_config_says_what_plain_servo_opens() {
     let refused = read("{}", list).expect_err("a project may not set it");
     let only = "tui.start, which only user config may set";
     assert!(refused.problem().contains(only), "{refused:?}");
+}
+
+/// A home whose shared file is `shared` and whose own config is `own`, seen from a project
+/// beside it.
+fn shared_and_own(shared: &str, own: &str) -> (tempfile::TempDir, Sources) {
+    let dir = tree(&[
+        ("home/.agents/servo.json", shared),
+        ("home/.servo/config.json", own),
+        ("project/README", ""),
+    ]);
+    let home = dir.path().join("home");
+    let sources = Sources::new(dir.path().join("project"))
+        .with_user_config(home.join(".servo/config.json"))
+        .with_env("HOME", home.to_str().expect("utf8"))
+        // Neither of these moves the shared file.
+        .with_env("SERVO_HOME", "/elsewhere")
+        .with_env("SERVO_CONFIG", "/elsewhere/config.json");
+    (dir, sources)
+}
+
+#[test]
+fn the_shared_config_is_a_user_layer_below_the_users_own() {
+    let (dir, sources) = shared_and_own(
+        r#"{
+            // Keys that no project may set.
+            "tui": {"start": "sessions", "tips": false},
+            "mcp": {"servers": {"fs": {"command": "fs"}}},
+        }"#,
+        r#"{"tui": {"tips": true}}"#,
+    );
+    let shared = dir.path().join("home/.agents/servo.json");
+    let tui = load_tui_config(&sources).expect("both are read");
+    assert_eq!(tui.start, TuiStart::Sessions);
+    assert!(tui.tips, "the user's own file wins");
+
+    let loaded = LoadedConfig::read(&sources).expect("read");
+    let settings = loaded.resolved_settings(&[]);
+    let source = |key: &str| {
+        let found = settings.iter().find(|setting| setting.key.join(".") == key);
+        found.unwrap_or_else(|| panic!("{key}")).source.clone()
+    };
+    assert_eq!(source("tui.start"), shared.display().to_string());
+    assert!(source("tui.tips").ends_with(".servo/config.json"));
+    // What only the user's own file says is still told apart from it.
+    let user = read_user_config(&sources).expect("the own file");
+    assert!(user.get(&["tui".to_owned(), "start".to_owned()]).is_none());
+
+    let layers = diagnose(&mut sources.clone()).layers;
+    let files: Vec<_> = layers.iter().map(|layer| layer.path.clone()).collect();
+    assert_eq!(files, sources.user_files());
+    assert_eq!(files[0], shared);
+    fs::remove_file(&shared).expect("removed");
+    let layers = diagnose(&mut sources.clone()).layers;
+    assert_eq!(layers.len(), 1, "nobody misses it: {layers:?}");
+    let without = load_tui_config(&sources).expect("it is optional");
+    assert_eq!(without.start, TuiStart::New);
+}
+
+#[test]
+fn a_mistake_in_the_shared_config_names_that_file() {
+    for (shared, problem) in [("{\"tui\": {\"start\": 3}}", "start"), ("{", "")] {
+        let (_dir, sources) = shared_and_own(shared, "{}");
+        let error = load_tui_config(&sources).expect_err("a mistake");
+        let said = error.to_string();
+        assert!(said.contains(".agents/servo.json"), "{said}");
+        assert!(said.contains(problem), "{said}");
+    }
+}
+
+#[test]
+fn without_a_home_there_is_no_shared_config() {
+    let sources = Sources::new("/project").with_user_config("/etc/servo.json");
+    let own = vec![PathBuf::from("/etc/servo.json")];
+    assert_eq!(sources.user_files(), own);
+    assert_eq!(sources.with_env("HOME", "").user_files(), own);
+    // One file is one layer, also for somebody whose own config is the shared one.
+    let same = Sources::new("/project")
+        .with_env("HOME", "/me")
+        .with_user_config("/me/.agents/servo.json");
+    assert_eq!(same.user_files().len(), 1);
+}
+
+/// An edit is checked with what the shared file sets, and is of the user's own file.
+#[test]
+fn an_edit_holds_with_the_shared_config_and_leaves_it_alone() {
+    let shared = json!({"providers": {"mock": {
+        "base_url": "https://api.example.com/v1",
+        "api_key_env": "K",
+    }}})
+    .to_string();
+    let (dir, sources) = shared_and_own(&shared, "{}");
+    let sources = sources.with_env("K", "sk-test");
+    let key = ["model".to_owned(), "default".to_owned()];
+    let own = sources.user_config.clone().expect("a file");
+    set_user_key_if(&sources, &key, &json!("mock/large"), |candidate| {
+        check_user_settings(&sources, &own, candidate).map(drop)
+    })
+    .expect("its provider is in the shared file");
+    let written = fs::read_to_string(&own).expect("written");
+    assert!(written.contains("mock/large"), "{written}");
+    let after = fs::read_to_string(dir.path().join("home/.agents/servo.json")).expect("kept");
+    assert_eq!(after, shared);
+
+    let provider = ["providers".to_owned(), "mock".to_owned()];
+    let found = user_file_setting(&sources, &provider).expect("read");
+    assert_eq!(found, sources.user_files().first().cloned());
+    let found = user_file_setting(&sources, &key).expect("read");
+    assert_eq!(found, Some(own));
 }

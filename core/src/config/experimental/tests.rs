@@ -258,9 +258,15 @@ fn an_unreleased_setting_is_refused_at_the_root_and_left_out_of_the_schema() {
 
 #[test]
 fn an_unreleased_setting_is_written_where_it_works() {
-    assert_eq!(written_key("update.check"), "update.check");
-    let key = written_key("update.auto");
-    assert_eq!(key, "experimental.update.auto");
+    let unreleased: &[&[&str]] = &[&["update", "new"]];
+    assert_eq!(placed_key("update.auto", unreleased), "update.auto");
+    let key = placed_key("update.new", unreleased);
+    assert_eq!(key, "experimental.update.new");
+}
+
+#[test]
+fn a_released_setting_works_at_the_root_and_under_the_block() {
+    assert_eq!(written_key("update.auto"), "update.auto");
     let on = |config: Value| {
         let home = Home::with(&config);
         LoadedConfig::read(&home.sources()).map(|config| config.update().auto)
@@ -268,5 +274,5 @@ fn an_unreleased_setting_is_written_where_it_works() {
     let placed = json!({ "experimental": { "update": { "auto": true } } });
     assert!(on(placed).expect("it loads"));
     assert!(!on(json!({ "update": { "check": true } })).expect("it loads"));
-    assert!(on(json!({ "update": { "auto": true } })).is_err());
+    assert!(on(json!({ "update": { "auto": true } })).expect("it loads"));
 }

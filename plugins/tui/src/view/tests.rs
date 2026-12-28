@@ -160,18 +160,29 @@ fn facts() -> Facts {
     }
 }
 
+static CLOSED: LazyLock<Arc<Opened>> = LazyLock::new(Arc::default);
+
+/// What is open when that is the group that begins at `at`.
+fn group_open(at: usize) -> Arc<Opened> {
+    let mut opened = Opened::default();
+    opened.set(Spot::Group(at), true);
+    Arc::new(opened)
+}
+
 fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
     queued_view(blocks, status, &[])
 }
 
 fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
     View {
+        written: crate::written::Looks::default(),
         blocks: blocks.into(),
         prompt: "run the tests",
         cursor: "run the tests".len(),
         marks: Vec::new(),
         shell: false,
         notice: None,
+        news: &[],
         model: "claude-sonnet-5",
         on_backup: None,
         dictation: None,
@@ -205,8 +216,12 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         frozen: None,
         frozen_high: 0,
         unseen: 0,
-        expanded_reply: None,
-        expanded_group: None,
+        opened: &CLOSED,
+        browse: None,
+        spot: None,
+        spot_opens: None,
+        reveal: None,
+        clicks: None,
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
         queued: queued.iter().map(|line| line.as_str().into()).collect(),
@@ -269,6 +284,7 @@ fn level() -> CommandLevel {
 
 fn finished(output: &str) -> Tool {
     Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: CallId::new("call_1"),
         description: "run the tests".to_owned(),
@@ -294,7 +310,6 @@ fn finished(output: &str) -> Tool {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     }
 }
 
@@ -808,7 +823,9 @@ fn the_draw_reports_where_the_transcript_settled() {
         window: 0,
         follow: false,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1014,7 +1031,9 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1163,7 +1182,9 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1183,7 +1204,7 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         terminal
             .draw(|frame| settled = draw(frame, &view))
             .expect("the frame renders");
-        let Some(index) = settled.command else {
+        let Some(Spot::Block(index)) = settled.newest else {
             continue;
         };
         chosen += 1;
@@ -1647,7 +1668,7 @@ fn a_narrow_row_keeps_the_hints_from_their_end() {
     assert!(row.chars().count() <= 40, "{row:?} is past the row");
     assert!(row.contains("Sonnet 5"), "the model survives: {row:?}");
     assert!(
-        row.contains("Ctrl+O Expand"),
+        row.contains("Ctrl+O Browse"),
         "the last hint survives: {row:?}"
     );
     assert!(!row.contains("Newline"), "the first hint goes: {row:?}");
@@ -3160,6 +3181,25 @@ fn the_attention_line_says_what_became_of_a_closed_side_question() {
     assert_eq!(frame.hue(x, 22), hue(Role::Steer));
 }
 
+/// What ran since the last start is dim, and only what went wrong is not.
+#[test]
+fn the_attention_line_says_what_happened_since_the_last_start() {
+    let blocks = conversation();
+    let status = Status::Idle;
+    let news = [
+        BrowserCell::new("4 automation runs, ", Role::Dim),
+        BrowserCell::new("1 did not finish", Role::Warn),
+    ];
+    let view = View {
+        news: &news,
+        ..queued_view(&blocks, &status, &[])
+    };
+    let frame = probe_at(&view, 80, 24);
+    let x = column(frame.row(22), "4 automation runs, 1 did not finish").expect("it is said");
+    assert_eq!(frame.hue(x, 22), hue(Role::Dim));
+    assert_eq!(frame.hue(x + 20, 22), hue(Role::Warn));
+}
+
 /// The pending box has a spinner of its own that the tick turns, so the
 /// answer is seen to be on its way whether or not a turn is running.
 #[test]
@@ -4501,6 +4541,7 @@ fn a_fence_closed_above_the_window_is_not_put_back() {
 #[test]
 fn a_call_is_drawn_while_it_is_being_written() {
     let blocks = vec![Block::Tool(Tool {
+        memories: Vec::new(),
         shell: None,
         state: ToolState::Composing,
         job: None,
@@ -4526,7 +4567,6 @@ fn a_call_is_drawn_while_it_is_being_written() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -4891,6 +4931,48 @@ fn prompt_adornments_fill_all_four_slots_in_order() {
     assert_eq!(cells(below), 100, "the right adornment ends at the edge");
 }
 
+/// What lists things leaves out the last of them where the row is short, and says how many.
+/// Each can lead somewhere, and one can turn.
+#[test]
+fn an_adornment_that_lists_things_counts_what_it_leaves_out() {
+    let blocks = vec![turn("run the tests")];
+    let idle = Status::Idle;
+    let mut screen = view(&blocks, &idle);
+    let numbers = |_: &PromptAdornmentEnv<'_>| {
+        let mut spans = vec![PromptAdornmentSpan::new("PRs:", Role::Dim)];
+        for number in 301..=308 {
+            let link = format!("https://github.com/o/r/pull/{number}");
+            spans.push(PromptAdornmentSpan::new(" ", Role::Dim).with_item(true));
+            let text = format!("#{number}");
+            spans.push(PromptAdornmentSpan::new(text, Role::GithubOpen).with_link(Some(link)));
+        }
+        spans.push(PromptAdornmentSpan::new("", Role::Dim).with_turning(true));
+        Some(spans)
+    };
+    let list = vec![test_adornment(
+        "prs",
+        PromptAdornmentSlot::BelowRight,
+        0,
+        numbers,
+    )];
+    screen.adornments = &list;
+    let row = |width: u16| {
+        let frame = probe_at(&screen, width, 24);
+        let row = (0..24).map(|y| frame.row(y).to_owned());
+        let found = row.into_iter().find(|row| row.contains("PRs:"));
+        found.unwrap_or_else(|| panic!("no list at {width}"))
+    };
+    assert!(row(100).contains("#308"), "{}", row(100));
+    let short = row(24);
+    assert!(short.contains("#301") && !short.contains("#308"), "{short}");
+    assert!(short.trim_end().contains(" +"), "{short}");
+    let frame = probe_at(&screen, 100, 24);
+    let (x, y) = frame.find("#301");
+    assert_eq!(frame.hue(x, y), hue(Role::GithubOpen));
+    let first = &frame.styles[y * frame.width + x];
+    assert!(first.add_modifier.contains(Modifier::UNDERLINED));
+}
+
 /// Adornments render from the live environment, and empty renders, empty
 /// spans, and control characters never leak onto the surface as layout.
 #[test]
@@ -4955,6 +5037,129 @@ fn prompt_adornments_read_the_environment_and_sanitize_text() {
     let env_text: String = pieces[0].iter().map(|span| span.content.as_ref()).collect();
     assert_eq!(env_text, "ENV-OK");
     assert_eq!(pieces[0][0].style.fg, palette().style(Role::Accent).fg);
+}
+
+/// The parts over the prompt read as one line where there is room, and what turns stands
+/// before all of it.
+#[test]
+fn what_goes_on_is_one_line() {
+    let blocks = vec![turn("run the tests")];
+    let thinking = Status::Thinking;
+    let mut running = view(&blocks, &thinking);
+    running.background_jobs = 1;
+    running.live_agents = 2;
+    let list = crate::adornments::merged(vec![text_adornment(
+        "goal",
+        PromptAdornmentSlot::AboveRight,
+        -1,
+        "Goal: Working",
+        Role::Dim,
+    )]);
+    running.adornments = &list;
+    let row = |width| {
+        let drawn = drawn_at(&running, width, 24);
+        let mut rows = drawn.lines().filter(|line| line.contains("Thinking"));
+        rows.next().expect("the row").trim_end().to_owned()
+    };
+    let one = format!(
+        "{} Goal: Working / Agents: 2 / Background Jobs: 1",
+        spinner(0)
+    );
+    assert!(row(80).ends_with(&one), "{}", row(80));
+    let narrow = row(50);
+    assert!(
+        narrow.contains("Agents: 2") && !narrow.contains("Goal"),
+        "{narrow}"
+    );
+}
+
+/// Each line of the goal says how it stands in the color of that, and the rest is quiet unless
+/// the owner has to read it.
+#[test]
+fn the_goals_lines_say_how_it_stands() {
+    for (note, text, head, rest) in [
+        (
+            GoalNote::Set,
+            "Goal set. Servo goes on",
+            Role::Accent,
+            Role::Dim,
+        ),
+        (
+            GoalNote::GoesOn,
+            "Goal goes on, for more",
+            Role::Accent,
+            Role::Dim,
+        ),
+        (
+            GoalNote::Changed,
+            "Goal changed: more",
+            Role::Accent,
+            Role::Prose,
+        ),
+        (
+            GoalNote::NotMet,
+            "Goal not met: 2 fail",
+            Role::Warn,
+            Role::Prose,
+        ),
+        (
+            GoalNote::NeedsInput,
+            "Goal needs input: a or b?",
+            Role::Warn,
+            Role::Prose,
+        ),
+        (
+            GoalNote::Paused,
+            "Goal paused at its limit",
+            Role::Warn,
+            Role::Dim,
+        ),
+        (GoalNote::Met, "Goal met in 3 turns", Role::User, Role::Dim),
+        (
+            GoalNote::Ended,
+            "Goal ended. It stays",
+            Role::Dim,
+            Role::Dim,
+        ),
+        (
+            GoalNote::Replaced,
+            "Goal replaced by the new one",
+            Role::Dim,
+            Role::Dim,
+        ),
+    ] {
+        let blocks = vec![Block::Note {
+            kind: NoteKind::Goal(note),
+            text: text.to_owned(),
+        }];
+        let frame = probe_at(&view(&blocks, &Status::Idle), 80, 20);
+        let y = (0..20).find(|y| frame.row(*y).contains(text)).expect(text);
+        let row: Vec<char> = frame.row(y).chars().collect();
+        assert_eq!(row[MARK - 2], GOAL);
+        assert_eq!(frame.hue(MARK - 2, y), hue(head), "{text}");
+        assert_eq!(frame.hue(MARK, y), hue(head), "{text}");
+        assert_eq!(
+            frame.hue(MARK + note.head().len() - 1, y),
+            hue(head),
+            "{text}"
+        );
+        assert_eq!(frame.hue(MARK + text.len() - 1, y), hue(rest), "{text}");
+    }
+}
+
+#[test]
+fn a_long_line_of_the_goal_wraps_at_every_width() {
+    let text = "Goal needs input: The export for the shop still uses `old_price`. May it break?";
+    let blocks = vec![Block::Note {
+        kind: NoteKind::Goal(GoalNote::NeedsInput),
+        text: text.to_owned(),
+    }];
+    for width in [6, 9, 12, 20, 40] {
+        drawn_at(&view(&blocks, &Status::Idle), width, 40);
+    }
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 40, 20);
+    assert_eq!(drawn.matches(GOAL).count(), 1, "one mark: {drawn}");
+    assert!(drawn.contains("`old_price`"), "as it was said: {drawn}");
 }
 
 /// Right-edge adornments give way after the clock and from the front, then
@@ -5081,6 +5286,55 @@ fn a_force_stop_question_that_does_not_fit_is_not_shown() {
         let (text, shown) = force_stop_frame(band(width, height), &view);
         assert!(!shown, "{width}x{height}: {text}");
     }
+}
+
+/// The page of a question is over the conversation, down to the status row, which says the
+/// keys that it takes.
+#[test]
+fn a_question_with_a_page_has_the_screen_until_it_is_answered() {
+    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+
+    let field = |name: &str, value: &str, warns| QuestionLine::Field {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        warns,
+    };
+    let when = vec![
+        field("Runs", "Monday to Friday at 09:00", false),
+        field(
+            "Next",
+            "Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00",
+            false,
+        ),
+    ];
+    let text = "Look at the issues that were opened since yesterday.".to_owned();
+    let may = vec![
+        field("Folder", "~/servo", false),
+        field("Commands", "Runs every command without asking", true),
+    ];
+    let page = QuestionPage::new(
+        vec!["Proposed automation".to_owned(), "triage".to_owned()],
+        "Tell me which new issues need me",
+        vec![
+            QuestionSection::new("When", when),
+            QuestionSection::new("Task", vec![QuestionLine::Text { text }]),
+            QuestionSection::new("What it may do", may),
+        ],
+    );
+    let choices = ["Save and turn on", "Save", "No"].map(str::to_owned);
+    let mut question = crate::app::Question::new(
+        servo_agent_sdk::QuestionId::from("q1".to_owned()),
+        "Save this automation?".to_owned(),
+        None,
+        choices.to_vec(),
+        false,
+        false,
+    );
+    question.reading = Some(ReadFirst::of(page, choices.to_vec()));
+    let blocks = vec![turn("every weekday, tell me what needs me")];
+    let mut view = view(&blocks, &Status::Thinking);
+    view.question = Some(&question);
+    insta::assert_snapshot!(drawn_at(&view, 80, 24));
 }
 
 /// Every mark on the surface sits in one column, on every block type: a fourth
@@ -6006,15 +6260,15 @@ fn the_typed_slash_command_and_mentions_are_drawn_in_their_roles() {
 /// A paste the field cuts off keeps its purple through the ellipsis.
 #[test]
 fn a_truncated_paste_is_still_purple() {
-    let marks = vec![(within(0, 18), Role::Paste)];
     let palette = palette();
+    let marks = [(within(0, 18), palette.style(Role::Paste))];
     assert_eq!(
-        mark_style(14, &marks, palette),
+        style_at(14, &marks),
         Some(palette.style(Role::Paste)),
         "the ellipsis takes the ink of the character it stands in for"
     );
     assert_eq!(
-        mark_style(18, &marks, palette),
+        style_at(18, &marks),
         None,
         "text past the paste keeps the plain ink"
     );
@@ -6252,7 +6506,7 @@ fn a_running_surface_says_so_above_the_field() {
     let frame = probe_at(&view(&blocks, &status), 60, 12);
     let row = frame.row(11);
     assert!(row.contains("Sonnet 5"), "the model leads: {row}");
-    for key in ["Ctrl+O Expand", "Ctrl+Enter Queue"] {
+    for key in ["Ctrl+O Browse", "Ctrl+Enter Queue"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
     }
     // What a row that names the model cannot pay for is a key, not the name.
@@ -6339,7 +6593,7 @@ fn the_idle_status_row_leaves_the_queue_key_out() {
     let row = frame.row(11);
     assert!(!row.contains("Ctrl+Enter"), "{row}");
     assert!(row.contains("Shift+Enter Newline"), "{row}");
-    assert!(row.contains("Ctrl+O Expand"), "{row}");
+    assert!(row.contains("Ctrl+O Browse"), "{row}");
 }
 
 #[test]
@@ -6780,7 +7034,8 @@ fn an_expanded_group_shows_the_summary_and_its_members() {
     let status = Status::Idle;
     let mut screen = view(&blocks, &status);
     screen.transcript = TranscriptVerbosity::Condensed;
-    screen.expanded_group = Some(0);
+    let first = group_open(0);
+    screen.opened = &first;
     let drawn = drawn_at(&screen, 80, 16);
     assert!(
         drawn.contains("Thought for 1.2s, then: run the tests"),
@@ -6799,6 +7054,7 @@ fn a_summary_names_only_the_halves_it_has() {
     let said = |thought: Option<u64>, commands, questions, skills| {
         summary_text(
             Summary {
+                memories: servo_agent_sdk::MemoryCounts::default(),
                 thought: thought.map(Duration::from_millis),
                 commands,
                 questions,
@@ -6841,6 +7097,7 @@ fn a_summary_names_only_the_halves_it_has() {
     let said_jobs = |thought: Option<u64>, commands, background_jobs, questions, skills| {
         summary_text(
             Summary {
+                memories: servo_agent_sdk::MemoryCounts::default(),
                 thought: thought.map(Duration::from_millis),
                 commands,
                 questions,
@@ -7104,6 +7361,53 @@ fn a_condensed_group_says_how_many_skills_were_loaded() {
     assert!(drawn.contains("Loaded 1 skill: review"), "{drawn}");
 }
 
+/// A group that did one thing to one memory says what the memory holds, and one that did
+/// more counts them after the commands.
+#[test]
+fn a_condensed_group_says_what_was_loaded_and_saved() {
+    use servo_agent_sdk::{MemoryDid, MemoryTouch};
+
+    let did = |did, everywhere| {
+        let mut tool = finished("ok\n");
+        tool.command = "memory show port".to_owned();
+        let mut touch = MemoryTouch::new(did, "port", "Staging is on port 8443");
+        touch.everywhere = everywhere;
+        tool.memories = vec![touch];
+        Block::Tool(tool)
+    };
+    let says = |blocks: Vec<Block>, transcript| {
+        let idle = Status::Idle;
+        let mut screen = view(&blocks, &idle);
+        screen.transcript = transcript;
+        drawn_at(&screen, 100, 16)
+    };
+    let condensed = TranscriptVerbosity::Condensed;
+    let one = says(vec![did(MemoryDid::Loaded, false)], condensed);
+    assert!(
+        one.contains("Loaded 1 memory: Staging is on port 8443"),
+        "{one}"
+    );
+    let everywhere = "Saved 1 memory for every project: Staging is on port 8443";
+    let one = says(vec![did(MemoryDid::Saved, true)], TranscriptVerbosity::Full);
+    assert!(one.contains(everywhere), "{one}");
+    let two = says(
+        vec![did(MemoryDid::Loaded, false), did(MemoryDid::Loaded, false)],
+        condensed,
+    );
+    assert!(two.contains("Loaded 2 memories"), "{two}");
+    let mut blocks = vec![pure_thought(4_200, "weigh the change")];
+    for _ in 0..3 {
+        blocks.push(Block::Tool(finished("ok\n")));
+    }
+    blocks.push(did(MemoryDid::Loaded, false));
+    blocks.push(did(MemoryDid::Saved, true));
+    let all = says(blocks, condensed);
+    assert!(
+        all.contains("Thought for 4.2s, ran 3 commands, loaded 1 memory, saved 1 memory"),
+        "{all}"
+    );
+}
+
 /// A prose reply's own closed thought folds into the work group above it, so
 /// the answer is not preceded by a duplicate `Thought for` row.
 #[test]
@@ -7235,7 +7539,8 @@ fn collapsing_an_oversized_group_leaves_its_summary_visible() {
     let idle = Status::Idle;
     let mut screen = view(&blocks, &idle);
     screen.transcript = TranscriptVerbosity::Condensed;
-    screen.expanded_group = Some(0);
+    let first = group_open(0);
+    screen.opened = &first;
     let (_, expanded) = drawn_settled(&screen, 60, 10);
     assert!(
         expanded.top > 0,
@@ -7245,7 +7550,7 @@ fn collapsing_an_oversized_group_leaves_its_summary_visible() {
     screen.scroll = expanded.top;
     screen.window = expanded.window;
     screen.follow = expanded.follow;
-    screen.expanded_group = None;
+    screen.opened = &CLOSED;
     let (collapsed, done) = drawn_settled(&screen, 60, 10);
     assert!(done.follow, "the view is still following");
     assert!(
@@ -7307,7 +7612,8 @@ fn an_expanded_group_keeps_the_carried_thought_visible() {
         "a closed group folds the carried thought away:\n{collapsed}"
     );
 
-    screen.expanded_group = Some(0);
+    let first = group_open(0);
+    screen.opened = &first;
     let expanded = drawn_at(&screen, 80, 16);
     assert!(
         expanded.contains("Thought for 576ms"),
@@ -7379,7 +7685,7 @@ fn full_verbosity_keeps_a_group_unfolded() {
 #[test]
 fn the_status_row_teaches_the_keys_a_person_gave_the_actions() {
     let (keys, warnings) = crate::keymap_file::from_text(
-        r#"{ "prompt": { "newline": "alt+j" }, "transcript": { "toggle_output": [] } }"#,
+        r#"{ "prompt": { "newline": "alt+j" }, "transcript": { "browse": [] } }"#,
     );
     assert!(warnings.is_empty(), "{warnings:?}");
     let blocks = vec![turn("run the tests")];
@@ -7392,7 +7698,7 @@ fn the_status_row_teaches_the_keys_a_person_gave_the_actions() {
     let row = frame.row(11);
     assert!(row.contains(&format!("{ALT}+J Newline")), "{row}");
     assert!(!row.contains("Shift+Enter"), "{row}");
-    assert!(!row.contains("Expand"), "{row}");
+    assert!(!row.contains("Browse"), "{row}");
 }
 
 /// While a command that can be cancelled runs, the one key that does anything is the
@@ -7411,7 +7717,7 @@ fn a_command_that_can_be_cancelled_teaches_escape_and_nothing_else() {
 
     let row = drawn.lines().last().expect("a status row");
     assert!(row.ends_with("Esc Cancel"), "{row}");
-    assert!(!row.contains("Newline") && !row.contains("Expand"), "{row}");
+    assert!(!row.contains("Newline") && !row.contains("Browse"), "{row}");
     assert!(drawn.contains("Compacting"), "{drawn}");
 }
 
@@ -7962,6 +8268,28 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     assert!(!hints.contains("Toggle"), "{hints}");
 }
 
+/// A question can say what is not as usual about it, and take nothing but its choices.
+#[test]
+fn a_question_shows_its_warning_and_offers_no_context_with_only_choices() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let mut q = owner_question("Merge it", Some("Merge?"), &["Merge", "Not yet"], false);
+    q.look.warning = Some("Two of its commits are not yours".to_owned());
+    q.look.only_choices = true;
+    let mut screen = view(&blocks, &status);
+    screen.question = Some(&q);
+    screen.hide_timers = true;
+    let frame = probe_at(&screen, 80, 24);
+    let drawn = drawn_at(&screen, 80, 24);
+    let (x, y) = frame.find("Two of its commits");
+    assert_eq!(frame.hue(x, y), hue(Role::Warn));
+    assert!(frame.find("Merge it").1 < y && y < frame.find("Not yet").1);
+    assert!(!drawn.contains("context"), "{drawn}");
+    let hints = frame.row(23);
+    assert!(hints.contains("Enter Choose"), "{hints}");
+    assert!(!hints.contains("Context"), "{hints}");
+}
+
 /// A multi-select question marks its choices like a Markdown task list, keeps the
 /// pointer apart from a check, requires a selection, and teaches Space and Submit.
 #[test]
@@ -8289,9 +8617,8 @@ fn opening_a_block_far_above_the_tail_rebuilds_only_its_unit() {
     app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
     shown(&mut app);
     let kept: Vec<_> = app.rendered.borrow().blocks.clone();
-    app.command = Some(0);
 
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.sets_open(Spot::Block(0), true);
     shown(&mut app);
 
     let rendered = app.rendered.borrow();
@@ -8748,13 +9075,15 @@ fn a_windowed_transcript_draws_what_a_whole_one_would() {
                 assert_eq!(
                     (
                         settled.follow,
-                        settled.command,
+                        settled.newest,
+                        settled.stood,
                         settled.unseen,
                         settled.height
                     ),
                     (
                         expected.follow,
-                        expected.command,
+                        expected.newest,
+                        expected.stood,
                         expected.unseen,
                         expected.height
                     ),

@@ -63,7 +63,7 @@ struct StandIns {
 
 /// What a command hears.
 enum Said {
-    Host(HostSaid),
+    Host(Box<HostSaid>),
     Aside(Aside, oneshot::Receiver<Result<String>>),
 }
 
@@ -120,11 +120,11 @@ impl Slash {
             | HostSaid::AskOnPage(..)
             | HostSaid::ChangePage(_)
             | HostSaid::SayOnPage(_)
-            | HostSaid::Switch(..) => Said::Host(said),
+            | HostSaid::Switch(..) => Said::Host(Box::new(said)),
             other => return Some(other),
         };
         match self.tell(said) {
-            Some(Said::Host(unheard)) => Some(unheard),
+            Some(Said::Host(unheard)) => Some(*unheard),
             _ => None,
         }
     }
@@ -460,7 +460,7 @@ fn serve<'a>(
     floated: &mut FuturesUnordered<BoxFuture<'a, ()>>,
 ) {
     let said = match said {
-        Said::Host(said) => said,
+        Said::Host(said) => *said,
         Said::Aside(aside, answered) => {
             let open = Open {
                 session: Arc::downgrade(session),
@@ -490,7 +490,13 @@ fn serve<'a>(
         }
         // The host has said that it takes turns, so there is nobody to tell that this
         // surface does not.
-        HostSaid::Submit(turn) => return drop(services.submit(turn.text)),
+        HostSaid::Submit(turn) => {
+            let sent = match turn.line {
+                Some(line) => services.submit_as(turn.text, line),
+                None => services.submit(turn.text),
+            };
+            return drop(sent);
+        }
         HostSaid::Fill(fill) => {
             if let Err(error) = services.fill_prompt(&fill.text) {
                 services.warn(&Warning::new(
@@ -531,7 +537,7 @@ fn serve<'a>(
             .boxed()
         }
         HostSaid::AskOnPage(asked, answering) => {
-            let question = question_of(session, asked);
+            let question = question_of(session, *asked);
             async move {
                 let (page_id, question) = question;
                 let answer = pages.ask(page_id, question).await;

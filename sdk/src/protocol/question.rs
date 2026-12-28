@@ -49,7 +49,9 @@ pub enum QuestionReply {
     /// The owner's non-blank free-form answer, preserved exactly.
     Answered(String),
     /// The owner's chosen offered choices and optional non-blank free-form
-    /// context. Choices are distinct and in the order submitted.
+    /// context. Choices are distinct and in the order submitted. With no choice, the
+    /// context is the whole answer, which only a question that takes
+    /// [`own_words`](QuestionRequest::own_words) accepts.
     AnsweredChoices {
         choices: Vec<String>,
         context: Option<String>,
@@ -74,6 +76,125 @@ pub struct QuestionRequest {
     /// Whether a free-form answer may be empty or whitespace-only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_blank: bool,
+    /// Whether the owner may answer in their own words instead of with a choice. The
+    /// asker then has to read an [`AnsweredChoices`](QuestionReply::AnsweredChoices) with
+    /// no choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_words: bool,
+    #[serde(flatten)]
+    pub look: QuestionLook,
+    /// What the owner has to read before they can choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Box<QuestionPage>>,
+}
+
+/// What a surface shows of a question beside its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct QuestionLook {
+    /// One line on what is not as usual about it, which stands out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// Whether the choices are all there is to answer, so that no field offers more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_choices: bool,
+}
+
+/// The page of a question whose choices are only taken once it was read.
+///
+/// The last choice is the one that changes nothing. It is selected when the page opens, and
+/// it can be taken at once. A surface takes the others only after the end of the page was on
+/// screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct QuestionPage {
+    /// The way to it, such as `Proposed automation` and then its name.
+    pub path: Vec<String>,
+    /// What it is about, on one line.
+    pub about: String,
+    pub sections: Vec<QuestionSection>,
+}
+
+impl QuestionPage {
+    #[must_use]
+    pub fn new(
+        path: Vec<String>,
+        about: impl Into<String>,
+        sections: Vec<QuestionSection>,
+    ) -> Self {
+        Self {
+            path,
+            about: about.into(),
+            sections,
+        }
+    }
+
+    /// Every text on it, for what has to change each of them.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let sections = self.sections.iter_mut().flat_map(|section| {
+            let lines = section.lines.iter_mut().flat_map(|line| match line {
+                QuestionLine::Field { name, value, .. } => [Some(name), Some(value)],
+                QuestionLine::Text { text }
+                | QuestionLine::Note { text }
+                | QuestionLine::Added { text }
+                | QuestionLine::Removed { text } => [Some(text), None],
+                QuestionLine::Unknown => [None, None],
+            });
+            std::iter::once(&mut section.title).chain(lines.flatten())
+        });
+        self.path
+            .iter_mut()
+            .chain(std::iter::once(&mut self.about))
+            .chain(sections)
+    }
+}
+
+/// A part of a [`QuestionPage`] under a title of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct QuestionSection {
+    pub title: String,
+    pub lines: Vec<QuestionLine>,
+}
+
+impl QuestionSection {
+    #[must_use]
+    pub fn new(title: impl Into<String>, lines: Vec<QuestionLine>) -> Self {
+        Self {
+            title: title.into(),
+            lines,
+        }
+    }
+}
+
+/// What a [`QuestionSection`] says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum QuestionLine {
+    /// One thing and what it is.
+    Field {
+        name: String,
+        value: String,
+        /// Whether it deserves a second look.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        warns: bool,
+    },
+    /// Text exactly as it is, of any number of lines.
+    Text { text: String },
+    /// Words of Servo's own about the rest.
+    Note { text: String },
+    /// A line that a change adds.
+    Added { text: String },
+    /// A line that a change takes away.
+    Removed { text: String },
+    /// Something that this version does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl QuestionRequest {
@@ -86,7 +207,31 @@ impl QuestionRequest {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            own_words: false,
+            look: QuestionLook::default(),
+            page: None,
         }
+    }
+
+    /// Say on a line of its own what is not as usual.
+    #[must_use]
+    pub fn with_warning(mut self, warning: Option<String>) -> Self {
+        self.look.warning = warning;
+        self
+    }
+
+    /// Take one of the choices and nothing else for an answer.
+    #[must_use]
+    pub fn with_only_choices(mut self) -> Self {
+        self.look.only_choices = true;
+        self
+    }
+
+    /// Show `page` first. The question needs choices, of which the owner takes one.
+    #[must_use]
+    pub fn with_page(mut self, page: QuestionPage) -> Self {
+        self.page = Some(Box::new(page));
+        self
     }
 
     #[must_use]
@@ -105,6 +250,12 @@ impl QuestionRequest {
     #[must_use]
     pub fn with_allow_blank(mut self, allow_blank: bool) -> Self {
         self.allow_blank = allow_blank;
+        self
+    }
+
+    #[must_use]
+    pub fn with_own_words(mut self, own_words: bool) -> Self {
+        self.own_words = own_words;
         self
     }
 
@@ -151,7 +302,22 @@ impl QuestionRequest {
                 "a multi-select question needs choices".to_owned(),
             ));
         }
+        if self.page.is_some() && (self.multiple || choices.is_empty()) {
+            return Err(Error::Invalid(
+                "a question with a page needs choices, of which one is taken".to_owned(),
+            ));
+        }
         self.choices = choices;
+        if self
+            .look
+            .warning
+            .as_ref()
+            .is_some_and(|said| said.contains(['\n', '\r']))
+        {
+            return Err(Error::Invalid(
+                "a question's warning must be one line".to_owned(),
+            ));
+        }
         Ok(self)
     }
 }

@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{ChildSpec, Input, OpenOptions, RunTerms, SessionHandle};
+use servo_agent_sdk::{
+    AutomationRun, ChildSpec, Input, Notifications, OpenOptions, RunTells, RunTerms, SessionHandle,
+};
 
 use crate::args::Fail;
 use crate::run::read_attachments;
@@ -23,6 +25,34 @@ pub(crate) struct Run {
     /// Only for whoever starts the host.
     #[serde(skip)]
     pub(crate) from_screen: bool,
+    pub(crate) started_by: Option<StartedBy>,
+}
+
+/// What an automation says of a session that it starts.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct StartedBy {
+    pub(crate) automation: AutomationRun,
+    /// What its last run answered.
+    pub(crate) last_answer: Option<String>,
+    /// Which ends the owner is told of.
+    pub(crate) tells: RunTells,
+}
+
+impl StartedBy {
+    /// What of `all` the owner is told while nobody shows the session.
+    pub(super) fn tells_of(&self, all: Notifications) -> Notifications {
+        let (error, finished) = match self.tells {
+            RunTells::Problems => (true, false),
+            RunTells::Never => (false, false),
+            _ => (true, true),
+        };
+        let mut told = all;
+        told.error &= error;
+        told.finished &= finished;
+        // The owner waits for a turn of their own, and here they asked to be told of each.
+        told.min_work_s = 0;
+        told
+    }
 }
 
 impl Run {
@@ -35,6 +65,7 @@ impl Run {
             run_as: None,
             no_stream: false,
             from_screen: true,
+            started_by: None,
         }
     }
 
