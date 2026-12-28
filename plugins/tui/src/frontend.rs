@@ -475,14 +475,11 @@ impl Attended<'_> {
                         self.shared.app().paste(&text);
                         self.dirty = true;
                     }
-                    // The wheel moves the transcript or what is over it. A click is for
-                    // the rows of a page or of the `/agents` list, and anywhere else it
-                    // asks for no frame.
+                    // One that changed nothing asks for no frame.
                     Some(Input::Mouse(mouse)) => {
-                        let clicked = self.shared.app().click(&mouse);
-                        match clicked {
-                            Some(action) => self.act(action).await?,
-                            None => self.dirty |= self.shared.app().wheel(&mouse),
+                        let done = self.shared.app().mouse(&mouse);
+                        if let Some(action) = done {
+                            self.act(action).await?;
                         }
                     }
                     // A different size is a different transcript: the terminal
@@ -1098,10 +1095,10 @@ impl Attended<'_> {
                 }
                 self.dirty = true;
             }
-            Action::Copy(text) => {
+            Action::Copy(copying) => {
                 let shared = Arc::clone(&self.shared);
                 self.call(Kind::Refresh, |_| async move {
-                    Came::Copied(shared.copy_answer(&text).await)
+                    Came::Copied(shared.copy_words(&copying).await)
                 });
                 self.dirty = true;
             }

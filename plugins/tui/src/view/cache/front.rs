@@ -41,12 +41,9 @@ fn in_front<T>(list: &mut Vec<T>, count: usize, new: impl FnMut() -> T) {
 
 impl Settings {
     /// The same when the unit that began at `seam` begins at `start`.
-    fn joined(self, seam: usize, start: usize) -> Self {
-        let opened = |at| if at == seam { start } else { at };
-        Self {
-            expanded_group: self.expanded_group.map(opened),
-            ..self
-        }
+    fn joined(mut self, seam: usize, start: usize) -> Self {
+        Arc::make_mut(&mut self.open).joined(seam, start);
+        self
     }
 }
 
@@ -60,7 +57,7 @@ impl Rendered {
         frozen: Option<&mut Snapshot>,
     ) -> Moved {
         // Nothing is drawn yet, so nothing can move.
-        let Some(settings) = self.settings else {
+        let Some(settings) = self.settings.clone() else {
             return Moved::default();
         };
         let older = seam - blocks.start();
@@ -93,7 +90,7 @@ impl Rendered {
     }
 
     fn live_front(&mut self, blocks: BlocksRef<'_>, seam: usize, settings: Settings) -> Front {
-        self.settings = Some(settings);
+        self.settings = Some(settings.clone());
         let layout = units(blocks, settings.transcript);
         let count = layout.partition_point(|unit| unit.end() <= seam);
         let key = |index| Key::new(blocks, &layout, index, &settings);
@@ -128,7 +125,7 @@ impl Rendered {
 }
 
 /// The rows of a unit laid out since the transcript froze, and whether they are coloured.
-type Thawed = (Arc<[Line<'static>]>, bool);
+type Thawed = (Arc<Laid>, bool);
 
 impl Snapshot {
     /// Take in the `blocks` that went in front of the one numbered `seam`, which the first
@@ -148,13 +145,13 @@ impl Snapshot {
         let layout = joined.unwrap_or_else(|| units(blocks.before(seam), self.settings.transcript));
         let count = layout.len() - usize::from(joins);
         let start = if joins { layout[count].start() } else { seam };
-        self.settings = self.settings.joined(seam, start);
-        let settings = self.settings;
+        self.settings = self.settings.clone().joined(seam, start);
+        let settings = self.settings.clone();
         let mut grown = 0;
         if joins {
             self.keys[0] = Key::new(blocks, &layout, count, &settings);
             if let Some((before, _)) = shown {
-                let rows = frozen_rows(blocks, self.keys[0], settings, true);
+                let rows = frozen_rows(blocks, self.keys[0], &settings, true);
                 grown = rows.len().cast_signed() - before.len().cast_signed();
                 self.blocks[0] = rows;
                 self.laid[0] = true;
@@ -162,20 +159,8 @@ impl Snapshot {
                 thawed.remove(&0);
             }
         }
-        let opens = |unit| {
-            unit_expandable(
-                blocks,
-                settings.busy,
-                settings.turn_start,
-                settings.transcript,
-                settings.expanded_group,
-                unit,
-            )
-        };
         let key = |index| Key::new(blocks, &layout, index, &settings);
         self.keys.splice(0..0, (0..count).map(key));
-        self.expandable
-            .splice(0..0, layout[..count].iter().copied().map(opens));
         in_front(&mut self.blocks, count, Arc::default);
         in_front(&mut self.laid, count, || false);
         in_front(&mut self.pending, count, || None);
@@ -195,7 +180,7 @@ impl Snapshot {
         let last = layout.last()?;
         let whole = last.start() <= first.unit.start() && last.end() == first.unit.end();
         let same = shown.is_none_or(|(rows, coloured)| {
-            frozen_rows(blocks, *first, self.settings, *coloured) == *rows
+            frozen_rows(blocks, *first, &self.settings, *coloured) == *rows
         });
         (whole && same).then_some(layout)
     }

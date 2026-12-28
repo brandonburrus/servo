@@ -4436,6 +4436,11 @@ export interface PageAction {
   id: string;
   /** The key that does it. One without a key is only in the list of all of them. */
   key?: PageKey | null;
+  /**
+   * Whether it lets something in or run, so that its key has to be pressed: a click on
+   * the word for it does nothing. With `read_first` that is so anyway.
+   */
+  key_only?: boolean;
   /** What it does, in a word or two, such as `Stop`. */
   label: string;
   /**

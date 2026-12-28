@@ -1058,3 +1058,19 @@ async fn the_screen_opens_at_what_an_agent_said() {
     surface.watch = Watch::default();
     surface.until("is not listed any more").await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_click_in_an_open_conversation_does_what_it_does_in_the_main_one() {
+    let mut surface = Surface::over(&tree()).await;
+    surface.press(KeyCode::Enter);
+    let written = |surface: &Surface| {
+        let app = surface.screen().open_app().expect("it is open");
+        app.input.text().to_owned()
+    };
+    surface.press(KeyCode::Char('b'));
+    surface.app.clicks_on("b  ", 80, 24);
+    surface.press(KeyCode::Char('a'));
+    assert_eq!(written(&surface), "ab");
+    surface.app.clicks_on("Back", 80, 24);
+    assert_eq!(surface.mode(), Mode::List);
+}

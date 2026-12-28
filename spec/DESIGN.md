@@ -471,6 +471,7 @@ is a glyph.
 | `│` | a quote spine, one per quote level, in `FAINT` |
 | `─` | a markdown horizontal rule, 40 cells |
 | `…` | content omitted or clipped |
+| `▎` | in `ACCENT`, the item that the transcript cursor is on |
 | `╭ ╮ ╰ ╯ ─ │ ├ ┤` | the field, the seam it opens its list on, a code outline |
 | `┬ ┼ ┴ ─ │` | a table grid, with the code outline's rounded corners |
 
@@ -526,16 +527,41 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   watching. A live thought also lays out only a bounded tail of its reasoning,
   and its heading clock moves on the row already built, so a long thought does
   not make every tick cost its whole history. Once a block settles it folds to
-  its compact finished form; `Ctrl+O` shows one expanded block in full, with no
-  clamp, and the viewport is what keeps it on screen.
-- **One expanded block at a time.** `Ctrl+O` targets the newest expandable unit
-  the visible window holds — a command block, a reply's finished thought, or a
-  folded condensed group — opening it and closing whatever was open, because a
-  reader asking for detail is not asking to turn the transcript into a log. `Esc`
-  closes it. While the view is frozen, expanding or collapsing refreshes the
-  snapshot so the change is visible without losing the scroll position or the
-  unseen count. A condensed group opens to its summary and its members; its
-  members are not separately expandable while the group is open.
+  its compact finished form; opened with the [transcript cursor](#transcript-cursor)
+  or a click it is shown in full, with no clamp, and the viewport is what keeps it
+  on screen.
+- **What a person opens stays open** until they close it, however many blocks that
+  is. `Esc` in an idle, empty prompt closes them all. While the view is frozen,
+  opening or closing refreshes the snapshot so the change is visible without losing
+  the scroll position or the unseen count.
+
+### Transcript cursor
+
+`Ctrl+O` moves the keyboard from the prompt into the transcript.
+
+- **It lands on the newest item in view.** Every block is a stop but a turn's closing
+  summary: a message, a reply, a thought, a command, a folded group, a member of an
+  open one, a note.
+- **The item it is on has `BAND` behind all of its rows**, across the full width of the
+  transcript, also for an item that is indented, and `▎` in `ACCENT` in the first cell
+  of each of them. The prompt field is dimmed and has no caret.
+- **An opened item keeps its heading in sight.** The view moves no further than it takes
+  to show the item. One taller than the view starts at the top, its heading stays on
+  the first row while the rest scrolls under it, and Up and Down scroll half a page
+  inside it before they go on to the next item.
+- **The view holds still** while the cursor is in it. What arrives is counted, as for
+  any reader who scrolled away. `Esc` goes back to the prompt with its draft, and to
+  the place that was being read, or to following. It never stops a turn. A question
+  that comes meanwhile waits for that.
+- **The status line teaches** `Enter Open` or `Enter Close`, or `c Copy` on what does not
+  open, then `Shift+Up Messages`, `/ Find`, `Esc Back`. In a search it teaches
+  `n Next`, `N Previous`, `Esc End search`.
+- **A search is on the attention row**, as `/ words` and `4 of 8`, which is `4 of 8 so far`
+  while older messages are still being read, or `Nothing found`. What it matched is
+  marked in the text. A match inside something closed opens it, and going on closes it
+  again.
+
+[The keys](tech/surfaces.md#transcript-cursor) are the `browse` context of the keymap.
 
 ### Your turn
 
@@ -802,7 +828,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   colours or syntax highlighting, in the body's column, newest rows kept, clamped
   to the live height cap and cut marked with `…` — and folds to the
   heading alone as soon as the window closes, so the transcript keeps the record
-  of a turn and not the working it took. The heading stays expandable: `Ctrl+O`
+  of a turn and not the working it took. The heading can be opened: that
   brings the whole finished thought back under it, and closing it folds it away
   again.
   A stream that carries no reasoning draws nothing there, so the line is never a
@@ -922,7 +948,7 @@ agent's label in `AGENT`: `✦ Started agent 3 (reviewer)` or `✦ Told agent 3 
   exited` with `■`. Where the log does not say, as in a copy of a conversation, it is
   `answered`, with no mark.
 - **It folds as output does.** One clipped row with `(+ N lines)` against the right edge.
-  `Ctrl+O` opens it, laid out as markdown in `DIM` with the role colours stripped, as a
+  Opened, it is laid out as markdown in `DIM` with the role colours stripped, as a
   thought is. In condensed mode a completed one also folds into the
   [Transcript Rollup](#transcript-verbosity), and any other stays.
 - **One block for each agent**, in the order the message names them.
@@ -1261,7 +1287,7 @@ the line already ran once and was stopped at a guarded file.
   held against the right edge in `FAINT`. A search nothing matches is one `FAINT` row,
   `No binding matches that`.
 - **The actions are grouped by where they work**, each group under its name in `DIM`
-  (`Prompt`, `Transcript`, `Completion list`, `Picker`, `Approval question`,
+  (`Prompt`, `Transcript`, `Transcript cursor`, `Completion list`, `Picker`, `Approval question`,
   `Answer sidebar`, `Owner question`, `Force-stop question`, `Agents`, `Diff`,
   `Sessions`), with a blank row
   between two groups in a box of 14 rows or more. The rows are in the order of the
@@ -1284,8 +1310,8 @@ the line already ran once and was stopped at a guarded file.
   Shift+Enter`, `Ctrl+B already runs Page up. Move it here? (Page up keeps PageUp)`)
   is `PROSE`, and a key refused while it waits rides ahead of the prompt in the same
   tone, since the wait goes on. A refusal made while browsing (`Interrupt is fixed
-  and cannot be changed`) is `WARN`, and what a change did (`Expand output is
-  now Ctrl+T`) is `DIM`. The line is blank otherwise, and it is always there, so
+  and cannot be changed`) is `WARN`, and what a change did (`Browse the
+  conversation is now Ctrl+T`) is `DIM`. The line is blank otherwise, and it is always there, so
   nothing under the list moves when it fills.
 - **The bottom edge names the window** in `FAINT` when the list is longer than the
   box, as a picker's does (the first row on screen, the picker's range dash, the last,
@@ -1328,7 +1354,7 @@ the line already ran once and was stopped at a guarded file.
   words put back in the field).
 - **Keys** are the `agents` context in the list and the field's and transcript's own in a
   conversation. The status line teaches `j+k Move`, `Enter Open`, `x Stop`, `Esc Close`;
-  `Enter Stop`, `Esc Keep`; and `Ctrl+O Expand`, `Enter Send`, `Esc Back`.
+  `Enter Stop`, `Esc Keep`; and `Ctrl+O Browse`, `Enter Send`, `Esc Back`.
   The wheel moves the cursor a row a notch, stopping at the ends, and scrolls a
   conversation; it does nothing while the screen asks about its row.
 - **It steps aside** for an approval request, a permission question, or an owner question and comes
@@ -1657,7 +1683,7 @@ page's box and its rules hold here, with these of its own:
   so it never falls off the edge, and a one-line command carries no suffix. While a call is still composing or
   running, its newest rows are kept inside the live cap with a `…` omission row.
   Nothing wraps, so a flag never moves to a row where it reads as a different
-  command; `Ctrl+O` shows every command line. A line that comes down and turns
+  command; an opened block shows every command line. A line that comes down and turns
   away is the same gesture the title line's `⤷` makes, one step in: the branch is
   the line the session came from, the command is a step down from it, and `↳`
   does not point at the words the way `→` does.
@@ -1669,7 +1695,7 @@ page's box and its rules hold here, with these of its own:
   empty output draws no row. **A failed command's output takes a dim `ALERT`
   red**, so the output itself carries the failure even when the command said
   nothing. While output streams, its newest rows are kept inside the live cap with a `…`
-  omission row. `Ctrl+O` expands it in full, wrapped, with no cap. **A command's
+  omission row. An opened block has it in full, wrapped, with no cap. **A command's
   own colours are drawn as colours.** Output is written for a terminal and arrives with the sequences that
   colour it, and the surface is the terminal they were written for: `\x1b[32;1m`
   is the green bold it asks for, spent on the words it wraps rather than drawn as
@@ -1684,14 +1710,8 @@ page's box and its rules hold here, with these of its own:
   The block keeps the path so an expanded one can read the file back, and draws
   the output rather than a row saying where it went: a path in the middle of a
   row is chrome that spends the summary's cells, and it names the file rather
-  than being it. `Ctrl+O` is the shorter way to the same output. **`Ctrl+O`
-  toggles the newest expandable unit the transcript is showing** — a command
-  block, a reply's finished thought, or a folded condensed group, the newest one
-  while the latest rows are on screen and the older one it has been scrolled back
-  to, because the unit the eye is on is the unit the reader means — and `Esc`
-  closes it. One unit at a time, because a reader who wants one command's output,
-  one thought, or one group's detail is not asking to turn the transcript into a
-  log.
+  than being it. Opening the block is the shorter way
+  to the same output.
 - **A command the person ran with `!`** is something they said, so its line is
   drawn as their turn is: `$` in `USER` green, however the command ended, and the
   turn band over the rows the command takes, the status beside it included. What it
@@ -1759,13 +1779,11 @@ page's box and its rules hold here, with these of its own:
   `--help` call no tool. A call that only started jobs or agents or called tools is not also
   counted as a command. Grouping never crosses a visible block, so the transcript
   keeps its ordering.
-- **Expanding a group:** `Ctrl+O` opens one group at a time to its Transcript
-  Rollup followed by every member in normal layout; the members are not individually
-  expandable while open, and `Esc` closes the group. A lone running command is
-  not a folded group and does not open. Expanding a group restores its member
-  commands at `tui.bash_verbosity`, not their full output; full mode keeps
-  per-command `Ctrl+O` output expansion.
-- **Frozen views:** expanding or collapsing a group refreshes a frozen snapshot
+- **Opening a group** shows its Transcript Rollup followed by every member in normal layout,
+  its commands at `tui.bash_verbosity`. Each member is an item of its own, which the
+  [cursor](#transcript-cursor) goes to and which opens in full. A lone running command is
+  not a folded group and does not open as one.
+- **Frozen views:** opening or closing a group refreshes a frozen snapshot
   while preserving the reader's scroll position and unseen count; the unseen
   count is the sum of the members' arrival rows, so folding does not lose rows
   the reader has not seen.
@@ -1777,7 +1795,7 @@ on a narrow terminal. By default:
 
 ```
  ~/servo ⤷ servo-parser                                          24% context  $1.84
- INSERT  Opus 5.6  High                            Shift+Enter Newline  Ctrl+O Expand
+ INSERT  Opus 5.6  High                            Shift+Enter Newline  Ctrl+O Browse
 ```
 
 - **The folder and the branch are one piece**, with one cell between them, because they answer one question. The `⤷` is the
@@ -1866,7 +1884,7 @@ What the person has to act on comes first. It stands under a screen too, without
   key-and-verb pairs, each a bright key cap and a dim verb. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
   (`↑/↓ Move`, `Enter Run` or `Enter Select`, `Esc Close`); a bare field teaches the ones that
-  are not obvious (`Shift+Enter Newline`, and `Ctrl+O Expand` while something can be opened) and adds `Ctrl+Enter`
+  are not obvious (`Shift+Enter Newline` and `Ctrl+O Browse`) and adds `Ctrl+Enter`
   (`Alt+Enter`, or `Option+Enter` on a Mac, on a terminal that cannot send it) with
   the verb `Enter` does not
   (`Queue` or `Steer`) only while a turn runs,

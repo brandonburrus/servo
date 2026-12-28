@@ -531,3 +531,24 @@ async fn a_session_that_ends_is_read_again() {
     surface.sees("Not running").await;
     assert_eq!(surface.written(), "half");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_click_on_a_question_here_marks_an_answer_and_gives_none() {
+    let tree = talking();
+    let mut surface = Surface::at(&tree).await;
+    tree.commit(asks("perm_1", "git push origin main"));
+    surface.sees("git push origin main").await;
+    surface.stands();
+    for words in ["Once", "Once", "Choose"] {
+        let done = surface.app.clicks_on(words, 80, 24);
+        assert!(matches!(done, None | Some(Action::None)), "{done:?}");
+    }
+    let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(matches!(
+        surface.app.key(key),
+        Action::Sessions(Ask::Answer {
+            answer: Answer::Permission(_, PermissionAnswer::Once),
+            ..
+        })
+    ));
+}

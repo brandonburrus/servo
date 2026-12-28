@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use ratatui::text::Line;
 
-use super::{Anchor, BlocksRef, Rendered, Snapshot, Unit};
+use super::cache::{Laid, Stop};
+use super::{Anchor, BlocksRef, Rendered, Reveal, Snapshot, Spot, Unit};
 use crate::words::Words;
 
 /// The rows a unit not yet laid out is numbered as: more than any unit takes, so
@@ -72,7 +73,7 @@ impl Sheet<'_> {
     }
 
     /// The rows of `unit`, coloured, for a window that shows them.
-    pub(super) fn shown(&mut self, unit: usize) -> Arc<[Line<'static>]> {
+    pub(super) fn shown(&mut self, unit: usize) -> Arc<Laid> {
         match self.kept {
             Some(snapshot) => self.rendered.thawed(snapshot, self.blocks, unit, true),
             None => self.rendered.shown(self.blocks, unit),
@@ -224,12 +225,58 @@ impl Sheet<'_> {
             !words.places(&text).is_empty()
         };
         // Words that a line break parts are in no row.
-        let row = self.shown(unit.unit).iter().position(has_one);
+        let laid = self.shown(unit.unit);
+        let own = laid
+            .stops
+            .iter()
+            .find(|stop| stop.item == Spot::Block(block));
+        let of_it = own.map_or(0..laid.len(), |stop| stop.from..stop.to);
+        let start = of_it.start;
+        let row = laid[of_it].iter().position(has_one).map(|row| start + row);
         let at = Pos {
             row: row.unwrap_or(unit.row),
             ..unit
         };
         self.back(at, rows)
+    }
+
+    /// Where `spot` begins, and the row after its last.
+    pub(super) fn place_of(&mut self, spot: Spot) -> Option<(Pos, Pos)> {
+        let anchor = Anchor {
+            block: spot.block(),
+            row: 0,
+        };
+        let unit = self.resolve(anchor)?.unit;
+        let laid = self.shown(unit);
+        let Stop { from, to, .. } = *laid.stops.iter().find(|stop| stop.item == spot)?;
+        Some((Pos { unit, row: from }, Pos { unit, row: to }))
+    }
+
+    /// Where a view of `room` rows starts that has `spot` in it, as close to `top` as it can.
+    pub(super) fn showing(&mut self, spot: Spot, reveal: Reveal, top: Pos, room: usize) -> Pos {
+        let Some((from, to)) = self.place_of(spot) else {
+            return top;
+        };
+        let last = Pos {
+            row: to.row - 1,
+            ..to
+        };
+        let at_the_end = self.back(last, room.saturating_sub(1));
+        let fits = to.row - from.row <= room;
+        // Over the first item there is only a blank row, which is not worth a mark for more.
+        let first = from.unit == 0 && {
+            let laid = self.shown(0);
+            laid.stops.first().is_some_and(|stop| stop.item == spot)
+        };
+        let from = if first { self.first() } else { from };
+        match (fits, reveal) {
+            (true, _) if from < top => from,
+            (true, _) => top.max(at_the_end),
+            // As far as it can be read from where it begins, or on from its end.
+            (false, Reveal::Start) if (at_the_end..=last).contains(&top) => top.min(from),
+            (false, Reveal::Start) => from,
+            (false, Reveal::End) => at_the_end,
+        }
     }
 
     /// The anchor naming the row at `at`, unless it is the trailing blank one.

@@ -17,6 +17,7 @@ mod browser;
 mod calls;
 mod changed;
 mod changelog;
+mod clicks;
 mod clipboard;
 mod commands;
 mod compose;

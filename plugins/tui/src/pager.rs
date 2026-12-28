@@ -35,7 +35,8 @@ use servo_agent_sdk::{
 use tokio::sync::oneshot;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::browser::{Ask, Browser, Got, Question, Said, draw_question, key_name};
+use crate::browser::{Ask, Browser, Got, Question, Said, draw_question};
+use crate::clicks::Clicks;
 use crate::keymap::{By, Context, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
@@ -216,6 +217,8 @@ pub(crate) struct Pager {
     acting: bool,
     /// How many things the command was given to do.
     begun: usize,
+    /// The rows of a table.
+    clicks: Clicks<usize>,
 }
 
 impl Pager {
@@ -279,6 +282,7 @@ impl Pager {
             question: None,
             acting: false,
             begun: 0,
+            clicks: Clicks::default(),
         }
     }
 
@@ -402,6 +406,16 @@ impl Pager {
             let said = question.click(x, y);
             return self.heard(said);
         }
+        if self.browser().is_none() {
+            return match self.clicks.at(x, y) {
+                Some((row, _)) if row == self.cursor.picked => self.open(),
+                Some((row, _)) => {
+                    self.cursor.picked = row;
+                    Control::Stay
+                }
+                None => Control::Stay,
+            };
+        }
         let Some(browser) = self.browser_mut() else {
             return Control::Stay;
         };
@@ -451,10 +465,7 @@ impl Pager {
         };
         let actions = browser.actions().into_iter();
         let actions = actions.filter(|action| !browser.is_unread(action));
-        let actions = actions.map(|action| {
-            let key = action.key.map(key_name).unwrap_or_default();
-            (action.label.clone(), key, browser.act_on(action))
-        });
+        let actions = actions.map(|action| (action, browser.act_on(action)));
         let actions: Vec<_> = actions.collect();
         if !actions.is_empty() {
             self.question = Some(Question::menu(actions));
@@ -796,8 +807,9 @@ fn draw_text(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &Palette
         pager.mode().keys(),
         palette,
     ));
+    pager.clicks.clear();
     let range = match pager.mode() {
-        Mode::List => table(&mut drawn, pager, width, shape, palette),
+        Mode::List => table(&mut drawn, pager, area, shape, palette),
         _ => text(&mut drawn, pager, width, shape, palette),
     };
     // The page is the whole band, so the rows a short body leaves are rows of the
@@ -815,10 +827,11 @@ fn draw_text(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &Palette
 fn table(
     drawn: &mut Vec<Line<'static>>,
     pager: &Pager,
-    width: usize,
+    area: Rect,
     shape: Shape,
     palette: &Palette,
 ) -> Option<String> {
+    let width = area.width as usize;
     let Content::Table {
         columns,
         rows,
@@ -845,6 +858,7 @@ fn table(
     let mut last = first;
     for (index, row) in shown {
         last = index;
+        pager.clicks.add_row(area, drawn.len(), index);
         drawn.push(list::row(
             width,
             vec![Span::styled(

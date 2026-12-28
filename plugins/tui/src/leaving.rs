@@ -178,6 +178,13 @@ impl Leaving {
         std::mem::replace(&mut self.pick, pick) != pick
     }
 
+    /// Mark the choice that was clicked. It answers nothing.
+    pub(crate) fn marks(&mut self, choice: usize) {
+        if self.standing.seen() {
+            self.pick = choice.min(self.answers.len() - 1);
+        }
+    }
+
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Answer {
         match keymap.picker(key) {
             Some(KeyAction::PickerNext) if self.standing.seen() => {

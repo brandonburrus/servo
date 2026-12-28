@@ -12567,6 +12567,9 @@ extension Servo {
         public var id: Swift.String
         /// The key that does it. One without a key is only in the list of all of them.
         public var key: Servo.PageKey?
+        /// Whether it lets something in or run, so that its key has to be pressed: a click on
+        /// the word for it does nothing. With `read_first` that is so anyway.
+        public var keyOnly: Swift.Bool
         /// What it does, in a word or two, such as `Stop`.
         public var label: Swift.String
         /// Whether it says yes to what the row's details say, so that the surface does it only
@@ -12576,11 +12579,13 @@ extension Servo {
         public init(
             id: Swift.String,
             key: Servo.PageKey? = nil,
+            keyOnly: Swift.Bool = false,
             label: Swift.String,
             readFirst: Swift.Bool = false
         ) {
             self.id = id
             self.key = key
+            self.keyOnly = keyOnly
             self.label = label
             self.readFirst = readFirst
         }
@@ -12588,6 +12593,7 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case id
             case key
+            case keyOnly = "key_only"
             case label
             case readFirst = "read_first"
         }
@@ -12596,6 +12602,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             id = try box.decode(Swift.String.self, forKey: .id)
             key = try box.decodeIfPresent(Servo.PageKey.self, forKey: .key)
+            keyOnly = try box.decodeIfPresent(Swift.Bool.self, forKey: .keyOnly) ?? false
             label = try box.decode(Swift.String.self, forKey: .label)
             readFirst = try box.decodeIfPresent(Swift.Bool.self, forKey: .readFirst) ?? false
         }
@@ -12604,6 +12611,7 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(id, forKey: .id)
             try box.encodeIfPresent(key, forKey: .key)
+            if keyOnly != false { try box.encode(keyOnly, forKey: .keyOnly) }
             try box.encode(label, forKey: .label)
             if readFirst != false { try box.encode(readFirst, forKey: .readFirst) }
         }

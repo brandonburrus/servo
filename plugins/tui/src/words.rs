@@ -41,6 +41,13 @@ impl Words {
         )
     }
 
+    /// All of `text` as it stands, but for how much space is between its words.
+    pub(crate) fn phrase(text: &str) -> Self {
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let folded: String = line.chars().flat_map(char::to_lowercase).collect();
+        Self((!folded.is_empty()).then_some(folded).into_iter().collect())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

@@ -887,3 +887,25 @@ fn a_view_is_named_or_it_is_none() {
     assert_eq!(view_named("turn"), None);
     assert_eq!(view_named("HEAD~3"), None);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_click_selects_a_file_then_opens_it_and_shows_a_view() {
+    let mut surface = Surface::over(&shop()).await;
+    let clicks = |surface: &mut Surface, words: &str| surface.app.clicks_on(words, 120, 36);
+    clicks(&mut surface, "test_discount.py");
+    let file = Place::File("tests/test_discount.py".to_owned());
+    assert_eq!(surface.screen().picked(), Some(file));
+    surface.settle().await;
+    assert!(surface.wide().contains("Enter Open"));
+    clicks(&mut surface, "A test_discount.py");
+    let frame = surface.wide();
+    assert!(frame.contains("Back to files"), "{frame}");
+    // The path is the way back.
+    clicks(&mut surface, "Last turn");
+    let frame = surface.wide();
+    assert!(!frame.contains("Back to files"), "{frame}");
+    clicks(&mut surface, "Uncommitted");
+    surface.settle().await;
+    let frame = surface.wide();
+    assert!(frame.contains("Diff › Uncommitted"), "{frame}");
+}

@@ -72,6 +72,13 @@ impl Grant {
         CHOICES[self.pick.min(CHOICES.len() - 1)].1
     }
 
+    /// Mark the choice that was clicked. It answers nothing.
+    pub(super) fn marks(&mut self, choice: usize) {
+        if self.standing.seen() {
+            self.pick = choice.min(CHOICES.len() - 1);
+        }
+    }
+
     /// Move the selection, going round at either end as an approval does.
     pub(crate) fn step(&mut self, down: bool) {
         self.pick = (self.pick + if down { 1 } else { CHOICES.len() - 1 }) % CHOICES.len();
