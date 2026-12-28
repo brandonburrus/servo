@@ -2,6 +2,19 @@
 
 ## 2026-12-28
 
+- An app can [read and change settings](tech/rpc.md#about-servo) over `servo rpc`, the owner's and a trusted project's, which then stays trusted
+  ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)). It also reads the prompt history, usage, storage, the checks of `servo doctor`, and
+  the changelog. `config.get` is dropped, because `config.list` says the same.
+- An app can [list, write, and delete agent definitions](tech/rpc.md#about-agents). What the file says beyond the fields an app knows stays.
+- An app can [list, name, hide, and make projects](tech/rpc.md#about-workspaces) over `servo rpc`, and [read the files](tech/rpc.md#about-files) of one
+  without a session. Every folder on the way is opened by itself and through no link, and what the sandbox keeps from commands is `denied` here
+  too. The rows of sessions have `root`, the project that they are part of.
+- A session's connection can [read a command's full output and a sent file](tech/rpc.md#what-the-session-connection-gains), and a message with a
+  `send_id` is sent once, however often a client repeats it. `message.queued` keeps the turn that it was for as `reader`.
+- An app can [set up providers and choose the default model](tech/rpc.md#about-servo) over `servo rpc`. `providers.check` and `models.set_default` are new,
+  and an answer never repeats a key.
+- [Swift and TypeScript types](tech/rpc.md#messages) of `servo rpc` (`S721`) are generated from the schema into `clients/`, and CI compiles them and reads a
+  sample of each. Swift reads a page of 200 blocks in 5 ms, which settles that the protocol stays JSON.
 - [The conversation as blocks](tech/rpc.md#the-conversation-as-blocks) (part of `S718`) is built for apps: live with `session.view.open`, page by page with
   `session.view.history`, and from the log with `sessions.read`. The spec now has the kinds `outside`, `hook`, and `agent`, the messages
   `view.removed` and `view.queue`, and how an ID is made. The terminal still makes its own.

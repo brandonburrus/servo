@@ -21,6 +21,7 @@ mod attachment;
 mod attention;
 mod background;
 mod backup;
+pub mod browse;
 mod changed_messages;
 mod changes;
 mod child;
@@ -76,6 +77,7 @@ mod tree;
 mod trust;
 mod view;
 mod wake;
+mod workspaces;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
@@ -108,10 +110,10 @@ pub use config::{
     RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig,
     Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
     TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry, default_sandbox_mode,
-    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,
-    load_theme, load_tui_config, load_with, load_with_report, project_config_files,
-    refresh_models_dev, set_plugin_disabled,
+    diagnose as diagnose_config, edit_plugin_setting, edit_project_key, in_repository, list_themes,
+    load, load_permissions_config, load_prompt_config_report, load_sandbox_config,
+    load_session_config, load_theme, load_tui_config, load_with, load_with_report,
+    project_config_files, refresh_models_dev, replace_file, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -120,8 +122,9 @@ pub use config::{
     check_user_settings, config_json_schema, key_text as config_key_text,
     locate_key as locate_config_key, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
-    resolved_value as resolved_config_value, set_user_key_if as set_user_config_key_if,
-    settings as config_settings, unset_user_key_if as unset_user_config_key_if,
+    resolved_value as resolved_config_value, set_default_model,
+    set_user_key_if as set_user_config_key_if, settings as config_settings,
+    unset_user_key_if as unset_user_config_key_if,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -197,3 +200,4 @@ pub use trust::{
 };
 pub use view::StoredConversation;
 pub use wake::has_something_to_wake_on;
+pub use workspaces::{WorkspaceMark, WorkspaceMarks, WorkspacesError};

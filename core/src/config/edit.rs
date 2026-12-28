@@ -307,7 +307,8 @@ pub fn edit_plugin_setting(
                 .parent()
                 .map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
             if edit.keep_trust {
-                edit_trusted(sources, &store, &file, lock_dir.as_deref(), &keys, &change)?
+                let lock_dir = lock_dir.as_deref();
+                edit_trusted(sources, &store, &file, lock_dir, &keys, &change, |_| Ok(()))?
             } else {
                 files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
             }
@@ -322,6 +323,38 @@ pub fn edit_plugin_setting(
     Ok(SettingEditReport::new(edited.path).with_changed(edited.changed))
 }
 
+/// Set `key` to `value` in the `.servo.json` at the root of the project that `sources` is
+/// in, or remove it, and keep the project trusted
+/// ([ADR-0109](https://github.com/brandonburrus/servo/blob/main/spec/adr/0109-an-edit-in-an-app-keeps-trust.md)).
+///
+/// Only the person may ask for it. The project has to be trusted as it is. Nothing is
+/// written that a session there would refuse to read, or that `check` refuses.
+pub fn edit_project_key(
+    sources: &Sources,
+    key: &[String],
+    value: Option<&Value>,
+    check: impl Fn(&LoadedConfig) -> Result<(), ConfigError>,
+) -> Result<ConfigEdit, ConfigError> {
+    let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+    let root = files::repository_root(&sources.cwd).unwrap_or_else(|| sources.cwd.clone());
+    let file = root.join(files::PROJECT_FILE);
+    let lock_dir = store.path().parent();
+    let lock_dir = lock_dir.map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
+    let change = match value {
+        Some(value) => files::Change::Set(value.clone()),
+        None => files::Change::Remove,
+    };
+    let accept = |text: &str| {
+        let mut candidate = sources
+            .clone()
+            .with_project_config(ProjectConfigPolicy::RequireTrust);
+        candidate.instead = Some((file.clone(), text.to_owned()));
+        check(&LoadedConfig::read(&candidate)?)
+    };
+    let lock_dir = lock_dir.as_deref();
+    edit_trusted(sources, &store, &file, lock_dir, key, &change, accept)
+}
+
 /// Change a project file and keep the project trusted, when it is trusted with the file as it
 /// was and nothing else changed meanwhile.
 fn edit_trusted(
@@ -331,26 +364,54 @@ fn edit_trusted(
     lock_dir: Option<&Path>,
     keys: &[String],
     change: &files::Change,
+    accept: impl Fn(&str) -> Result<(), ConfigError>,
 ) -> Result<files::ConfigEdit, ConfigError> {
     let mut before = None;
-    let (edited, replaced) = files::edit_setting_if(file, lock_dir, keys, change, || {
-        // Read again, because a review can be older than the files.
-        let content = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
-        if !store.status(&content).map_err(trust_error)? {
-            return Err(ConfigError::global(
-                format!(
-                    "the project at {} changed since it was trusted, so its config is not written",
-                    content.root()
-                ),
-                "look at the change and run servo trust grant in the project first",
-            ));
-        }
-        before = Some(content);
+    let trusted = || {
+        before = Some(still_trusted(sources, store)?);
         Ok(())
-    })?;
+    };
+    let (edited, replaced) = files::edit_setting_if(file, lock_dir, keys, change, trusted, accept)?;
     let (Some(before), Some(replaced)) = (before, replaced) else {
         return Ok(edited);
     };
+    keep_trust(
+        sources,
+        store,
+        &before,
+        file,
+        &replaced.old,
+        Some(&replaced.new),
+    )?;
+    Ok(edited)
+}
+
+/// The project that `sources` is in, which is trusted as it is now.
+fn still_trusted(sources: &Sources, store: &TrustStore) -> Result<ProjectContent, ConfigError> {
+    // Read again, because a review can be older than the files.
+    let content = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
+    match store.status(&content).map_err(trust_error)? {
+        true => Ok(content),
+        false => Err(ConfigError::global(
+            format!(
+                "the project at {} changed since it was trusted, so nothing in it is written",
+                content.root()
+            ),
+            "look at the change and run servo trust grant in the project first",
+        )),
+    }
+}
+
+/// Trust the project as it is after `file` was changed from `old` to `new`, when that is all
+/// that changed since `before`.
+fn keep_trust(
+    sources: &Sources,
+    store: &TrustStore,
+    before: &ProjectContent,
+    file: &Path,
+    old: &Option<String>,
+    new: Option<&str>,
+) -> Result<(), ConfigError> {
     let after = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
     // The project's root has its links followed. A link at the end is a file of the project.
     let path = file
@@ -358,7 +419,7 @@ fn edit_trusted(
         .and_then(|dir| std::fs::canonicalize(dir).ok())
         .zip(file.file_name())
         .map_or_else(|| file.to_path_buf(), |(dir, name)| dir.join(name));
-    if !before.changed_only(&after, &path, replaced.old.as_deref(), &replaced.new) {
+    if !before.changed_only(&after, &path, old.as_deref(), new) {
         return Err(ConfigError::global(
             format!(
                 "{} was written, and something else in the project changed at the same time, \
@@ -369,7 +430,56 @@ fn edit_trusted(
         ));
     }
     store.grant(&after).map_err(trust_error)?;
-    Ok(edited)
+    Ok(())
+}
+
+/// Change the file at `file` from `old` to `new`, where `None` is no file, and say whether
+/// it still was as `old` says. Nothing is written when it was not.
+///
+/// With `sources`, the file is one of the project that they are in, which has to be trusted
+/// as it is and stays so, as with [`edit_project_key`]. Only the person may ask for it.
+/// `file` is the file itself, never a link to one.
+pub fn replace_file(
+    sources: Option<&Sources>,
+    lock_dir: &Path,
+    file: &Path,
+    old: &Option<String>,
+    new: Option<&str>,
+) -> Result<bool, ConfigError> {
+    let _lock = files::lock_config(file, Some(lock_dir))?;
+    let trusted = match sources {
+        Some(sources) => {
+            let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+            let before = still_trusted(sources, &store)?;
+            Some((sources, store, before))
+        }
+        None => None,
+    };
+    let failed = |what: &str, error: std::io::Error| {
+        let problem = format!("could not be {what}: {error}");
+        ConfigError::file(
+            file,
+            problem,
+            "check its permissions and those of its folder",
+        )
+    };
+    let is = match std::fs::read_to_string(file) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(failed("read", error)),
+    };
+    if is != *old {
+        return Ok(false);
+    }
+    match new {
+        _ if new == old.as_deref() => return Ok(true),
+        Some(new) => files::write_atomic(file, new)?,
+        None => std::fs::remove_file(file).map_err(|error| failed("deleted", error))?,
+    }
+    if let Some((sources, store, before)) = trusted {
+        keep_trust(sources, &store, &before, file, old, new)?;
+    }
+    Ok(true)
 }
 
 /// Approve one entry of a plugin's settings for the project `sources` is in, by the digest of

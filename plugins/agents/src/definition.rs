@@ -16,7 +16,7 @@ use crate::limits;
 const NAME_MAX: usize = 64;
 
 /// What other tools call `limits.requests`.
-const TURN_LIMITS: [&str; 3] = ["maxTurns", "max_turns", "steps"];
+pub(crate) const TURN_LIMITS: [&str; 3] = ["maxTurns", "max_turns", "steps"];
 
 /// A kind of agent, as its file describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,7 +99,7 @@ pub(crate) fn name_of(text: &str) -> Option<String> {
     text_field(&mut front, "name").ok()?
 }
 
-fn hash(text: &str) -> Sha256Hex {
+pub(crate) fn hash(text: &str) -> Sha256Hex {
     let digest = Sha256::digest(text.as_bytes());
     Sha256Hex::new(
         digest
@@ -197,7 +197,7 @@ fn names(value: Value) -> Result<Vec<String>, String> {
 }
 
 /// The text between the opening `---` line and the next one, and what follows.
-fn split(text: &str) -> Result<(&str, &str), String> {
+pub(crate) fn split(text: &str) -> Result<(&str, &str), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.split_inclusive('\n');
     let opening = lines.next().unwrap_or_default();
@@ -215,7 +215,7 @@ fn split(text: &str) -> Result<(&str, &str), String> {
     Err("the frontmatter is not closed by a --- line".to_owned())
 }
 
-fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
     read(yaml).or_else(|problem| {
         // An unquoted value with a colon in it is not YAML, and is how descriptions
         // are often written for more forgiving tools: "Use when: ...". Quoting the
@@ -228,7 +228,7 @@ fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
 }
 
 /// The frontmatter as a mapping. Nothing at all is an empty one.
-fn read(yaml: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn read(yaml: &str) -> Result<Map<String, Value>, String> {
     if yaml.trim().is_empty() {
         return Ok(Map::new());
     }

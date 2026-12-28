@@ -18,6 +18,7 @@ use crate::doctor::checks::{
 };
 use crate::doctor::render::{HomeNormalization, render_bundle, render_human, render_json};
 use crate::doctor::report::DoctorReport;
+pub(crate) use crate::doctor::report::Status;
 use crate::verbs::Verb;
 
 /// Run the requested doctor output format and return the process exit code.
@@ -32,6 +33,22 @@ pub(crate) fn run(mode: DoctorArgs, verb: &Verb, overrides: &[ConfigOverride]) -
 /// the exit code it calls for.
 fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> {
     let sources = &mut sources.clone();
+    let report = examine(sources);
+    let output = match mode {
+        DoctorArgs::Human => render_human(&report),
+        DoctorArgs::Json => render_json(&report).map_err(|error| {
+            Fail::new(
+                format!("could not encode the doctor report: {error}"),
+                "this is a bug in servo; report it with the command you ran",
+            )
+        })?,
+        DoctorArgs::Diagnostic => render_bundle(&report, &HomeNormalization::from_sources(sources)),
+    };
+    Ok((output, report.exit_code()))
+}
+
+/// Make every check over `sources`.
+pub(crate) fn examine(sources: &mut Sources) -> DoctorReport {
     let config = diagnose_config(sources);
     let plugin_diagnosis = config.settings.as_ref().map(|settings| {
         crate::blocking::block_on(diagnose_plugins(
@@ -68,18 +85,7 @@ fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> 
         log_check(log_probe(sources)),
     ];
     checks.extend(logout_check(logout_probe()));
-    let report = DoctorReport::new(crate::version::line(), checks);
-    let output = match mode {
-        DoctorArgs::Human => render_human(&report),
-        DoctorArgs::Json => render_json(&report).map_err(|error| {
-            Fail::new(
-                format!("could not encode the doctor report: {error}"),
-                "this is a bug in servo; report it with the command you ran",
-            )
-        })?,
-        DoctorArgs::Diagnostic => render_bundle(&report, &HomeNormalization::from_sources(sources)),
-    };
-    Ok((output, report.exit_code()))
+    DoctorReport::new(crate::version::line(), checks)
 }
 
 fn write_output(text: &str) -> Result<(), Fail> {

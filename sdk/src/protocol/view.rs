@@ -10,6 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::mention::{GithubState, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
     CallId, ContentPart, Escalation, HookPoint, MsgId, PermissionDecision, PermissionId,
@@ -303,17 +304,28 @@ pub struct UserBlock {
     pub queue_id: Option<QueueId>,
 }
 
-/// A file that a message names.
+/// Something that a message names and that was sent with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct NamedFile {
+    #[serde(default, skip_serializing_if = "is_file")]
+    pub kind: MentionKind,
+    /// Where it is, or the server and address of a resource, or the `#` and number of an
+    /// issue or a pull request.
     pub path: String,
     /// How many lines of it were sent. 0 when only its name was.
     #[serde(default, skip_serializing_if = "is_none")]
     pub lines: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// How an issue or a pull request stood when the message was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<GithubState>,
+}
+
+fn is_file(kind: &MentionKind) -> bool {
+    *kind == MentionKind::File
 }
 
 fn is_none(count: &usize) -> bool {
@@ -324,11 +336,18 @@ impl NamedFile {
     #[must_use]
     pub fn new(path: impl Into<String>, lines: usize, title: Option<String>) -> Self {
         Self {
+            kind: MentionKind::File,
             path: path.into(),
             lines,
             title,
+            state: None,
         }
     }
+
+    with_fields!(
+        with_kind => kind: MentionKind,
+        with_state => state: Option<GithubState>,
+    );
 }
 
 /// A file that was sent with a message.
@@ -503,6 +522,10 @@ pub struct CommandOutput {
     pub lines: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
+    /// The event to give `output.read`, which has all of it. Absent while the command runs,
+    /// and when none of it was left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<u64>,
 }
 
 /// What went wrong, and what to do about it.

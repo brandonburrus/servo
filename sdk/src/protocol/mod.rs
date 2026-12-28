@@ -41,6 +41,7 @@ mod snapshot;
 mod text;
 mod tool;
 pub(crate) mod transcript;
+#[cfg(feature = "plugin")]
 pub mod view;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};

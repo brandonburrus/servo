@@ -87,7 +87,7 @@ pub(crate) fn at_home<F: Future<Output = ()>>(test: &str, body: impl FnOnce(Path
 }
 
 /// [`at_home`] with `env` set beside what it sets itself.
-pub(super) fn at_home_with<F: Future<Output = ()>>(
+pub(crate) fn at_home_with<F: Future<Output = ()>>(
     test: &str,
     env: &[(&str, &str)],
     body: impl FnOnce(PathBuf) -> F,

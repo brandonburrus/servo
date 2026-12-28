@@ -7,13 +7,14 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Config, ConfiguredProviders, KeyVerdict, LoadedConfig, ModelCatalog, NewProvider, PRESETS,
-    PluginSet, Preset, PromptSetup, ProviderCheck, ResolvedModel, Sources, parse_config_key,
-    read_user_config, running_locally,
+    Config, ConfiguredProviders, KeyVerdict, LoadedConfig, ModelCatalog, NewProvider, OffersAsked,
+    PRESETS, PluginSet, Preset, ProjectConfigPolicy, PromptSetup, ProviderCheck, Providers as _,
+    ResolvedModel, Sources, parse_config_key, read_user_config, running_locally,
 };
 use servo_agent_sdk::{
-    ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
+    ConfiguredProvider, ModelOffers, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
     ProviderChoices, ProviderRemoved, ProviderSetup, Result, ReviewerChoices, SetupKey,
+    redacted_url,
 };
 
 use super::{Adding, api_text, key_state, stored_names, unanswered, variables_set};
@@ -23,7 +24,7 @@ use crate::assemble::due;
 use crate::manager::{Manager, facts, failed, finished};
 use crate::projects::Projects;
 use crate::verbs::Load;
-use crate::{app, provider_cmd};
+use crate::{app, config, provider_cmd};
 
 /// Sets providers up in the user config.
 #[derive(Clone)]
@@ -68,6 +69,19 @@ impl Admin {
         }
     }
 
+    /// One that reads only what the owner configured, whatever folder this process is in.
+    pub(crate) fn of_the_owner(projects: &Projects) -> Self {
+        let given = projects.given().clone();
+        Self {
+            sources: Arc::new({
+                let given = given.clone();
+                move || app::sources_at(None, ProjectConfigPolicy::UserOnly, &given)
+            }),
+            given,
+            added: Arc::new(|| ()),
+        }
+    }
+
     /// One that reads `sources` and tells nobody.
     #[cfg(test)]
     pub(super) fn reading(sources: Sources) -> Self {
@@ -91,6 +105,64 @@ impl Admin {
 
     fn load(&self) -> std::result::Result<(Sources, PromptSetup, PluginSet), Fail> {
         app::load_from(&(self.sources)()?, Load::Listing)
+    }
+
+    /// The models that a new session could ask. With `refresh` every provider is asked again.
+    pub(crate) async fn models(&self, refresh: bool) -> Result<ModelOffers> {
+        let prepared = self.beside("the look at the config", |admin| {
+            let loaded = LoadedConfig::read(&(admin.sources)()?).map_err(app::fail_from)?;
+            let runtime = loaded.prompt_setup().runtime;
+            // Any provider will do to ask them all.
+            let Some(name) = runtime
+                .default_model()
+                .map(|model| model.provider.as_str())
+                .or_else(|| runtime.named_providers().next())
+            else {
+                return Ok(None);
+            };
+            provider_cmd::prepared_for(&loaded, &admin.given, name).map(Some)
+        });
+        let Some(prepared) = prepared.await? else {
+            return Ok(ModelOffers::default());
+        };
+        let asked = OffersAsked {
+            refresh,
+            ..OffersAsked::default()
+        };
+        let mut offers = prepared.providers().offers(asked).await?;
+        let stands_in = |model: &str| model.ends_with(&format!("/{}", provider_cmd::NO_MODEL));
+        offers.default = offers.default.filter(|model| !stands_in(model));
+        for provider in &mut offers.providers {
+            let real = |model: &servo_agent_sdk::OfferedModel| model.id != provider_cmd::NO_MODEL;
+            provider.models.retain(real);
+        }
+        offers.current = offers.default.clone().unwrap_or_default();
+        Ok(offers)
+    }
+
+    /// Have new sessions start on `model`, and give back the file that says so now.
+    pub(crate) async fn set_default(
+        &self,
+        model: String,
+        effort: Option<String>,
+    ) -> Result<String> {
+        self.loaded("saving the default model", move |sources, setup, _| {
+            let runtime = &setup.runtime;
+            let provider = model.split_once('/').map_or("", |(provider, _)| provider);
+            let known = runtime.provider_config(provider).is_some()
+                || runtime.env_provider() == Some(provider);
+            if !provider.is_empty() && !known {
+                return Err(provider_cmd::unknown(provider, runtime.named_providers()));
+            }
+            let edit = servo_agent_core::set_default_model(
+                sources,
+                &model,
+                effort.as_deref(),
+                |candidate| config::validate(sources, &config::user_path(sources)?, candidate),
+            )?;
+            Ok(edit.path.display().to_string())
+        })
+        .await
     }
 
     /// Run `work` on what the config and the plugins say now.
@@ -245,7 +317,13 @@ impl ProviderAdmin for Admin {
                         state => format!("{} ({state})", key.source),
                     };
                     let default = default.filter(|model| model.provider == name);
+                    let preset = provider.preset;
+                    let url = provider.base_url.as_deref().map(redacted_url);
                     ConfiguredProvider::new(name, api_text(provider), said)
+                        .with_key_missing(matches!(key.state, "not set" | "not stored"))
+                        .with_preset(preset.map(|preset| preset.name.to_owned()))
+                        .with_title(preset.map(|preset| preset.title.to_owned()))
+                        .with_base_url(url.unwrap_or_default())
                         .with_default_model(default.map(|model| model.id.clone()))
                 })
                 .collect())
@@ -425,4 +503,4 @@ impl ProviderAdmin for Admin {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

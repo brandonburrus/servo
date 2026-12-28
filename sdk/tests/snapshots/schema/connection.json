@@ -946,6 +946,35 @@
       "description": "Names a file a client uploaded and has not sent yet.",
       "type": "string"
     },
+    "BlobPart": {
+      "description": "A stretch of a file.",
+      "properties": {
+        "bytes": {
+          "description": "How many bytes the whole file has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_b64": {
+          "description": "Base64 of this part alone.",
+          "type": "string"
+        },
+        "next": {
+          "description": "Where the rest starts. Absent at the end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data_b64",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "BlobRef": {
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
@@ -2398,6 +2427,15 @@
           "description": "Whether anything is missing between the two, or before `end`.",
           "type": "boolean"
         },
+        "saved": {
+          "description": "The event to give `output.read`, which has all of it. Absent while the command runs,\nand when none of it was left out.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "start": {
           "description": "How it began. Absent when `end` has all of it.",
           "type": [
@@ -3608,6 +3646,17 @@
             },
             "queue_id": {
               "$ref": "#/$defs/QueueId"
+            },
+            "reader": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TurnId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The turn that was to read it, when its sender chose the `queue_id`. A sender that\nheard no answer asks again with the same one, also after the session was closed."
             },
             "steering": {
               "description": "It was left for the turn that was running, which reads it at its next round,\nrather than for a turn of its own.",
@@ -6103,6 +6152,17 @@
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
         },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
         "text": {
           "type": "string"
         },
@@ -6147,6 +6207,17 @@
             "string",
             "null"
           ]
+        },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As for [`SendInput::send_id`]."
         },
         "text": {
           "type": "string"
@@ -6932,6 +7003,16 @@
         }
       ]
     },
+    "MentionKind": {
+      "description": "What a [`MentionedFile`] is.",
+      "enum": [
+        "file",
+        "resource",
+        "issue",
+        "pull_request"
+      ],
+      "type": "string"
+    },
     "ModelChangeReason": {
       "description": "Why a session asks another model than before.",
       "oneOf": [
@@ -7160,8 +7241,11 @@
       "type": "string"
     },
     "NamedFile": {
-      "description": "A file that a message names.",
+      "description": "Something that a message names and that was sent with it.",
       "properties": {
+        "kind": {
+          "$ref": "#/$defs/MentionKind"
+        },
         "lines": {
           "description": "How many lines of it were sent. 0 when only its name was.",
           "format": "uint",
@@ -7169,7 +7253,19 @@
           "type": "integer"
         },
         "path": {
+          "description": "Where it is, or the server and address of a resource, or the `#` and number of an\nissue or a pull request.",
           "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How an issue or a pull request stood when the message was sent."
         },
         "title": {
           "type": [
@@ -7654,6 +7750,35 @@
         "plugin",
         "kind",
         "data"
+      ],
+      "type": "object"
+    },
+    "OutputPart": {
+      "description": "A stretch of what a command printed.",
+      "properties": {
+        "bytes": {
+          "description": "How many bytes the whole output has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next": {
+          "description": "Where the rest starts. Absent at the end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Without the control sequences, so it can have fewer bytes than were read.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "bytes"
       ],
       "type": "object"
     },
@@ -9725,6 +9850,25 @@
       ],
       "type": "object"
     },
+    "ReadBlob": {
+      "description": "Read a file that was sent with a message, as\n[`SessionDriver::read_blob`](crate::SessionDriver::read_blob) does, a part of at most\n2 MiB at a time.",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blob"
+      ],
+      "type": "object"
+    },
     "ReadBlocks": {
       "description": "Which blocks to read, as it is asked for: the newest, or those beside the one block that is\nnamed.",
       "properties": {
@@ -9883,6 +10027,37 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "ReadOutput": {
+      "description": "Read what a command printed, from the file that all of it was saved in, as\n[`SessionDriver::read_output`](crate::SessionDriver::read_output) does.\n\nFor a command of which a surface has only the beginning and the end. The answer goes up\nto the end of a line where it can, so [`OutputPart::next`] says where to go on.",
+      "properties": {
+        "limit": {
+          "description": "The most bytes to read. There is a default and a most of 256 KiB.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "description": "The event that the command ended with:\n[`CommandOutput::saved`](super::view::CommandOutput::saved).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq"
+      ],
       "type": "object"
     },
     "ReadSpending": {
@@ -10660,6 +10835,17 @@
         "front": {
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
+        },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
         },
         "text": {
           "type": "string"
@@ -11776,6 +11962,17 @@
             "null"
           ]
         },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As for [`SendInput::send_id`]."
+        },
         "text": {
           "type": "string"
         },
@@ -12832,11 +13029,13 @@
   },
   "methods": {
     "agent.closed": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/AgentClosed"
       }
     },
     "answer": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Answer"
       },
@@ -12845,6 +13044,7 @@
       }
     },
     "apply": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Apply"
       },
@@ -12853,6 +13053,7 @@
       }
     },
     "aside.close": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/CloseAside"
       },
@@ -12861,6 +13062,7 @@
       }
     },
     "attachment": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Attach"
       },
@@ -12869,6 +13071,7 @@
       }
     },
     "attachment.release": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReleaseAttachment"
       },
@@ -12876,7 +13079,17 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "blob.read": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadBlob"
+      },
+      "reply": {
+        "$ref": "#/$defs/BlobPart"
+      }
+    },
     "changes": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadChanges"
       },
@@ -12885,6 +13098,7 @@
       }
     },
     "changes.file": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadFileChanges"
       },
@@ -12893,6 +13107,7 @@
       }
     },
     "changes.views": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadChangeViews"
       },
@@ -12901,6 +13116,7 @@
       }
     },
     "complete": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Complete"
       },
@@ -12909,6 +13125,7 @@
       }
     },
     "context.use": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadContextUse"
       },
@@ -12917,6 +13134,7 @@
       }
     },
     "data": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadData"
       },
@@ -12930,11 +13148,13 @@
           "$ref": "#/$defs/ForAgent6"
         }
       },
+      "from": "host",
       "params": {
         "$ref": "#/$defs/StreamItem"
       }
     },
     "hello": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Hello"
       },
@@ -12951,6 +13171,7 @@
           "$ref": "#/$defs/HistoryPage"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/History"
       },
@@ -12967,6 +13188,7 @@
           "$ref": "#/$defs/AgentInfo"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Interrupt"
       },
@@ -12975,6 +13197,7 @@
       }
     },
     "leave": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Leave"
       },
@@ -12991,6 +13214,7 @@
           "$ref": "#/$defs/Moment"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Open"
       },
@@ -12998,7 +13222,17 @@
         "$ref": "#/$defs/Moment"
       }
     },
+    "output.read": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadOutput"
+      },
+      "reply": {
+        "$ref": "#/$defs/OutputPart"
+      }
+    },
     "page.act": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ActOnPage"
       },
@@ -13007,6 +13241,7 @@
       }
     },
     "page.detail": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadDetail"
       },
@@ -13015,6 +13250,7 @@
       }
     },
     "page.find": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/FindInPage"
       },
@@ -13023,6 +13259,7 @@
       }
     },
     "page.preview": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/PreviewAnswer"
       },
@@ -13031,6 +13268,7 @@
       }
     },
     "permissions.check": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/CheckPermissions"
       },
@@ -13039,11 +13277,13 @@
       }
     },
     "piece": {
+      "from": "both",
       "params": {
         "$ref": "#/$defs/Piece"
       }
     },
     "place": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Place"
       },
@@ -13052,6 +13292,7 @@
       }
     },
     "queue.drop": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/DropQueued"
       },
@@ -13060,6 +13301,7 @@
       }
     },
     "queue.send": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/SendUnsent"
       },
@@ -13068,6 +13310,7 @@
       }
     },
     "queue.take": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/TakeQueued"
       },
@@ -13076,6 +13319,7 @@
       }
     },
     "reload": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Reload"
       },
@@ -13092,6 +13336,7 @@
           "$ref": "#/$defs/AgentTold"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/SendInput"
       },
@@ -13100,6 +13345,7 @@
       }
     },
     "session.models": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadModels"
       },
@@ -13108,6 +13354,7 @@
       }
     },
     "session.take": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ForkTake"
       },
@@ -13116,6 +13363,7 @@
       }
     },
     "set": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Set"
       },
@@ -13124,6 +13372,7 @@
       }
     },
     "shell": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/RunShell"
       },
@@ -13132,6 +13381,7 @@
       }
     },
     "slash.cancel": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/CancelSlash"
       },
@@ -13140,6 +13390,7 @@
       }
     },
     "slash.run": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/RunSlash"
       },
@@ -13148,6 +13399,7 @@
       }
     },
     "spending": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadSpending"
       },
@@ -13156,6 +13408,7 @@
       }
     },
     "spending.totals": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadSpendingTotals"
       },
@@ -13164,6 +13417,7 @@
       }
     },
     "state": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/State"
       }
@@ -13177,6 +13431,7 @@
           "$ref": "#/$defs/AgentTold"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/SteerInput"
       },
@@ -13185,6 +13440,7 @@
       }
     },
     "stop": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Stop"
       },
@@ -13193,11 +13449,13 @@
       }
     },
     "ui.aside": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Aside"
       }
     },
     "ui.ask": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/AskParams"
       },
@@ -13206,11 +13464,13 @@
       }
     },
     "ui.fill": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/FillPrompt"
       }
     },
     "ui.model": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/PickModel"
       },
@@ -13219,6 +13479,7 @@
       }
     },
     "ui.page": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ShowPage"
       },
@@ -13227,6 +13488,7 @@
       }
     },
     "ui.page.ask": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/AskOnPage"
       },
@@ -13235,16 +13497,19 @@
       }
     },
     "ui.page.say": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/SayOnPage"
       }
     },
     "ui.page.show": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ChangePage"
       }
     },
     "ui.pick": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/PickParams"
       },
@@ -13253,21 +13518,25 @@
       }
     },
     "ui.print": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Print"
       }
     },
     "ui.progress": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Progress"
       }
     },
     "ui.submit": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/SubmitParams"
       }
     },
     "ui.switch": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/SwitchTo"
       },
@@ -13276,16 +13545,19 @@
       }
     },
     "ui.warn": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/WarnParams"
       }
     },
     "view.block": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Block"
       }
     },
     "view.history": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadBlocks"
       },
@@ -13294,6 +13566,7 @@
       }
     },
     "view.open": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ViewOpen"
       },
@@ -13302,16 +13575,19 @@
       }
     },
     "view.queue": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ViewQueue"
       }
     },
     "view.removed": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ViewRemoved"
       }
     },
     "view.text": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ViewText"
       }

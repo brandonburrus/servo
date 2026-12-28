@@ -459,6 +459,19 @@ pub(crate) fn narrow_from(
     Ok(())
 }
 
+/// The paths that a file may not be read from for the owner of `env`, under a config that
+/// has `read_deny`.
+pub(crate) fn read_denied(
+    env: &BTreeMap<String, String>,
+    servo_home: Option<&Path>,
+    user_config: Option<&Path>,
+    read_deny: &[String],
+) -> Vec<PathBuf> {
+    let home = user_home(env);
+    let read_deny = servo_agent_sdk::resolve_read_deny(home.as_deref(), read_deny);
+    servo_agent_sdk::attachment_read_denied(home.as_deref(), servo_home, user_config, &read_deny)
+}
+
 /// Where a verb's config comes from, under the trust policy its needs name.
 pub(crate) fn sources_for(needs: Needs, overrides: &[ConfigOverride]) -> Result<Sources, Fail> {
     sources_at(None, needs.policy()?, &overrides.into())
@@ -905,14 +918,11 @@ impl Prepared {
     /// The paths a file a person attaches may not be read from, whatever confines the
     /// session's commands.
     pub(crate) fn attachment_read_denied(&self) -> Vec<PathBuf> {
-        let home = user_home(&self.env);
-        let read_deny =
-            servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
-        servo_agent_sdk::attachment_read_denied(
-            home.as_deref(),
+        read_denied(
+            &self.env,
             self.home.as_deref(),
             self.user_config.as_deref(),
-            &read_deny,
+            &self.config.sandbox.read_deny,
         )
     }
 

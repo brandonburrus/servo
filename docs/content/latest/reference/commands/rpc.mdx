@@ -60,6 +60,62 @@ a reply, a command with its output, or a question:
 A block has the same ID each time it is read. It also has a plain line of text, which an
 app shows for a kind of block it does not know.
 
+## Providers and models
+
+An app can set Servo up without a terminal. These calls do the same as
+[`servo provider`](/reference/commands/provider/) and save to your user config:
+
+| Method | What it does |
+|---|---|
+| `providers.list` | Lists the configured providers, and says whether setup is still needed |
+| `providers.presets` | Lists the providers that can be added |
+| `providers.check` | Tries a provider and its key, and saves nothing |
+| `providers.add` | Checks a provider, then saves it |
+| `providers.remove` | Removes a provider that nothing uses |
+| `providers.test` | Tests a configured provider |
+| `models.list` | Lists the models of each provider |
+| `models.set_default` | Sets the model that new sessions start with |
+
+A key that you type in an app goes to the keychain. No answer or log contains it.
+
+## Settings and agents
+
+| Method | What it does |
+|---|---|
+| `config.list` | Lists every setting, its value, and when a change applies |
+| `config.set`, `config.unset` | Changes your user config, or the `.servo.json` of a project you trust |
+| `agents.list`, `agents.read` | Reads the [agent definitions](/customize/agents/) a session would find |
+| `agents.write`, `agents.delete` | Changes a definition in `~/.servo/agents/`, or in the `.servo/agents/` of a project you trust |
+| `prompts.list`, `prompts.add` | Reads and adds to the prompt history that the terminal shares |
+| `usage` | Reports what your sessions used, by day and model |
+| `storage`, `storage.trim` | Reports how much space sessions take, and frees some of it |
+| `doctor` | Runs the checks of [`servo doctor`](/reference/commands/doctor/) |
+| `changelog` | Lists what changed in each release |
+
+A project stays trusted when your change in an app is the only thing that changed. If anything else changed too, Servo
+asks about trust at the next start.
+
+## Projects and files
+
+An app can group sessions by project, and show the files of a project before any session exists. Each session in a list
+has a `root`, the project it belongs to. All worktrees of a repository belong to one project.
+
+| Method | What it does |
+|---|---|
+| `workspaces.list` | Lists the projects you have worked in, then reports when a name or trust changes |
+| `workspaces.set` | Names a project, gives it an icon and a color, or hides it with its sessions |
+| `workspaces.create` | Makes an empty folder, optionally as a git repository, and trusts it |
+| `folders.list` | Lists the folders inside a folder, for an app without a file dialog |
+| `folders.open` | Lets the app read a folder that you chose |
+| `files.list` | Lists one folder of a project |
+| `files.find` | Finds files by name |
+| `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |
+| `files.watch` | Reports when files or folders change |
+
+These calls only read, except for `workspaces.set` and `workspaces.create`. They never follow a link or run `git` on a project.
+A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
+A hidden project comes back when you start a session there.
+
 ## What happens to sessions
 
 Each session runs in a process of its own, so one can be open in an app and in a

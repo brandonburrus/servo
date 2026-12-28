@@ -156,6 +156,15 @@ impl ProjectRoot {
         Ok(Self(PathBuf::from(root)))
     }
 
+    /// The main checkout of the repository, when this is a worktree of one that lists it.
+    #[must_use]
+    pub fn main_checkout(self) -> Self {
+        match main_checkout(&self.0) {
+            Some(main) if main.to_str().is_some() => Self(main),
+            _ => self,
+        }
+    }
+
     pub fn as_path(&self) -> &Path {
         &self.0
     }
@@ -251,13 +260,14 @@ impl ProjectContent {
     }
 
     /// Whether `after` is this project with the file at `path` changed from `old` to `new`,
-    /// and with nothing else changed. `old` is `None` for a file that was not there.
+    /// and with nothing else changed. `old` is `None` for a file that was not there, and `new`
+    /// for one that is gone.
     pub(crate) fn changed_only(
         &self,
         after: &Self,
         path: &Path,
         old: Option<&str>,
-        new: &str,
+        new: Option<&str>,
     ) -> bool {
         let hash = |text: &str| -> [u8; 32] { Sha256::digest(text.as_bytes()).into() };
         let Some(path) = path
@@ -268,14 +278,15 @@ impl ProjectContent {
             return false;
         };
         let mut expected = self.files.clone();
-        match (expected.iter_mut().find(|(file, _)| file == path), old) {
-            (Some((_, held)), Some(old)) if *held == hash(old) => *held = hash(new),
-            (None, None) => {
-                expected.push((path.to_owned(), hash(new)));
-                expected.sort();
-            }
+        let at = expected.iter().position(|(file, _)| file == path);
+        match (at, old, new) {
+            (Some(at), Some(old), _) if expected[at].1 != hash(old) => return false,
+            (Some(at), Some(_), Some(new)) => expected[at].1 = hash(new),
+            (Some(at), Some(_), None) => drop(expected.remove(at)),
+            (None, None, Some(new)) => expected.push((path.to_owned(), hash(new))),
             _ => return false,
         }
+        expected.sort();
         let mut found = after.files.clone();
         found.sort();
         self.root == after.root && expected == found

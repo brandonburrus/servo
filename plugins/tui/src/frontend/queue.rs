@@ -21,7 +21,7 @@ use crate::queue::{End, Found, Ticket};
 pub(super) enum Pressed {
     /// It waits until then for the lines that show to be in the list of the session: the
     /// person means what they see.
-    Waits(Ask, Instant),
+    Waits(Box<Ask>, Instant),
     /// This message was asked for, which the session may have given up by now.
     Takes(Found),
 }
@@ -90,7 +90,7 @@ impl Attended<'_> {
         match ask {
             Ask::Edit(_) | Ask::Clear => {
                 if self.pressed.is_none() {
-                    self.pressed = Some(Pressed::Waits(ask, Instant::now() + QUIET));
+                    self.pressed = Some(Pressed::Waits(Box::new(ask), Instant::now() + QUIET));
                     self.follow_queue();
                 }
             }
@@ -138,7 +138,7 @@ impl Attended<'_> {
             return;
         };
         self.dirty = true;
-        match ask {
+        match *ask {
             Ask::Edit(end) => self.edits(end),
             _ => {
                 let found = self.shared.app().droppable();
