@@ -117,7 +117,7 @@ public enum Sidebar {
     }
 
     /// A time as Servo writes it.
-    static func date(_ text: String) -> Date? {
+    public static func date(_ text: String) -> Date? {
         if let date = try? Date(text, strategy: withFraction) { return date }
         return try? Date(text, strategy: .iso8601)
     }

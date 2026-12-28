@@ -21,6 +21,11 @@ public struct Problem: Error, Hashable, Sendable {
             code: error.data?.code.rawValue)
     }
 
+    /// What `error` says. Calls throw nothing but a `Problem`, though their type cannot say so.
+    public init(of error: any Error) {
+        self = error as? Problem ?? Problem(error.localizedDescription)
+    }
+
     static let gone = Problem("Servo is starting again", code: "gone")
 }
 

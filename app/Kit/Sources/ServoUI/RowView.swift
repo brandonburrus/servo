@@ -96,7 +96,7 @@ final class RowView: NSView {
         context.translateBy(x: inset, y: 0)
         let dirty = dirty.offsetBy(dx: -inset, dy: 0)
         for shape in layout.shapes { draw(shape, dirty) }
-        for mark in layout.marks { mark.text.draw(at: mark.origin) }
+        for mark in layout.marks { mark.box.draw(at: mark.origin, in: context, dirty: dirty) }
         for piece in layout.pieces { draw(piece, context, dirty) }
         if let clock = layout.clock {
             write(Words.clock(Int(Date.now.timeIntervalSince(clock.since))), clock.rect)
@@ -130,12 +130,8 @@ final class RowView: NSView {
         else { return }
         Look.chip.setFill()
         for chip in box.chips {
-            for rect in box.rects(of: chip, selecting: false) {
-                let high: CGFloat = 19
-                let ground = CGRect(
-                    x: rect.minX + piece.origin.x - 3,
-                    y: rect.minY + piece.origin.y + (rect.height - high) / 2,
-                    width: rect.width + 6, height: high)
+            for ground in box.grounds(of: chip) {
+                let ground = ground.offsetBy(dx: piece.origin.x, dy: piece.origin.y)
                 NSBezierPath(roundedRect: ground, xRadius: 5, yRadius: 5).fill()
             }
         }

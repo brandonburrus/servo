@@ -136,8 +136,8 @@ import SwiftUI
                 } else {
                     new(in: root)
                 }
-            } catch let problem as Problem {
-                conversation?.notice = problem
+            } catch {
+                conversation?.notice = Problem(of: error)
             }
         }
     }

@@ -294,10 +294,10 @@ import ServoProtocol
             do {
                 try await open(answers: answers)
                 pump()
-            } catch let problem as Problem {
+            } catch {
                 if case .needs = stage { return }
                 giveBack()
-                fail(problem)
+                fail(Problem(of: error))
             }
         }
     }
@@ -566,8 +566,8 @@ import ServoProtocol
             do {
                 let handle = try await open()
                 _ = try await server.call(what, in: handle)
-            } catch let problem as Problem {
-                fail(problem)
+            } catch {
+                fail(Problem(of: error))
             }
         }
     }

@@ -88,7 +88,7 @@ import XCTest
         try await inWorld([.init(text: "One.")]) { world in
             let desk = try await world.desk()
             let it = desk.newConversation(in: try await desk.add(folder: world.project))
-            let offers = try await it.offers()
+            _ = try await it.offers()
             it.set(mode: .manual)
             it.draft = "Hello"
             desk.shows(it)

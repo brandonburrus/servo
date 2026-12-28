@@ -10,6 +10,8 @@ nonisolated final class TextBox: @unchecked Sendable {
     /// Where text stands on a ground of its own, such as code in a sentence.
     let chips: [NSRange]
 
+    /// How far above the bottom of its line text is drawn.
+    private let lift: CGFloat
     private let storage = NSTextContentStorage()
     private let manager = NSTextLayoutManager()
 
@@ -17,6 +19,9 @@ nonisolated final class TextBox: @unchecked Sendable {
         self.text = text
         self.width = width
         self.chips = chips
+        lift =
+            text.length > 0
+            ? text.attribute(.servoLift, at: 0, effectiveRange: nil) as? CGFloat ?? 0 : 0
         let container = NSTextContainer(size: CGSize(width: max(width, 1), height: 0))
         container.lineFragmentPadding = 0
         manager.textContainer = container
@@ -32,6 +37,7 @@ nonisolated final class TextBox: @unchecked Sendable {
 
     /// Draw what of it is in `dirty`, with its top left at `origin`.
     func draw(at origin: CGPoint, in context: CGContext, dirty: CGRect) {
+        let origin = CGPoint(x: origin.x, y: origin.y - lift)
         let top = max(dirty.minY - origin.y, 0)
         guard top < size.height, dirty.maxY > origin.y else { return }
         let first = manager.textLayoutFragment(for: CGPoint(x: 0, y: top))?.rangeInElement.location
@@ -53,10 +59,32 @@ nonisolated final class TextBox: @unchecked Sendable {
         manager.enumerateTextSegments(
             in: place, type: selecting ? .selection : .standard, options: [.rangeNotRequired]
         ) { _, rect, _, _ in
-            rects.append(rect)
+            // The last one comes twice when `range` ends with the text.
+            if rects.last != rect { rects.append(rect) }
             return true
         }
         return rects
+    }
+
+    /// How far the ground of code in a sentence goes past it, at each side.
+    static let chipRoom: CGFloat = 3
+    /// The kerning after the character before such code, and after its last one.
+    static let chipGap: CGFloat = 4
+
+    /// The grounds of `chip`, one on each line that it is on.
+    func grounds(of chip: NSRange) -> [CGRect] {
+        let rects = rects(of: chip, selecting: false)
+        let next = NSMaxRange(chip)
+        let endsLine = next >= length || (string as NSString).character(at: next) == 10
+        return rects.enumerated().map { at, rect in
+            // A rectangle has half of the kerning at its ends, unless a line starts or ends there.
+            let left = at == 0 && rect.minX > 0 ? Self.chipGap / 2 : 0
+            let right = at == rects.count - 1 && !endsLine ? Self.chipGap / 2 : 0
+            let high: CGFloat = 19
+            return CGRect(
+                x: rect.minX + left - Self.chipRoom, y: rect.midY - high / 2,
+                width: rect.width - left - right + 2 * Self.chipRoom, height: high)
+        }
     }
 
     private func place(of range: NSRange) -> NSTextRange? {
@@ -110,4 +138,6 @@ nonisolated final class TextBox: @unchecked Sendable {
 extension NSAttributedString.Key {
     /// Where a link leads. The system's own key would give it the system's look.
     nonisolated static let servoLink = NSAttributedString.Key("servo.link")
+    /// How far text is lifted to be in the middle of its line.
+    nonisolated static let servoLift = NSAttributedString.Key("servo.lift")
 }

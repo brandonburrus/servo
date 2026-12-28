@@ -1,0 +1,336 @@
+import AppKit
+import ServoProtocol
+import SwiftUI
+import XCTest
+
+@testable import ServoKit
+@testable import ServoUI
+
+/// The conversation's list in a window that is never shown.
+@MainActor final class ReaderTests: XCTestCase {
+    private struct Stage {
+        let desk: Desk
+        let conversation: Conversation
+        let reading: Reading
+        let reader: Reader
+        let window: NSWindow
+
+        var clip: NSClipView { reader.scroll.contentView }
+        var end: CGFloat {
+            reader.table.frame.height + reader.scroll.contentInsets.bottom - clip.bounds.height
+        }
+
+        /// The row at the top, and how far it is from there.
+        var top: (row: Int, away: CGFloat) {
+            let y = clip.bounds.minY + reader.scroll.contentInsets.top
+            let row = reader.table.row(at: CGPoint(x: 1, y: y))
+            return (row, reader.table.rect(ofRow: row).minY - y)
+        }
+
+        func scroll(to y: CGFloat) {
+            clip.scroll(to: CGPoint(x: 0, y: y))
+            reader.scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    private func block(_ order: UInt64, _ text: String? = nil, live: Bool = false) -> Servo.Block {
+        let id = Servo.BlockId(rawValue: "0.\(order)")
+        let content: Servo.Block.Content =
+            order % 4 == 1
+            ? .user(.init(message: text ?? "Question \(order)"))
+            : .reply(.init(markdown: text ?? Self.text(order)))
+        return Servo.Block(
+            id: id, order: order, state: live ? .live : .done, text: "", content: content)
+    }
+
+    private static func text(_ order: UInt64) -> String {
+        let line = "Some **words** about `thing \(order)` that go on until the line has to wrap. "
+        let code = "```swift\nlet a\(order) = \"text\" // why\nfunc go() -> Int { 1 }\n```"
+        return String(repeating: line, count: Int(order % 5) + 1) + "\n\n- one\n- two\n\n"
+            + (order % 6 == 0 ? code : "")
+    }
+
+    private func stage(_ blocks: [Servo.Block], width: CGFloat = 900) async throws -> Stage {
+        let desk = Desk(folder: FileManager.default.temporaryDirectory)
+        let conversation = desk.newConversation(in: "/tmp/\(UUID().uuidString)")
+        conversation.transcript.replay(blocks)
+        let reading = Reading()
+        let reader = Reader(conversation, reading)
+        reader.set(top: 50, bottom: 120)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: width, height: 700), styleMask: [.borderless],
+            backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        reader.scroll.frame = CGRect(x: 0, y: 0, width: width, height: 700)
+        window.contentView = reader.scroll
+        window.layoutIfNeeded()
+        let stage = Stage(
+            desk: desk, conversation: conversation, reading: reading, reader: reader,
+            window: window)
+        try await settle(stage)
+        return stage
+    }
+
+    /// Wait until the list has what the transcript has.
+    private func settle(_ stage: Stage) async throws {
+        let rows = stage.conversation.transcript.rows.count
+        for _ in 0..<2000 where stage.reader.table.numberOfRows != rows {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(stage.reader.table.numberOfRows, rows)
+        // What grows waits for the next frame.
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    func testItStaysAtTheEnd() async throws {
+        let stage = try await stage((1...60).map { block($0) })
+        XCTAssertGreaterThan(stage.end, 1000)
+        XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
+        stage.conversation.transcript.put(block(62, live: true))
+        stage.conversation.transcript.grow(
+            .init(
+                add: String(repeating: "More words. ", count: 200),
+                id: Servo.BlockId(rawValue: "0.62"), part: .markdown))
+        try await settle(stage)
+        XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
+        XCTAssertFalse(stage.reading.isAway)
+        // More room is taken below, such as by a card.
+        stage.reader.set(top: 50, bottom: 300)
+        XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
+    }
+
+    func testItStaysPutWhenTheOwnerReads() async throws {
+        let stage = try await stage((101...160).map { block($0) })
+        stage.scroll(to: 1200)
+        let before = stage.top
+        let id = stage.conversation.transcript.rows[before.row].id
+        XCTAssert(stage.reading.isAway)
+        stage.conversation.transcript.put(block(162))
+        stage.conversation.transcript.put(block(163))
+        try await settle(stage)
+        XCTAssertEqual(stage.reading.new, 2)
+        XCTAssertEqual(stage.top.row, before.row)
+        XCTAssertEqual(stage.top.away, before.away, accuracy: 0.6)
+        // Older ones come in above it.
+        stage.conversation.transcript.put(older: (1...100).map { block($0) }, hasMore: false)
+        try await settle(stage)
+        XCTAssertEqual(stage.top.row, before.row + 100)
+        XCTAssertEqual(stage.top.away, before.away, accuracy: 0.6)
+        XCTAssertEqual(stage.conversation.transcript.rows[stage.top.row].id, id)
+        stage.reading.goToEnd()
+        XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
+        XCTAssertEqual(stage.reading.new, 0)
+    }
+
+    func testAnotherWidthKeepsThePlace() async throws {
+        let stage = try await stage((1...200).map { block($0) })
+        stage.scroll(to: 6000)
+        let before = stage.top.row
+        stage.window.setContentSize(CGSize(width: 480, height: 700))
+        stage.window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(stage.top.row, before)
+        for row in [0, before, 199] {
+            let layout = Composer(width: 480 - 2 * Look.margin)
+                .lay(.init(row: stage.conversation.transcript.rows[row]))
+            XCTAssertEqual(stage.reader.table.rect(ofRow: row).height, layout.height)
+        }
+    }
+
+    func testTheQuestionIsPinnedWhileItsAnswerIsLong() async throws {
+        let long = String(repeating: "A paragraph of an answer.\n\n", count: 80)
+        let stage = try await stage([block(1, "Why is it so?\nReally"), block(2, long)])
+        XCTAssertEqual(stage.reading.pinned, "Why is it so?")
+        stage.reading.goToQuestion()
+        XCTAssertNil(stage.reading.pinned)
+        XCTAssertEqual(stage.top.row, 0)
+    }
+
+    func testTextIsSelectedAcrossRowsAndCopied() async throws {
+        let stage = try await stage([block(1, "A question"), block(2, "An **answer**")])
+        stage.reader.selectAll()
+        XCTAssert(stage.reader.hasSelection)
+        XCTAssertEqual(stage.reader.selection(), "A question\n\nAn answer")
+        XCTAssertEqual(stage.reader.selection(asMarkdown: true), "A question\n\nAn **answer**")
+        stage.reader.selectNothing()
+        XCTAssertNil(stage.reader.selection())
+    }
+
+    /// `SERVO_SPEED=1` measures it. Nothing is asserted, because a shared Mac varies too much.
+    func testSpeedWithManyMessages() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["SERVO_SPEED"] == nil)
+        let blocks = (1...10_000).map { block(UInt64($0)) }
+        let before = Self.memory()
+        let clock = ContinuousClock()
+        let began = clock.now
+        let stage = try await stage(blocks)
+        print("SPEED laid out 10,000 messages in", clock.now - began, "with 0.3 s of waiting")
+        let image = stage.reader.scroll.bitmapImageRepForCachingDisplay(
+            in: stage.reader.scroll.bounds)!
+        var steps: [Duration] = []
+        var y = stage.end
+        for _ in 0..<1500 {
+            y -= 90
+            steps.append(
+                clock.measure {
+                    stage.scroll(to: y)
+                    stage.reader.table.layoutSubtreeIfNeeded()
+                    stage.reader.scroll.cacheDisplay(in: stage.reader.scroll.bounds, to: image)
+                })
+            if steps.count % 60 == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        }
+        steps.sort()
+        print("SPEED a step of scrolling, all of it drawn: median", steps[750], "p99", steps[1485])
+        let live = block(20_002, "", live: true)
+        stage.reading.goToEnd()
+        stage.conversation.transcript.put(live)
+        let grows = clock.measure {
+            for _ in 0..<200 {
+                stage.conversation.transcript.grow(
+                    .init(add: "Some words of it. ", id: live.id, part: .markdown))
+            }
+        }
+        print("SPEED 200 pieces of a reply took in", grows)
+        print(
+            "SPEED memory", (Self.memory() - before) / 1_048_576, "MB more than", before / 1_048_576
+        )
+    }
+
+    private static func memory() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+    }
+}
+
+/// What SwiftUI draws, in a window that is never shown.
+@MainActor final class PanelTests: XCTestCase {
+    private func picture(_ name: String, _ size: CGSize, _ view: some View) async throws {
+        for dark in [true, false] {
+            let host = NSHostingView(
+                rootView: view.frame(width: size.width, height: size.height)
+                    .background(Color.base).foregroundStyle(Color.ink).tint(.accent))
+            let window = NSWindow(
+                contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
+                backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.contentView = host
+            window.layoutIfNeeded()
+            // The buttons of a card wait before they can be pressed.
+            try await Task.sleep(for: .milliseconds(700))
+            window.layoutIfNeeded()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            if let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] {
+                try image.representation(using: .png, properties: [:])!
+                    .write(
+                        to: URL(filePath: folder)
+                            .appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
+    private func conversation() -> (Desk, Conversation) {
+        let desk = Desk(folder: FileManager.default.temporaryDirectory)
+        return (desk, desk.newConversation(in: "/tmp/\(UUID().uuidString)/api"))
+    }
+
+    private struct Card: View {
+        let conversation: Conversation
+        let ask: Ask
+        @FocusState var isFocused: Bool
+
+        var body: some View {
+            AskCard(conversation: conversation, ask: ask, count: 3, focus: $isFocused)
+                .frame(width: 660)
+        }
+    }
+
+    private func permission(_ line: String) -> Ask {
+        let mark = Servo.PermissionItem(
+            cause: .mode(.init(mode: .manual, source: "/tmp/config.json")), end: 9, kind: .command,
+            start: 0, suggested: "git push *", verdict: .ask)
+        let block = Servo.Block(
+            id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
+            content: .permission(
+                .init(items: [mark], line: line, permissionId: Servo.PermissionId(rawValue: "p"))))
+        return Ask(block) { _ in
+            Servo.CommandBlock(
+                command: line, description: "Push the branch to GitHub", ran: .waiting)
+        }!
+    }
+
+    func testCards() async throws {
+        let (_, it) = conversation()
+        try await picture(
+            "card-permission", CGSize(width: 720, height: 230),
+            Card(conversation: it, ask: permission("git push origin main --force-with-lease")))
+        let long = (1...40).map { "echo line \($0) of a long command" }.joined(separator: "\n")
+        try await picture(
+            "card-long", CGSize(width: 720, height: 420),
+            Card(conversation: it, ask: permission(long)))
+        let question = Servo.Block(
+            id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
+            content: .question(
+                .init(
+                    callId: Servo.CallId(rawValue: "c"),
+                    choices: ["PostgreSQL, which the other services use", "SQLite"],
+                    question: "Which database should the limiter use?",
+                    questionId: Servo.QuestionId(rawValue: "q"))))
+        try await picture(
+            "card-question", CGSize(width: 720, height: 260),
+            Card(conversation: it, ask: Ask(question) { _ in nil }!))
+        try await picture(
+            "card-trust", CGSize(width: 720, height: 280),
+            NeedCard(
+                conversation: it,
+                need: .trust(
+                    digest: "d", root: "/Users/me/api",
+                    files: [".servo.json", ".servo/agents/a.md"],
+                    keys: ["mcp_servers"])
+            ).frame(width: 660))
+    }
+
+    func testANewSession() async throws {
+        let (desk, it) = conversation()
+        let place = Place(desk)
+        place.new(in: it.root)
+        try await picture(
+            "new-session", CGSize(width: 860, height: 560),
+            SessionView(conversation: it, place: place, desk: desk))
+        it.draft = "Add a rate limiter.\nKeep it small.\nAnd test it."
+        try await picture(
+            "new-session-typed", CGSize(width: 860, height: 560),
+            SessionView(conversation: it, place: place, desk: desk))
+    }
+
+    func testTheSidebar() async throws {
+        let desk = Desk(folder: FileManager.default.temporaryDirectory)
+        func item(_ name: String, _ mark: Sidebar.Mark?, _ line: String? = nil) -> Sidebar.Item {
+            Sidebar.Item(
+                id: Servo.SessionId(rawValue: name), name: name, mark: mark, line: line, used: .now)
+        }
+        desk.show(groups: [
+            .init(
+                id: "/Users/me/api", name: "Public API", isMissing: false,
+                items: [
+                    item("Rate limiter", .working),
+                    item("Fix the flaky login test that fails about once a day", .finished),
+                    item("Export as CSV", .needsYou, "Run a command: git push"),
+                    item("Upgrade the packages", .failed), item("Docs", nil),
+                ], more: 12, needsYou: true),
+            .init(
+                id: "/Users/me/billing", name: "Billing", isMissing: false, items: [], more: 0,
+                needsYou: false),
+        ])
+        try await picture(
+            "sidebar", CGSize(width: 264, height: 400), SidebarView(desk: desk, place: Place(desk)))
+    }
+}

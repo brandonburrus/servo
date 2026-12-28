@@ -64,6 +64,9 @@ nonisolated enum Look {
     }
 
     /// Attributes for lines of `height`, with the text in their middle.
+    ///
+    /// Text stands at the bottom of a line that is higher than its font, and a baseline offset
+    /// takes its size from the height of the line, so ``TextBox`` lifts it.
     static func attributes(
         _ font: NSFont, _ color: NSColor, height: CGFloat, breaking: NSLineBreakMode? = nil
     ) -> [NSAttributedString.Key: Any] {
@@ -74,7 +77,7 @@ nonisolated enum Look {
         let own = font.ascender - font.descender + font.leading
         return [
             .font: font, .foregroundColor: color, .paragraphStyle: style,
-            .baselineOffset: max(height - own, 0) / 2,
+            .servoLift: max(height - own, 0).rounded() / 2,
         ]
     }
 

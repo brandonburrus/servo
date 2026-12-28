@@ -2,8 +2,8 @@ import Foundation
 import ServoProtocol
 
 /// Something that waits for the owner, as its card shows it.
-public struct Ask: Identifiable, Equatable, Sendable {
-    public struct Choice: Identifiable, Equatable, Sendable {
+public struct Ask: Identifiable, Hashable, Sendable {
+    public struct Choice: Identifiable, Hashable, Sendable {
         public enum Kind: Sendable { case no, always, session, once }
 
         public var kind: Kind
@@ -15,7 +15,7 @@ public struct Ask: Identifiable, Equatable, Sendable {
     }
 
     /// A question of the model.
-    public struct Question: Equatable, Sendable {
+    public struct Question: Hashable, Sendable {
         public var id: Servo.QuestionId
         public var choices: [String]
         public var takesSeveral: Bool

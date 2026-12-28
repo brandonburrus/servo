@@ -295,7 +295,7 @@ public struct Colored: Equatable, Sendable {
     public var spans: [Span]
 
     /// Read what highlight.js wrote: the code, escaped, with a `span` around each part.
-    init(html: String) {
+    public init(html: String) {
         var spans: [Span] = []
         var at = 0
         var kinds: [Kind?] = []

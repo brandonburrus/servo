@@ -246,11 +246,11 @@ final class Reader: NSObject {
     }
 
     /// Measure `rows` away from the main thread, and keep the layouts of the last ones.
-    private func measure(_ rows: [Row], then: @escaping () -> Void) {
+    private func measure(_ rows: [Row], then: @escaping @MainActor () -> Void) {
         isMeasuring = true
         let width = width
         let inputs = rows.map { (input($0), extras[$0.id, default: 0]) }
-        measuring.async {
+        measuring.async { [weak self] in
             let composer = Composer(width: width)
             // Text is drawn a piece at a time, so this shares the machine with what scrolls.
             var layouts: [RowLayout] = []
@@ -492,7 +492,12 @@ final class Reader: NSObject {
     }
 
     func copy(asMarkdown: Bool = false) {
-        guard let span else { return }
+        if let text = selection(asMarkdown: asMarkdown) { put(text) }
+    }
+
+    /// What is selected, or whole blocks as they were written.
+    func selection(asMarkdown: Bool = false) -> String? {
+        guard let span else { return nil }
         var parts: [String] = []
         for at in span.first.row...span.last.row {
             if asMarkdown, case .block(let block, _, _) = shown[at].content {
@@ -509,7 +514,7 @@ final class Reader: NSObject {
             let all = NSRange(location: 0, length: layout.length)
             parts.append(layout.text(in: NSIntersectionRange(selected(at), all)))
         }
-        put(parts.filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     private func put(_ text: String) {

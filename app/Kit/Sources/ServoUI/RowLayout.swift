@@ -57,7 +57,7 @@ nonisolated final class RowLayout: @unchecked Sendable {
     /// The code in it, with the colors it has so far.
     var codes: [NSAttributedString] = []
     /// Text that is not selected with the rest, such as the markers of a list.
-    var marks: [(text: NSAttributedString, origin: CGPoint)] = []
+    var marks: [(box: TextBox, origin: CGPoint)] = []
     var width: CGFloat = 0
 
     var length: Int { pieces.last.map { $0.start + $0.box.length } ?? 0 }
@@ -511,8 +511,8 @@ nonisolated struct Composer {
             let mark = NSAttributedString(
                 string: marker,
                 attributes: Look.attributes(Look.text(size), Look.dim, height: height))
-            let wide = mark.size().width.rounded(.up)
-            layout.marks.append((mark, CGPoint(x: x - max(wide + 6, 16), y: y)))
+            let box = TextBox(mark, width: 200)
+            layout.marks.append((box, CGPoint(x: x - max(box.size.width + 6, 16), y: y)))
         }
 
         private mutating func write(
@@ -537,6 +537,11 @@ nonisolated struct Composer {
                 if look.isCode {
                     own = Look.mono(font.pointSize - 1.5, bold: look.isStrong)
                     chips.append(range)
+                    // Room for its ground, so that it doesn't touch what is beside it.
+                    for at in [range.location - 1, NSMaxRange(range) - 1] where at >= 0 {
+                        text.addAttribute(
+                            .kern, value: TextBox.chipGap, range: NSRange(location: at, length: 1))
+                    }
                 } else if look.isStrong || look.isEmphasized {
                     var traits = font.fontDescriptor.symbolicTraits
                     if look.isStrong { traits.insert(.bold) }
@@ -578,7 +583,7 @@ nonisolated struct Composer {
             let name = NSAttributedString(
                 string: language ?? "",
                 attributes: Look.attributes(Look.text(12), Look.dim, height: 18))
-            layout.marks.append((name, CGPoint(x: x + 14, y: y + 7)))
+            layout.marks.append((TextBox(name, width: left - 58), CGPoint(x: x + 14, y: y + 7)))
             layout.buttons.append(
                 .init(
                     rect: CGRect(x: x + left - 30, y: y + 5, width: 22, height: 22),

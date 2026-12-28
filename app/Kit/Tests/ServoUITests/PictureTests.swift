@@ -169,6 +169,55 @@ import XCTest
         }
     }
 
+    func testLinesAreAsHighAsTheyShouldBe() {
+        for (font, height) in [
+            (Look.text(15), 24.0), (Look.text(13), 20), (Look.mono(12.5), 20),
+            (Look.text(19, weight: .semibold), 27),
+        ] {
+            let look = Look.attributes(font, Look.ink, height: height)
+            let box = TextBox(
+                NSAttributedString(string: "Mon\nMon\nMon", attributes: look), width: 300)
+            XCTAssertEqual(box.size.height, 3 * height)
+            // The capital letter of the second line is in the middle of it.
+            let capital = ink(of: box).filter { $0 > height && $0 < 2 * height }
+            XCTAssertEqual(
+                (capital.min()! + capital.max()!) / 2, height * 1.5, accuracy: 1.5, "\(font)")
+        }
+    }
+
+    /// The heights at which `box` draws something in its first six points.
+    private func ink(of box: TextBox) -> [CGFloat] {
+        let high = Int(box.size.height * 2)
+        let image = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 12, pixelsHigh: high, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0)!
+        let context = NSGraphicsContext(bitmapImageRep: image)!.cgContext
+        context.translateBy(x: 0, y: CGFloat(high))
+        context.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        box.draw(at: .zero, in: context, dirty: CGRect(origin: .zero, size: box.size))
+        NSGraphicsContext.restoreGraphicsState()
+        return (0..<high).filter { y in
+            (0..<12).contains { image.colorAt(x: $0, y: y)!.alphaComponent > 0.5 }
+        }.map { CGFloat($0) / 2 }
+    }
+
+    func testTheGroundOfCodeIsAsWideEverywhere() {
+        let code = NSAttributedString(string: "burst", attributes: [.font: Look.mono(13.5)])
+        let wide = code.size().width + 2 * TextBox.chipRoom
+        for text in ["`burst`", "`burst`, now", "now `burst`", "now `burst` then", "(`burst`)"] {
+            let transcript = Transcript()
+            transcript.replay([block(1, .reply(.init(markdown: text)))])
+            let box = Composer(width: 640).lay(.init(row: transcript.rows[0])).pieces[0].box
+            let grounds = box.grounds(of: box.chips[0])
+            XCTAssertEqual(grounds.count, 1, text)
+            XCTAssertEqual(grounds[0].width, wide, accuracy: 0.1, text)
+            XCTAssertEqual(grounds[0].midY, 12, text)
+        }
+    }
+
     func testTheSameTextIsLaidOnce() {
         let composer = Composer(width: 640)
         func row(_ text: String) -> Row {

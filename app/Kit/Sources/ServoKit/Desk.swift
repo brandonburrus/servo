@@ -140,6 +140,12 @@ import ServoProtocol
         if next != groups { groups = next }
     }
 
+    /// Show `groups` without a Servo, for a picture.
+    func show(groups: [Sidebar.Group]) {
+        self.groups = groups
+        isListed = true
+    }
+
     /// Show every session of a workspace, or its latest.
     public func toggleWhole(_ root: String) {
         if whole.remove(root) == nil { whole.insert(root) }
