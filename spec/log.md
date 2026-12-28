@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- A sandboxed command can [show a notification](tech/executors.md) with `osascript`, by owner decision
+  ([ADR-0141](adr/0141-a-sandboxed-command-can-show-a-notification.md)). One more service is open to it. Those that steer other apps stay closed, which is now tested.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

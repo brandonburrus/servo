@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Notifications from sandboxed commands on macOS.** `osascript -e 'display
+  notification ...'` works in the sandbox, so an automation can tell you something
+  in its own words.
+
 ## [0.23.0] - 2026-12-28
 
 ### Added

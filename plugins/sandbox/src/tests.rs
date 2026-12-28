@@ -102,7 +102,7 @@ fn profile_denies_by_default_and_allows_the_broker_on_localhost() {
 }
 
 #[test]
-fn profile_allows_only_the_services_commands_need_and_not_the_pasteboard_or_keychain() {
+fn profile_allows_only_the_services_commands_need_and_none_that_acts_for_them() {
     let rendered = profile(policy(NetworkMode::Off, &[], &[]), None);
     assert!(rendered.contains("(allow mach-lookup\n"), "{rendered}");
     assert!(!rendered.contains("(allow mach-lookup)\n"), "{rendered}");
@@ -116,6 +116,9 @@ fn profile_allows_only_the_services_commands_need_and_not_the_pasteboard_or_keyc
         "com.apple.pasteboard.1",
         "com.apple.securityd",
         "com.apple.SecurityServer",
+        "com.apple.coreservices.appleevents",
+        "com.apple.coreservices.launchservicesd",
+        "appleevent-send",
     ] {
         assert!(!rendered.contains(forbidden), "{rendered}");
     }
