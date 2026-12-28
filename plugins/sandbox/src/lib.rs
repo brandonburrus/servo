@@ -110,6 +110,10 @@ impl ExecutorFactory for MacosExecutorFactory {
         true
     }
 
+    fn enforces_read_scope(&self) -> bool {
+        true
+    }
+
     fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>> {
         validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
@@ -461,6 +465,9 @@ impl Executor for MacosExecutor {
     }
 
     fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
+        if self.profile.layout.only.is_some() {
+            return None;
+        }
         let grant = narrow_grant(
             &Rules {
                 writable: &self.profile.layout.writable,
@@ -483,7 +490,7 @@ impl Executor for MacosExecutor {
             None => None,
             Some(Grant::Capabilities(capabilities)) => Some(capabilities),
             // Nobody can lift read-only, so a session held to it stays confined.
-            Some(Grant::Unsandboxed) if !self.read_only => {
+            Some(Grant::Unsandboxed) if !self.read_only && self.profile.layout.only.is_none() => {
                 let child = self.inner.spawn(spec)?;
                 self.grants.fetch_add(1, Ordering::Relaxed);
                 return Ok(child);

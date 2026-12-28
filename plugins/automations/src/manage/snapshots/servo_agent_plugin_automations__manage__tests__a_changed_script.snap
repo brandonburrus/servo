@@ -1,0 +1,20 @@
+---
+source: plugins/automations/src/manage/tests.rs
+expression: different
+---
+Proposed change › news
+Tell me when a price falls below 40
+
+What is different
+  news.md
+        every: 15m
+  -     hosts: [a.example]
+  +     hosts: [a.example, b.example]
+        secrets: [shop-token]
+  prices.py
+    for price in prices:
+  -     if price < 40:
+  +     if price < 35:
+            print(price)
+  What runs prices.py changed. It is Homebrew python@3.15 now.
+  The version you approved on Dec 28 runs until you turn this one on.

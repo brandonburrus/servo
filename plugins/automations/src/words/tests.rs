@@ -16,7 +16,14 @@ fn page(more: &str, outlook: Option<&RunOutlook>) -> String {
     let now = clock(NOW);
     let home = PathBuf::from("/home/me");
     let automation = read(more, "Read it.\n\nThen tell me.");
-    let parts = sections(&automation, outlook, Some(&home), now.timestamp(), &now);
+    let parts = sections(
+        &automation,
+        &[],
+        outlook,
+        Some(&home),
+        now.timestamp(),
+        &now,
+    );
     printed(&parts, &uncolored)
 }
 

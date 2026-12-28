@@ -231,7 +231,11 @@ fn part(line: QuestionLine) -> PagePart {
             value,
             tone: if warns { Role::Warn } else { Role::Prose },
         },
-        QuestionLine::Text { text } => PagePart::text(text),
+        QuestionLine::Text { text, language } => PagePart::Text {
+            text,
+            marker: None,
+            language,
+        },
         QuestionLine::Note { text } => PagePart::note(text),
         // What this version does not know is said to be missing, and never left out.
         _ => PagePart::Field {

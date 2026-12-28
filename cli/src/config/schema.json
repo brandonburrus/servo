@@ -246,7 +246,7 @@
     },
     "automations": {
       "additionalProperties": false,
-      "description": "Starts tasks by itself at set times, and adds /automation.",
+      "description": "Starts tasks by itself, at set times or when something new turns up, and adds /automation.",
       "properties": {
         "day_cost": {
           "default": 25,

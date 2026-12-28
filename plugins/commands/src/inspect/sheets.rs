@@ -1180,10 +1180,7 @@ fn all_records(step: &InspectedStep) -> impl Iterator<Item = PagePart> + '_ {
 /// written.
 fn problem(log: &Log) -> Option<PagePart> {
     let why = log.unread.as_ref()?;
-    Some(PagePart::Text {
-        text: format!("Problem with the log: {why}"),
-        marker: None,
-    })
+    Some(PagePart::text(format!("Problem with the log: {why}")))
 }
 
 pub(super) fn toned(text: impl Into<String>, tone: Role) -> PagePart {

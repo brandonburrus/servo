@@ -5317,7 +5317,7 @@ fn a_question_with_a_page_has_the_screen_until_it_is_answered() {
         "Tell me which new issues need me",
         vec![
             QuestionSection::new("When", when),
-            QuestionSection::new("Task", vec![QuestionLine::Text { text }]),
+            QuestionSection::new("Task", vec![QuestionLine::text(text)]),
             QuestionSection::new("What it may do", may),
         ],
     );

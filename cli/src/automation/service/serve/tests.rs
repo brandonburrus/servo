@@ -2,8 +2,8 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest, RunStatus, SessionId,
-    StartRun,
+    CheckScript, Checked, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest,
+    RunStatus, Runner, SeenSession, SessionId, StartRun,
 };
 
 use super::*;
@@ -35,6 +35,23 @@ impl RunHost for Host {
 
     fn glance(&self, _session: &SessionId) -> RunGlance {
         RunGlance::Over
+    }
+
+    async fn sessions(
+        &self,
+        _cwd: &Path,
+        _since: std::time::SystemTime,
+        _known: &[SessionId],
+    ) -> Result<Vec<SeenSession>> {
+        unreachable!("the program does it")
+    }
+
+    async fn runner(&self, _line: &str, _cwd: &Path) -> Result<Runner> {
+        unreachable!("no automation here has a script")
+    }
+
+    async fn check(&self, _check: CheckScript) -> Result<Checked> {
+        unreachable!("the program does it")
     }
 
     async fn stop(&self, _session: &SessionId) -> Result<()> {
