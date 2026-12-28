@@ -108,7 +108,6 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F193](roadmap/open/e10-release.md) | Releases without the owner's machine | P2 |  | `F75` |
 | [F198](roadmap/open/e05-plugins.md) | Remove `agent run` | P2 |  |  |
 | [F201](roadmap/open/e03-tui.md) | Title row branch stays current | P2 |  |  |
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
@@ -143,7 +142,7 @@ Every open feature, by priority, with deferred ones last:
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
-| [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
+| [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F131](roadmap/open/e05-plugins.md) | Memory | P4 | M19 | `F166`, `F184` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
@@ -181,7 +180,7 @@ Each count links to the file that holds those features:
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [7](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [2](roadmap/open/e10-release.md) | [8](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
