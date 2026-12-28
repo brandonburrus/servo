@@ -1023,6 +1023,7 @@ fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
         "Some text\n\n<div>\nhtml\n</div>\n\nAfter html.\n",
         "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter table.\n",
         "Claimed[^1].\n\n[^1]: Source.\n\nAfter the note.\n",
+        "Intro.\n\n````\nfirst\n```` not the end\nlast\n````\n\n```\nmore\n```\nend\n",
     ];
     let chrome = chrome();
     let base = Style::new().add_modifier(Modifier::ITALIC);
@@ -1067,14 +1068,14 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
         first.len(),
         "the blank-ended block became stable"
     );
-    let prefix_len = state.prefix.len();
+    let settled = state.settled;
     let prefix_end = state.prefix_end;
     let before = state.parsed_bytes;
 
     let third = format!("{second}fourth paragraph\n");
     let _ = cache.render(&third, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
-    assert_eq!(state.prefix.len(), prefix_len);
+    assert_eq!(state.settled, settled);
     assert_eq!(state.prefix_end, prefix_end);
     assert!(
         state.parsed_bytes - before < third.len() - second.len() + 32,
@@ -1367,4 +1368,47 @@ fn a_diagram_takes_the_same_rows_with_and_without_its_colours() {
         text(&super::render(DIAGRAM, 60, plain)),
         text(&render(DIAGRAM, 60))
     );
+}
+
+#[test]
+fn a_diagram_has_the_tone_of_each_part_and_none_without_colour() {
+    let source = "```mermaid\nflowchart LR\n  A[Push] --> B{Pass?}\n```";
+    let tone = |lines: &[Line<'static>], words: &str| {
+        lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content.contains(words))
+            .expect("the words")
+            .style
+    };
+
+    let lines = render(source, 60);
+    assert_eq!(tone(&lines, "Push"), chrome().steer);
+    assert_eq!(tone(&lines, "Pass?"), chrome().warn);
+    assert_eq!(tone(&lines, "▶"), chrome().dim);
+
+    let plain = super::render(source, 60, chrome().monochrome());
+    assert_eq!(tone(&plain, "Pass?"), Style::new());
+}
+
+#[test]
+fn a_bar_under_another_of_its_tone_is_a_little_darker_where_the_terminal_can_show_it() {
+    let source = "```mermaid\nsankey\na,b,5\na,c,5\n```";
+    let bars = |chrome: Chrome| -> Vec<Option<Color>> {
+        let lines = super::render(source, 60, chrome);
+        let spans = lines.iter().flat_map(|line| &line.spans);
+        spans
+            .filter(|span| span.content.contains('█'))
+            .map(|span| span.style.fg)
+            .collect()
+    };
+
+    let exact = bars(chrome());
+    assert_eq!(exact[0], chrome().steer.fg);
+    assert_ne!(exact[0], exact[1]);
+    let slots = Chrome {
+        steer: Style::new().fg(Color::LightBlue),
+        ..chrome()
+    };
+    assert_eq!(bars(slots), [Some(Color::LightBlue); 2]);
 }

@@ -5,11 +5,13 @@
 
 /// Project configuration file at a repository root and its ancestors.
 pub const PROJECT_FILE: &str = ".servo.json";
+/// Where a project has settings for the Zed editor, which can name MCP servers to start.
+pub const EDITOR_SETTINGS_FILE: &str = ".zed/settings.json";
 /// The MCP servers that Claude Code keeps at a project's root, which Servo reads too.
 pub const PROJECT_MCP_FILE: &str = ".mcp.json";
-/// The files of a project that can name programs Servo starts outside the sandbox, so no
-/// command in it writes them, wherever they are.
-pub const PROJECT_FILES: [&str; 2] = [PROJECT_FILE, PROJECT_MCP_FILE];
+/// The files of a project that can name programs Servo starts outside the sandbox, by
+/// themselves or through an editor, so no command in it writes them, wherever they are.
+pub const PROJECT_FILES: [&str; 3] = [PROJECT_FILE, PROJECT_MCP_FILE, EDITOR_SETTINGS_FILE];
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
 /// Where a start last found the trust files of each project, in the servo home.
@@ -34,6 +36,8 @@ pub const GRANTS_FILE: &str = "grants.json";
 pub const SERVO_HOME_DIR: &str = ".servo";
 /// User themes under the servo home.
 pub const THEMES_DIR: &str = "themes";
+/// The folders of chats, each named after its session, under the servo home.
+pub const CHATS_DIR: &str = "app/chats";
 /// Where worktrees go under the servo home when `worktree.root` is unset.
 pub const WORKTREES_DIR: &str = "worktrees";
 /// Session state under the servo home.

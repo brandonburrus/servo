@@ -8,6 +8,7 @@ use super::*;
 use crate::events::DiscardEvents;
 use crate::title::TITLE_CHARS;
 
+mod chats;
 mod deleting;
 mod ending;
 mod keeping;
@@ -174,6 +175,8 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            source: None,
+            chat: false,
         },
     )
 }
@@ -4301,6 +4304,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         text: "first".to_owned(),
         attachments: Vec::new(),
         expand: Vec::new(),
+        excerpts: Vec::new(),
         steering: false,
         front: false,
         from: None,
@@ -5487,5 +5491,71 @@ fn a_saved_output_is_opened_only_from_the_sessions_own_folder() {
         let link = outputs.join("bash-3.txt");
         std::os::unix::fs::symlink(home.path().join("bash-2.txt"), &link).expect("a link");
         read(&link).expect_err("it leads elsewhere");
+    }
+}
+
+/// Events are read straight from their line. The way through a JSON value reads what
+/// older versions wrote too, and the two must agree on every record of every version.
+#[test]
+fn a_line_read_directly_is_the_event_read_through_a_value() {
+    let logs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/logs");
+    let mut lines = 0;
+    for log in fs::read_dir(logs).expect("the logs of earlier versions") {
+        let text = fs::read_to_string(log.expect("a log").path()).expect("a log");
+        for line in text.lines() {
+            let direct = servo_agent_sdk::protocol::Logged::parse_line(line.as_bytes());
+            let value: Event = serde_json::from_str(line).expect("an event");
+            assert_eq!(direct.expect("an event").into_event(), value);
+            lines += 1;
+        }
+    }
+    assert!(lines > 100, "{lines}");
+}
+
+/// Lines are parsed on several threads once there are many, and nothing of it shows.
+#[test]
+fn a_long_log_is_read_in_order_up_to_its_first_wrong_line() {
+    let line = |seq: usize, text: &str| {
+        let said = CommittedPayload::SteerRefused {
+            turn_id: text.to_owned().into(),
+        };
+        let event = Event::committed(seq as u64, "2026-12-28T10:00:00.000Z", said);
+        serde_json::to_string(&event).expect("an event") + "\n"
+    };
+    let long = "x".repeat(20_000);
+    let mut log: Vec<String> = (1..=900).map(|seq| line(seq, &long)).collect();
+    log.push(line(901, "short"));
+    let read = parse_log(Path::new("log"), log.concat().as_bytes(), true).expect("a log");
+    let seqs: Vec<_> = read.events.iter().filter_map(Event::seq).collect();
+    assert_eq!(seqs, (1..=901).collect::<Vec<_>>());
+    assert_eq!(read.good, log.concat().len() as u64);
+    assert_eq!(read.lines.len(), 901);
+
+    // The first is named, whichever thread is done first.
+    log[700] = "{}\n".to_owned();
+    log[650] = line(3, "again");
+    let wrong = parse_log(Path::new("log"), log.concat().as_bytes(), false);
+    let wrong = wrong.err().expect("a corrupt log").to_string();
+    assert!(wrong.contains("line 651: seq 3 follows 650"), "{wrong}");
+}
+
+/// What an agent spends is part of what the session above it may, so its copy of that
+/// session's log says nothing of a budget.
+#[test]
+fn a_persons_fork_has_the_budget_its_source_had_last() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    let last = store.committed(&source).expect("the log").len() as u64;
+    let budget = |offset: u64, cost_micros| {
+        let payload = CommittedPayload::BudgetChanged { cost_micros };
+        Event::committed(last + offset, "2026-12-09T10:00:09.000Z", payload)
+    };
+    append(&dir, &jsonl(&[budget(1, Some(9)), budget(2, Some(4))]));
+
+    let once = store.fork(&source, Some(1)).expect("a fork");
+    let twice = store.fork(&once.id, None).expect("a fork of it");
+    for forked in [once.id, twice.id] {
+        let events = store.committed(&forked).expect("its log");
+        assert_eq!(crate::spending::chosen(&events), Some(Some(4)));
     }
 }

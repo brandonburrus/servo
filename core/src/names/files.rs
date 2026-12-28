@@ -6,7 +6,7 @@ use super::MESSAGE_LIMIT;
 
 /// The most one file may be, in bytes. A mention is for a file read in full, and a
 /// file past this is one the model should be reading in pieces with a command.
-const FILE_LIMIT: u64 = 256 * 1024;
+pub(super) const FILE_LIMIT: u64 = 256 * 1024;
 
 /// How much of a file is looked at to decide it is text.
 const SNIFF: usize = 8 * 1024;
@@ -90,10 +90,40 @@ pub(super) fn open(
     path: &str,
     protected: &[PathBuf],
 ) -> Result<(PathBuf, String, String), Refused> {
+    open_within(root, path, protected, FILE_LIMIT)
+}
+
+/// [`open`] for a file of at most `most` bytes.
+pub(super) fn open_within(
+    root: &Path,
+    path: &str,
+    protected: &[PathBuf],
+    most: u64,
+) -> Result<(PathBuf, String, String), Refused> {
     let canonical = root
         .join(path)
         .canonicalize()
         .map_err(|_| Refused::Missing)?;
+    let label = allowed(root, &canonical, protected)?;
+    let (file, body) = read(&canonical, most)?;
+    // The path has to lead where it did when it was checked, to the file that was
+    // read: a swap that was undone before this point still shows in which file is
+    // there now.
+    if root.join(path).canonicalize().ok().as_deref() != Some(canonical.as_path())
+        || !same_file(&file, &canonical)
+    {
+        return Err(Refused::Changed);
+    }
+    Ok((canonical, label, body))
+}
+
+/// How the transcript names the file at `canonical`, a path with no links in it, if it may
+/// be read.
+pub(super) fn allowed(
+    root: &Path,
+    canonical: &Path,
+    protected: &[PathBuf],
+) -> Result<String, Refused> {
     let Ok(relative) = canonical.strip_prefix(root) else {
         return Err(Refused::Outside);
     };
@@ -106,20 +136,11 @@ pub(super) fn open(
     if label.contains(['"', '<', '>', '\n', '\r']) {
         return Err(Refused::Name);
     }
-    let (file, body) = read(&canonical)?;
-    // The path has to lead where it did when it was checked, to the file that was
-    // read: a swap that was undone before this point still shows in which file is
-    // there now.
-    if root.join(path).canonicalize().ok().as_deref() != Some(canonical.as_path())
-        || !same_file(&file, &canonical)
-    {
-        return Err(Refused::Changed);
-    }
-    Ok((canonical, label, body))
+    Ok(label)
 }
 
-/// The text of the file at `canonical`, opened once and bounded.
-pub(super) fn read(canonical: &Path) -> Result<(std::fs::Metadata, String), Refused> {
+/// The text of the file at `canonical`, opened once and at most `most` bytes of it.
+pub(super) fn read(canonical: &Path, most: u64) -> Result<(std::fs::Metadata, String), Refused> {
     use std::io::Read;
     #[cfg(unix)]
     let mut file = pinned(canonical).map_err(|_| Refused::Changed)?;
@@ -132,16 +153,16 @@ pub(super) fn read(canonical: &Path) -> Result<(std::fs::Metadata, String), Refu
     if !meta.is_file() {
         return Err(Refused::NotText);
     }
-    if meta.len() > FILE_LIMIT {
+    if meta.len() > most {
         return Err(Refused::Large(meta.len()));
     }
     let mut bytes = Vec::new();
     (&mut file)
-        .take(FILE_LIMIT + 1)
+        .take(most + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| Refused::Missing)?;
     // A file that grew past its size when it was looked at is over the limit too.
-    if bytes.len() as u64 > FILE_LIMIT {
+    if bytes.len() as u64 > most {
         return Err(Refused::Large(bytes.len() as u64));
     }
     if bytes[..bytes.len().min(SNIFF)].contains(&0) {

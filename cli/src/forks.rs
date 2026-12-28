@@ -10,7 +10,7 @@ pub(crate) mod take;
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_core::{ForkPlace, ForkPoint, SessionStore, StoreError};
+use servo_agent_core::{ForkPlace, ForkPoint, SessionStore, StoreError, is_chat};
 use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
 use servo_agent_plugin_worktree::git::{Checkout, agent};
 use servo_agent_sdk::protocol::{EventPayload, ForkWorkspace, ForkedFiles};
@@ -92,6 +92,9 @@ impl<'a> Asked<'a> {
             .store
             .fork_placed(self.source, self.opts.turn, |id, point| {
                 turns.clone_from(&point.turns);
+                if is_chat(&point.cwd, self.source) {
+                    return Ok(Some(self.chat(id, point)?));
+                }
                 match self.place(id, point, &mut made, &mut notes)? {
                     Ok(place) => return Ok(Some(place)),
                     Err(None) => {}
@@ -122,6 +125,21 @@ impl<'a> Asked<'a> {
         }
     }
 
+    /// The folder of its own that the fork `id` of a chat gets, with a copy of the files.
+    fn chat(&self, id: &SessionId, point: &ForkPoint) -> Result<ForkPlace, Unforked> {
+        if self.opts.here || self.opts.files == Some(ForkFiles::Turn) {
+            return Err(Unforked(Fail::new(
+                "a fork of a chat has a folder of its own, with the files as they are now",
+                "leave out --here and --files",
+            )));
+        }
+        let folder = self.store.fork_chat(id, Path::new(&point.cwd))?;
+        Ok(ForkPlace {
+            cwd: folder.display().to_string(),
+            workspace: ForkWorkspace::here(point.cwd.as_str()),
+        })
+    }
+
     /// What has to be chosen before [`fork`](Self::fork).
     pub(crate) fn start(&self) -> Result<ForkStart, Fail> {
         let point = self
@@ -129,7 +147,8 @@ impl<'a> Asked<'a> {
             .fork_point(self.source, self.opts.turn)
             .map_err(sessions::fail)?;
         let start = ForkStart::new(point.turn);
-        if self.opts.here || self.opts.files.is_some() || !point.went_on {
+        let decided = self.opts.here || self.opts.files.is_some();
+        if decided || !point.went_on || is_chat(&point.cwd, self.source) {
             return Ok(start);
         }
         // Without a worktree of its own it has the files as they are, whichever turn it is.

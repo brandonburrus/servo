@@ -35,6 +35,10 @@ impl SlashCommand for Fork {
         "Try another direction in a copy of this session, in a worktree of its own"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn usage(&self) -> &str {
         "[turn] [--here] [--files turn|now] | take [session] [--undo]"
     }

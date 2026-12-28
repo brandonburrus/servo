@@ -6,6 +6,7 @@
 //! keeps one record per model request; counting and pricing belong to the caller, so
 //! a report over stored sessions can reuse it unchanged.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use serde_json::Value;
 use servo_agent_sdk::counts_as_request;
 use servo_agent_sdk::kept::{KeptRequest, KeptUsage};
 use servo_agent_sdk::protocol::{
-    CacheTtl, EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage,
+    CacheTtl, EVENT_SCHEMA_VERSION, Event, EventPayload, Logged, ReqId, TurnId, Usage,
 };
 
 use crate::usage::Day;
@@ -253,11 +254,15 @@ impl Line<'_> {
     }
 
     pub(crate) fn event(&self) -> Result<Event, LedgerError> {
-        serde_json::from_slice(self.bytes).map_err(|error| LedgerError::Line {
+        event_of(self.bytes).map_err(|error| LedgerError::Line {
             line: self.number,
             reason: error.to_string(),
         })
     }
+}
+
+fn event_of(line: &[u8]) -> Result<Event, serde_json::Error> {
+    Logged::parse_line(line).map(Logged::into_event)
 }
 
 struct Parser {
@@ -289,56 +294,40 @@ impl Parser {
         /// used record with no time. Everything else is ignored without allocating it,
         /// so a tool result's payload is not retained just to be dropped.
         #[derive(serde::Deserialize)]
-        struct Header {
-            #[serde(rename = "type")]
-            kind: Option<String>,
+        struct Header<'a> {
+            #[serde(borrow, rename = "type")]
+            kind: Option<Cow<'a, str>>,
             ts: Option<Value>,
         }
         let bad = |reason: String| LedgerError::Line {
             line: line_no,
             reason,
         };
-        let scanned = fast_kind(line);
-        let mut fallback_kind = None;
-        if !matches!(
-            scanned,
-            Some(kind) if USED.contains(&kind)
-        ) {
-            let header: Header =
-                serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
-            if matches!(
-                header.kind.as_deref(),
-                Some(kind) if USED.contains(&kind)
-            ) {
-                // The byte scan can miss an escaped spelling of a used type.
-                fallback_kind = header.kind;
-            } else {
-                // A resumed run writes new timestamps after records that lost theirs.
-                // Those later records cannot supply the day for an undated request from
-                // before the resume, so fail closed at the boundary instead of borrowing
-                // a later one.
-                if header.kind.as_deref() == Some("session.resumed")
-                    && let Some(&(_, line)) = self.undated.first()
-                {
-                    return Err(LedgerError::Line {
-                        line,
-                        reason: "the request has no UTC timestamp".to_owned(),
-                    });
-                }
-                let header_day = header.ts.as_ref().and_then(Value::as_str).and_then(day_of);
-                if let Some(day) = header_day {
-                    self.last_day = Some(day.clone());
-                    for (index, _) in self.undated.drain(..) {
-                        self.ledger.requests[index].day = day.clone();
-                    }
-                }
-                return Ok(());
+        let header: Header<'_> =
+            serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
+        if !header.kind.as_deref().is_some_and(|it| USED.contains(&it)) {
+            // A resumed run writes new timestamps after records that lost theirs.
+            // Those later records cannot supply the day for an undated request from
+            // before the resume, so fail closed at the boundary instead of borrowing
+            // a later one.
+            if header.kind.as_deref() == Some("session.resumed")
+                && let Some(&(_, line)) = self.undated.first()
+            {
+                return Err(LedgerError::Line {
+                    line,
+                    reason: "the request has no UTC timestamp".to_owned(),
+                });
             }
+            let header_day = header.ts.as_ref().and_then(Value::as_str).and_then(day_of);
+            if let Some(day) = header_day {
+                self.last_day = Some(day.clone());
+                for (index, _) in self.undated.drain(..) {
+                    self.ledger.requests[index].day = day.clone();
+                }
+            }
+            return Ok(());
         }
-        let _ = scanned.or(fallback_kind.as_deref());
-        // One parse reads both the envelope and the payload of a record this reader
-        // uses.
-        let event: Event = serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
+        let event = event_of(line).map_err(|error| bad(error.to_string()))?;
         if let Some(seq) = event.seq()
             && seq <= self.copied_through
         {
@@ -349,10 +338,7 @@ impl Parser {
             Some(ts) => Some(ts.to_owned()),
             // `Event::ts` reads `"ts": ""` as no time, but only a line with no
             // `ts` at all is undated: a time that was written must name a day.
-            None => serde_json::from_slice::<Header>(line)
-                .map_err(|error| bad(error.to_string()))?
-                .ts
-                .map(|_| String::new()),
+            None => header.ts.map(|_| String::new()),
         };
         let header_day = ts.as_deref().and_then(day_of);
         match event.payload {

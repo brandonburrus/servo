@@ -15,7 +15,9 @@ fn keys_are_named_as_the_owner_has_them() {
     configured(scratch.path(), r#"{"tui": {"key_names": "symbols"}}"#);
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("⇧Enter Newline");
+    // A key held with Shift is in words even so.
+    surface.wait_for("Shift+Enter Newline");
+    surface.wait_for("⌃O Browse");
     assert!(
         !surface.screen.text().contains("Ctrl+"),
         "{}",
@@ -25,7 +27,7 @@ fn keys_are_named_as_the_owner_has_them() {
     // A click on a key is that key, however it is named.
     surface.type_at("above");
     surface.wait_for("│ above");
-    surface.click("⇧Enter Newline");
+    surface.click("Shift+Enter Newline");
     surface.type_at("below");
     surface.wait_for("│ below");
     surface.type_at("\u{3}");
@@ -38,11 +40,11 @@ fn keys_are_named_as_the_owner_has_them() {
     surface.type_at("\u{1b}");
     surface.wait_for("/ to search");
     surface.type_at("\u{1b}");
-    surface.wait_for("⇧Enter Newline");
+    surface.wait_for("Shift+Enter Newline");
 
     configured(scratch.path(), r#"{"tui": {"key_names": "words"}}"#);
     surface.type_at("/reload\r");
-    surface.wait_for(SETTLED);
+    surface.wait_for("Ctrl+O Browse");
     leave_from(&mut surface, 0);
 }
 

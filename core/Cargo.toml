@@ -32,6 +32,7 @@ icu_normalizer.workspace = true
 ignore.workspace = true
 jiff.workspace = true
 jsonc-parser.workspace = true
+memchr.workspace = true
 nix = { workspace = true, features = ["signal", "process", "fs", "dir", "user"] }
 opentelemetry.workspace = true
 opentelemetry-http = { workspace = true, optional = true }

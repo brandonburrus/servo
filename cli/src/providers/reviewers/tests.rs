@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::providers::admin::Admin;
-use servo_agent_sdk::ProviderAdmin as _;
+use servo_agent_sdk::{ListedModel, ProviderAdmin as _};
 
 /// The reviewers a person with `config` and `env` is offered, whose commands `used` get.
 async fn offered(
@@ -22,10 +22,31 @@ async fn offered(
         let (name, value) = item.split_once('=').unwrap_or((item, "a-key"));
         sources = sources.with_env(name, value);
     }
+    list(&sources);
     let used: Vec<String> = used.iter().map(|&model| model.to_owned()).collect();
     let admin = Admin::reading(sources);
     let offered = admin.reviewers(&used, also).await.expect("it reads");
     offered.choices
+}
+
+/// OpenCode was asked for its models before.
+fn list(sources: &Sources) {
+    let endpoint = servo_agent_core::Endpoint {
+        api: "chat_completions".to_owned(),
+        base_url: "https://opencode.ai/inference/openai/v1".to_owned(),
+        key: servo_agent_core::KeySource::Env("OPENCODE_API_KEY".to_owned()),
+        extra_body: serde_json::Map::new(),
+        headers: BTreeMap::new(),
+    };
+    let decision = |id: &str| ListedModel::new(id).with_decides(true);
+    let models = vec![
+        ListedModel::new("chat"),
+        decision("jev-1.14"),
+        decision("jev-1.16"),
+        decision("gemini-decision-1"),
+    ];
+    let listing = servo_agent_core::ModelListing::new(Some(models), std::time::SystemTime::now());
+    servo_agent_core::keep_listing(&sources.env, &endpoint, &listing).expect("kept");
 }
 
 fn anthropic() -> Value {
@@ -121,6 +142,34 @@ async fn once_typesafe_is_set_up_its_own_entry_is_offered() {
     assert!(choices[0].setup.is_none(), "nothing is left to add");
     let decides = choices.iter().filter(|choice| choice.decides);
     assert_eq!(decides.count(), 1);
+}
+
+/// They are offered nowhere else, since none can hold a conversation.
+#[tokio::test]
+async fn what_a_provider_lists_for_decisions_is_offered_beside_the_newest_jev() {
+    let mut config = anthropic();
+    config["providers"]["zen"] = json!({"preset": "opencode", "api_key_env": "OPENCODE_API_KEY"});
+    let env = [KEY, "OPENCODE_API_KEY"];
+    let choices = offered(&config, &env, &["anthropic/large"], None).await;
+    let decides: Vec<&str> = choices
+        .iter()
+        .filter(|choice| choice.decides)
+        .map(|choice| &*choice.model)
+        .collect();
+    assert_eq!(
+        decides,
+        [
+            "typesafe/jev-1.16.0",
+            "zen/jev-1.16",
+            "zen/gemini-decision-1"
+        ]
+    );
+    let gemini = choices
+        .iter()
+        .find(|choice| choice.model == "zen/gemini-decision-1")
+        .expect("it is offered");
+    assert_eq!(gemini.receives, ["OpenCode", SOMEONE]);
+    assert_eq!(gemini.flag_above.as_deref(), Some("0.2"));
 }
 
 #[tokio::test]

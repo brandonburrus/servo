@@ -26,6 +26,10 @@ impl SlashCommand for Sandbox {
          - Takes no arguments"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     async fn run(
         &self,
         _args: &str,

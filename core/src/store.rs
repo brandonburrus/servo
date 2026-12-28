@@ -65,6 +65,7 @@ pub(crate) use servo_agent_sdk::{
 
 mod blobs;
 mod catalog;
+mod chats;
 mod codec;
 mod deleting;
 mod ending;
@@ -81,6 +82,7 @@ mod unsaved;
 
 pub(crate) use blobs::read_blob_in;
 use blobs::{blob_matches, blob_name, blob_path_in};
+pub use chats::{NewChat, chats_folder, copy_files, is_chat, is_in_chats};
 #[cfg(test)]
 use codec::RawRecords;
 #[cfg(feature = "fuzz")]

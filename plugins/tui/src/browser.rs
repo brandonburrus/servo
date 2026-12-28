@@ -184,6 +184,10 @@ pub(crate) struct Browser {
     told: Option<String>,
     /// What the last key or click asks the command to do.
     act: Option<PageAct>,
+    /// The rows the command changes now, by their IDs.
+    changes: Vec<String>,
+    /// How far the mark of those rows has turned, once the person has waited for a while.
+    turn: Option<u8>,
 
     held: Vec<Held>,
     /// What is said while there are no rows.
@@ -263,6 +267,8 @@ impl Browser {
             seek: Cell::new(false),
             told: None,
             act: None,
+            changes: Vec::new(),
+            turn: None,
             held: Vec::new(),
             tint: true,
             asked: HashSet::new(),
@@ -293,6 +299,8 @@ impl Browser {
         let mut to = Self::new(title, page, sheets);
         to.shape = Cell::new(self.shape.get());
         to.told = self.told.take();
+        to.changes = std::mem::take(&mut self.changes);
+        to.turn = self.turn;
         to.trail = std::mem::take(&mut self.trail);
         to.tint = self.tint;
         let old = std::mem::replace(self, to);
@@ -775,6 +783,25 @@ impl Browser {
     /// Say `text` where the keys that led to it are taught.
     pub(crate) fn tell(&mut self, text: String) {
         self.told = Some(one_line(&text));
+    }
+
+    /// The command begins on `act`. What the page itself offers changes none of its rows.
+    pub(crate) fn begin(&mut self, act: &PageAct) {
+        let rows = self.page.rows.iter().filter(|row| {
+            act.rows.contains(&row.id) && row.actions.iter().any(|action| action.id == act.action)
+        });
+        self.changes = rows.map(|row| row.id.clone()).collect();
+        self.turn = None;
+    }
+
+    /// Turn the mark of the rows that the command changes, or stop with `None`.
+    pub(crate) fn turn(&mut self, phase: Option<u8>) {
+        self.turn = phase;
+    }
+
+    /// How far the mark of `row` has turned, while the command changes it.
+    fn turning(&self, row: &BrowserRow) -> Option<u8> {
+        self.turn.filter(|_| self.changes.contains(&row.id))
     }
 
     pub(crate) fn told(&self) -> Option<&str> {

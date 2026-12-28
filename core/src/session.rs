@@ -22,9 +22,10 @@ use servo_agent_sdk::{
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
     ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OpeningText, OutputAnnotation,
     PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome,
-    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
-    ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
-    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, SessionSource,
+    Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition,
+    Transcript, TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -106,9 +107,9 @@ use crate::shell::{
     ShellState, Stop, applied_timeout,
 };
 use crate::side_request::Summarizer;
-use crate::spending::SessionSpending;
+use crate::spending::{Budget, SessionSpending};
 use crate::steer::{Accepted, Steering};
-use crate::store::TurnLock;
+use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
@@ -572,6 +573,8 @@ pub struct SessionSettings {
     pub depth: u8,
     /// The automation that starts it, when one does.
     pub automation: Option<AutomationRun>,
+    /// Where the session was started.
+    pub source: Option<SessionSource>,
     pub cwd: String,
     pub model: String,
     /// The configured endpoint name, e.g. `local`.
@@ -789,6 +792,12 @@ impl Identity {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Do `work` with no other record that waits for the identity written meanwhile.
+    pub(crate) fn in_order(&self, work: impl FnOnce()) {
+        let _settling = self.settling();
+        work();
+    }
+
     /// Whether the log holds the session's identity.
     #[must_use]
     pub fn written(&self) -> bool {
@@ -893,7 +902,7 @@ pub(crate) enum TurnOrigin {
         /// Why nobody could read the provider's key, if it waited for that.
         refused: Option<Error>,
         /// What they named in it.
-        names: Names,
+        names: Box<Names>,
         /// Where it came from, when these are not the owner's words.
         from: Option<String>,
         /// What they typed, when the message holds more than that.
@@ -3223,7 +3232,7 @@ impl Session {
             sent: None,
             queue_id: None,
             refused: None,
-            names: Names::default(),
+            names: Box::default(),
             from: None,
             typed: None,
         };
@@ -3246,7 +3255,7 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         let origin = TurnOrigin::User {
-            names: message.names(),
+            names: Box::new(message.names()),
             sent: message.sent,
             queue_id: message.queue_id,
             refused,
@@ -3383,6 +3392,17 @@ impl Session {
     fn ensure_created(&self) {
         self.identity.ensure_created(&self.emitter);
         self.permissions.settle();
+        self.budget().settle();
+    }
+
+    /// The cost limit that the person sets for the session.
+    pub(crate) fn budget(&self) -> Budget {
+        Budget {
+            tree: self.place.tree.clone(),
+            session: self.settings.session_id.clone(),
+            identity: self.identity.clone(),
+            emitter: self.emitter.clone(),
+        }
     }
 
     /// The key this session's requests name their prompt cache by.
@@ -3398,9 +3418,11 @@ impl Session {
         let identity = self.identity.clone();
         let permissions = Arc::clone(&self.permissions);
         let emitter = self.emitter.clone();
+        let budget = self.budget();
         move || {
             identity.ensure_created(&emitter);
             permissions.settle();
+            budget.settle();
         }
     }
 
@@ -3573,8 +3595,12 @@ impl Session {
         names: Names,
         cancel: &CancellationToken,
     ) -> Option<Result<names::Read, Warning>> {
-        let Names { expand, elsewhere } = names;
-        if expand.is_empty() {
+        let Names {
+            expand,
+            excerpts,
+            elsewhere,
+        } = names;
+        if expand.is_empty() && excerpts.is_empty() {
             return Some(Ok(names::Read::unnamed(text)));
         }
         let Elsewhere { folder, skills } = elsewhere.unwrap_or_else(|| self.names.here());
@@ -3590,7 +3616,11 @@ impl Session {
                     .sources
                     .notes(&text, &expand, self.hooks.session_handle())
             );
-            let read = blocking(move || Ok(names::read(text, &loaded, &expand, referred, &folder)));
+            let read = blocking(move || {
+                Ok(names::read(
+                    text, &loaded, &expand, &excerpts, referred, &folder,
+                ))
+            });
             read.await.map(|read| read.with_notes(notes))
         };
         tokio::select! {
@@ -4485,7 +4515,7 @@ impl Session {
         if preparation.is_some()
             && let TurnOrigin::User { names, .. } = &mut origin
         {
-            let names = std::mem::take(names);
+            let names = std::mem::take(&mut **names);
             let Some(read) = self.read_names(text, names, cancel).await else {
                 return Ok(self.finish_unread(&turn_id, &origin).await);
             };
@@ -5957,6 +5987,8 @@ pub(crate) fn identity_of(
         reasoning_effort: settings.reasoning_effort.clone(),
         forked_from: None,
         automation: settings.automation.clone(),
+        source: settings.source,
+        chat: settings.parent_id.is_none() && is_chat(&settings.cwd, &settings.session_id),
     }
 }
 

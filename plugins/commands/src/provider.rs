@@ -37,6 +37,10 @@ impl SlashCommand for Provider {
         "List the providers, or add, remove, or test one"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Shows the providers in your config and where each one's key comes from.\n\n\
          - With no argument, lists them\n\
