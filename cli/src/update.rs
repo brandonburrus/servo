@@ -4,6 +4,7 @@
 //! build from source has nothing to be updated to, so for those the command says what to
 //! run.
 
+pub(crate) mod admin;
 pub(crate) mod daily;
 pub(crate) mod installed;
 mod release;
@@ -139,11 +140,22 @@ fn accepts_older(wanted: Version, current: Version, ask: Option<Ask<'_>>) -> Res
     ))
 }
 
+/// The version that runs.
+fn running() -> Result<Version, Fail> {
+    Version::running().ok_or_else(|| {
+        Fail::new(
+            format!("{} is no version of a release", crate::version::VERSION),
+            "this is a bug in servo",
+        )
+    })
+}
+
 /// Download `version` and put it in the place of `installed`.
 async fn install(releases: &Releases, installed: &Installed, version: Version) -> Result<(), Fail> {
     let target = crate::version::target();
     let archive = releases.archive(version, target).await?;
     // Made before the download, so that nobody waits for one that cannot be used.
+    replace::sweep(installed.folder());
     let new = replace::New::beside(installed)?;
     let bytes = releases.download(version, &archive).await?;
     let new = new.fill(bytes, version, target).await?;
@@ -177,12 +189,7 @@ pub(crate) fn run(args: &UpdateArgs, needs: Needs) -> Result<u8, Fail> {
         // Nobody should answer a question for a folder that cannot be written.
         drop(replace::New::beside(&installed)?);
     }
-    let current = Version::running().ok_or_else(|| {
-        Fail::new(
-            format!("{} is no version of a release", crate::version::VERSION),
-            "this is a bug in servo",
-        )
-    })?;
+    let current = running()?;
     let runtime = crate::runtime(needs)?;
     let releases = Releases::new()?;
     let mut out = Out::stdout();

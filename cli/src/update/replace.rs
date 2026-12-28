@@ -25,6 +25,11 @@ const ANSWERS: Duration = Duration::from_secs(10);
 /// More than a version line has.
 const MAX_LINE: u64 = 256;
 
+/// How the name of a new servo starts until it is in place.
+const PREFIX: &str = ".servo-update.";
+/// After how long a new servo that is not in place was left by an update that was killed.
+const LEFT: Duration = Duration::from_secs(60 * 60);
+
 const OLD_STAYS: &str = "the servo you have stays as it is";
 
 fn failed(problem: String) -> Fail {
@@ -60,6 +65,32 @@ pub(crate) fn lock(home: &Path) -> Result<File, Fail> {
     }
 }
 
+/// Remove what updates left in `folder` whose process ended in the middle, as a terminal that
+/// is closed does. What cannot be removed is no reason not to update.
+pub(crate) fn sweep(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let ours = entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(PREFIX.as_bytes());
+        // Of the entry itself, so that no link is followed.
+        let left = ours
+            && entry.metadata().is_ok_and(|meta| {
+                let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+                meta.is_file() && age.is_some_and(|age| age >= LEFT)
+            });
+        if left {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The version of the program at `path`, if it is a servo that starts.
+pub(crate) async fn version_at(path: &Path) -> Option<Version> {
+    let line = tokio::time::timeout(ANSWERS, version_line(path)).await;
+    Version::parse(line.ok()?.ok()?.split(' ').next()?)
+}
+
 /// The file the new servo is written to, which is gone again unless it is
 /// [put in place](New::replace). Its folder is where the servo that runs is.
 pub(crate) struct New(NamedTempFile);
@@ -68,7 +99,7 @@ impl New {
     pub(crate) fn beside(installed: &Installed) -> Result<Self, Fail> {
         let folder = installed.folder();
         let made = tempfile::Builder::new()
-            .prefix(".servo.")
+            .prefix(PREFIX)
             .permissions(Permissions::from_mode(0o700))
             .tempfile_in(folder);
         made.map(Self).map_err(|error| match error.kind() {
@@ -291,6 +322,33 @@ mod tests {
             assert_eq!(fs::read(&installed.program).expect("the old servo"), b"old");
             assert_eq!(files(dir.path()), 1, "{problem}");
         }
+    }
+
+    #[test]
+    fn what_a_killed_update_left_is_removed_once_it_is_old() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let made = |name: &str, age: Duration| {
+            let file = File::create(dir.path().join(name)).expect("a file");
+            let at = std::time::SystemTime::now() - age;
+            file.set_modified(at).expect("its time");
+        };
+        made(".servo-update.old", LEFT * 2);
+        made(".servo-update.new", Duration::ZERO);
+        made("servo", LEFT * 2);
+        sweep(dir.path());
+        let left = |name: &str| dir.path().join(name).exists();
+        assert!(!left(".servo-update.old"));
+        assert!(left(".servo-update.new") && left("servo"));
+    }
+
+    #[tokio::test]
+    async fn a_program_is_asked_for_its_version() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("servo");
+        assert_eq!(version_at(&path).await, None);
+        fs::write(&path, program("echo '1.2.3 (a-target)'")).expect("a program");
+        fs::set_permissions(&path, Permissions::from_mode(0o700)).expect("its mode");
+        assert_eq!(version_at(&path).await, Version::parse("1.2.3"));
     }
 
     #[test]

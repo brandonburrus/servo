@@ -961,8 +961,8 @@ Future domains, owned by existing roadmap slices, are:
   `args` (`F53`, deferred; both are rejected).
 - **Agent Plugins** (`F183`): the user-only `packages.overrides.<package>`, with `disabled` and `env`, under `experimental` until the first release that has it.
   `packages.auto_update` (default `false`) and `packages.min_age_days` (default 7) are planned ([Agent Plugins](agent-plugins.md#updates)).
-- **Updates**: the user-only `update.check`, on by default
-  ([distribution and updates](distribution.md#the-daily-check)).
+- **Updates**: the user-only `update.check`, on by default, and `update.auto`, off by default and unreleased
+  ([distribution and updates](distribution.md#automatic-updates)).
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
   ([automations](automations.md#limits)).
 - **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).

@@ -764,8 +764,8 @@ pub struct FrontendStart {
 ## Session API
 
 A frontend is handed a `FrontendHost`. `Sessions` is required; `SessionControl`,
-`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, `StorageAdmin`, and
-`ProviderAdmin` are each optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
+`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, `StorageAdmin`,
+`ProviderAdmin`, and `UpdateAdmin` are each optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
 slash command the same set, so a consumer depends on no capability it does not
 use.
 
@@ -940,6 +940,15 @@ pub trait StorageAdmin: Send + Sync + 'static {      // storage.md
     async fn trim(&self, request: TrimRequest) -> Result<TrimReport>;
     /// Keep a session and its agents from being trimmed, or stop; whether that changed anything.
     async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool>;
+}
+#[async_trait]
+pub trait UpdateAdmin: Send + Sync + 'static {       // distribution.md#update
+    /// Newer { current, latest }, Current(why), or ByHand(what to run). Changes nothing.
+    async fn check(&self) -> Result<UpdateCheck>;
+    async fn install(&self, version: &str) -> Result<()>;
+    /// Whether updates install themselves, and why they cannot here.
+    async fn auto(&self) -> Result<AutoUpdates>;
+    async fn set_auto(&self, on: bool) -> Result<()>;
 }
 #[async_trait]
 pub trait ProviderAdmin: Send + Sync + 'static {     // provider-setup.md; no answer holds a key

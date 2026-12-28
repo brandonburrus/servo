@@ -126,7 +126,7 @@ pub use config::{
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, set_default_model,
     set_user_key_if as set_user_config_key_if, settings as config_settings,
-    unset_user_key_if as unset_user_config_key_if,
+    unset_user_key_if as unset_user_config_key_if, written_key as written_config_key,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
