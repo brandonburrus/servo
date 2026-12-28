@@ -31,10 +31,16 @@ fn a_bad_limit_is_named() {
         (json!({ "day_runs": 1.5 }), "limits.day_runs is 1.5"),
         (json!({ "time": 60 }), "limits.time is 60"),
         (json!({ "requests": 4 }), "limits.requests is not a limit"),
-        (json!({ "cost": 11 }), "limits.cost is $11.00 and limits.day_cost is $10.00"),
+        (
+            json!({ "cost": 11 }),
+            "limits.cost is $11.00 and limits.day_cost is $10.00",
+        ),
         (json!({ "tokens": 10 }), "needs limits.day_tokens"),
         (json!({ "day_tokens": 10 }), "needs limits.tokens"),
-        (json!({ "tokens": 11, "day_tokens": 10 }), "no run could start"),
+        (
+            json!({ "tokens": 11, "day_tokens": 10 }),
+            "no run could start",
+        ),
     ] {
         let error = read(value.clone()).expect_err("not limits");
         assert!(error.contains(expected), "{value}: {error}");

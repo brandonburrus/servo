@@ -10,9 +10,10 @@ fn at(text: &str) -> ZonedDateTime {
 
 fn next(schedule: &Schedule, after: &str) -> String {
     let after = at(after);
-    schedule
-        .next(after.timestamp(), &after)
-        .map_or_else(|| "none".to_owned(), |at| at.strftime("%F %H:%M %z").to_string())
+    schedule.next(after.timestamp(), &after).map_or_else(
+        || "none".to_owned(),
+        |at| at.strftime("%F %H:%M %z").to_string(),
+    )
 }
 
 fn cron(line: &str) -> Schedule {
@@ -122,7 +123,10 @@ fn what_was_missed_is_the_last_time_and_whether_there_were_others() {
         .due(recent.timestamp(), &recent, &now)
         .expect("one was missed");
     assert!(!others);
-    assert_eq!(cron("0 9 * * *").due(recent.timestamp(), &recent, &now), None);
+    assert_eq!(
+        cron("0 9 * * *").due(recent.timestamp(), &recent, &now),
+        None
+    );
 }
 
 #[test]
@@ -130,7 +134,10 @@ fn a_schedule_is_said_in_words() {
     for (line, expected) in [
         ("0 9 * * *", "Every day at 09:00"),
         ("0 9 * * 1-5", "Monday to Friday at 09:00"),
-        ("0 9,17 * * 0,1", "Every Monday and Sunday at 09:00 and 17:00"),
+        (
+            "0 9,17 * * 0,1",
+            "Every Monday and Sunday at 09:00 and 17:00",
+        ),
         ("0 * * * *", "Every day every hour"),
         ("*/5 * * * *", "By the cron line */5 * * * *"),
         ("0 9 1 * *", "By the cron line 0 9 1 * *"),
@@ -147,7 +154,17 @@ fn a_schedule_is_said_in_words() {
 fn a_length_of_time_has_one_unit() {
     assert_eq!(duration("90s"), Some(Duration::from_secs(90)));
     assert_eq!(duration("1d"), Some(Duration::from_secs(86_400)));
-    for wrong in ["", "h", "0m", "-1h", "1.5h", "10", "1w", "99999999999d", "1é"] {
+    for wrong in [
+        "",
+        "h",
+        "0m",
+        "-1h",
+        "1.5h",
+        "10",
+        "1w",
+        "99999999999d",
+        "1é",
+    ] {
         assert_eq!(duration(wrong), None, "{wrong}");
     }
     assert_eq!(spelled(Duration::from_secs(3_600)), "1 hour");

@@ -246,6 +246,7 @@ fn session_hooked(
         session_id: "sess_1".into(),
         parent_id: None,
         depth: 0,
+        automation: None,
         cwd: cwd.display().to_string(),
         model: "test".to_owned(),
         provider: "test".to_owned(),

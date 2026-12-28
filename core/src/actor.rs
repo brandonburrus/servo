@@ -53,7 +53,7 @@ use crate::permissions::{Permissions, check_permissions};
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
-    BlobStore, Ids, LastReply, OffersAsked, Providers, RefreshedPermissions, Session,
+    BlobStore, Ids, LastReply, OffersAsked, Providers, RefreshedPermissions, RunTime, Session,
     SessionRefresher, SessionSettings, check_attachments, keep_attachments,
 };
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
@@ -2261,7 +2261,7 @@ async fn turns(
             }
             let look_again =
                 still_at_work(watch, idle) || watch.run.get() || session.run_limits_stay();
-            let deadline = session.run_deadline();
+            let time = session.run_time();
             let interrupted = async {
                 match interrupt {
                     Some(token) => token.cancelled().await,
@@ -2279,7 +2279,7 @@ async fn turns(
                     };
                 }
                 call = mailbox.recv(queue) => call,
-                () = until(deadline) => {
+                () = until(time.as_ref()) => {
                     let at_work = watch.run.get();
                     session.run_out_of_time();
                     if at_work {
@@ -2374,10 +2374,10 @@ async fn turns(
     }
 }
 
-/// Wait until `deadline`, for good when there is none.
-async fn until(deadline: Option<tokio::time::Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
+/// Wait until `time` is up, for good when there is none.
+async fn until(time: Option<&RunTime>) {
+    match time {
+        Some(time) => time.up().await,
         None => std::future::pending().await,
     }
 }
@@ -2448,7 +2448,7 @@ async fn run(
     // the turn's own first step, and an inbox not yet open would send it to the queue.
     queue.steering.open(turn.clone());
     session.run_goes_on(&turn, matches!(source, TurnSource::User));
-    let deadline = session.run_deadline();
+    let time = session.run_time();
 
     let mut left = false;
     let mut abandoned = false;
@@ -2508,7 +2508,7 @@ async fn run(
                     interrupted = true;
                     cancel.cancel();
                 }
-                () = until(deadline), if !out_of_time => {
+                () = until(time.as_ref()), if !out_of_time => {
                     out_of_time = true;
                     cancel.cancel();
                 }

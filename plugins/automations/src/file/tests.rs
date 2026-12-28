@@ -44,7 +44,10 @@ fn each_setting_is_read() {
     assert!(read.worktree);
     assert_eq!(read.on_ask, Asking::Refuse);
     assert_eq!(read.model.as_deref(), Some("anthropic/claude-opus-5-6"));
-    assert_eq!(read.effort.map(|effort| effort.to_string()).as_deref(), Some("high"));
+    assert_eq!(
+        read.effort.map(|effort| effort.to_string()).as_deref(),
+        Some("high")
+    );
     assert_eq!(read.agent.as_deref(), Some("reader"));
     assert_eq!(read.permissions, Some(PermissionMode::Manual));
     assert_eq!(read.limits.cost_micros, 1_000_000);
@@ -75,7 +78,11 @@ fn a_setting_that_is_wrong_is_named() {
 
 #[test]
 fn a_setting_that_this_version_does_not_have_says_so() {
-    for more in ["goes_to: dispatch\n", "goes_to: continue\n", "permissions: auto\n"] {
+    for more in [
+        "goes_to: dispatch\n",
+        "goes_to: continue\n",
+        "permissions: auto\n",
+    ] {
         let error = parse(&file(more)).expect_err(more);
         assert!(error.contains("does not work in this version"), "{error}");
     }
@@ -93,21 +100,49 @@ fn a_file_that_is_no_automation_says_why() {
         ("---\na: [\n---\nTask", "not valid YAML"),
         ("---\ncwd: /a\n---\nTask", "description is missing"),
         ("---\ndescription: a\n---\nTask", "cwd is missing"),
-        ("---\ndescription: |\n  a\n  b\ncwd: /a\n---\nTask", "one line"),
+        (
+            "---\ndescription: |\n  a\n  b\ncwd: /a\n---\nTask",
+            "one line",
+        ),
         ("---\ndescription: a\ncwd: a\n---\nTask", "a whole path"),
-        ("---\ndescription: a\ncwd: /a/../b\n---\nTask", "a whole path"),
-        ("---\ndescription: a\ncwd: /a\n---\nTask", "on must be a list"),
-        ("---\ndescription: a\ncwd: /a\non: []\n---\nTask", "on must be a list"),
-        ("---\ndescription: a\ncwd: /a\non: [daily]\n---\nTask", "has one key"),
-        ("---\ndescription: a\ncwd: /a\non: [{ every: 5 }]\n---\nTask", "must be text"),
-        ("---\ndescription: a\ncwd: /a\non: [{ moon: full }]\n---\nTask", "starts nothing"),
-        ("---\ndescription: a\ncwd: /a\non: [{ every: 1h }]\n---\n \n", "the task is missing"),
+        (
+            "---\ndescription: a\ncwd: /a/../b\n---\nTask",
+            "a whole path",
+        ),
+        (
+            "---\ndescription: a\ncwd: /a\n---\nTask",
+            "on must be a list",
+        ),
+        (
+            "---\ndescription: a\ncwd: /a\non: []\n---\nTask",
+            "on must be a list",
+        ),
+        (
+            "---\ndescription: a\ncwd: /a\non: [daily]\n---\nTask",
+            "has one key",
+        ),
+        (
+            "---\ndescription: a\ncwd: /a\non: [{ every: 5 }]\n---\nTask",
+            "must be text",
+        ),
+        (
+            "---\ndescription: a\ncwd: /a\non: [{ moon: full }]\n---\nTask",
+            "starts nothing",
+        ),
+        (
+            "---\ndescription: a\ncwd: /a\non: [{ every: 1h }]\n---\n \n",
+            "the task is missing",
+        ),
     ] {
         let error = parse(text).expect_err(text);
         assert!(error.contains(expected), "{text}: {error}");
     }
     let long = file(&"#".repeat(super::FILE_MAX));
-    assert!(parse(&long).expect_err("too long").contains("larger than 64 KiB"));
+    assert!(
+        parse(&long)
+            .expect_err("too long")
+            .contains("larger than 64 KiB")
+    );
 }
 
 #[test]

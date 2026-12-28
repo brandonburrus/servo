@@ -5631,6 +5631,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         system_prompt_blob: BlobRef::new("sha256:abc"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }));
     assert!(
         app.committed(),

@@ -171,6 +171,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
             forked_from: None,
+            automation: None,
         },
     )
 }

@@ -54,7 +54,7 @@ use moving::{Mover, Next};
 pub(crate) use notify::by_name as notify_by_name;
 use notify::{Notify, Program, Telling};
 pub(crate) use open::{CHECK_IT, Hosts, Joining};
-pub(crate) use run::Run;
+pub(crate) use run::{Run, StartedBy};
 use start::{Answer, Ready};
 pub(crate) use start::{Asked, Start};
 use staying::{Patience, Staying};
@@ -190,6 +190,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let what = "the session's process could not keep its program";
     let runs = Runs::from(&home, program, what).await?;
     let copies = ProgramCopies::new(&home);
+    let started_by = start.run.as_ref().and_then(|run| run.started_by.clone());
     let Some((manager, opened, task)) = open(start).await? else {
         return Ok(Some(Answer::Locked));
     };
@@ -209,6 +210,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         program: runs.program.clone(),
         manager,
         stop,
+        started_by,
     });
     let mut serving = match host.announce(opened, task).await {
         Ok(serving) => serving,
@@ -244,6 +246,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
 /// process has it.
 async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
     let run = start.run.as_ref();
+    let by = run.and_then(|run| run.started_by.as_ref());
     let mut manager = Manager::new(start.project, start.given)
         .starting_with(First {
             permissions: StartPermissions {
@@ -256,6 +259,8 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input
             agent: start.agent,
             run_as: run.and_then(|run| run.run_as.clone()).map(Arc::new),
             run: run.map(|run| run.terms.clone()),
+            automation: by.map(|by| by.automation.clone()),
+            last_answer: by.and_then(|by| by.last_answer.clone()),
         })
         .after_walk(start.walk);
     let mut as_asked = OpenOptions::interactive();
@@ -334,6 +339,8 @@ struct Host {
     /// Cancelled by a signal to stop. For a moment there can be two sessions, and it is for
     /// both.
     stop: CancellationToken,
+    /// The automation whose run this process is for.
+    started_by: Option<StartedBy>,
 }
 
 /// A session that clients can find, and nobody answers yet.
@@ -525,7 +532,11 @@ impl Host {
             NotifyDetached::System => Some(Arc::new(Program::HERE)),
             NotifyDetached::Off => None,
         };
-        Telling::new(by, tui.notifications)
+        let of = match &self.started_by {
+            Some(automation) => automation.tells_of(tui.notifications),
+            None => tui.notifications,
+        };
+        Telling::new(by, of)
     }
 }
 

@@ -1,0 +1,223 @@
+//! What a plugin that starts work by itself asks of its host: sessions that go on without
+//! anybody, and the small service that starts them.
+
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+
+use crate::Result;
+use crate::protocol::{
+    AutomationRun, PermissionMode, ReasoningEffort, RunTerms, SessionId, Sha256Hex,
+};
+
+/// Starts sessions for a plugin, and tells how they stand.
+///
+/// The composition root implements it, because a plugin has no way to start a session that
+/// is not below its own.
+#[async_trait]
+pub trait RunHost: Send + Sync {
+    /// Servo's own folder.
+    fn servo_home(&self) -> Result<PathBuf>;
+
+    /// The owner's home folder, when it is known.
+    fn user_home(&self) -> Option<PathBuf>;
+
+    /// What a session would come to that is started as `run` says, without starting it.
+    /// An error says why it would not start.
+    async fn outlook(&self, run: &RunRequest) -> Result<RunOutlook>;
+
+    /// Start a session, and leave it to itself once it has its task.
+    async fn start(&self, run: StartRun) -> Result<SessionId>;
+
+    /// How the run in `session` stands. One whose session is gone is an error.
+    async fn status(&self, session: &SessionId) -> Result<RunStatus>;
+
+    /// End the run in `session` and everything that it started.
+    async fn stop(&self, session: &SessionId) -> Result<()>;
+
+    /// Show the owner a notification that belongs to no session.
+    async fn tell(&self, title: &str, line: &str);
+
+    /// Have the service run whenever the owner is logged in, from now on. One that is there
+    /// already is left alone.
+    async fn install_service(&self) -> Result<()>;
+
+    /// Stop the service and take it away. It is no error when there is none.
+    async fn remove_service(&self) -> Result<()>;
+}
+
+/// The session that a run would have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunRequest {
+    /// The folder it starts in.
+    pub cwd: PathBuf,
+    /// Whether it gets a worktree of its own.
+    pub worktree: bool,
+    /// Absent for the owner's.
+    pub model: Option<String>,
+    pub effort: Option<ReasoningEffort>,
+    /// The agent definition it follows.
+    pub agent: Option<String>,
+    /// The mode that is asked for. Absent for the owner's, with `manual` for `auto`.
+    pub permissions: Option<PermissionMode>,
+}
+
+impl RunRequest {
+    /// A session in `cwd` with what the owner's config says.
+    #[must_use]
+    pub fn new(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            cwd: cwd.into(),
+            worktree: false,
+            model: None,
+            effort: None,
+            agent: None,
+            permissions: None,
+        }
+    }
+
+    with_fields!(
+        with_worktree => worktree: bool,
+        with_model => model: Option<String>,
+        with_effort => effort: Option<ReasoningEffort>,
+        with_agent => agent: Option<String>,
+        with_permissions => permissions: Option<PermissionMode>,
+    );
+}
+
+/// What is known of a session before it starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunOutlook {
+    /// The mode it would have, with what its project asks for.
+    pub permissions: PermissionMode,
+    pub model: String,
+    /// Whether the price of `model` is known, so that a limit in dollars holds.
+    pub priced: bool,
+    /// Whether its commands run in a sandbox.
+    pub sandboxed: bool,
+    /// The digest of the agent definition it would follow.
+    pub agent_sha256: Option<Sha256Hex>,
+}
+
+impl RunOutlook {
+    #[must_use]
+    pub fn new(permissions: PermissionMode, model: impl Into<String>) -> Self {
+        Self {
+            permissions,
+            model: model.into(),
+            priced: false,
+            sandboxed: false,
+            agent_sha256: None,
+        }
+    }
+
+    with_fields!(
+        with_priced => priced: bool,
+        with_sandboxed => sandboxed: bool,
+        with_agent_sha256 => agent_sha256: Option<Sha256Hex>,
+    );
+}
+
+/// A run to start.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct StartRun {
+    pub session: RunRequest,
+    /// What lists call it.
+    pub title: String,
+    /// The owner's words.
+    pub task: String,
+    /// What starts it, for the log of the session.
+    pub automation: AutomationRun,
+    /// What the run is held to until it ends.
+    pub terms: RunTerms,
+    /// The answer of the run before it, which the model is told is not the owner's words.
+    pub last_answer: Option<String>,
+    /// Which ends the owner is told of. They always hear of a question.
+    pub tells: RunTells,
+}
+
+impl StartRun {
+    #[must_use]
+    pub fn new(session: RunRequest, automation: AutomationRun, task: impl Into<String>) -> Self {
+        Self {
+            session,
+            title: automation.name.clone(),
+            task: task.into(),
+            automation,
+            terms: RunTerms::default(),
+            last_answer: None,
+            tells: RunTells::default(),
+        }
+    }
+
+    with_fields!(
+        with_title => title: String,
+        with_terms => terms: RunTerms,
+        with_last_answer => last_answer: Option<String>,
+        with_tells => tells: RunTells,
+    );
+}
+
+/// Which ends of a run the owner is told of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RunTells {
+    /// Each of them.
+    #[default]
+    Always,
+    /// The ones that did not go well.
+    Problems,
+    Never,
+}
+
+/// How a run stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunStatus {
+    pub state: RunState,
+    /// What it cost so far, its agents included, in millionths of a US dollar. What has no
+    /// known price is left out.
+    pub cost_micros: u64,
+    pub tokens: u64,
+    /// Whether something that it started is still at work, or could be.
+    pub busy: bool,
+}
+
+impl RunStatus {
+    #[must_use]
+    pub fn new(state: RunState) -> Self {
+        Self {
+            state,
+            cost_micros: 0,
+            tokens: 0,
+            busy: false,
+        }
+    }
+
+    with_fields!(
+        with_cost_micros => cost_micros: u64,
+        with_tokens => tokens: u64,
+        with_busy => busy: bool,
+    );
+}
+
+/// Where a run is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunState {
+    Working,
+    /// All that is left of it waits for the owner.
+    NeedsYou,
+    /// It did what it was to do. This is its answer, when it gave one.
+    Completed(Option<String>),
+    /// A limit, a hook, or the owner stopped it, for this reason when it is known.
+    Stopped(Option<String>),
+    Failed(Option<String>),
+}
+
+#[cfg(test)]
+mod tests;

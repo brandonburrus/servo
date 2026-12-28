@@ -187,7 +187,10 @@ impl Cron {
         let mut read = Vec::with_capacity(5);
         for (field, text) in FIELDS.iter().zip(written) {
             read.push(field.read(text).ok_or_else(|| {
-                format!("cron is \"{line}\", and its {} cannot be {text}", field.name)
+                format!(
+                    "cron is \"{line}\", and its {} cannot be {text}",
+                    field.name
+                )
             })?);
         }
         let Ok([minutes, hours, days, months, mut weekdays]) = <[_; 5]>::try_from(read) else {
@@ -207,8 +210,14 @@ impl Cron {
         };
         // February 30, say.
         let start = jiff::civil::date(2024, 1, 1);
-        if !start.series(jiff::ToSpan::day(1)).take(AHEAD).any(|day| cron.on(day)) {
-            return Err(format!("cron is \"{line}\", which is on no day of any year"));
+        if !start
+            .series(jiff::ToSpan::day(1))
+            .take(AHEAD)
+            .any(|day| cron.on(day))
+        {
+            return Err(format!(
+                "cron is \"{line}\", which is on no day of any year"
+            ));
         }
         Ok(cron)
     }
@@ -297,7 +306,10 @@ impl Field {
                 None => (part, 1),
             };
             let (from, to) = match range.split_once('-') {
-                _ if range == "*" => (self.from, self.to.min(if self.to == 7 { 6 } else { self.to })),
+                _ if range == "*" => (
+                    self.from,
+                    self.to.min(if self.to == 7 { 6 } else { self.to }),
+                ),
                 Some((from, to)) => (self.number(from)?, self.number(to)?),
                 // `5/15` goes on from 5, as `5-59/15` does.
                 None if part.contains('/') => (self.number(range)?, self.to),

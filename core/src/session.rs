@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
-    Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
+    Allowance, AllowedBy, AssistantBlock, AutomationRun, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
     ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID,
     PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
@@ -65,8 +65,8 @@ pub(crate) use permission::{Checkpoint, Desk, Refusal, checkout_of, settle_hoste
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 pub(crate) use review::Reviews;
-pub(crate) use run::RunAtWork;
 pub use run::{AnswerCheck, HeldRun};
+pub(crate) use run::{RunAtWork, RunTime};
 use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::{Ending, TurnState};
@@ -555,6 +555,8 @@ pub struct SessionSettings {
     pub parent_id: Option<SessionId>,
     /// How many spawns separate this session from one a person started.
     pub depth: u8,
+    /// The automation that starts it, when one does.
+    pub automation: Option<AutomationRun>,
     pub cwd: String,
     pub model: String,
     /// The configured endpoint name, e.g. `local`.
@@ -980,6 +982,8 @@ pub struct Session {
     run_at_work: RunAtWork,
     /// Whether the spend limits of a run that is over still hold.
     run_limits: bool,
+    /// What the model is to read with the first message, and the name of where that is from.
+    beside_first: Option<(String, String)>,
     /// What `session_start` handlers gave the model, until the next message is recorded.
     start_texts: Vec<HookText>,
     /// Where it sits in its tree, with the agents it started and its mail.
@@ -1170,6 +1174,7 @@ impl Session {
             run: None,
             run_at_work: RunAtWork::default(),
             run_limits: false,
+            beside_first: None,
             place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
@@ -3906,6 +3911,12 @@ impl Session {
         )
     }
 
+    /// Have the model read `text` with the first message, as words that are not its sender's
+    /// but `from` somewhere else.
+    pub fn read_beside_first(&mut self, from: impl Into<String>, text: impl Into<String>) {
+        self.beside_first = Some((from.into(), text.into()));
+    }
+
     /// Commit `text` as a message from the person and add it to the transcript, or as one
     /// `from` somewhere else, which the model is told is not theirs.
     ///
@@ -4561,6 +4572,9 @@ impl Session {
                     queue_id,
                     from,
                 );
+                if let Some((from, text)) = self.beside_first.take() {
+                    self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
+                }
                 if first {
                     self.title_from(&text);
                 } else {
@@ -5796,6 +5810,7 @@ pub(crate) fn identity_of(
         system_prompt_blob: blob_ref(prompt_sha256),
         reasoning_effort: settings.reasoning_effort.clone(),
         forked_from: None,
+        automation: settings.automation.clone(),
     }
 }
 

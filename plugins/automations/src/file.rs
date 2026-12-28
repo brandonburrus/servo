@@ -111,9 +111,10 @@ impl Automation {
         let permissions = match text_of(&mut front, "permissions")?.as_deref() {
             None => None,
             Some("auto") => return Err(unavailable("permissions", "auto")),
-            Some(mode) => Some(PermissionMode::parse(mode).ok_or_else(|| {
-                format!("permissions is {mode}, and must be all or manual")
-            })?),
+            Some(mode) => Some(
+                PermissionMode::parse(mode)
+                    .ok_or_else(|| format!("permissions is {mode}, and must be all or manual"))?,
+            ),
         };
         let limits = match front.remove("limits") {
             Some(limits) => Limits::read(&limits)?,
@@ -200,9 +201,9 @@ fn triggers(on: Option<Value>) -> Result<Vec<Schedule>, String> {
             ("cron" | "every" | "once", other) => {
                 Err(format!("{key} is {other}, and must be text, {EXAMPLE}"))
             }
-            ("check" | "github" | "git" | "files" | "session", _) => Err(format!(
-                "on: {key} does not work in this version of Servo"
-            )),
+            ("check" | "github" | "git" | "files" | "session", _) => {
+                Err(format!("on: {key} does not work in this version of Servo"))
+            }
             _ => Err(format!("on: {key} starts nothing; use one {EXAMPLE}")),
         }
     });

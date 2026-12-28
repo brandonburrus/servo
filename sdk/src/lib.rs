@@ -44,6 +44,8 @@ mod attachment;
 #[cfg(feature = "protocol")]
 mod attention;
 #[cfg(feature = "plugin")]
+mod automation;
+#[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
 mod browser;
@@ -174,6 +176,8 @@ pub use attachment::{
 pub use attention::{
     AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNotice, OwnerNotices, Standing,
 };
+#[cfg(feature = "plugin")]
+pub use automation::{RunHost, RunOutlook, RunRequest, RunState, RunStatus, RunTells, StartRun};
 #[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,

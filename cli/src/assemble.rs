@@ -25,8 +25,9 @@ use servo_agent_core::{
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, ChildSpec, Error, OnAsk, OpenOptions, PermissionMode,
-    ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits, Warning,
+    ApprovalPolicy, ApprovalReport, AutomationRun, ChildSpec, Error, OnAsk, OpenOptions,
+    PermissionMode, ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits,
+    Warning,
 };
 use servo_agent_sdk::{
     CommandSpec, NameSource, Plugin, PromptAdornment, Provider, Reaped, Result as PluginResult,
@@ -670,6 +671,10 @@ pub(crate) struct First {
     /// The run that begins with this session and that it is held to, whose terms are among
     /// what is asked for with it as well.
     pub(crate) run: Option<RunTerms>,
+    /// The automation that starts it.
+    pub(crate) automation: Option<AutomationRun>,
+    /// What the run before it of that automation answered.
+    pub(crate) last_answer: Option<String>,
     /// `--base`: where the branch of the worktree asked for starts.
     pub(crate) base: Option<String>,
     /// `--agent`, until [`define`](Self::define) has read the definition.
@@ -895,6 +900,9 @@ pub(crate) struct Built {
     pub(crate) refresh: Option<tokio::task::JoinHandle<()>>,
 }
 
+/// What the model is told the answer of an automation's last run is from.
+const LAST_RUN: &str = "last-run";
+
 /// The name the request gives the output schema. The wire format needs one, and it means
 /// nothing to anything else.
 const SCHEMA_NAME: &str = "answer";
@@ -986,6 +994,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         name,
         run_as,
         run,
+        automation,
+        last_answer,
         ..
     } = first;
     let recorded_read_only = recorded_read_only(&log.events);
@@ -1187,6 +1197,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         effort,
         parent_id: None,
         depth: 0,
+        automation,
         approval: Some(approval),
         parent_redaction: None,
         asks,
@@ -1256,6 +1267,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         session
             .name(name)
             .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
+    }
+    if let Some(answer) = last_answer {
+        session.read_beside_first(LAST_RUN, answer);
     }
     if let Some(run) = run {
         let entries = held::Entries {
