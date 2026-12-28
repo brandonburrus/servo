@@ -126,7 +126,9 @@ impl Desk {
     /// What `gh` was asked to change, one request to a line.
     fn changed(&self) -> Vec<String> {
         let asked = std::fs::read_to_string(self.hub.path().join("asked")).unwrap_or_default();
-        let changes = asked.lines().filter(|line| line.contains("--method"));
+        let changes = asked
+            .lines()
+            .filter(|line| line.contains("--method") && !line.contains("--method GET"));
         changes.map(str::to_owned).collect()
     }
 

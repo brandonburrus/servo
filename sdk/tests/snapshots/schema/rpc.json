@@ -2213,6 +2213,10 @@
         "multiple": {
           "type": "boolean"
         },
+        "only_choices": {
+          "description": "Whether the choices are all there is to answer, so that no field offers more.",
+          "type": "boolean"
+        },
         "outcome": {
           "anyOf": [
             {
@@ -2231,6 +2235,13 @@
           "$ref": "#/$defs/QuestionId"
         },
         "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "One line on what is not as usual about it, which stands out.",
           "type": [
             "string",
             "null"

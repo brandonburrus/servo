@@ -2345,6 +2345,7 @@
       ]
     },
     {
+      "description": "What a surface shows of a question beside its words.",
       "type": "object",
       "properties": {
         "allow_blank": {
@@ -2364,6 +2365,10 @@
           "type": "boolean",
           "default": false
         },
+        "only_choices": {
+          "description": "Whether the choices are all there is to answer, so that no field offers more.",
+          "type": "boolean"
+        },
         "question": {
           "type": "string"
         },
@@ -2379,6 +2384,13 @@
         "type": {
           "type": "string",
           "const": "question.requested"
+        },
+        "warning": {
+          "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

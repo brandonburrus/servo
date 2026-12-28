@@ -339,7 +339,7 @@ shows the same conversation.
 | `shell` | A `!` command, as `command` |
 | `agent` | An agent that ended, how, and what it said. One that starts is in the `counts` of the command that started it |
 | `hook` | What a hook gave the model, and which hook |
-| `question` | The request's ID, what is asked, the choices, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
+| `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
 | `warning`, `failure` | The text, its hint, and whether it can be tried again |
