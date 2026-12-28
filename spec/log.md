@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- [The conversation as blocks](tech/rpc.md#the-conversation-as-blocks) (part of `S718`) is built for apps: live with `session.view.open`, page by page with
+  `session.view.history`, and from the log with `sessions.read`. The spec now has the kinds `outside`, `hook`, and `agent`, the messages
+  `view.removed` and `view.queue`, and how an ID is made. The terminal still makes its own.
 - The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
   percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,

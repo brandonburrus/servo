@@ -41,6 +41,7 @@ use crate::session::{
     StreamItem, TurnOutcome,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
+use crate::view::{Block, BlockPage, ReadBlocks, ViewMoment, ViewQueue, ViewRemoved, ViewText};
 use crate::warning::Warning;
 
 mod surface_env;
@@ -145,6 +146,8 @@ methods! {
         Hello => "hello" -> Welcome,
         Open => "open" -> Moment,
         History => "history" -> HistoryPage,
+        ViewOpen => "view.open" -> ViewMoment,
+        ReadBlocks => "view.history" -> BlockPage,
         Place => "place" -> Settled,
         SendInput => "send" -> Sent,
         SteerInput => "steer" -> Steered,
@@ -189,6 +192,10 @@ methods! {
     tells {
         StreamItem => "event",
         State => "state",
+        Block => "view.block",
+        ViewText => "view.text",
+        ViewRemoved => "view.removed",
+        ViewQueue => "view.queue",
         Print => "ui.print",
         Progress => "ui.progress",
         WarnParams => "ui.warn",
@@ -433,6 +440,22 @@ impl History {
         }
     }
 
+    with_fields!(with_limit => limit: Option<usize>);
+}
+
+/// Give the conversation as [blocks](crate::view), and every change to it from there on. It is
+/// apart from [`Open`], which gives the events that they are made from: a client asks for the
+/// one or the other. [`ReadBlocks`] reads the blocks that are not in the answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ViewOpen {
+    /// About how many of the newest blocks, or [`VIEW_LIMIT`](crate::view::VIEW_LIMIT).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl ViewOpen {
     with_fields!(with_limit => limit: Option<usize>);
 }
 
