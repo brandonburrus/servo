@@ -190,6 +190,7 @@ impl SessionStore {
             mark_unsaved(&dir, top)?;
         }
         let now = utc_now();
+        let chat = parent.is_none() && is_chat(&new.cwd, &id);
         let meta = SessionMeta::new(
             id.clone(),
             new.cwd,
@@ -204,7 +205,8 @@ impl SessionStore {
             None,
             SessionStatus::Idle,
             new.servo_version,
-        );
+        )
+        .as_chat(chat);
 
         Ok(OpenSession {
             dir,
@@ -411,7 +413,7 @@ impl SessionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(StoreError::io(&path, error)),
         };
-        const SPAWN: &[u8] = b"child.spawned";
+        let spawn = memchr::memmem::Finder::new("child.spawned");
         let mut copied_through = 0;
         let mut children = Vec::new();
         each_line(&path, BufReader::new(log), |number, line| {
@@ -437,7 +439,7 @@ impl SessionStore {
             // A log holds every reply the model wrote, and only a handful of its
             // lines can name a child: the cheap test keeps a resume from parsing
             // the rest of them for it.
-            if !text.windows(SPAWN.len()).any(|window| window == SPAWN) {
+            if spawn.find(text).is_none() {
                 return Ok(());
             }
             let Ok(record) = Logged::parse_line(text) else {

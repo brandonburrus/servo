@@ -234,6 +234,7 @@ fn session_on(
         parent_id: None,
         depth: 0,
         automation: None,
+        source: None,
         cwd: cwd.display().to_string(),
         model: "test".to_owned(),
         provider: "test".to_owned(),

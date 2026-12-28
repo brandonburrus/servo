@@ -282,6 +282,7 @@ pub(crate) fn surface_env() -> SurfaceEnv {
 /// Open the session `start` asks for, with the task it has for it, or `None` when another
 /// process has it.
 async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
+    let source = start.source();
     let run = start.run.as_ref();
     let by = run.and_then(|run| run.started_by.as_ref());
     let mut manager = Manager::new(start.project, start.given)
@@ -297,6 +298,7 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input
             run_as: run.and_then(|run| run.run_as.clone()).map(Arc::new),
             run: run.map(|run| run.terms.clone()),
             automation: by.map(|by| by.automation.clone()),
+            source,
             last_answer: by.and_then(|by| by.last_answer.clone()),
             item: by.and_then(|by| by.item.clone()),
         })
@@ -415,6 +417,7 @@ impl Host {
         task: Option<Input>,
     ) -> Result<Serving, Fail> {
         let published = self.publish(&opened.session).await?;
+        published.server().started_with(opened.warnings.clone());
         let ready = Answer::Ready(Ready {
             session: opened.session.id(),
             socket: published.listener.path().to_path_buf(),

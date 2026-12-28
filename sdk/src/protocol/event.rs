@@ -1,13 +1,16 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::LazyLock;
 
+use memchr::memmem::Finder;
 use serde::de::Error as _;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
+use crate::protocol::Excerpt;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
@@ -15,8 +18,8 @@ use crate::protocol::{
     OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
     QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
-    ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
-    id_type,
+    ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
+    display_safe, id_type,
 };
 
 id_type! {
@@ -633,6 +636,9 @@ impl Logged {
     /// The line is not JSON, has no string `type`, or is a known record this
     /// build cannot decode.
     pub fn parse_line(line: &[u8]) -> Result<Self, serde_json::Error> {
+        if let Some(event) = Self::of_this_schema(line) {
+            return Ok(Self::Known(event));
+        }
         let value: Value = serde_json::from_slice(line)?;
         let tag = value
             .get("type")
@@ -660,6 +666,33 @@ impl Logged {
             ts,
             r#type: tag,
             raw,
+        })
+    }
+
+    /// A committed event as this build writes it, which nearly every line of a log is. What
+    /// an older one spelled differently, and what is broken, is left to the caller.
+    fn of_this_schema(line: &[u8]) -> Option<Event> {
+        #[derive(Deserialize)]
+        struct Head<'a> {
+            #[serde(borrow, rename = "type")]
+            tag: Cow<'a, str>,
+            seq: Option<u64>,
+            #[serde(borrow)]
+            ts: Option<Cow<'a, str>>,
+            blocks: Option<serde::de::IgnoredAny>,
+        }
+        let line = std::str::from_utf8(line).ok()?;
+        let head: Head<'_> = serde_json::from_str(line).ok()?;
+        // The two whose older shapes `EventPayload` upgrades.
+        if head.tag == "child.spawned" || (head.tag == "model.response" && head.blocks.is_none()) {
+            return None;
+        }
+        Some(Event {
+            stamp: head.seq.map(|seq| Stamp {
+                seq,
+                ts: head.ts.map(Cow::into_owned).unwrap_or_default(),
+            }),
+            payload: payload_of_line(&head.tag, line)?.into(),
         })
     }
 
@@ -903,8 +936,8 @@ impl<'de> Deserialize<'de> for WakeTrigger {
 ///
 /// The line is not JSON, or its header fields have the wrong JSON types.
 pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
-    const MARKER: &[u8] = b"session.created";
-    if !line.windows(MARKER.len()).any(|window| window == MARKER) {
+    static MARKER: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new("session.created"));
+    if MARKER.find(line).is_none() {
         return Ok(None);
     }
     let value: Value = serde_json::from_slice(line)?;
@@ -1047,6 +1080,28 @@ macro_rules! event_payload {
         }
 
         const KNOWN_EVENT_TYPES: &[&str] = &[$($tag),*];
+
+        /// The payload of a known `tag` read straight from its line, or `None` when it does
+        /// not read that way. [`CommittedPayload`] reads the same from a [`Value`], at many
+        /// times the cost, since every string of the line is copied on the way.
+        fn payload_of_line(tag: &str, line: &str) -> Option<CommittedPayload> {
+            match tag {
+                $(
+                    $tag => {
+                        #[derive(serde::Deserialize)]
+                        struct Fields {
+                            $(
+                                $(#[serde($($serde)*)])?
+                                $field: $ty,
+                            )*
+                        }
+                        let Fields { $($field),* } = serde_json::from_str(line).ok()?;
+                        Some(CommittedPayload::$variant { $($field),* })
+                    }
+                )*
+                _ => None,
+            }
+        }
 
         impl PartialEq for EventPayload {
             fn eq(&self, other: &Self) -> bool {
@@ -1389,6 +1444,13 @@ event_payload! {
         /// The automation that started this session. A fork of it was started by a person.
         @serde(default, skip_serializing_if = "Option::is_none")
         automation: Option<AutomationRun>,
+        /// What the person or program used that started it. Absent for one from before this
+        /// was recorded, and for an agent's.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        source: Option<SessionSource>,
+        /// Whether it began as a chat, in a folder of its own that is no project.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        chat: bool,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -1584,6 +1646,9 @@ event_payload! {
         /// `user.message` holds it.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         expand: Vec<Range<usize>>,
+        /// Lines of files that the person selected, redacted.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        excerpts: Vec<Excerpt>,
         /// It was left for the turn that was running, which reads it at its next round,
         /// rather than for a turn of its own.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
@@ -2165,6 +2230,13 @@ event_payload! {
     /// The owner chose a permission mode for this session.
     PermissionModeChanged("permission.mode_changed") {
         mode: PermissionMode,
+    },
+    /// The owner set what this session and its agents may cost in all, in place of the
+    /// limit in the config.
+    BudgetChanged("budget.changed") {
+        /// Millionths of a US dollar. Absent for no limit.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cost_micros: Option<u64>,
     },
     /// The owner is asked to grant something the sandbox keeps out of reach.
     GrantRequested("grant.requested") {

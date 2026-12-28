@@ -12,6 +12,7 @@
 //! [`Hello`] and [`Stop`] never change: whatever else two versions disagree about,
 //! any client can say what a host is and end it.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -30,6 +31,7 @@ use crate::manager::Presentation;
 use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, PermissionReport};
+use crate::protocol::Excerpt;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, OutsideText, PermissionId, PermissionMode, PickParams, PickResult,
@@ -175,9 +177,11 @@ methods! {
         Interrupt => "interrupt" -> EmptyResult,
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
+        SetBudget => "budget.set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
         ForkTake => "session.take" -> EmptyResult,
         Apply => "apply" -> ConfigApplied,
+        GiveServers => "servers.give" -> ServersGiven,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
         Answer => "answer" -> EmptyResult,
@@ -568,6 +572,10 @@ pub struct SendInput {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// Lines of files that the person selected: see
+    /// [`Input::excerpts`](crate::Input::excerpts). An agent takes none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excerpts: Vec<Excerpt>,
     /// Whether it goes ahead of the messages that already wait, as in
     /// [`Input::front`](crate::Input::front): a person who edits the one that is next
     /// gets it back where it was. An agent reads its messages in the order they come,
@@ -605,6 +613,7 @@ impl SendInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            excerpts: Vec::new(),
             front: false,
             from: None,
             typed: None,
@@ -617,6 +626,7 @@ impl SendInput {
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_excerpts => excerpts: Vec<Excerpt>,
         with_front => front: bool,
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
@@ -656,6 +666,49 @@ impl RetryTurn {
     }
 }
 
+/// Set what this session and its agents may cost in all, in place of
+/// `budgeting.limits.cost`. The log keeps it for a resume, and [`ReadSpendingTotals`] says
+/// what it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetBudget {
+    /// US dollars, above zero. Absent or `null` for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+}
+
+impl SetBudget {
+    #[must_use]
+    pub fn new(cost_micros: Option<u64>) -> Self {
+        Self {
+            cost: cost_micros.map(|micros| micros as f64 / MICROS_PER_USD),
+        }
+    }
+
+    /// The limit in millionths of a US dollar.
+    ///
+    /// # Errors
+    ///
+    /// It is no amount above zero.
+    pub fn cost_micros(&self) -> Result<Option<u64>, String> {
+        let Some(cost) = self.cost else {
+            return Ok(None);
+        };
+        let micros = (cost * MICROS_PER_USD).round();
+        // Up to what a float holds exactly, which is nine billion dollars.
+        if (1.0..=9.0e15).contains(&micros) {
+            Ok(Some(micros as u64))
+        } else {
+            Err(format!(
+                "{cost} is no budget: use an amount above zero, or null for none"
+            ))
+        }
+    }
+}
+
+const MICROS_PER_USD: f64 = 1.0e6;
+
 /// Send a message into the turn that is running, or as a turn of its own when none
 /// can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -669,6 +722,9 @@ pub struct SteerInput {
     /// As for [`SendInput::expand`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// As for [`SendInput::excerpts`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excerpts: Vec<Excerpt>,
     /// As for [`SendInput::from`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
@@ -688,6 +744,7 @@ impl SteerInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            excerpts: Vec::new(),
             from: None,
             typed: None,
             send_id: None,
@@ -697,6 +754,7 @@ impl SteerInput {
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_excerpts => excerpts: Vec<Excerpt>,
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
         with_send_id => send_id: Option<QueueId>,
@@ -758,6 +816,9 @@ pub struct Taken {
     /// Where in `text` its names are, as they were sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// The lines of files that went with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excerpts: Vec<Excerpt>,
 }
 
 impl Taken {
@@ -767,10 +828,14 @@ impl Taken {
             text: text.into(),
             attachments,
             expand: Vec::new(),
+            excerpts: Vec::new(),
         }
     }
 
-    with_fields!(with_expand => expand: Vec<Range<usize>>);
+    with_fields!(
+        with_expand => expand: Vec<Range<usize>>,
+        with_excerpts => excerpts: Vec<Excerpt>,
+    );
 }
 
 /// Drop a message that nobody has read yet, or that was not sent.
@@ -1146,6 +1211,148 @@ impl Complete {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct CancelSlash {}
+
+/// An MCP server that a client knows and the session has for as long as its host runs. It is
+/// the owner's, and in no config.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct GivenServer {
+    /// What the client calls it. The session makes a name for its command from that.
+    pub name: String,
+    #[serde(flatten)]
+    pub reached: ServerReached,
+}
+
+impl GivenServer {
+    #[must_use]
+    pub fn new(name: impl Into<String>, reached: ServerReached) -> Self {
+        Self {
+            name: name.into(),
+            reached,
+        }
+    }
+}
+
+/// How a [`GivenServer`] is reached.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "transport", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ServerReached {
+    /// A program that speaks on its standard input and output.
+    Stdio {
+        command: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
+    },
+    Http {
+        url: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        headers: BTreeMap<String, String>,
+    },
+    Sse {
+        url: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        headers: BTreeMap<String, String>,
+    },
+}
+
+/// Prints what kind it is, never how it is reached: all of that can hold a secret.
+impl std::fmt::Debug for ServerReached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Stdio { .. } => "Stdio",
+            Self::Http { .. } => "Http",
+            Self::Sse { .. } => "Sse",
+        })
+    }
+}
+
+/// Prints the name only, as [`ServerReached`] does.
+impl std::fmt::Debug for GivenServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GivenServer")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Give the session `servers` in place of those that a client gave it before. They are in use
+/// once no turn runs, and stay when the client leaves, except for those on this machine's
+/// loopback.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct GiveServers {
+    pub servers: Vec<GivenServer>,
+}
+
+impl GiveServers {
+    #[must_use]
+    pub fn new(servers: Vec<GivenServer>) -> Self {
+        Self { servers }
+    }
+}
+
+/// What came of [`GiveServers`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ServersGiven {
+    /// Whether the turn that runs has to end first. Nothing is known of them until then.
+    pub waits: bool,
+    /// What came of each, in the order they were given. The project's own servers that wait for
+    /// an approval come after them.
+    pub servers: Vec<ServerOutcome>,
+}
+
+impl ServersGiven {
+    #[must_use]
+    pub fn new(waits: bool, servers: Vec<ServerOutcome>) -> Self {
+        Self { waits, servers }
+    }
+}
+
+/// What came of one [`GivenServer`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ServerOutcome {
+    /// What the client calls it.
+    pub name: String,
+    /// The command it is, or nothing for one that is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Its program or the address of its host, or why it is left out.
+    pub detail: String,
+}
+
+impl ServerOutcome {
+    #[must_use]
+    pub fn used(
+        name: impl Into<String>,
+        command: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            command: Some(command.into()),
+            detail: detail.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn left_out(name: impl Into<String>, why: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            command: None,
+            detail: why.into(),
+        }
+    }
+}
 
 /// Read what opening a row of a page shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1654,7 +1861,20 @@ pub enum OnLost {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
-pub struct Leave {}
+pub struct Leave {
+    /// Stop the work too: end the session as [`Stop`] does when nobody else has it open,
+    /// and otherwise only interrupt its turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end: bool,
+}
+
+impl Leave {
+    #[must_use]
+    pub fn with_end(mut self, end: bool) -> Self {
+        self.end = end;
+        self
+    }
+}
 
 /// Stop everything and end the session's host. The session stays stored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1933,6 +2153,10 @@ pub struct SlashState {
     pub cancellable: bool,
     /// Whether the typed line is shown in the conversation.
     pub echoed: bool,
+    /// Whether it opens a page or a list, changes to another session, or acts on the terminal
+    /// itself, so that a surface without these has no use for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens: bool,
 }
 
 impl SlashState {
@@ -1942,7 +2166,14 @@ impl SlashState {
             doc,
             cancellable,
             echoed,
+            opens: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_opens(mut self, opens: bool) -> Self {
+        self.opens = opens;
+        self
     }
 }
 

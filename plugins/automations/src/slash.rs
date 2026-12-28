@@ -65,6 +65,10 @@ impl SlashCommand for AutomationSlash {
         SUMMARY
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         DETAILS
     }

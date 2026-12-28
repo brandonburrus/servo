@@ -38,8 +38,15 @@ struct Account {
     run_since: Option<u64>,
     /// What it was started with.
     given: SpendCap,
+    /// Whether a plugin keeps it to its limits.
+    kept: bool,
     /// What its config sets.
     configured: SpendCap,
+    /// The cost limit that the person set for it, in millionths of a US dollar and `None`
+    /// for no limit, which takes the place of the one in `configured`.
+    chosen: Option<Option<u64>>,
+    /// Whether `chosen` is still to be written to its log.
+    unrecorded: bool,
     /// What its config says models charge. A session nobody opened here has none,
     /// and what it used is priced by the ones above it.
     prices: PriceTable,
@@ -99,6 +106,8 @@ pub(crate) struct History {
     pub(crate) before: Spent,
     /// Since the run began that goes on now, when there is one.
     pub(crate) in_run: Spent,
+    /// The cost limit that the person set last, as [`Accounts::choose`] takes it.
+    pub(crate) chosen: Option<Option<u64>>,
 }
 
 /// What some requests in a log used.
@@ -197,9 +206,15 @@ impl Accounts {
     }
 
     /// Set what `session`'s config limits it to and what it says models charge.
-    pub(super) fn configure(&mut self, session: &SessionId, cap: SpendCap, prices: PriceTable) {
+    pub(super) fn configure(
+        &mut self,
+        session: &SessionId,
+        cap: Option<SpendCap>,
+        prices: PriceTable,
+    ) {
         let account = self.account(session);
-        account.configured = cap;
+        account.kept = cap.is_some();
+        account.configured = cap.unwrap_or_default();
         account.prices = prices;
         let below: Vec<SessionId> = self
             .0
@@ -219,6 +234,30 @@ impl Accounts {
         }
     }
 
+    /// Hold `session` and everything below it to this cost, in millionths of a US dollar,
+    /// in place of what its config says. `None` is no limit. False when nothing would keep it
+    /// to that.
+    pub(super) fn choose(&mut self, session: &SessionId, cost_micros: Option<u64>) -> bool {
+        let account = self.account(session);
+        if !account.kept {
+            return false;
+        }
+        if account.chosen != Some(cost_micros) {
+            account.chosen = Some(cost_micros);
+            account.unrecorded = true;
+        }
+        true
+    }
+
+    /// What was chosen and is in no log yet, for whoever writes it down now.
+    pub(super) fn take_unrecorded(&mut self, session: &SessionId) -> Option<Option<u64>> {
+        let account = self.account(session);
+        let chosen = account.chosen;
+        std::mem::take(&mut account.unrecorded)
+            .then_some(chosen)
+            .flatten()
+    }
+
     /// Add what `session`'s log says it had used before this process opened it, once.
     pub(super) fn restore(&mut self, session: &SessionId, history: History) {
         let account = self.account(session);
@@ -226,6 +265,7 @@ impl Accounts {
         if std::mem::replace(&mut account.counted, true) {
             return;
         }
+        account.chosen = account.chosen.or(history.chosen);
         let shares = [
             (Origin::Stored, history.before),
             (Origin::Live, history.in_run),
@@ -306,10 +346,16 @@ impl Accounts {
         self.up(session)
             .flat_map(|(id, account)| {
                 let above = (id != session).then_some(id);
+                let mut configured = account.configured;
+                let chosen = account.chosen.map(SpendCap::cost_micros);
+                if chosen.is_some() {
+                    configured.cost = None;
+                }
                 [
                     SpendLimit::for_run(above.cloned(), account.run),
                     SpendLimit::new(above.cloned(), true, account.given),
-                    SpendLimit::new(above.cloned(), false, account.configured),
+                    SpendLimit::new(above.cloned(), false, configured),
+                    SpendLimit::chosen(above.cloned(), chosen.unwrap_or_default()),
                 ]
                 .into_iter()
                 .filter(|limit| !limit.cap.is_empty())

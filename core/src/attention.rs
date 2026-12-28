@@ -322,6 +322,7 @@ pub(crate) fn by_owner(payload: &EventPayload) -> bool {
             | EventPayload::SessionReloaded { .. }
             | EventPayload::ModelChanged { .. }
             | EventPayload::PermissionModeChanged { .. }
+            | EventPayload::BudgetChanged { .. }
             | EventPayload::PermissionRemembered { .. }
             | EventPayload::PermissionForgotten { .. }
     )

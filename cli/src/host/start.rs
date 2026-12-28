@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use servo_agent_core::{ProjectConfigPolicy, ProjectWalk};
-use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId, Warning, WorktreeChoice};
+use servo_agent_sdk::{
+    PermissionMode, ReasoningEffort, SessionId, SessionSource, Warning, WorktreeChoice,
+};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 
@@ -38,6 +40,9 @@ pub(crate) struct Start {
     pub(crate) agent: Option<String>,
     /// What the session is opened to do, when nobody goes to it.
     pub(crate) run: Option<Run>,
+    /// Where it is asked for. A run says that for itself.
+    #[serde(default)]
+    pub(crate) source: Option<SessionSource>,
     /// The `servo` that starts it. The host itself runs from a copy of that.
     #[serde(default)]
     pub(crate) program: Option<PathBuf>,
@@ -58,7 +63,19 @@ impl Start {
             base: None,
             agent: None,
             run: None,
+            source: Some(SessionSource::Terminal),
             program: super::program().ok(),
+        }
+    }
+}
+
+impl Start {
+    /// Where the session is started.
+    pub(super) fn source(&self) -> Option<SessionSource> {
+        match &self.run {
+            Some(run) if run.started_by.is_some() => Some(SessionSource::Automation),
+            Some(run) if !run.from_screen => Some(SessionSource::Run),
+            _ => self.source,
         }
     }
 }

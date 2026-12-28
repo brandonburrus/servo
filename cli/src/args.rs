@@ -79,6 +79,10 @@ pub(crate) enum Command {
     VoiceRm,
     Completions(CompletionsArgs),
     Rpc,
+    /// With `setup`, set up a provider for the editor and end.
+    Acp {
+        setup: bool,
+    },
     Update(UpdateArgs),
     Uninstall(UninstallArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -542,9 +546,19 @@ pub(crate) struct TerminalArgs {
     pub simple: bool,
     /// `-s`: open the list of sessions, and none of them yet.
     pub sessions: bool,
+    /// Set up a provider, and open no session.
+    pub setup: bool,
 }
 
 impl TerminalArgs {
+    /// The start that only sets up a provider.
+    pub(crate) fn for_setup() -> Self {
+        Self {
+            setup: true,
+            ..Self::default()
+        }
+    }
+
     /// The start at the list of sessions.
     fn at_the_sessions() -> Self {
         Self {
@@ -1032,6 +1046,7 @@ pub(crate) enum HelpTopic {
     StorageTrim,
     Completions,
     Rpc,
+    Acp,
     Update,
     Uninstall,
     Docs,
@@ -1727,6 +1742,19 @@ pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Comm
         Some(Short('h') | Long("help")) => Ok(Command::Help(line.verb.topic)),
         Some(other) => Err(other.unexpected().into()),
     }
+}
+
+/// `servo acp [--setup]`.
+pub(crate) fn acp_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut setup = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("setup") => setup = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Acp { setup })
 }
 
 /// `servo trust revoke [<path>]`.
@@ -4279,8 +4307,7 @@ Commands:
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
   completions <shell>    Print a completion script for zsh, bash, or fish
-  rpc                    Let an app list, open, and drive sessions over stdin
-                         and stdout
+  acp                    Run Servo inside an editor, such as Zed or a JetBrains IDE
   update [options]       Install the newest version of Servo
   uninstall [options]    Remove Servo from this computer
   help [command]         Show this text, or one command's
@@ -4364,6 +4391,23 @@ This is for Servo's own apps, not for use by hand. The protocol can change with
 any version. In a script, use `servo run` and `servo session send`.
 
 Exits 2 when the app sends something that is not JSON-RPC.
+";
+
+pub(crate) const ACP_HELP: &str = "\
+Usage: servo acp [options]
+
+Run Servo as an agent inside an editor that speaks the Agent Client Protocol,
+such as Zed or a JetBrains IDE. The editor starts this command itself: it is
+named in the editor's settings. `servo docs use/editors` says how.
+
+Each conversation is a session like any other. It goes on when the editor quits,
+and `servo session resume` opens it in the terminal.
+
+Options:
+      --setup            Choose a provider and sign in, then end. An editor offers
+                         this when there is none
+
+Exits 2 when the editor sends something that is not JSON-RPC.
 ";
 
 pub(crate) const COMPLETIONS_HELP: &str = "\

@@ -25,6 +25,10 @@ const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The largest file read back. What is kept of a list is smaller than the list.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 
+/// Which facts a kept list holds. One written with a lower number lacks some, and is stale:
+/// 1 added which models are decision models.
+const FACTS_VERSION: u64 = 1;
+
 /// What an endpoint said when it was last asked for its models.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelListing {
@@ -32,6 +36,9 @@ pub struct ModelListing {
     /// Written as `null` for an endpoint that has no list, so that it is not asked
     /// again every time.
     models: Option<Vec<ListedModel>>,
+    /// The [`FACTS_VERSION`] of the build that wrote it, or 0 for a file that names none.
+    #[serde(default)]
+    facts_version: u64,
 }
 
 impl ModelListing {
@@ -41,6 +48,7 @@ impl ModelListing {
         Self {
             listed_at: seconds(now),
             models,
+            facts_version: FACTS_VERSION,
         }
     }
 
@@ -63,12 +71,11 @@ impl ModelListing {
     }
 
     /// Whether the list is more than a day old at `now`, or from after it, as a
-    /// clock that was set back leaves one.
+    /// clock that was set back leaves one, or was kept by a build that read less of it.
     #[must_use]
     pub fn is_stale(&self, now: SystemTime) -> bool {
-        seconds(now)
-            .checked_sub(self.listed_at)
-            .is_none_or(|age| age >= MAX_AGE.as_secs())
+        let age = seconds(now).checked_sub(self.listed_at);
+        self.facts_version < FACTS_VERSION || age.is_none_or(|age| age >= MAX_AGE.as_secs())
     }
 }
 

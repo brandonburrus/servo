@@ -49,7 +49,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             read_deny: Vec::new(),
             own_session: None,
             redirected: None,
-            own_worktree: None,
+            own_folder: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -131,7 +131,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             read_deny: Vec::new(),
             own_session: None,
             redirected: None,
-            own_worktree: None,
+            own_folder: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -186,7 +186,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             read_deny: Vec::new(),
             own_session: None,
             redirected: None,
-            own_worktree: None,
+            own_folder: None,
             scratch: Vec::new(),
             write_denied: Vec::new(),
             write_denied_entries: Vec::new(),
@@ -509,7 +509,7 @@ fn executor_with_broker() -> MacosExecutor {
                 read_deny: Vec::new(),
                 own_session: None,
                 redirected: None,
-                own_worktree: None,
+                own_folder: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
@@ -3656,7 +3656,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             read_deny: Vec::new(),
             own_session: Some(own_session.clone()),
             redirected: None,
-            own_worktree: None,
+            own_folder: None,
             scratch: vec![own_session.join("tmp")],
             write_denied: vec![own_session.join("run"), events.clone()],
             write_denied_entries: vec![own_session.clone(), events.clone()],
@@ -3754,7 +3754,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 read_deny: Vec::new(),
                 own_session: None,
                 redirected: None,
-                own_worktree: None,
+                own_folder: None,
                 scratch: Vec::new(),
                 write_denied: Vec::new(),
                 write_denied_entries: Vec::new(),
@@ -5421,7 +5421,8 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 
     // The scratch directory's name starts with a dot, which the pattern escapes.
     let escaped = workspace.to_str().expect("path").replace('.', "\\.");
-    let pattern = format!("^{escaped}/(.*/)?(\\.servo\\.json|\\.mcp\\.json)$");
+    let pattern =
+        format!("^{escaped}/(.*/)?(\\.servo\\.json|\\.mcp\\.json|\\.zed/settings\\.json)$");
     assert!(
         layout.write_denied_patterns.contains(&pattern),
         "missing {pattern} in {:?}",
@@ -5438,7 +5439,10 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
     assert_eq!(
         project_file_pattern(Path::new("/work/pkg.v1+x/")),
-        Some("^/work/pkg\\.v1\\+x/(.*/)?(\\.servo\\.json|\\.mcp\\.json)$".to_owned())
+        Some(
+            "^/work/pkg\\.v1\\+x/(.*/)?(\\.servo\\.json|\\.mcp\\.json|\\.zed/settings\\.json)$"
+                .to_owned()
+        )
     );
 }
 
@@ -5900,7 +5904,7 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         read_deny: Vec::new(),
         own_session: None,
         redirected: None,
-        own_worktree: None,
+        own_folder: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),
         write_denied_entries: Vec::new(),
@@ -5933,7 +5937,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         read_deny: Vec::new(),
         own_session: None,
         redirected: None,
-        own_worktree: None,
+        own_folder: None,
         scratch: Vec::new(),
         write_denied: Vec::new(),
         write_denied_entries: Vec::new(),

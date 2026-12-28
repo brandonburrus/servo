@@ -1405,15 +1405,24 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
     let (mut left, mut center, right) =
         (pieces(line.left), pieces(line.center), pieces(line.right));
     let told = browsed(view).and_then(Browser::told);
-    if let Some(told) = told.filter(|_| which == Which::Status) {
-        let told = Span::styled(told.to_owned(), palette.style(Role::Prose));
+    let working = view.page.and_then(Pager::working);
+    if let Some(said) = told.or(working).filter(|_| which == Which::Status) {
+        let mut told = vec![Span::styled(said.to_owned(), palette.style(Role::Prose))];
+        if working.is_some() {
+            let turning = spinner((view.adornment_ticks / WEDGE) as u8);
+            told.insert(
+                0,
+                Span::styled(format!("{turning} "), palette.style(Role::Accent)),
+            );
+        }
         let around = right_pieces_width(&left, GAP) + right_pieces_width(&center, GAP) + 2 * GAP;
-        // It is gone with the next key, so what always stands here makes way for it.
-        if around + told.width() > usize::from(area.width) {
+        let wide: usize = told.iter().map(Span::width).sum();
+        // It is soon gone again, so what always stands here makes way for it.
+        if around + wide > usize::from(area.width) {
             left.clear();
             center.clear();
         }
-        left.push(RightPiece::durable(vec![told]));
+        left.push(RightPiece::durable(told));
         boxed = false;
     }
     let give = match which {
@@ -6434,10 +6443,12 @@ fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> L
         MentionKind::PullRequest => return referenced(file, "PR", room, ink),
         kind => kind == MentionKind::Resource,
     };
-    let size = match file.lines {
-        0 if resource => "not read".to_owned(),
-        1 => "1 line".to_owned(),
-        lines => format!("{lines} lines"),
+    let size = match (file.lines, file.range) {
+        (_, Some(range)) if range.first == range.last => format!("line {range}"),
+        (_, Some(range)) => format!("lines {range}"),
+        (0, _) if resource => "not read".to_owned(),
+        (1, _) => "1 line".to_owned(),
+        (lines, _) => format!("{lines} lines"),
     };
     let what = if resource { "Resource" } else { "File" };
     // A long title gives way before the size does, and the address before the title.

@@ -7,78 +7,23 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::name_source::Reference;
 use crate::protocol::transcript::{BLOCK_TAGS, neutralised, without_tags};
+use crate::protocol::{Excerpt, GithubState, LineRange, MentionKind};
 use crate::theme::Role;
 
 /// The tags of the block a file is sent in.
 const OPEN: &str = "\n\n<file path=\"";
 const CLOSE: &str = "\n</file>";
+/// Attributes of the block that lines of a file are sent in.
+const OLD: &str = " version=\"old\"";
+const CHANGED: &str = " changed=\"true\"";
 /// How the block of a resource begins.
 const RESOURCE: &str = "\n\n<resource ";
 /// How the block of an issue or a pull request begins.
 const GITHUB: &str = "\n\n<github-reference ";
 
-/// What a [`MentionedFile`] is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum MentionKind {
-    #[default]
-    File,
-    Resource,
-    Issue,
-    PullRequest,
-}
-
-/// How an issue or a pull request stands on GitHub.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum GithubState {
-    Open,
-    /// A pull request that is not ready for review.
-    Draft,
-    Merged,
-    /// A pull request that was closed and not merged.
-    Closed,
-    /// An issue that was closed because it is done.
-    Completed,
-    /// An issue that was closed for another reason.
-    NotPlanned,
-}
-
 impl GithubState {
-    const ALL: [Self; 6] = [
-        Self::Open,
-        Self::Draft,
-        Self::Merged,
-        Self::Closed,
-        Self::Completed,
-        Self::NotPlanned,
-    ];
-
-    /// Its name, as the block of an issue says it.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Draft => "draft",
-            Self::Merged => "merged",
-            Self::Closed => "closed",
-            Self::Completed => "completed",
-            Self::NotPlanned => "not_planned",
-        }
-    }
-
-    fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.name() == name)
-    }
-
     /// The role its number is drawn in, which has the color that GitHub gives it.
     #[must_use]
     pub fn role(self) -> Role {
@@ -105,6 +50,8 @@ pub struct MentionedFile {
     pub title: Option<String>,
     /// How an issue or a pull request stood when the message was sent.
     pub state: Option<GithubState>,
+    /// Which lines of a file they are, when a person selected them.
+    pub range: Option<LineRange>,
 }
 
 impl MentionedFile {
@@ -117,6 +64,7 @@ impl MentionedFile {
             lines,
             title: None,
             state: None,
+            range: None,
         }
     }
 
@@ -124,6 +72,7 @@ impl MentionedFile {
         with_kind => kind: MentionKind,
         with_title => title: Option<String>,
         with_state => state: Option<GithubState>,
+        with_range => range: Option<LineRange>,
     );
 }
 
@@ -133,6 +82,21 @@ impl MentionedFile {
 #[must_use]
 pub fn mention_block(path: &str, body: &str) -> String {
     format!("{OPEN}{path}\">\n{}{CLOSE}", neutralised(body))
+}
+
+/// What follows the words of a message for lines that a person selected, `changed` when the
+/// file no longer has them there. As for [`mention_block`], nothing in the path is escaped.
+#[must_use]
+pub fn excerpt_block(excerpt: &Excerpt, changed: bool) -> String {
+    let Excerpt { path, text, .. } = excerpt;
+    let lines = LineRange::from(excerpt);
+    let old = if excerpt.old { OLD } else { "" };
+    let changed = if changed { CHANGED } else { "" };
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    format!(
+        "{OPEN}{path}\" lines=\"{lines}\"{old}{changed}>\n{}{CLOSE}",
+        neutralised(text)
+    )
 }
 
 /// What follows the words of a message for something other than a file that it names.
@@ -193,9 +157,14 @@ pub fn split_mentions(text: &str) -> Option<(Cow<'_, str>, Vec<MentionedFile>)> 
 /// What the block that `text` begins with carries, and what comes after it.
 fn carried(text: &str) -> Option<(MentionedFile, &str)> {
     if let Some(after) = text.strip_prefix(&OPEN[2..]) {
-        let (path, after) = after.split_once("\">\n")?;
-        let (body, after) = after.split_once(CLOSE)?;
-        return Some((MentionedFile::new(path, body.lines().count()), after));
+        let (path, after) = after.split_once('"')?;
+        // Of a file there is always a body, so a single tag is only text.
+        after
+            .split_once(">\n")
+            .filter(|(tag, _)| !tag.contains('\n') && !tag.ends_with('/'))?;
+        let (said, lines, after) = attributes(after, CLOSE)?;
+        let file = MentionedFile::new(path, lines).with_range(selected(&said));
+        return Some((file, after));
     }
     if let Some(after) = text.strip_prefix(&GITHUB[2..]) {
         let (said, lines, after) = attributes(after, "\n</github-reference>")?;
@@ -213,6 +182,16 @@ fn carried(text: &str) -> Option<(MentionedFile, &str)> {
     let path = format!("{}:{}", said.get("server")?, said.get("uri")?);
     let file = MentionedFile::new(path, lines).with_kind(MentionKind::Resource);
     Some((file.with_title(said.get("title").cloned()), after))
+}
+
+/// Which lines of a file `said` says that its block holds.
+fn selected(said: &HashMap<&str, String>) -> Option<LineRange> {
+    let lines = said.get("lines")?;
+    let (first, last) = lines.split_once('-').unwrap_or((lines, lines));
+    let range = LineRange::new(first.parse().ok()?, last.parse().ok()?)
+        .with_old(said.get("version").is_some_and(|version| version == "old"))
+        .with_changed(said.get("changed").is_some_and(|changed| changed == "true"));
+    Some(range)
 }
 
 /// The attributes that `rest` begins with, how many lines the body after them has, up to

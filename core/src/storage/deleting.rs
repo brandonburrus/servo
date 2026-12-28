@@ -80,7 +80,7 @@ pub(super) fn contents_of(
     };
     for member in all.sessions.clone() {
         let dir = store.dir(&member)?;
-        all.bytes += space(&dir).unwrap_or(0);
+        all.bytes += space(&dir).unwrap_or(0) + store.chat_space(&member).unwrap_or(0);
         all.last_used = last_activity(&dir)
             .unwrap_or_default()
             .max(std::mem::take(&mut all.last_used));

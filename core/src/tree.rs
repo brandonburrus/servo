@@ -211,9 +211,29 @@ impl Tree {
     }
 
     /// Set what `session`'s config limits it and everything below it to, and what
-    /// models charge. What was spent already is priced again.
-    pub fn configure(&self, session: &SessionId, cap: SpendCap, prices: PriceTable) {
-        self.state().accounts.configure(session, cap, prices);
+    /// models charge. What was spent already is priced again. The cap is `None` when no
+    /// plugin keeps the session to one.
+    pub fn configure(
+        &self,
+        session: &SessionId,
+        cap: impl Into<Option<SpendCap>>,
+        prices: PriceTable,
+    ) {
+        self.state().accounts.configure(session, cap.into(), prices);
+    }
+
+    /// Hold `session` and everything below it to a cost that the person set for it, in
+    /// millionths of a US dollar, in place of the one in its config. `None` is no limit.
+    /// The answer is false, and nothing is held to it, when no plugin keeps the session to
+    /// a limit.
+    #[must_use]
+    pub(crate) fn choose_cost(&self, session: &SessionId, cost_micros: Option<u64>) -> bool {
+        self.state().accounts.choose(session, cost_micros)
+    }
+
+    /// The cost that was chosen and is in no log yet, once.
+    pub(crate) fn take_unrecorded(&self, session: &SessionId) -> Option<Option<u64>> {
+        self.state().accounts.take_unrecorded(session)
     }
 
     /// Limit what `session` and everything below it spend in this process to `cap`.

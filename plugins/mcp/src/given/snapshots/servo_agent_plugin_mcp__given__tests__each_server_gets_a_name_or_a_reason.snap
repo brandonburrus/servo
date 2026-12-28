@@ -1,0 +1,19 @@
+---
+source: plugins/mcp/src/given/tests.rs
+expression: said
+---
+My  Server! | mcp-my-server | npx
+my-server | - | My  Server! has the same name for Servo
+??? | - | its name has to start with a letter from a to z
+1st | - | its name has to start with a letter from a to z
+longlonglonglonglonglonglonglonglonglong | - | its name is too long for a command (at most 28 characters)
+whole | mcp-whole | /usr/bin/server
+relative | - | its program bin/server is a relative path; give it a whole path, or a name on PATH
+here | - | its program ./server is a relative path; give it a whole path, or a name on PATH
+none | - | it names no program
+Docs | mcp-docs | https://docs.example
+local | mcp-local | http://localhost:1234
+cleartext | - | its address is not https, which only one on this computer may be
+user | - | its address has a user name or a password in it; send that as a header
+nowhere | - | its address is not a URL
+owned | - | its header Accept is set by the transport and cannot be configured
