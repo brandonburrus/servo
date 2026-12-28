@@ -70,8 +70,7 @@ impl Meter {
         self.tree.counts_cost(&self.session, model)
     }
 
-    /// One of a session with no limits and no others beside it.
-    #[cfg(test)]
+    /// One with no limits and no others beside it, whose records go to `log`.
     pub(crate) fn alone(log: Arc<dyn servo_agent_sdk::EventSink>) -> Self {
         Self::new(Emitter::new(log), Tree::new(), SessionId::from("sess_1"))
     }

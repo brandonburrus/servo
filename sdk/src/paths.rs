@@ -29,6 +29,10 @@ pub const SESSIONS_DIR: &str = "sessions";
 pub const DELETED_DIR: &str = "deleted";
 /// Command history under the servo home.
 pub const HISTORY_DIR: &str = "history";
+/// What deleted sessions used, under the servo home.
+pub const USAGE_DIR: &str = "usage";
+/// The file of it in [`USAGE_DIR`], one line for each session.
+pub const KEPT_FILE: &str = "kept.jsonl";
 /// Logs under the servo home.
 pub const LOGS_DIR: &str = "logs";
 /// Host-wide sandbox network denial audit log under [`LOGS_DIR`].
@@ -37,6 +41,10 @@ pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
+/// Installed Agent Plugins under the servo home, with the record of them.
+pub const PACKAGES_DIR: &str = "packages";
+/// What the programs of Agent Plugins write, under the servo home.
+pub const PACKAGES_DATA_DIR: &str = "packages-data";
 /// Locks under the servo home for what is kept somewhere else.
 pub const LOCKS_DIR: &str = "locks";
 
@@ -96,10 +104,12 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     TRUST_FILE,
     SESSIONS_DIR,
     DELETED_DIR,
+    USAGE_DIR,
     HISTORY_DIR,
     LOGS_DIR,
     RUN_DIR,
     LOCKS_DIR,
+    PACKAGES_DATA_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command

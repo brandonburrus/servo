@@ -163,3 +163,86 @@ fn files_are_handed_back_until_a_client_has_as_much_as_it_may() {
     let refused = files.have_room().expect_err("there is none").to_string();
     assert!(refused.contains("send them first"), "{refused}");
 }
+
+/// What was put in `served`'s queue, as its client reads it: the method of each message with its
+/// parameters, or the number of an answer with that.
+async fn told(served: &Served) -> Vec<(String, serde_json::Value)> {
+    served.out.close();
+    let mut written = Vec::new();
+    served.out.write_to(&mut written).await.expect("written");
+    let lines = written.split(|byte| *byte == b'\n');
+    let lines = lines.filter(|line| !line.is_empty());
+    let read = |line: &[u8]| {
+        let said: serde_json::Value = serde_json::from_slice(line).expect("JSON");
+        let answer = || (said["id"].to_string(), said["result"].clone());
+        match said["method"].as_str() {
+            Some(method) => (method.to_owned(), said["params"].clone()),
+            None => answer(),
+        }
+    };
+    lines.map(read).collect()
+}
+
+/// A page has all that the client was told before it, and nothing of what it is told after.
+#[tokio::test]
+async fn a_page_of_blocks_stands_among_the_changes_to_them() {
+    use crate::events::{DiscardEvents, EventSink as _, Fanout};
+    use crate::view::tests::a_session;
+
+    let nowhere = Arc::new(DiscardEvents);
+    let fanout = Fanout::new(nowhere.clone(), nowhere, 1_024, Vec::new());
+    let mut served = behind();
+    served.events = None;
+    let ask = |served: &mut Served, id: u64, params: &str| {
+        let params = RawValue::from_string(params.to_owned()).expect("JSON");
+        served.call(id, ReadBlocks::METHOD, &params)
+    };
+    assert!(
+        ask(&mut served, 1, "{}").is_none(),
+        "it is answered at once"
+    );
+
+    let viewed = fanout.view(VIEW_LIMIT);
+    let opened = Done {
+        then: Then::FollowView(viewed.changes, viewed.pages),
+        ..answered::<ViewOpen>(2, Ok(viewed.moment))
+    };
+    assert!(served.finish(opened).is_none());
+    let events = a_session().events;
+    let (first, rest) = events.split_at(5);
+    let write = |events: &[Event]| {
+        for event in events {
+            fanout.write(event.clone()).expect("written");
+        }
+    };
+    write(first);
+    assert!(served.tell_events(u64::MAX));
+    write(rest);
+    ask(&mut served, 3, "{}");
+    assert!(served.tell_events(u64::MAX));
+    ask(&mut served, 4, r#"{"after": "2.0", "limit": 1}"#);
+
+    let told = told(&served).await;
+    let at = |id: &str| {
+        told.iter()
+            .position(|(said, _)| said == id)
+            .expect("answered")
+    };
+    assert_eq!(
+        told[at("1")].1,
+        serde_json::Value::Null,
+        "nothing is open yet"
+    );
+    assert_eq!(told[at("2")].1["blocks"], serde_json::json!([]));
+    let page = &told[at("3")].1["blocks"];
+    let half = page[1]["markdown"].as_str().expect("a reply");
+    assert_eq!(half, "Half a rep", "{page}");
+    let next = &told[at("3") + 1];
+    assert_eq!((&*next.0, &next.1["add"]), ("view.text", &"ly".into()));
+    assert!(
+        told[at("3")..at("4")]
+            .iter()
+            .any(|(method, _)| method == "view.removed")
+    );
+    assert_eq!(told[at("4")].1["blocks"][0]["kind"], "thought");
+}

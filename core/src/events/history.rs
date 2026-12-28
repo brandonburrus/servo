@@ -12,6 +12,7 @@
 use std::collections::VecDeque;
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -81,13 +82,14 @@ pub(super) struct History {
 /// Some events of a [`History`], to be read once its lock is let go.
 #[derive(Default)]
 pub(super) struct Span {
-    old: Option<OldSpan>,
+    old: Option<LogSpan>,
     held: Vec<Arc<Event>>,
     /// Whether there are events before these.
     pub(super) more: bool,
 }
 
-struct OldSpan {
+/// Events that follow each other in a log.
+pub(crate) struct LogSpan {
     path: PathBuf,
     /// The bytes of the log its lines are in.
     from: u64,
@@ -275,16 +277,9 @@ impl History {
     /// The events from index `start` to `end`.
     pub(super) fn span(&self, start: usize, end: usize, log: Option<&Path>) -> Span {
         let border = self.old.len();
-        let old = log.filter(|_| start < border.min(end)).map(|path| {
-            let last = border.min(end);
-            OldSpan {
-                path: path.to_path_buf(),
-                from: start.checked_sub(1).map_or(0, |before| self.ends[before]),
-                to: self.ends[last - 1],
-                first_seq: start as u64 + 1,
-                count: last - start,
-            }
-        });
+        let old = log
+            .filter(|_| start < border.min(end))
+            .map(|path| LogSpan::of(path, &self.ends, start..border.min(end)));
         let held = self
             .held
             .range(start.saturating_sub(border)..end.saturating_sub(border))
@@ -360,8 +355,20 @@ impl Span {
     }
 }
 
-impl OldSpan {
-    fn read(&self) -> io::Result<Vec<Arc<Event>>> {
+impl LogSpan {
+    /// The events at the indices `range`, of which there is one at least, in the log at `path`,
+    /// whose lines have these `ends`.
+    pub(crate) fn of(path: &Path, ends: &[u64], range: Range<usize>) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            from: range.start.checked_sub(1).map_or(0, |before| ends[before]),
+            to: ends[range.end - 1],
+            first_seq: range.start as u64 + 1,
+            count: range.len(),
+        }
+    }
+
+    pub(crate) fn read(&self) -> io::Result<Vec<Arc<Event>>> {
         let mut file = open_private(&self.path, OpenOptions::new().read(true))?;
         file.seek(SeekFrom::Start(self.from))?;
         let mut log = BufReader::with_capacity(64 * 1024, file.take(self.to - self.from));

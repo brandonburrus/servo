@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::packages::Package;
 use servo_agent_sdk::{ReasoningEffort, Sha256Hex, SpendLimits};
 use sha2::{Digest, Sha256};
 
@@ -44,11 +45,45 @@ pub(crate) struct Definition {
 ///
 /// The problem is a phrase that completes "this file is not a definition: ...".
 pub(crate) fn parse(text: &str, path: &Path) -> Result<Definition, String> {
+    read_as(text, path, None)
+}
+
+/// Read one of the Agent Plugin `package`, which is called `name` whatever the file says.
+///
+/// A skill that it names is that of its own package, when there is one.
+pub(crate) fn parse_packaged(
+    text: &str,
+    path: &Path,
+    name: &str,
+    package: &Package,
+) -> Result<Definition, String> {
+    let mut definition = read_as(text, path, Some(name))?;
+    for skill in &mut definition.skills {
+        let own = format!("{}:{skill}", package.name);
+        if package.skills.iter().any(|skill| skill.name == own) {
+            *skill = own;
+        }
+    }
+    let instructions = definition.instructions.as_mut();
+    if let Some(instructions) = instructions {
+        *instructions = package.fill_in(instructions, None);
+    }
+    Ok(definition)
+}
+
+fn read_as(text: &str, path: &Path, name: Option<&str>) -> Result<Definition, String> {
     let (yaml, body) = split(text)?;
     let mut front = frontmatter(yaml)?;
 
-    let name = text_field(&mut front, "name")?.unwrap_or_default();
-    check_name(&name)?;
+    let written = text_field(&mut front, "name");
+    let name = match name {
+        Some(name) => name.to_owned(),
+        None => {
+            let name = written?.unwrap_or_default();
+            check_name(&name)?;
+            name
+        }
+    };
     let description = text_field(&mut front, "description")?
         .filter(|description| !description.is_empty())
         .ok_or("description is missing or empty")?;

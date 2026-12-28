@@ -16,10 +16,12 @@
 use servo_agent_sdk::{ReasoningBlock, TextBlock, grouped, joined};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
+use servo_agent_sdk::packages::Packages;
 use servo_agent_sdk::{
     AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
     HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
@@ -113,6 +115,8 @@ pub struct PluginSet {
     /// The disabled plugins that own a frontend, learned only by the loads that
     /// administer a config.
     dormant_frontends: Vec<String>,
+    /// The folders of the programs that Agent Plugins bring.
+    program_folders: Vec<PathBuf>,
 }
 
 /// One plugin the build links, and whether the settings left it on.
@@ -288,6 +292,15 @@ impl PluginSet {
             )
         }));
         warnings.extend(yielded);
+        let packages = host.extension::<Packages>();
+        for warning in packages.into_iter().flat_map(|packages| &packages.warnings) {
+            warnings.push(Warning::new(&warning.problem, &warning.hint));
+        }
+        let program_folders = packages
+            .into_iter()
+            .flat_map(Packages::program_folders)
+            .map(Path::to_path_buf)
+            .collect();
 
         Ok(Self {
             linked: plugins.to_vec(),
@@ -295,7 +308,15 @@ impl PluginSet {
             dormant_frontends,
             contributions,
             warnings,
+            program_folders,
         })
+    }
+
+    /// The folders of the programs that Agent Plugins bring, which a shell finds after
+    /// everything else on `PATH`.
+    #[must_use]
+    pub fn program_folders(&self) -> &[PathBuf] {
+        &self.program_folders
     }
 
     /// The plugins themselves, in load order, enabled or not.
@@ -1017,7 +1038,9 @@ fn check_command_names(
                 ),
             ));
         }
-        if !CommandSpec::is_valid_name(&spec.name) {
+        if !CommandSpec::is_valid_name(&spec.name)
+            && !CommandSpec::is_valid_packaged_name(&spec.name)
+        {
             return Err(PluginError::new(
                 format!(
                     "the {} plugin installs a command named {}, which is not a shape PATH \
@@ -1155,7 +1178,9 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
         let mut spellings = vec![canonical];
         spellings.extend(command.aliases());
         for spelling in spellings {
-            if !CommandSpec::is_valid_spelling(spelling) {
+            if !CommandSpec::is_valid_spelling(spelling)
+                && !CommandSpec::is_valid_packaged_spelling(spelling)
+            {
                 return Err(PluginError::new(
                     format!(
                         "the {} plugin installs a slash command spelled /{spelling}, which \
@@ -2337,7 +2362,8 @@ fn check_configured_ids(
 
 /// Refuse project layers that loosen a setting whose manifest marks it narrow-only.
 ///
-/// User layers establish the effective value unchecked; each project layer is
+/// User layers establish the effective value unchecked, but for a setting that only a
+/// project may make; each project layer is
 /// compared against what is in effect so far, then merged recursively. `-c` arrives
 /// as a user layer and is exempt for the same reason.
 fn apply_narrowing(
@@ -2356,10 +2382,33 @@ fn apply_narrowing(
         };
         let mut effective = Value::Object(Map::new());
         for layer in settings_layers(layers) {
-            if layer.scope == ConfigScope::Project {
-                apply_layer_narrowing(manifest, &layer, &effective)?;
+            match layer.scope {
+                ConfigScope::Project => apply_layer_narrowing(manifest, &layer, &effective)?,
+                _ => refuse_project_only(manifest, &layer)?,
             }
             merge_value(&mut effective, &Value::Object(layer.settings));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a user layer that makes a setting only a project may make.
+fn refuse_project_only(
+    manifest: &Manifest,
+    layer: &SettingsLayer,
+) -> std::result::Result<(), PluginError> {
+    let only = manifest.narrow.iter();
+    for rule in only.filter(|rule| rule.check == NarrowCheck::ProjectOnly) {
+        let components: Vec<&str> = rule.key.split('.').collect();
+        if value_at_in_settings(&layer.settings, &components).is_some() {
+            return Err(PluginError::new(
+                format!(
+                    "sets {}.{}, which only a project may set",
+                    manifest.id, rule.key
+                ),
+                "remove it from this file, or set it in the .servo.json of the project",
+            )
+            .with_source(&*layer.file.display().to_string()));
         }
     }
     Ok(())
@@ -2474,6 +2523,8 @@ fn check_rule(
             )
             .with_source(source))
         }
+        // Checked where a user layer is read.
+        NarrowCheck::ProjectOnly => Ok(()),
         _ => Err(PluginError::new(
             format!("{full_key} has an unknown narrow check"),
             NARROW_HINT,

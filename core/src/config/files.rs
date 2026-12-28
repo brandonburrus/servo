@@ -48,7 +48,7 @@ pub(super) fn user_config_path(env: &BTreeMap<String, String>) -> Option<PathBuf
 ///
 /// `SERVO_HOME` replaces it; an empty value counts as unset, as it does for the
 /// config path, so the two never disagree about which home is in use.
-pub(super) fn servo_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+pub(crate) fn servo_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
     let value = |name: &str| env.get(name).map(String::as_str).filter(|v| !v.is_empty());
     if let Some(home) = value("SERVO_HOME") {
         return Some(PathBuf::from(home));

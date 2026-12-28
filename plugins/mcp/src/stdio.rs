@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rmcp::transport::TokioChildProcess;
+use servo_agent_sdk::BASE_ENV;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{ChildStderr, Command};
 
@@ -49,7 +50,8 @@ impl StderrTail {
 
 /// Start `program` and run the handshake over its pipes.
 ///
-/// The program runs with this process's environment plus `env`, in `cwd`, as the leader
+/// The program runs with this process's environment, or the part of it that anything may
+/// have, plus `env`, in `cwd`, as the leader
 /// of its own process group so stopping it stops what it launched too. Its stderr
 /// is read in bounded lines into the returned tail and the debug log. When
 /// `pid_dir` is present its group is recorded so a later `servo` can reap it if
@@ -59,6 +61,8 @@ pub(crate) struct Start<'a> {
     pub(crate) program: &'a str,
     pub(crate) args: &'a [String],
     pub(crate) env: &'a [(String, String)],
+    /// Whether it gets no more of this process's environment than [`BASE_ENV`].
+    pub(crate) only_base_env: bool,
     pub(crate) cwd: &'a Path,
     pub(crate) pid_dir: Option<&'a Path>,
 }
@@ -74,10 +78,17 @@ pub(crate) async fn start(
         program,
         args,
         env,
+        only_base_env,
         cwd,
         pid_dir,
     } = start;
     let mut command = Command::new(program);
+    if only_base_env {
+        let kept = BASE_ENV.iter();
+        command
+            .env_clear()
+            .envs(kept.filter_map(|name| Some((name, std::env::var_os(name)?))));
+    }
     command
         .args(args)
         .envs(env.iter().map(|(k, v)| (k, v)))

@@ -10,7 +10,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
-use futures::stream::{Fuse, FuturesUnordered};
+use futures::stream::{BoxStream, Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
@@ -21,12 +21,14 @@ use servo_agent_sdk::protocol::connection::{
     ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadSpending,
     ReadSpendingTotals, ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput,
     SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile,
-    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, Welcome,
+    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen,
+    Welcome,
 };
+use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange};
 use servo_agent_sdk::{
     Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, ForkTake,
     FrontendHost, Input, Moment, Result, RpcError, SessionHandle, SessionId, StoredSession,
-    StreamItem, SwitchTo, WarnParams, WatchFrom, Watched,
+    StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, WarnParams, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -421,6 +423,8 @@ enum Then {
     Greeted(Greeting),
     /// The events of an agent, or of the session.
     Follow(Option<String>, EventStream),
+    /// The conversation as blocks.
+    FollowView(ViewStream, Arc<dyn ViewPages>),
     Finish,
 }
 
@@ -431,6 +435,12 @@ struct Due {
     /// Nothing for a client that has not been greeted.
     state: Option<State>,
     answer: Option<Done>,
+}
+
+/// The conversation as blocks, as one client is given it.
+struct View {
+    changes: Fuse<ViewStream>,
+    pages: Arc<dyn ViewPages>,
 }
 
 /// Why serving stopped.
@@ -465,6 +475,8 @@ struct Served {
     closing: bool,
     /// The session's events, once the client has asked to be given them.
     events: Option<Fuse<EventStream>>,
+    /// The conversation as blocks, once the client has asked for that.
+    view: Option<View>,
     /// The agents it has open beside it.
     agents: Vec<Followed>,
     /// What the client knows of what surrounds the conversation.
@@ -519,6 +531,7 @@ impl Served {
             due: VecDeque::new(),
             closing: false,
             events: None,
+            view: None,
             agents: Vec::new(),
             told: State::default(),
             told_commands: Told::default(),
@@ -582,6 +595,10 @@ impl Served {
                     Some(item) => self.link.tell(&item),
                     None => return Stopped::Left(self.ended().await),
                 },
+                item = next_change(&mut self.view), if self.view.is_some() && !full => match item {
+                    Some(item) => tell_change(&self.link, item.change),
+                    None => return Stopped::Left(self.ended().await),
+                },
                 (agent, item) = agents::next(&mut self.agents),
                     if !self.agents.is_empty() && !full => match item {
                         Some(item) => self.link.tell(&ForAgent::new(agent, item)),
@@ -599,7 +616,9 @@ impl Served {
                     self.tell_state();
                     self.send_along();
                     // A client that follows the events is given the last of them first.
-                    if self.events.is_none() && self.shared.session.activity().ended {
+                    if self.events.is_none()
+                        && self.view.is_none()
+                        && self.shared.session.activity().ended {
                         return Stopped::Left(self.ended().await);
                     }
                 }
@@ -720,7 +739,7 @@ impl Served {
         // a time when some of them were made. It is told once they have been.
         let follow = answer
             .as_ref()
-            .is_some_and(|done| matches!(done.then, Then::Follow(..)));
+            .is_some_and(|done| matches!(done.then, Then::Follow(..) | Then::FollowView(..)));
         let state = (self.greeting == Greeting::Given && !follow).then(|| {
             let shared = &self.shared;
             shared.surfaces.catch_up(&shared.frontend, &shared.session);
@@ -776,6 +795,11 @@ impl Served {
                 .events
                 .as_mut()
                 .is_none_or(|events| drain(events, at, room, |item| link.tell(&item)))
+            && self.view.as_mut().is_none_or(|view| {
+                drain(&mut view.changes, at, room, |item| {
+                    tell_change(link, item.change)
+                })
+            })
             && self.agents.iter_mut().all(|Followed { agent, events }| {
                 drain(events, at, room, |item| {
                     link.tell(&ForAgent::new(agent.clone(), item));
@@ -804,6 +828,12 @@ impl Served {
                         self.agents.push(Followed { agent, events });
                     }
                 }
+                self.tell_state();
+                None
+            }
+            Then::FollowView(changes, pages) => {
+                let changes = changes.fuse();
+                self.view = Some(View { changes, pages });
                 self.tell_state();
                 None
             }
@@ -886,6 +916,17 @@ impl Served {
             Open::METHOD => self.start(id, params, None, |open: Open| async move {
                 session.watch(from(open)).await
             }),
+            ViewOpen::METHOD => self.view(id, params),
+            ReadBlocks::METHOD => {
+                let answer = parsed::<ReadBlocks>(params).and_then(|asked| self.page(asked));
+                let answer = match answer {
+                    Ok(page) => encode_reply(id, &page),
+                    Err(error) => encode_refusal(Some(id), &error),
+                };
+                // Behind the changes that the page has, and before those that it does not.
+                self.out.push(Lane::Ordered, answer);
+                None
+            }
             CheckPermissions::METHOD => {
                 self.run(id, params, |asked: CheckPermissions| async move {
                     session.check_permissions(&asked.line).await
@@ -1109,7 +1150,9 @@ impl Served {
                 session.context_use().await
             }),
             ReadChangeViews::METHOD => self.run(id, params, |_: ReadChangeViews| async move {
-                Ok(ChangeViews::new(session.change_views().await?))
+                // The work of each agent is a view too, and a client finds those in the list.
+                let ((), views) = tokio::join!(shared.list_agents_now(), session.change_views());
+                Ok(ChangeViews::new(views?))
             }),
             ReadChanges::METHOD => self.run(id, params, |asked: ReadChanges| async move {
                 session.changes(&asked.view).await
@@ -1293,6 +1336,35 @@ impl Served {
         }))
     }
 
+    /// Start to give the conversation as blocks, as [`start`](Self::start) does with the
+    /// events.
+    fn view(&mut self, id: u64, params: &RawValue) -> Option<Done> {
+        let open = match parsed::<ViewOpen>(params) {
+            Ok(open) => open,
+            Err(error) => return Some(answered::<ViewOpen>(id, Err(error))),
+        };
+        let session = Arc::clone(&self.shared.session);
+        self.go_on(Box::pin(async move {
+            match session.view(open.limit.unwrap_or(VIEW_LIMIT)).await {
+                Ok(viewed) => Done {
+                    then: Then::FollowView(viewed.changes, viewed.pages),
+                    ..answered::<ViewOpen>(id, Ok(viewed.moment))
+                },
+                Err(error) => answered::<ViewOpen>(id, Err(RpcError::failed(&error))),
+            }
+        }))
+    }
+
+    /// The blocks that are `asked` for, as of the last change that the client was told.
+    fn page(&self, asked: ReadBlocks) -> std::result::Result<BlockPage, RpcError> {
+        let from = asked.from().map_err(|error| RpcError::failed(&error))?;
+        let view = self.view.as_ref().ok_or_else(|| {
+            let problem = format!("ask for {} first", ViewOpen::METHOD);
+            RpcError::failed(&Error::Invalid(problem))
+        })?;
+        Ok(view.pages.page(from, asked.limit.unwrap_or(VIEW_LIMIT)))
+    }
+
     /// Poll a call once, in the order it arrived, and set it aside if it has to wait.
     ///
     /// The session takes calls in the order it is first asked, so this one poll is what
@@ -1395,20 +1467,59 @@ async fn next(events: &mut Option<Fuse<EventStream>>) -> Option<StreamItem> {
     }
 }
 
+async fn next_change(view: &mut Option<View>) -> Option<ViewItem> {
+    match view {
+        Some(view) => view.changes.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn tell_change(link: &Link, change: ViewChange) {
+    match change {
+        ViewChange::Block(block) => link.tell(&*block),
+        ViewChange::Text(text) => link.tell(&text),
+        ViewChange::Removed(removed) => link.tell(&removed),
+        ViewChange::Queue(queue) => link.tell(&queue),
+        // Whoever adds one says here how it is told.
+        _ => {}
+    }
+}
+
+/// What a session makes, and when it did.
+trait Made {
+    fn made_at(&self) -> Option<u64>;
+}
+
+impl Made for StreamItem {
+    fn made_at(&self) -> Option<u64> {
+        match self {
+            Self::Event {
+                queued_at_unix_us, ..
+            } => *queued_at_unix_us,
+            _ => None,
+        }
+    }
+}
+
+impl Made for ViewItem {
+    fn made_at(&self) -> Option<u64> {
+        self.made_at_unix_us
+    }
+}
+
 /// Tell what `events` holds that was made by `at`, and say whether there was room for it.
-fn drain(
-    events: &mut Fuse<EventStream>,
+fn drain<T: Made>(
+    events: &mut Fuse<BoxStream<'static, T>>,
     at: u64,
     room: impl Fn() -> bool,
-    tell: impl Fn(StreamItem),
+    tell: impl Fn(T),
 ) -> bool {
     while room() {
         // Not held to a task's share of work, which would look like the last event.
         let Some(Some(item)) = unconstrained(events.next()).now_or_never() else {
             return true;
         };
-        let later =
-            matches!(item, StreamItem::Event { queued_at_unix_us: Some(made), .. } if made > at);
+        let later = item.made_at().is_some_and(|made| made > at);
         tell(item);
         if later {
             return true;
@@ -1467,6 +1578,7 @@ fn keeps_place(method: &str) -> bool {
         method,
         Hello::METHOD
             | Open::METHOD
+            | ViewOpen::METHOD
             | Place::METHOD
             | SendInput::METHOD
             | SteerInput::METHOD

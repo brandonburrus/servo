@@ -4939,6 +4939,24 @@ impl Plugin for BudgetingStub {
     }
 }
 
+/// A stand-in with a setting that only a project may make.
+struct NamesRepository;
+
+#[async_trait::async_trait]
+impl Plugin for NamesRepository {
+    fn manifest(&self) -> Manifest {
+        const RULES: &[NarrowRule] = &[
+            NarrowRule::project_only("repo"),
+            NarrowRule::user_only("include_body"),
+        ];
+        Manifest::new("github", "0.0.0", "github stub").with_narrow(RULES)
+    }
+
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 enum Refusal {
     Config(ConfigError),
@@ -5044,6 +5062,43 @@ fn an_arbitrary_manifest_rule_narrows_any_plugin_id_and_limit_key() {
     grant_project(&dir);
     let config = load_with_plugin(&sources, std::sync::Arc::new(ThrottleStub)).expect("tightened");
     assert_eq!(config.plugins["throttle"]["limits"]["burst"], json!(2));
+}
+
+/// The error of a config whose layers set `github` so, with the file it names.
+fn naming(user: Value, project: Value) -> Result<Value, (String, String)> {
+    let mut config: Value = serde_json::from_str(user_config_with_model()).expect("json");
+    config["github"] = user;
+    let dir = tree(&[
+        ("home/config.json", &config.to_string()),
+        (".git/HEAD", ""),
+        (".servo.json", &json!({ "github": project }).to_string()),
+    ]);
+    grant_project(&dir);
+    load_with_plugin(&project_sources(&dir), std::sync::Arc::new(NamesRepository))
+        .map(|config| {
+            let mut block = config.plugins["github"].clone();
+            block.remove(crate::config::PLUGIN_LAYERS_KEY);
+            Value::Object(block)
+        })
+        .map_err(|refused| {
+            let source = refused.source().unwrap_or_default().to_owned();
+            assert!(!refused.hint().is_empty());
+            (refused.problem().to_owned(), source)
+        })
+}
+
+/// Which repository a project is of is for that project to say. A user's file would say it
+/// for all of them.
+#[test]
+fn a_setting_can_be_the_projects_alone() {
+    let set = json!({"repo": "acme/api"});
+    assert_eq!(naming(json!({}), set.clone()), Ok(set.clone()));
+    let (problem, source) = naming(set.clone(), json!({})).expect_err("a user's file set it");
+    assert_eq!(problem, "sets github.repo, which only a project may set");
+    assert!(source.ends_with("home/config.json"), "{source}");
+    // Also when the project sets it too, and when it is set to nothing.
+    assert!(naming(set.clone(), set).is_err());
+    assert!(naming(json!({"repo": null}), json!({})).is_err());
 }
 
 struct CappedStub;
@@ -6683,6 +6738,7 @@ fn an_edit_may_not_name_a_core_root_as_the_plugin() {
         "telemetry",
         "logging",
         "update",
+        "packages",
         "trust",
         "permissions",
     ] {

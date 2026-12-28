@@ -118,7 +118,7 @@ The published file describes the latest release.
 
 These plugins have settings of their own too:
 [`agents`](/reference/configuration/plugin-settings/#agents), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
-[`compaction`](/reference/configuration/plugin-settings/#compaction), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
+[`compaction`](/reference/configuration/plugin-settings/#compaction), [`github`](/reference/configuration/plugin-settings/#github), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
 [`skills`](/reference/built-in-plugins/skills/#configuration), and
 [`worktree`](/reference/configuration/plugin-settings/#worktree).
 
@@ -126,7 +126,7 @@ A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`mcp`, `budgeting`, and `hooks`.
+`github`, `mcp`, `budgeting`, and `hooks`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -296,6 +296,36 @@ Here `checkpoints.max_history` is `50`, and `jobs.max_log_bytes` is `1048576`, b
 `servo config ls --resolved` shows what is in force. Nothing is said when Servo starts, so keep settings that you rely
 on for safety, such as `sandbox` and `permissions`, at the root.
 
+### `packages`
+
+`experimental.packages` holds the settings of the [Agent Plugins](/docs/customize/agent-plugins/) you installed. This
+version takes them only there, and refuses `packages` at the root.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "packages": {
+      "overrides": {
+        "team-tools": {
+          "env": {
+            "TRACKER_TOKEN": { "secret": "tracker" },
+            "TRACKER_USER": { "env": "USER" },
+            "TRACKER_PORT": "8080"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+| Key under `overrides.<name>` | Type | Default | Meaning |
+|---|---|---|---|
+| `disabled` | boolean | `false` | Turns the Agent Plugin off and keeps it installed. `servo plugin disable` writes it. |
+| `env` | object | none | Variables that its programs get besides the few that every program does. Each is text, `{ "secret": "name" }` for a stored secret, or `{ "env": "NAME" }` for a variable of the environment Servo runs in. |
+
+A change applies after `/reload`.
+
 ## Pricing
 
 What a model costs is set with `pricing` under `providers`, described under
@@ -449,8 +479,8 @@ Every plugin and built-in defaults to
     }
   },
 
-  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `hooks`, `jobs`, `mcp`, `voice`, and
-  // `worktree` are the default-build plugins with settings of their own; see the plugin settings reference.
+  // `agents`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `github`, `hooks`, `jobs`, `mcp`,
+  // `voice`, and `worktree` are the default-build plugins with settings of their own; see the plugin settings reference.
   // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
   // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed
   // value; see the skills plugin reference.
