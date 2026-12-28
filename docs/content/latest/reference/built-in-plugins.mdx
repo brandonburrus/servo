@@ -4,10 +4,10 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links twenty:
+Servo ships its core behavior as plugins. The default build links twenty-one:
 `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
 `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can
+`github`, `mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can
 link its own frontend in its place.
 
 ## Load order
@@ -33,9 +33,10 @@ explicit priority arrive predictably:
     macOS)
 16. `context_files` (linked in every build)
 17. `skills`
-18. `mcp` (linked in every build)
-19. `budgeting`
-20. `hooks`
+18. `github` (linked in every build)
+19. `mcp` (linked in every build)
+20. `budgeting`
+21. `hooks`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -65,6 +66,7 @@ To turn any other plugin off, set `<plugin>.disabled` to `true`:
 | [`sandbox`](/reference/built-in-plugins/sandbox/) | The `macos` executor, which confines commands on macOS. |
 | [`context_files`](/reference/built-in-plugins/context-files/) | Repository context files and rule files, in the prompt and in command output. |
 | [`skills`](/reference/built-in-plugins/skills/) | The `skill` command, the skills in the prompt, and the slash command of each skill. `servo skill` reports the plugin off. |
+| [`github`](/reference/built-in-plugins/github/) | Issues and pull requests in a prompt. A `#` is an ordinary character, and Servo no longer runs `gh`. |
 | [`mcp`](/reference/built-in-plugins/mcp/) | The `mcp-<server>` commands, the lifecycle hooks, and `/mcp`. No MCP server starts. `servo mcp` still works, because it edits configuration. |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | Limits and `servo usage`, which reports the plugin off. |
 | [`hooks`](/reference/built-in-plugins/hooks/) | The handlers in `hooks.handlers`, and `hook.completed` events. Hooks of Rust plugins stay active. |
@@ -110,6 +112,7 @@ These plugins have settings of their own. Any other key in their blocks is an er
 | [`voice`](/reference/configuration/plugin-settings/#voice) | `language`, `record`, `max_recording_s` |
 | [`context_files`](/reference/configuration/plugin-settings/#context_files) | `files`, `read_nested`, `max_context_read_tokens`, `max_context_read_lines`, `rule_files`, `instruction_files` |
 | [`skills`](/reference/built-in-plugins/skills/#configuration) | `global_dirs`, `project_dirs` |
+| [`github`](/reference/configuration/plugin-settings/#github) | `repo`, `include_body` |
 | [`mcp`](/reference/configuration/plugin-settings/#mcp) | `servers` |
 | [`budgeting`](/reference/configuration/plugin-settings/#budgeting) | `limits`, `predictive_stopping` |
 | [`hooks`](/reference/configuration/plugin-settings/#hooks) | `handlers` |
@@ -132,6 +135,7 @@ The rest have none:
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, the slash commands that act on it, display settings |
 | [Commands](/reference/built-in-plugins/commands/) | The slash commands that act on the session, such as `/model`, `/fork`, `/config`, and `/reload` |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
+| [GitHub](/reference/built-in-plugins/github/) | Issues and pull requests named with `#` in a prompt, read through `gh` |
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
 | [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |

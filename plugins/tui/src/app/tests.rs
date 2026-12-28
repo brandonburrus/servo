@@ -3776,6 +3776,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
             label: None,
+            state: None,
         },
         Candidate {
             needs_more: false,
@@ -3784,6 +3785,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
             label: None,
+            state: None,
         },
     ];
     app.input.replace("please /rev");
@@ -4245,6 +4247,7 @@ fn skills() -> App {
             aliases: vec!["reference".to_owned()],
             kind: crate::menu::Kind::Skill,
             label: None,
+            state: None,
         },
         Candidate {
             needs_more: false,
@@ -4253,6 +4256,7 @@ fn skills() -> App {
             aliases: Vec::new(),
             kind: crate::menu::Kind::Skill,
             label: None,
+            state: None,
         },
     ];
     app
@@ -4532,6 +4536,7 @@ fn skill(name: &str) -> Candidate {
         aliases: Vec::new(),
         kind: crate::menu::Kind::Skill,
         label: None,
+        state: None,
     }
 }
 
@@ -10461,4 +10466,78 @@ fn a_call_that_became_a_job_is_folded_as_a_job_that_was_started() {
     app.apply(turn_finished("t1"));
     let summary = summary_stats(&app.blocks).expect("something to say");
     assert_eq!((summary.background_jobs, summary.commands), (1, 0));
+}
+
+/// `Enter` takes the number that is typed, also one that is typed to its end or that nobody
+/// has read yet, and the next one sends. A number that is not there is sent as it is.
+#[test]
+fn enter_takes_a_number_before_it_sends() {
+    use servo_agent_sdk::{Completion, Completions, GithubState};
+    let number = |number: &str| {
+        let row = Completion::new(number, "PR").with_label(format!("#{number}: Add retry"));
+        row.with_state(Some(GithubState::Open))
+    };
+    let begun = || {
+        let mut app = with_agents();
+        let rows = vec![number("317"), number("45")];
+        app.numbers.offer("", Completions::new(rows));
+        app
+    };
+    // Typed so far, read whole, and typed whole before it was read.
+    for (typed, asked) in [("31", "31"), ("317", "317"), ("317", "3")] {
+        let mut app = begun();
+        chars(&mut app, &format!("see #{typed}"));
+        app.numbers
+            .offer(asked, Completions::new(vec![number("317")]));
+        assert!(matches!(pressed(&mut app, KeyCode::Enter), Action::None));
+        assert_eq!(app.input.text(), "see #317 ", "{typed} after {asked}");
+        assert!(app.list().is_none());
+        assert!(!matches!(pressed(&mut app, KeyCode::Enter), Action::None));
+    }
+    let mut app = begun();
+    chars(&mut app, "see #9");
+    assert_eq!(app.wants_numbers().as_deref(), Some("9"));
+    app.numbers.offer("9", Completions::default());
+    assert!(!matches!(pressed(&mut app, KeyCode::Enter), Action::None));
+}
+
+/// A number that came into the line without being typed there is asked about once, for its
+/// color.
+#[test]
+fn a_number_in_the_line_is_asked_about() {
+    use servo_agent_sdk::Completions;
+    let mut app = with_agents();
+    app.numbers.offer("", Completions::default());
+    chars(&mut app, "see #9 and");
+    assert_eq!(app.wants_numbers().as_deref(), Some("9"));
+    app.numbers.offer("9", Completions::default());
+    assert_eq!(app.wants_numbers(), None);
+}
+
+/// While GitHub is asked the list says so in grey, on the row of the number that was typed or
+/// on its only one, and the wedge after it turns. It stops with the answer.
+#[test]
+fn a_wedge_turns_while_github_is_asked() {
+    use servo_agent_sdk::Completions;
+    for typed in ["", "9"] {
+        let mut app = with_agents();
+        let reading = Completions::default().with_reading(true);
+        app.numbers.offer(typed, reading);
+        chars(&mut app, &format!("see #{typed}"));
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..4 * WEDGE {
+            let before = app.list();
+            let changed = app.spin();
+            assert!(changed || app.list() == before, "a turn is drawn");
+            let screen = drawn(&mut app, 80, 14);
+            let (_, after) = screen
+                .split_once("Fetching from GitHub... ")
+                .expect("it says so");
+            seen.extend(after.chars().next());
+        }
+        assert_eq!(seen, ['◜', '◝', '◞', '◟'].into(), "{typed:?}");
+        app.numbers.offer(typed, Completions::default());
+        assert!(!drawn(&mut app, 80, 14).contains("Fetching"));
+        assert!((0..WEDGE).all(|_| !app.spin()));
+    }
 }

@@ -106,3 +106,35 @@ fn names_are_placed_in_the_words_that_are_sent() {
     let named: Vec<&str> = found.into_iter().map(|name| &sent[name]).collect();
     assert_eq!(named, ["@a.txt", "/okf", "@d.txt"]);
 }
+
+/// An issue is a `#` that begins a word and the whole number after it, whatever sentence it
+/// is in.
+#[test]
+fn an_issue_is_a_word_that_begins_with_a_hash() {
+    for (text, named) in [
+        ("fix #123 and #45.", vec!["#123", "#45"]),
+        ("#1, #1", vec!["#1", "#1"]),
+        ("#4294967295 #4294967296", vec!["#4294967295"]),
+        ("#123abc #0 #0123 #include # #1_ a#2 #", Vec::new()),
+        (r#"read @"notes #12.txt" for #3"#, vec!["#3"]),
+        ("/review #12", Vec::new()),
+        ("!echo #12", Vec::new()),
+    ] {
+        let draft = typed(text);
+        assert_eq!(words(&draft, numbers(&draft)), named, "{text}");
+    }
+}
+
+/// The `#` has to be typed. How the digits came does not matter.
+#[test]
+fn a_pasted_hash_names_no_issue() {
+    let pasted = |range: Range<usize>| Draft {
+        text: "fix #123 now".to_owned(),
+        pasted: std::iter::once(range).collect(),
+        ..Draft::default()
+    };
+    let draft = pasted(4..8);
+    assert_eq!(words(&draft, numbers(&draft)), Vec::<&str>::new());
+    let draft = pasted(5..8);
+    assert_eq!(words(&draft, numbers(&draft)), ["#123"]);
+}

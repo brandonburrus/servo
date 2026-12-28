@@ -1575,6 +1575,7 @@ pub(crate) fn candidates(commands: &[Arc<SlashCommandEntry>]) -> Vec<Candidate> 
                 // `<name>` is one it cannot go without, as `/help` writes them.
                 needs_more: command.command().usage().starts_with('<'),
                 label: None,
+                state: None,
             };
             (rank, candidate)
         })

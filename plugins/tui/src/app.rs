@@ -42,6 +42,7 @@ use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
 use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Kind, Menu, Offered, Source};
+use crate::numbers::Numbers;
 use crate::queue::{End, Queue, Ticket};
 use crate::view::{Docked, WEDGE};
 use servo_agent_sdk::palette::{Palette, Role};
@@ -1646,6 +1647,8 @@ pub(crate) struct App {
     pub(crate) offered: Offered,
     /// The files a mention can name, as the completion list offers them.
     pub(crate) files: Files,
+    /// The issues and pull requests a `#` can name.
+    pub(crate) numbers: Numbers,
     /// Where the words of the line just handed to the frontend name files and skills, to
     /// follow them to the session: set by [`App::submit`] and taken by [`App::wire`] in the
     /// same pass.
@@ -1895,6 +1898,7 @@ impl App {
             candidates: Vec::new(),
             offered: Offered::default(),
             files: Files::default(),
+            numbers: Numbers::default(),
             expand: Vec::new(),
             notice: None,
             unsent: None,
@@ -2224,6 +2228,7 @@ impl App {
         if self.workspace != path {
             self.workspace = path.to_path_buf();
             self.files = Files::default();
+            self.numbers = Numbers::default();
         }
     }
 
@@ -2260,6 +2265,60 @@ impl App {
             let names = || !crate::mention::ranges(&self.input.draft()).is_empty();
             (unsure && names()).then(String::new)
         })
+    }
+
+    /// What to ask the session of its project's issues: the digits that are being typed after
+    /// a `#`, a number that the line names and nobody was asked about yet, or nothing at all
+    /// when the line that was sent last names one and it is not known whether there are any.
+    pub(crate) fn wants_numbers(&self) -> Option<String> {
+        if self.look.max_completions == 0 || self.input.text().starts_with(['/', '!']) {
+            return None;
+        }
+        let named = crate::menu::number_at(self.input.text(), self.input.cursor());
+        let typed = named.filter(|named| self.input.typed_at(named.range.start));
+        typed.map(|named| named.query).or_else(|| {
+            let draft = self.input.draft();
+            let mut named = mention::numbers(&draft).into_iter();
+            let unknown = named.find_map(|at| {
+                let number = draft.text[at].trim_start_matches('#');
+                (!self.numbers.asked_about(number)).then(|| number.to_owned())
+            });
+            if unknown.is_some() && self.numbers.may_be_named() {
+                return unknown;
+            }
+            // A line can be sent before there was an answer.
+            let sent = self.queue.next_line();
+            let names = || sent.is_some_and(|line| !mention::numbers(&line.draft).is_empty());
+            (self.numbers.unasked() && names()).then(String::new)
+        })
+    }
+
+    /// Where `draft` names what the session is to read. Where it has no issues, a `#` is only
+    /// a character.
+    pub(crate) fn names(&self, draft: &Draft) -> Vec<Range<usize>> {
+        let mut names = mention::names(draft, &self.candidates);
+        if !self.numbers.may_be_named() {
+            let words = draft.words();
+            names.retain(|name| !words[name.clone()].starts_with('#'));
+        }
+        names
+    }
+
+    /// What the session is looking up for the turn that is about to begin, as the activity
+    /// line says it, when that is for a line from here.
+    pub(crate) fn resolving(&self) -> Option<String> {
+        if self.turn.is_some() || !self.status.busy() || !self.numbers.are_named() {
+            return None;
+        }
+        let draft = &self.queue.next_line()?.draft;
+        let mut named: Vec<&str> = Vec::new();
+        for number in mention::numbers(draft) {
+            let number = &draft.text[number];
+            if !named.contains(&number) {
+                named.push(number);
+            }
+        }
+        (!named.is_empty()).then(|| format!("Resolving {}", named.join(", ")))
     }
 
     /// The folder the session works in.
@@ -2303,6 +2362,10 @@ impl App {
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
             changed = true;
+        }
+        // The list has a wedge of its own while GitHub is asked.
+        if self.numbers.are_named() && self.adornment_ticks.is_multiple_of(WEDGE) {
+            changed |= self.numbers_fetch();
         }
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
@@ -2881,7 +2944,7 @@ impl App {
 
     /// Whether `line` is a command, or loads a skill as one does. Only a message carries files.
     fn takes_no_files(&self, line: &Line) -> bool {
-        let names = || mention::names(&line.draft, &self.candidates);
+        let names = || self.names(&line.draft);
         line.is_command() || !skill_names(&line.draft.words(), &names()).is_empty()
     }
 
@@ -2953,7 +3016,7 @@ impl App {
         // The session reads what the line names once its turn comes, and is only told
         // where that is. The line itself stays as typed: it is what the history keeps
         // and what the docks show.
-        self.expand = mention::names(&draft, &self.candidates);
+        self.expand = self.names(&draft);
         let names_skills = !skill_names(&draft.words(), &self.expand).is_empty();
         // Sent before it was known which words are skills.
         if names_skills && !draft.attached().is_empty() {
@@ -4103,6 +4166,7 @@ impl App {
         let menu = Menu::of(
             &self.candidates,
             &self.files,
+            &self.numbers,
             self.input.text(),
             self.input.cursor(),
         )
@@ -4115,6 +4179,7 @@ impl App {
             menu.rows.retain(|row| row.name != crate::commands::DETACH);
         }
         menu.say_who_works(&self.working);
+        menu.turn((self.adornment_ticks / WEDGE) as u8);
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
@@ -4128,6 +4193,13 @@ impl App {
             _ => (0, 0),
         };
         Some(menu.at(picked, first))
+    }
+
+    /// Whether the list on the screen says that GitHub is being asked.
+    fn numbers_fetch(&self) -> bool {
+        let named = crate::menu::number_at(self.input.text(), self.input.cursor());
+        named.is_some_and(|named| self.numbers.reading(&named.query))
+            && self.list().is_some_and(|menu| menu.fetches())
     }
 
     /// The command and its arguments as typed, for the surface to ask the

@@ -62,8 +62,8 @@ use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::protocol::TurnReason;
+use servo_agent_sdk::{GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
-use servo_agent_sdk::{Rows, ThinkingVerbosity};
 
 use cache::{Changed, Settings, range};
 pub(crate) use cache::{Moved, Rendered, Snapshot};
@@ -293,12 +293,14 @@ pub(crate) struct View<'a> {
 }
 
 /// What in the field is drawn apart from plain typed text: a paste, a typed
-/// leading slash command, a mid-prompt skill or mention, and a typed shell `!`.
+/// leading slash command, a mid-prompt skill or mention, an issue where the project has
+/// some, in the color of how it stands, and a typed shell `!`.
 /// A paste takes precedence over the other marks.
 fn prompt_marks(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
     agents: &[String],
+    issues: &crate::numbers::Numbers,
 ) -> Vec<(Range<usize>, Role)> {
     let mut marks: Vec<(Range<usize>, Role)> = draft
         .pasted
@@ -323,6 +325,14 @@ fn prompt_marks(
                 .into_iter()
                 .map(|range| (range, Role::Steer)),
         );
+        if issues.are_named() {
+            let numbers = crate::mention::numbers(draft).into_iter();
+            marks.extend(numbers.map(|range| {
+                let number = draft.text[range.clone()].trim_start_matches('#');
+                let role = crate::menu::number_role(issues.state(number));
+                (range, role)
+            }));
+        }
         marks.extend(skill_marks(draft, candidates));
     }
     marks
@@ -397,7 +407,12 @@ impl<'a> From<&'a App> for View<'a> {
                 .unsettled()
                 .map(|range| (range, Role::Dim))
                 .into_iter()
-                .chain(prompt_marks(&draft, &app.candidates, app.files.agents()))
+                .chain(prompt_marks(
+                    &draft,
+                    &app.candidates,
+                    app.files.agents(),
+                    &app.numbers,
+                ))
                 .collect(),
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
@@ -2786,6 +2801,8 @@ struct Ink {
     steer: Style,
     accent: Style,
     agent: Style,
+    /// What GitHub draws as open, as merged, and as closed.
+    github: [Style; 3],
     alert: Style,
     warn: Style,
     /// Whether the frame has no colour, which a command's own colours answer to.
@@ -2809,6 +2826,8 @@ impl Ink {
             steer: palette.style(Role::Steer),
             accent: palette.style(Role::Accent),
             agent: palette.style(Role::Agent),
+            github: [Role::GithubOpen, Role::GithubMerged, Role::GithubClosed]
+                .map(|role| palette.style(role)),
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
             plain: palette.plain(),
@@ -2817,6 +2836,17 @@ impl Ink {
                 _ => None,
             },
             pictures: None,
+        }
+    }
+
+    /// The style of the number of an issue that stands as `state`.
+    fn github(&self, state: GithubState) -> Style {
+        let [open, merged, closed] = self.github;
+        match state.role() {
+            Role::GithubOpen => open,
+            Role::GithubMerged => merged,
+            Role::GithubClosed => closed,
+            _ => self.dim,
         }
     }
 }
@@ -5013,11 +5043,14 @@ fn block_lines_stream(
             agents,
         } => {
             // A line has one or the other: a command names no agent.
-            let marks = match agents.is_empty() {
-                true => (marks.as_slice(), ink.accent),
-                false => (agents.as_slice(), ink.agent),
+            let (named, tone) = match agents.is_empty() {
+                true => (marks, ink.accent),
+                false => (agents, ink.agent),
             };
-            user_lines(out, (text, *ran, marks), files, attachments, width, ink);
+            let mut marks: Vec<_> = named.iter().map(|at| (at.clone(), tone)).collect();
+            marks.extend(numbers_of(text, files, ink));
+            marks.sort_by_key(|(at, _)| at.start);
+            user_lines(out, (text, *ran, &marks), files, attachments, width, ink);
         }
         Block::Reply {
             text,
@@ -5162,7 +5195,7 @@ fn report_lines(
 /// The words of a turn the person typed, and what it carried.
 fn user_lines(
     out: &mut Vec<Line<'static>>,
-    (text, ran, (marks, tone)): (&str, bool, (&[Range<usize>], Style)),
+    (text, ran, marks): (&str, bool, &[(Range<usize>, Style)]),
     files: &[servo_agent_sdk::MentionedFile],
     attachments: &[Attachment],
     width: usize,
@@ -5185,7 +5218,7 @@ fn user_lines(
     let room = width.saturating_sub(MARK).max(1);
     let rows = prompt_lines(text, room);
     for (at, (row, offset)) in rows.iter().zip(prompt_offsets(text, room)).enumerate() {
-        let words = marked(row, offset, marks, tone);
+        let words = marked_each(row, offset, marks);
         out.push(turned((at == 0).then_some("◆"), words, width, ink, mark));
     }
     // The files sit under the words they were sent with, off the band: the
@@ -5551,6 +5584,54 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
     hint_lines(out, hint, width, ink);
 }
 
+/// The numbers in the words of a turn that the model was sent an issue for, each in the color
+/// of how that stood.
+fn numbers_of(
+    text: &str,
+    files: &[servo_agent_sdk::MentionedFile],
+    ink: Ink,
+) -> Vec<(Range<usize>, Style)> {
+    let stands = |number: &str| files.iter().find(|file| file.path == number)?.state;
+    if files.iter().all(|file| file.state.is_none()) {
+        return Vec::new();
+    }
+    let sent = crate::input::Draft {
+        text: text.to_owned(),
+        ..crate::input::Draft::default()
+    };
+    let numbers = crate::mention::numbers(&sent).into_iter();
+    numbers
+        .filter_map(|at| Some((at.clone(), ink.github(stands(&text[at])?))))
+        .collect()
+}
+
+/// The one row an issue or a pull request that a line named is drawn as: `Issue · #123 Crash
+/// on startup`, with its number in the color of how it stood. The title gives way.
+fn referenced(
+    file: &servo_agent_sdk::MentionedFile,
+    what: &str,
+    room: usize,
+    ink: Ink,
+) -> Line<'static> {
+    let title = servo_agent_sdk::display_safe(file.title.as_deref().unwrap_or_default());
+    let before = format!("{what} · ");
+    let said = crate::list::fit(&format!("{before}{} {title}", file.path), room);
+    let number = before.len()..before.len() + file.path.len();
+    let tone = file.state.map_or(ink.dim, |state| ink.github(state));
+    let mut spans = vec![Span::raw(" ".repeat(MARK))];
+    match (said.get(..number.start), said.get(number.clone())) {
+        (Some(before), Some(number_said)) if number_said == file.path => {
+            spans.push(Span::styled(before.to_owned(), ink.dim));
+            spans.push(Span::styled(number_said.to_owned(), tone));
+            let title = said[number.end..].trim_end();
+            spans.push(Span::styled(title.to_owned(), ink.dim));
+        }
+        // There is not even room for the number.
+        _ => spans.push(Span::styled(said, ink.dim)),
+    }
+    Line::from(spans)
+}
+
 /// The one row a file a line named with `@` is drawn as: `File · src/main.rs, 120
 /// lines`. A resource says what it is called too, and that it was only named when it holds
 /// no text: `Resource · docs:guide://money, Money and rounding, 9 lines`.
@@ -5560,14 +5641,24 @@ fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width:
 /// is the part that gives way, cut from its middle; the size is short and says how
 /// much the model was given.
 fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> Line<'static> {
-    let resource = file.path.contains("://") || file.title.is_some();
+    let room = width.saturating_sub(MARK);
+    let row = |said: String| {
+        Line::from(vec![
+            Span::raw(" ".repeat(MARK)),
+            Span::styled(clip(&said, room), ink.dim),
+        ])
+    };
+    let resource = match file.kind {
+        MentionKind::Issue => return referenced(file, "Issue", room, ink),
+        MentionKind::PullRequest => return referenced(file, "PR", room, ink),
+        kind => kind == MentionKind::Resource,
+    };
     let size = match file.lines {
         0 if resource => "not read".to_owned(),
         1 => "1 line".to_owned(),
         lines => format!("{lines} lines"),
     };
     let what = if resource { "Resource" } else { "File" };
-    let room = width.saturating_sub(MARK);
     // A long title gives way before the size does, and the address before the title.
     let title = file.title.as_deref().map_or_else(String::new, |title| {
         format!(", {}", crate::list::fit(title, room / 3))
@@ -5577,10 +5668,7 @@ fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> L
         &file.path,
         room.saturating_sub(what.len() + " · ".chars().count() + crate::list::cells(&size)),
     );
-    Line::from(vec![
-        Span::raw(" ".repeat(MARK)),
-        Span::styled(clip(&format!("{what} · {path}{size}"), room), ink.dim),
-    ])
+    row(format!("{what} · {path}{size}"))
 }
 
 /// The one row a skill leaves in the transcript: `Loaded 1 skill: fix`.
@@ -6125,10 +6213,17 @@ fn marked_ranges(
 /// `text`, a stretch of the prompt starting at byte `at`, as spans with the
 /// placeholders in `held` drawn in `held_style`.
 fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Vec<Span<'static>> {
+    let marks: Vec<_> = held.iter().map(|at| (at.clone(), held_style)).collect();
+    marked_each(text, at, &marks)
+}
+
+/// `text`, a stretch of a line starting at byte `at`, as spans with each of `marks` in its own
+/// style. They come in order and apart.
+fn marked_each(text: &str, at: usize, marks: &[(Range<usize>, Style)]) -> Vec<Span<'static>> {
     let end = at + text.len();
     let mut spans = Vec::new();
     let mut done = 0usize;
-    for range in held {
+    for (range, style) in marks {
         let from = range.start.clamp(at, end) - at;
         let to = range.end.clamp(at, end) - at;
         if from >= to {
@@ -6137,7 +6232,7 @@ fn marked(text: &str, at: usize, held: &[Range<usize>], held_style: Style) -> Ve
         if from > done {
             spans.push(Span::raw(text[done..from].to_owned()));
         }
-        spans.push(Span::styled(text[from..to].to_owned(), held_style));
+        spans.push(Span::styled(text[from..to].to_owned(), *style));
         done = to;
     }
     if done < text.len() || spans.is_empty() {

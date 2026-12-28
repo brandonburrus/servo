@@ -1,6 +1,6 @@
 //! The list the field opens while a line is still naming something it can finish:
-//! a command or skill at the start of the line, a skill after a later `/`, or a
-//! file in a mention.
+//! a command or skill at the start of the line, a skill after a later `/`, a file in a
+//! mention, or an issue after a `#`.
 //!
 //! It is not a floating panel: its rows sit on the field's own border language,
 //! under a top edge of their own that names where the rows come from, and the
@@ -18,8 +18,14 @@ use ratatui::widgets::Paragraph;
 
 use crate::files::Files;
 use crate::list;
+use crate::mention::number_end;
+use crate::numbers::Numbers;
 use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{GithubState, NameSign};
+
+/// What the list of issues says while GitHub is asked, with a wedge that turns after it.
+const FETCHING: &str = "Fetching from GitHub...";
 
 /// What a row is, which decides how it is spelled in the line and in the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +39,8 @@ pub(crate) enum Kind {
     Agent,
     /// A directory: taking it goes on into it rather than finishing the mention.
     Dir,
+    /// An issue or a pull request, by its number.
+    Number,
     /// What a command offers for the text after its name.
     Argument,
 }
@@ -44,6 +52,7 @@ pub(crate) enum Source {
     Commands,
     Skills,
     Files,
+    Numbers,
     Arguments,
 }
 
@@ -54,6 +63,7 @@ impl Source {
             Self::Commands => "Commands and skills",
             Self::Skills => "Skills",
             Self::Files => "Files",
+            Self::Numbers => "Issues and PRs",
             Self::Arguments => "Arguments",
         }
     }
@@ -64,7 +74,24 @@ impl Source {
             Self::Commands => "no command matches",
             Self::Skills => "no skill matches",
             Self::Files => "no file matches",
+            Self::Numbers => "no issue or PR matches",
             Self::Arguments => "nothing matches",
+        }
+    }
+
+    /// What it says while the first of its rows are being read.
+    fn scanning(self) -> &'static str {
+        match self {
+            Self::Numbers => FETCHING,
+            _ => "reading the workspace",
+        }
+    }
+
+    /// What it says that `Enter` does with a line that it has no row for.
+    fn sends(self) -> &'static str {
+        match self {
+            Self::Numbers => "enter sends it as typed",
+            _ => "enter sends it as text",
         }
     }
 }
@@ -72,7 +99,7 @@ impl Source {
 /// One row the list can offer: what it is called and what it does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Candidate {
-    /// The name, without the slash or the `@`; a path for a file.
+    /// The name, without the slash, the `@`, or the `#`; a path for a file.
     pub(crate) name: String,
     /// The one line `/help` gives it.
     pub(crate) summary: String,
@@ -89,6 +116,8 @@ pub(crate) struct Candidate {
     /// What the row shows in place of its name, for an argument whose value is
     /// not what a person reads.
     pub(crate) label: Option<String>,
+    /// How an issue or a pull request stands, which is the color of its number.
+    pub(crate) state: Option<GithubState>,
 }
 
 /// What a command offered for the text after its name, the newest answer in.
@@ -126,6 +155,10 @@ pub(crate) struct Menu {
     /// Whether the rows are still being read, which an empty list says rather than
     /// claiming nothing is there.
     pub(crate) scanning: bool,
+    /// Why there are no rows, when that is not that nothing matches.
+    pub(crate) problem: Option<String>,
+    /// What the row of an empty list says while GitHub is asked, with its wedge.
+    fetching: Option<String>,
     /// The part of the line a row replaces when it is taken: the whole line for a
     /// command, the mention for a file. Where it starts is also what says which
     /// thing in the line this list is for.
@@ -285,6 +318,23 @@ pub(crate) fn mention_at(text: &str, cursor: usize) -> Option<Mention> {
     })
 }
 
+/// Where the number is that the cursor is in, and the digits of it before the cursor, if it
+/// is in one: after a `#` that begins a word, and at a whole number as far as it goes.
+pub(crate) fn number_at(text: &str, cursor: usize) -> Option<Mention> {
+    let cursor = cursor.min(text.len());
+    let before = text.get(..cursor)?;
+    let start = before.rfind(char::is_whitespace).map_or(0, |at| {
+        at + before[at..].chars().next().map_or(0, char::len_utf8)
+    });
+    let query = before[start..].strip_prefix('#')?;
+    let end = number_end(text, start).filter(|end| *end >= cursor)?;
+    let whole = end == start + 1 || NameSign::number(&text[start..end]).is_some();
+    whole.then(|| Mention {
+        range: start..end,
+        query: query.to_owned(),
+    })
+}
+
 /// `rows` for a name typed as far as `typed`, or `None` when it is whole and nothing longer
 /// starts with it: then nothing is left to choose, the arrow keys walk the history, and
 /// `Enter` does with the line what it says. A whole one comes first, because it is what
@@ -332,6 +382,7 @@ impl Menu {
     pub(crate) fn of(
         candidates: &[Candidate],
         files: &Files,
+        numbers: &Numbers,
         text: &str,
         cursor: usize,
     ) -> Option<Self> {
@@ -344,7 +395,7 @@ impl Menu {
         if slash_at(text, cursor).is_some() {
             return Self::skills(candidates, text, cursor);
         }
-        Self::files(files, text, cursor)
+        Self::files(files, text, cursor).or_else(|| Self::numbers(numbers, text, cursor))
     }
 
     /// The list of what a command offered for its arguments, or `None` when it
@@ -364,6 +415,8 @@ impl Menu {
             most: 0,
             source: Source::Arguments,
             scanning: false,
+            problem: None,
+            fetching: None,
             range: 0..text.len(),
         })
     }
@@ -401,6 +454,8 @@ impl Menu {
             most: 0,
             source: Source::Commands,
             scanning: false,
+            problem: None,
+            fetching: None,
             range: 0..text.len(),
         })
     }
@@ -430,6 +485,8 @@ impl Menu {
             most: 0,
             source: Source::Skills,
             scanning: false,
+            problem: None,
+            fetching: None,
             range: slash.range,
         })
     }
@@ -446,8 +503,69 @@ impl Menu {
             most: 0,
             source: Source::Files,
             scanning: files.reading(),
+            problem: None,
+            fetching: None,
             range: mention.range,
         })
+    }
+
+    /// The issues and pull requests, where the project has some.
+    ///
+    /// It stays when the number is whole, for `Enter` to take it: a number is most often typed
+    /// to its end, and the key would send a message that goes on. Until the session has said
+    /// whether there is such a one, it is a row as it was typed.
+    fn numbers(numbers: &Numbers, text: &str, cursor: usize) -> Option<Self> {
+        let named = number_at(text, cursor).filter(|_| numbers.are_named())?;
+        let mut rows = numbers.matching(&named.query);
+        let scanning = numbers.reading(&named.query);
+        let whole = rows.iter().position(|row| row.name == named.query);
+        let typed = Candidate {
+            name: named.query.clone(),
+            label: Some(format!("#{}", named.query)),
+            summary: FETCHING.to_owned(),
+            kind: Kind::Number,
+            state: numbers.state(&named.query),
+            ..Candidate::default()
+        };
+        let first = match whole {
+            Some(at) => Some(rows.remove(at)),
+            None => (scanning && !named.query.is_empty()).then_some(typed),
+        };
+        rows.splice(0..0, first);
+        Some(Self {
+            rows,
+            typed: named.query,
+            picked: 0,
+            marked: true,
+            first: 0,
+            most: 0,
+            source: Source::Numbers,
+            scanning,
+            problem: numbers.problem().map(str::to_owned),
+            fetching: None,
+            range: named.range,
+        })
+    }
+
+    /// Whether it says that GitHub is being asked.
+    pub(crate) fn fetches(&self) -> bool {
+        let first = self.rows.first();
+        self.source == Source::Numbers
+            && self.scanning
+            && self.problem.is_none()
+            && first.is_none_or(|row| row.summary.starts_with(FETCHING))
+    }
+
+    /// Put the wedge of `phase` after that.
+    pub(crate) fn turn(&mut self, phase: u8) {
+        if !self.fetches() {
+            return;
+        }
+        let said = format!("{FETCHING} {}", crate::view::spinner(phase));
+        match self.rows.first_mut() {
+            Some(row) => row.summary = said,
+            None => self.fetching = Some(said),
+        }
     }
 
     /// The same rows in a box that shows no more than `most` of them.
@@ -507,7 +625,7 @@ impl Menu {
         self.picked().is_some_and(|row| match self.source {
             Source::Commands => row.kind == Kind::Command && !row.needs_more,
             Source::Arguments => true,
-            Source::Skills | Source::Files => false,
+            Source::Skills | Source::Files | Source::Numbers => false,
         })
     }
 
@@ -539,6 +657,15 @@ impl Menu {
                 Completion {
                     range: self.range.clone(),
                     text: format!("/{}{}", row.name, if spaced { "" } else { " " }),
+                }
+            }
+            Source::Numbers => {
+                let spaced = text
+                    .get(self.range.end..)
+                    .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+                Completion {
+                    range: self.range.clone(),
+                    text: format!("#{}{}", row.name, if spaced { "" } else { " " }),
                 }
             }
             Source::Files => {
@@ -615,7 +742,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, menu: &Menu, palette: &Pal
         palette.style(Role::Dim),
     ));
     if menu.rows.is_empty() {
-        drawn.push(nothing(width, menu.source, menu.scanning, palette));
+        drawn.push(nothing(width, menu, palette));
     } else {
         drawn.extend(menu.visible().iter().enumerate().map(|(index, row)| {
             let selected = menu.marked && menu.first + index == menu.picked;
@@ -637,27 +764,32 @@ pub(crate) fn seam(width: usize, palette: &Palette) -> Line<'static> {
 /// The row is the box's own width. Counting the gap from the inside of the two
 /// edges is what keeps the right edge on the screen: a row one cell over pushes it
 /// off, and a box whose edge is missing stops reading as one object.
-fn nothing(width: usize, source: Source, scanning: bool, palette: &Palette) -> Line<'static> {
+fn nothing(width: usize, menu: &Menu, palette: &Palette) -> Line<'static> {
     let room = width.saturating_sub(4);
     // What happened is kept whole; what `Enter` still does gives its cells up
     // first, because a line that matches nothing is about to be sent as text
     // whether or not the row can say so.
     let left = list::fit(
-        match scanning {
-            true => "reading the workspace",
-            false => source.missing(),
+        match menu.problem.as_ref().or(menu.fetching.as_ref()) {
+            Some(said) => said,
+            None if menu.scanning => menu.source.scanning(),
+            None => menu.source.missing(),
         },
         room,
     );
     let right = list::fit(
-        "enter sends it as text",
+        menu.source.sends(),
         room.saturating_sub(list::cells(&left) + 1),
     );
     let pad = room.saturating_sub(list::cells(&left) + list::cells(&right));
+    let tone = match menu.fetches() {
+        true => Role::Dim,
+        false => Role::Prose,
+    };
     Line::from(vec![
         Span::styled("│", palette.style(Role::Dim)),
         Span::raw(" "),
-        Span::styled(left, palette.style(Role::Prose)),
+        Span::styled(left, palette.style(tone)),
         Span::raw(" ".repeat(pad)),
         Span::styled(right, palette.style(Role::Dim)),
         Span::raw(" "),
@@ -685,13 +817,17 @@ fn line(
     let room = match row.kind {
         Kind::Command | Kind::Skill => inner.saturating_sub(4).max(2),
         Kind::File | Kind::Agent | Kind::Dir => inner.saturating_sub(2).max(2),
+        // A long title leaves the room for what it is of.
+        Kind::Number => inner
+            .saturating_sub(2 + list::GAP + list::cells(&row.summary))
+            .max(2),
         // A title can fill the row, and what it says about itself still shows.
         Kind::Argument => (inner * 2 / 3).max(2),
     };
     let name = match row.kind {
         Kind::Command | Kind::Skill => list::fit(&format!("/{}", row.name), room),
         Kind::File | Kind::Agent | Kind::Dir => list::mid(&format!("@{}", row.name), room),
-        Kind::Argument => list::fit(row.label.as_deref().unwrap_or(&row.name), room),
+        Kind::Number | Kind::Argument => list::fit(row.label.as_deref().unwrap_or(&row.name), room),
     };
     // The marker came with the row, not from the list: only what was typed after
     // it is the part the row answered. A command was answered from its first
@@ -704,7 +840,7 @@ fn line(
             .to_ascii_lowercase()
             .find(typed)
             .map_or((1, 1), |at| (at, at + typed.len())),
-        Kind::Command | Kind::Skill | Kind::Agent => {
+        Kind::Command | Kind::Skill | Kind::Agent | Kind::Number => {
             let to = name
                 .char_indices()
                 .nth(typed.chars().count() + 1)
@@ -728,6 +864,7 @@ fn line(
     let tone = match row.kind {
         Kind::Command | Kind::Skill | Kind::Argument => Role::Accent,
         Kind::File | Kind::Dir => Role::Steer,
+        Kind::Number => number_role(row.state),
         Kind::Agent => Role::Agent,
     };
     let role = palette.style(tone);
@@ -740,8 +877,15 @@ fn line(
             role.add_modifier(Modifier::BOLD),
         ));
     }
-    if !tail.is_empty() {
-        left.push(Span::styled(tail.to_owned(), role));
+    // Only the number has its color, and a title is words to read.
+    let (tail, title) = match row.kind {
+        Kind::Number => tail.split_at((row.name.len() + 1).saturating_sub(to).min(tail.len())),
+        _ => (tail, ""),
+    };
+    for (said, style) in [(tail, role), (title, palette.style(Role::Prose))] {
+        if !said.is_empty() {
+            left.push(Span::styled(said.to_owned(), style));
+        }
     }
     let room = inner.saturating_sub(2 + list::cells(&name) + list::GAP);
     let right = vec![Span::styled(
@@ -749,6 +893,11 @@ fn line(
         palette.style(Role::Dim),
     )];
     list::row(width, left, right, selected, palette)
+}
+
+/// The role of a number, which is that of any mention until it is known how it stands.
+pub(crate) fn number_role(state: Option<GithubState>) -> Role {
+    state.map_or(Role::Steer, GithubState::role)
 }
 
 #[cfg(test)]
