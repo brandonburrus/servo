@@ -170,11 +170,16 @@ fn a_sandbox_holds_a_script_to_what_it_was_given() {
                 let checked = runtime.block_on(crate::automation::host::Runs.check(script));
                 let said = printed(checked.expect("it began"));
                 let is = |id: &str| {
-                    let line = said.lines().find(|line| line.contains(&format!("\"{id}\"")));
+                    let line = said
+                        .lines()
+                        .find(|line| line.contains(&format!("\"{id}\"")));
                     line.is_some_and(|line| line.contains("True"))
                 };
                 assert!(is("read") && is("notes"), "{line}: {said}");
-                assert!(!is("kept") && !is("write") && !is("other"), "{line}: {said}");
+                assert!(
+                    !is("kept") && !is("write") && !is("other"),
+                    "{line}: {said}"
+                );
                 assert!(is("host") || old, "{line}: {said}");
                 ran += 1;
             }
