@@ -73,6 +73,9 @@ pub(crate) const TICK: Duration = Duration::from_millis(33);
 /// enough that one which answers at once does not flash a row.
 pub(crate) const NOTICE: Duration = Duration::from_millis(200);
 
+/// How old the branch in the title row gets while nothing runs.
+const BRANCH: Duration = Duration::from_secs(1);
+
 /// What the surface says it is doing while a session put away takes its time to close.
 const CLOSING: &str = "Closing the previous session";
 
@@ -297,6 +300,7 @@ async fn attend(
         resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
+        branch: BranchRead::default(),
         leaving: None,
         parting: None,
         pressed: None,
@@ -371,6 +375,8 @@ struct Attended<'a> {
     /// What the sessions that no terminal shows are being asked for.
     elsewhere: Elsewhere,
     contributed: Contributed,
+    /// When the branch in the title row was last read, and what may change it since.
+    branch: BranchRead,
     /// The person asked to leave, and the session may be about to come to rest.
     leaving: Option<Asked>,
     /// Since when they are leaving a session that goes on.
@@ -396,6 +402,34 @@ struct Attended<'a> {
     /// a window drag. Deferring it to the same tick coalesces the burst into one
     /// layout instead of laying the whole transcript out per step.
     resized: bool,
+}
+
+/// When the branch in the title row was read last.
+struct BranchRead {
+    at: Instant,
+    /// Whether a `!` line of the person's was running then or since.
+    shell: bool,
+}
+
+impl Default for BranchRead {
+    fn default() -> Self {
+        Self {
+            at: Instant::now(),
+            shell: false,
+        }
+    }
+}
+
+impl BranchRead {
+    /// Whether to read it now, given what runs. One that is due counts as read.
+    fn is_due(&mut self, shell: bool, busy: bool) -> bool {
+        let ended = std::mem::replace(&mut self.shell, shell) && !shell;
+        let due = ended || (!busy && self.at.elapsed() >= BRANCH);
+        if due {
+            self.at = Instant::now();
+        }
+        due
+    }
 }
 
 /// A person who asked to leave, before it is known whether there is something to ask them.
@@ -475,14 +509,11 @@ impl Attended<'_> {
                         self.shared.app().paste(&text);
                         self.dirty = true;
                     }
-                    // The wheel moves the transcript or what is over it. A click is for
-                    // the rows of a page or of the `/agents` list, and anywhere else it
-                    // asks for no frame.
+                    // One that changed nothing asks for no frame.
                     Some(Input::Mouse(mouse)) => {
-                        let clicked = self.shared.app().click(&mouse);
-                        match clicked {
-                            Some(action) => self.act(action).await?,
-                            None => self.dirty |= self.shared.app().wheel(&mouse),
+                        let done = self.shared.app().mouse(&mouse);
+                        if let Some(action) = done {
+                            self.act(action).await?;
                         }
                     }
                     // A different size is a different transcript: the terminal
@@ -837,12 +868,14 @@ impl Attended<'_> {
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
         let contributed = self.refresh_contributed() | self.follow_settings();
+        let switched = self.follow_branch();
         let spinned = self.shared.app().spin();
         if self.arrived
             || contributed
             || background
             || noted
             || spinned
+            || switched
             || self.resized
             || self.shared.plugin_adornments()
             || self.shared.plugin_status_changed()
@@ -851,6 +884,21 @@ impl Attended<'_> {
             self.resized = false;
             self.dirty = true;
         }
+    }
+
+    /// Read the branch again once a `!` line has ended, and every [`BRANCH`] while nothing
+    /// runs, since any other program may switch it. Says whether it changed.
+    fn follow_branch(&mut self) -> bool {
+        let (shell, busy) = {
+            let app = self.shared.app();
+            (app.person_running(), app.status.busy())
+        };
+        if !self.branch.is_due(shell, busy) {
+            return false;
+        }
+        let before = self.shared.app().branch.clone();
+        refresh_branch(&self.shared, &**self.session);
+        self.shared.app().branch != before
     }
 
     /// Put up what the session's plugins contribute, where it changed. Says whether it did.
@@ -1098,10 +1146,10 @@ impl Attended<'_> {
                 }
                 self.dirty = true;
             }
-            Action::Copy(text) => {
+            Action::Copy(copying) => {
                 let shared = Arc::clone(&self.shared);
                 self.call(Kind::Refresh, |_| async move {
-                    Came::Copied(shared.copy_answer(&text).await)
+                    Came::Copied(shared.copy_words(&copying).await)
                 });
                 self.dirty = true;
             }

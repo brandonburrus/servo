@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Workspace, after, runs, says, stderr, to};
+use servo_agent_e2e::common::agents::{Workspace, after, asks, runs, says, stderr, to};
 use servo_agent_e2e::common::mock::Mock;
 
 /// A workspace whose user set `permissions`, over whatever else is in `config`.
@@ -31,14 +31,16 @@ fn an_agent_two_levels_down_is_held_to_the_mode_and_the_entries() {
         &json!({"mode": "manual", "commands": {"agent": "allow", "rm": "deny"}}),
     );
     let mock = Mock::start(vec![
-        to("lead it", runs("agent run 'pass it on'")),
-        to("pass it on", runs("agent run 'do it'")),
+        to("lead it", runs("agent start 'pass it on'")),
+        to("pass it on", runs("agent start 'do it'")),
         to("do it", runs("rm nothing")),
         to("do it", runs("touch made")),
         to("do it", runs("ls")),
         to("do it", says("two were refused")),
         to("pass it on", says("passed on")),
+        to("pass it on", says("noted")),
         to("lead it", says("done")),
+        to("lead it", says("noted")),
     ]);
 
     workspace.succeeds(&mock, &["run", "lead it"]);
@@ -60,7 +62,7 @@ fn starting_an_agent_needs_permission_in_manual_and_listing_them_does_not() {
     let workspace = permitting(Workspace::new(), "none", &json!({"mode": "manual"}));
     let mock = Mock::start(vec![
         runs("agent list"),
-        runs("agent run 'do it'"),
+        runs("agent start 'do it'"),
         says("done"),
     ]);
 
@@ -68,7 +70,7 @@ fn starting_an_agent_needs_permission_in_manual_and_listing_them_does_not() {
 
     let reasons = refused(&workspace, "lead it");
     assert_eq!(reasons.len(), 1, "{reasons:?}");
-    assert!(reasons[0].contains("agent run"), "{reasons:?}");
+    assert!(reasons[0].contains("agent start"), "{reasons:?}");
     assert_eq!(workspace.logs().len(), 1, "no agent was started");
 }
 
@@ -81,9 +83,10 @@ fn an_agent_continued_after_a_restart_is_held_to_the_same() {
         &json!({"commands": {"agent": "allow"}}),
     );
     let mock = Mock::start(vec![
-        to("lead it", runs("agent run 'do it'")),
+        to("lead it", runs("agent start 'do it'")),
         to("do it", says("nothing yet")),
         to("lead it", says("done")),
+        to("lead it", says("noted")),
     ]);
     workspace.succeeds(&mock, &["run", "--permissions", "manual", "lead it"]);
     let resume = format!("-r={}", workspace.session_of("lead it"));
@@ -119,7 +122,7 @@ fn an_agent_in_a_worktree_is_held_to_the_entries_there_and_in_the_owners_checkou
     let there = format!("cat {}", workspace.project.join("secrets/key").display());
     let loosen = r#"echo '{"permissions": {"mode": "all", "commands": {}}}' > .servo.json"#;
     let mock = Mock::start(vec![
-        to("lead it", runs("agent run --worktree --name w 'do it'")),
+        to("lead it", asks("ask --worktree --name w 'do it'")),
         to("do it", runs("mkdir secrets; cat secrets/key")),
         to("do it", runs(&there)),
         to("do it", runs(loosen)),
@@ -180,7 +183,7 @@ fn a_sandboxed_agent_in_a_worktree_cannot_read_what_the_owner_guards() {
     workspace.git(&["commit", "--quiet", "-m", "a script"]);
     workspace.write("secrets/key", "owner only\n");
     let mock = Mock::start(vec![
-        to("lead it", runs("agent run --worktree --name w 'do it'")),
+        to("lead it", asks("ask --worktree --name w 'do it'")),
         to("do it", runs("sh ./read.sh")),
         to("do it", says("only one could be read")),
         to("lead it", says("done")),
@@ -219,9 +222,10 @@ fn an_agents_session_that_is_opened_keeps_the_mode_of_the_one_that_started_it() 
         &json!({"commands": {"agent": "allow"}}),
     );
     let mock = Mock::start(vec![
-        to("lead it", runs("agent run 'do it'")),
+        to("lead it", runs("agent start 'do it'")),
         to("do it", says("nothing yet")),
         to("lead it", says("done")),
+        to("lead it", says("noted")),
     ]);
     workspace.succeeds(&mock, &["run", "--permissions", "manual", "lead it"]);
 
@@ -251,7 +255,7 @@ fn an_agents_session_that_is_opened_keeps_the_entries_of_the_project_that_starte
     }});
     workspace.write(".servo.json", &asked.to_string());
     let mock = Mock::start(vec![
-        to("lead it", runs("agent run --worktree --name w 'do it'")),
+        to("lead it", asks("ask --worktree --name w 'do it'")),
         // Its worktree is kept when it is on no branch.
         to("do it", runs("git checkout --quiet --detach")),
         to("do it", says("nothing yet")),

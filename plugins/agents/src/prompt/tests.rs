@@ -20,7 +20,7 @@ async fn each_definition_is_one_line_of_name_and_description() {
     let index = index(vec![definition("alpha"), wrapped]).unwrap();
     assert_eq!(
         index.render(&env()).await.unwrap().text,
-        "`agent start` and `agent run` take `--agent <name>` with one of these definitions:\n\n\
+        "`agent start` takes `--agent <name>` with one of these definitions:\n\n\
          - alpha: The alpha.\n\
          - beta: Does beta, over two lines."
     );

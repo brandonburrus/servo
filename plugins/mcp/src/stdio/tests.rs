@@ -43,6 +43,7 @@ async fn a_program_that_does_not_exist_fails_permanently_with_its_name() {
         Start {
             server: "s",
             program: "servo-mcp-no-such-program",
+            shown: "servo-mcp-no-such-program",
             args: &[],
             env: &[],
             cwd: Path::new("."),
@@ -110,6 +111,7 @@ async fn a_huge_unterminated_line_from_a_program_is_kept_bounded_in_the_tail() {
         Start {
             server: "s",
             program: "sh",
+            shown: "sh",
             args: &[
                 "-c".into(),
                 format!(
@@ -143,6 +145,7 @@ async fn a_program_that_exits_at_once_fails_with_what_it_wrote_to_stderr() {
         Start {
             server: "s",
             program: "sh",
+            shown: "sh",
             args: &["-c".into(), "echo 'no token set' >&2; exit 3".into()],
             env: &[],
             cwd: Path::new("."),

@@ -144,10 +144,14 @@ impl McpSlash {
         self.mark_changed(&def.name);
         let when = self.apply(session, "The model can use it").await;
         services.done();
+        let instead = match admin::overridden(&self.setup.resolved, &def.name) {
+            Some(other) => format!("\n\nIt is used instead of the one in {}", other.display()),
+            None => String::new(),
+        };
         services.notice(
             NoticeKind::Feedback,
             &format!(
-                "Added MCP server {} to {}\n\n{when}",
+                "Added MCP server {} to {}{instead}\n\n{when}",
                 def.name,
                 file.display()
             ),

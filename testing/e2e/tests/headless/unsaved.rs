@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::json;
 use servo_agent_e2e::common::agents::{
-    Running, Workspace, git, never, runs, says, stderr, to, wait_until,
+    Running, Workspace, asks, git, never, runs, says, stderr, to, wait_until,
 };
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
@@ -62,9 +62,9 @@ fn work() -> Mock {
 
 /// The same with the rest of the command, once its process id is in `busy`.
 fn working_on(rest: &str) -> Mock {
-    let command = &format!("agent run 'dig here'; echo $$ > busy; {rest}");
+    let command = &format!("ask 'dig here'; echo $$ > busy; {rest}");
     Mock::start(vec![
-        to("lead the work", runs(command)),
+        to("lead the work", asks(command)),
         to("dig here", says("dug")),
         to("lead the work", says("done")),
     ])
@@ -79,7 +79,7 @@ fn a_run_that_ended_leaves_no_session_and_neither_do_its_agents() {
     for (last, code) in [(says("done"), 0), (failure, 1)] {
         let workspace = Workspace::new();
         let mock = Mock::start(vec![
-            to("lead the work", runs("agent run 'dig here'")),
+            to("lead the work", asks("ask 'dig here'")),
             to("dig here", says("dug")),
             to("lead the work", last),
         ]);
@@ -330,7 +330,7 @@ fn the_worktree_of_an_agent_a_crash_cut_off_stays_and_is_named() {
     let output = workspace.succeeds(&mock, &["run", "greet"]);
     let path = workspace.worktree("builder");
     let said = stderr(&output);
-    let named = format!("an agent's worktree stays at {}", path.display());
+    let named = format!("an agent's worktree stays at {}", workspace.shown(&path));
     assert!(said.contains(&named), "{said}");
     assert!(path.join("built.txt").exists());
     let branch = git(&path, &["branch", "--show-current"]);

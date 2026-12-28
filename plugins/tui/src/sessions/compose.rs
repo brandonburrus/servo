@@ -188,6 +188,13 @@ impl Compose {
         }
     }
 
+    /// Mark a folder of the list that is up. Says whether it was marked already.
+    pub(super) fn marks(&mut self, row: usize) -> bool {
+        self.folders
+            .as_mut()
+            .is_some_and(|folders| std::mem::replace(&mut folders.picked, row) == row)
+    }
+
     pub(super) fn wheel(&mut self, event: &MouseEvent) -> bool {
         match (&mut self.folders, notch(event)) {
             (Some(folders), Some(down)) => folders.wheel(down),

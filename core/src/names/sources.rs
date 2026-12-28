@@ -9,7 +9,8 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use futures::future::join_all;
 use servo_agent_sdk::{
-    CompletionKind, Completions, LineName, NameSign, NameSource, NamedLine, Reference, SessionOps,
+    CompletionKind, Completions, LineName, NameNote, NameSign, NameSource, NamedLine, Reference,
+    SessionOps,
 };
 
 use super::Name;
@@ -100,7 +101,7 @@ impl Sources {
         text: &str,
         expand: &[Range<usize>],
         session: Option<Arc<dyn SessionOps>>,
-    ) -> Vec<String> {
+    ) -> Vec<NameNote> {
         let Some(session) = session else {
             return Vec::new();
         };

@@ -147,7 +147,7 @@ fn a_key_given_to_the_box_conflicts_with_no_other_place() {
     assert_eq!(keymap.aside(&ctrl_o), Some(KeyAction::AsideTop));
     assert_eq!(
         keymap.focus(&ctrl_o),
-        Some(KeyAction::ToggleOutput),
+        Some(KeyAction::Browse),
         "the transcript keeps the key it had"
     );
     let n = press(KeyCode::Char('n'), KeyModifiers::NONE);
@@ -417,16 +417,16 @@ fn a_default_that_loses_its_only_key_is_told_so() {
 fn two_overrides_for_one_key_leave_it_with_neither() {
     let (keymap, warnings) = from_text(
         r#"{ "prompt": { "newline": ["alt+j", "shift+enter"] },
-                 "transcript": { "toggle_output": "alt+j" } }"#,
+                 "transcript": { "browse": "alt+j" } }"#,
     );
     let said = one_warning(&warnings);
     assert!(
-        said.contains("prompt.newline, transcript.toggle_output all claim alt+j"),
+        said.contains("prompt.newline, transcript.browse all claim alt+j"),
         "{said}"
     );
     assert_eq!(written(&keymap, KeyAction::Newline), ["shift+enter"]);
     assert_eq!(
-        written(&keymap, KeyAction::ToggleOutput),
+        written(&keymap, KeyAction::Browse),
         ["ctrl+o"],
         "an override left with nothing keeps its defaults"
     );

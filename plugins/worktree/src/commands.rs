@@ -5,6 +5,7 @@
 //! the session manager, which owns the trust decision a worktree carries; reading
 //! a checkout and switching its branch are plain git, done here.
 
+use servo_agent_sdk::shown_path;
 use servo_agent_sdk::{
     EndReason, NewSession, OpenPage, Page, PageAnswer, PageChoice, PageField, PagePart,
     PageQuestion, StoredSession, SwitchTo, TurnReason, Warning, WorktreeAdmin,
@@ -1014,7 +1015,7 @@ impl WorktreeCommand {
     }
 
     fn shown(&self, path: &Path) -> String {
-        shown(path, self.home.as_deref())
+        shown_path(path, self.home.as_deref())
     }
 }
 
@@ -1152,7 +1153,7 @@ fn offered(mut branches: Vec<git::Branch>, typed: &str) -> Vec<Completion> {
 
 impl BranchCommand {
     fn shown(&self, path: &Path) -> String {
-        shown(path, self.home.as_deref())
+        shown_path(path, self.home.as_deref())
     }
 }
 
@@ -1176,14 +1177,14 @@ async fn branch_status(
     match found {
         None => services.notice(
             NoticeKind::Feedback,
-            &format!("{} is not in a git checkout", shown(dir, home)),
+            &format!("{} is not in a git checkout", shown_path(dir, home)),
         ),
         Some((checkout, upstream)) => services.notice(
             NoticeKind::Feedback,
             &format!(
                 "{} in {}",
                 head_line(&checkout, upstream.as_deref()),
-                shown(&checkout.root, home)
+                shown_path(&checkout.root, home)
             ),
         ),
     }
@@ -1552,15 +1553,6 @@ fn listed_total(lines: &[String], total: usize, truncated: bool) -> String {
         out.push(format!("- and {at_least}{} more", total - shown));
     }
     out.join("\n")
-}
-
-/// A path as a person reads it: under the host's home directory, written from `~`.
-fn shown(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 #[cfg(test)]

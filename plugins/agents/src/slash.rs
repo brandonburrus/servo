@@ -42,7 +42,7 @@ impl AgentsSlash {
         match request {
             Request::List => self.list(session).await,
             Request::Start { options, task } => {
-                let agent = self.agents.start(session, options, task, false).await?;
+                let agent = self.agents.start(session, options, task).await?;
                 let info = agent.info().await;
                 let redact = |text: &str| session.redact_text(text);
                 let label = one_line(&info.label, &redact);

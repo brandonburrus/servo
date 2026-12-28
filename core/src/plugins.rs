@@ -2645,7 +2645,8 @@ fn settings_layers(layers: &Value) -> Vec<SettingsLayer> {
             for key in RESERVED.iter().chain(&[crate::config::PLUGIN_LAYERS_KEY]) {
                 settings.remove(*key);
             }
-            Some(SettingsLayer::new(scope, file, settings))
+            let shared = layer.get("shared").and_then(Value::as_bool) == Some(true);
+            Some(SettingsLayer::new(scope, file, settings).with_shared(shared))
         })
         .collect()
 }

@@ -27,6 +27,7 @@ use servo_agent_sdk::{
 };
 
 use crate::app::{App, notch, plain};
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::list;
 
@@ -143,6 +144,7 @@ pub(crate) struct Screen {
     /// The first row that was drawn, and the rows that the last draw had room for.
     first: Cell<usize>,
     room: Cell<usize>,
+    clicks: Clicks<Zone>,
 }
 
 impl Screen {
@@ -164,6 +166,7 @@ impl Screen {
             read: [None, None],
             first: Cell::new(0),
             room: Cell::new(1),
+            clicks: Clicks::default(),
         }
     }
 
@@ -358,6 +361,30 @@ impl Screen {
                 false => self.period.saturating_sub(1),
             };
         }
+    }
+
+    /// Take a click at a cell of the screen.
+    pub(crate) fn click(&mut self, x: u16, y: u16, keymap: &Keymap) -> Clicked {
+        let Some((zone, _)) = self.clicks.at(x, y) else {
+            return Clicked::Missed;
+        };
+        match zone {
+            Zone::Row(at) => match self.places().get(at) {
+                Some(place) if *place == self.picked() => {
+                    return Clicked::key(keymap.first(KeyAction::UsageOpen));
+                }
+                Some(place) => self.at = place.clone(),
+                None => {}
+            },
+            Zone::Tab(at) if SCOPES[at] != self.scope => self.show(SCOPES[at]),
+            Zone::Path(_) => {
+                if let Some(row) = self.inside.take() {
+                    self.go(row);
+                }
+            }
+            Zone::Tab(_) | Zone::Inside | Zone::Within(_) | Zone::Find => {}
+        }
+        Clicked::Moved
     }
 
     /// Move the cursor by a row, round the table.

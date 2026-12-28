@@ -328,7 +328,7 @@ impl Places {
     fn stamps(&self, folder: &Path) -> Result<Vec<Stamp>> {
         let sources = app::process_sources();
         let sources = sources.map_err(|error| refusal(Error::Other(error.to_string())))?;
-        let files = sources.user_config.into_iter();
+        let files = sources.user_files().into_iter();
         let files = files.chain(project_config_files(folder));
         Ok(files.map(|file| stamp(&file)).collect())
     }

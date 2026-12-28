@@ -270,7 +270,7 @@ fn a_session_whose_folder_is_gone_is_refused_until_it_is_back() {
         let refused = work.servo(&mock, args);
         let said = String::from_utf8_lossy(&refused.stderr).into_owned();
         assert_eq!(refused.status.code(), Some(2), "{args:?}: {said}");
-        let named = format!("runs in {}, which no longer exists", api.display());
+        let named = format!("runs in {}, which no longer exists", work.shown(&api));
         assert!(said.contains(&named), "{args:?}: {said}");
         assert!(said.contains("Hint: "), "{args:?}: {said}");
     }

@@ -39,6 +39,7 @@ fn stdio_def(name: &str) -> ServerDef {
         timeout_s: None,
         disabled: false,
         packaged: None,
+        template: None,
     }
 }
 

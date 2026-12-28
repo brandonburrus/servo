@@ -10,6 +10,7 @@ use servo_agent_sdk::{Deletion, PickItem, readable_size};
 
 use super::draw::plain_row;
 use crate::app::plain;
+use crate::clicks::{Clicks, Zone};
 use crate::keymap::{Context, KeyAction, Keymap};
 use crate::palette_style::PaletteStyle as _;
 use crate::picker::{self, Picker};
@@ -69,6 +70,12 @@ impl Question {
         Answer::None
     }
 
+    /// Take a click on an answer. It marks the answer and gives none: what is deleted is gone.
+    pub(super) fn marks(&mut self, answer: usize) {
+        self.answers.marks(answer);
+    }
+
+    /// Draw the question, and say where its answers are.
     pub(super) fn draw(
         &self,
         frame: &mut Frame<'_>,
@@ -76,7 +83,7 @@ impl Question {
         now_ms: u64,
         palette: &Palette,
         keymap: &Keymap,
-    ) {
+    ) -> Clicks<Zone> {
         let width = area.width.min(WIDEST);
         let cells = width as usize;
         // The edges, and the answers with the blank row above them.
@@ -93,6 +100,7 @@ impl Question {
                 .map(|(text, role)| plain_row(cells, text, *role, palette)),
         );
         lines.push(plain_row(cells, "", Role::Dim, palette));
+        let first = lines.len();
         for (at, answer) in self.answers.rows.iter().enumerate() {
             let picked = self.answers.picked() == Some(at);
             lines.push(picker::line(cells, answer, picked, palette));
@@ -105,9 +113,14 @@ impl Question {
             width,
             height,
         };
+        let clicks = Clicks::default();
+        for answer in 0..self.answers.rows.len() {
+            clicks.add_row(area, first + answer, Zone::Row(answer));
+        }
         frame.render_widget(Clear, area);
         frame.buffer_mut().set_style(area, palette.page_style());
         frame.render_widget(Paragraph::<'_>::new(lines), area);
+        clicks
     }
 
     /// What is said above the answers, in at most `room` rows of `width` cells.

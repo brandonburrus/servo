@@ -22,7 +22,7 @@ use servo_agent_sdk::{Error, Result};
 use super::update::held_to;
 use super::{Context, day, hook_line, installer_env, server_line};
 use crate::args::Fail;
-use crate::{app, plugins};
+use crate::{app, plugins, style};
 
 /// The Agent Plugins that `sources` name the servo home and the settings of.
 pub(crate) struct Owned {
@@ -417,7 +417,10 @@ fn short(address: &str) -> String {
 /// Where a package is from, and which version of that in words.
 fn whence(origin: &Origin, date: Option<jiff::Timestamp>) -> (String, String) {
     let (address, at, commit, listed) = match origin {
-        Origin::Folder(folder) => return (folder.display().to_string(), String::new()),
+        Origin::Folder(folder) => {
+            let folder = folder.display().to_string();
+            return (style::paths(&folder).into_owned(), String::new());
+        }
         Origin::Repository {
             address,
             at,

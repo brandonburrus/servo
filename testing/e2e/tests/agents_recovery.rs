@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, listed, runs, says, text, to, told, tool_result, wait_until,
+    Terminal, Workspace, asks, listed, runs, says, text, to, told, tool_result, wait_until,
 };
 use servo_agent_e2e::common::harness::Hosts;
 use servo_agent_e2e::common::mock::Mock;
@@ -485,7 +485,7 @@ fn an_agents_own_agents_are_settled_too_and_are_as_deep_as_before() {
 fn an_agent_its_session_was_waiting_for_is_told_of_after_a_crash() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        to("lead the work", runs("agent run 'dig here'")),
+        to("lead the work", asks("ask 'dig here'")),
         to("dig here", never()),
     ]);
     let servo = workspace.spawn(&mock, &["run", "lead the work"]);
@@ -591,7 +591,7 @@ fn a_fork_of_the_session_has_none_of_its_agents() {
 fn a_message_to_an_agent_that_is_open_elsewhere_names_the_process_that_has_it() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        to("lead the work", runs("agent run 'dig here'")),
+        to("lead the work", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("lead the work", says("done")),
     ]);
