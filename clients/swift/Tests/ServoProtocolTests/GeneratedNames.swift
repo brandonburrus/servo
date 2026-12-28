@@ -218,6 +218,7 @@ let everyType: [String: any Codable.Type] = [
     "ListWorkspaces": Servo.ListWorkspaces.self,
     "ListedFolder": Servo.ListedFolder.self,
     "LocalPortGrants": Servo.LocalPortGrants.self,
+    "Logo": Servo.Logo.self,
     "MakeProject": Servo.MakeProject.self,
     "MemoryCounts": Servo.MemoryCounts.self,
     "MemoryDid": Servo.MemoryDid.self,
