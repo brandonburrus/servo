@@ -212,7 +212,13 @@ fn a_failed_check_is_fixed_and_merged_after_a_yes() {
 /// A check that failed is fixed while another runs, and the fix is pushed once that is done.
 #[test]
 fn a_fix_is_held_until_the_other_checks_are_done() {
-    let replies = vec![runs(COMMIT), says("It passes now."), says("Hello.")];
+    let replies = vec![
+        runs(COMMIT),
+        says("It passes now."),
+        says("Hello."),
+        runs("auto-merge push 312"),
+        says("It is pushed."),
+    ];
     let desk = Desk::new(Some(312), replies);
     let lint = desk.hub.path().join("lint");
     std::fs::write(&lint, "").expect("a check that runs");
@@ -229,7 +235,9 @@ fn a_fix_is_held_until_the_other_checks_are_done() {
     std::fs::write(&lint, "SUCCESS").expect("a check that is done");
     // Servo looks at GitHub after each turn.
     surface.type_at("say hello\r");
+    surface.wait_for("Servo activated from finished checks on #312");
     surface.wait_for("Pushed ");
+    surface.wait_for("It is pushed.");
     let [ours, theirs] = desk.heads();
     assert_eq!(ours, theirs);
     let (_, told) = last_message(&desk.mock.requests()[0]);

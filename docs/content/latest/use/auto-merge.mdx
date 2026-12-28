@@ -79,11 +79,17 @@ Each fix starts a turn that you can read and stop like any other. Its first line
 ↵ Servo activated from a failed check on #312: tests
 ```
 
-The model starts on a failed check while the others still run. Servo pushes once all of them are done, so
-one push covers every failure:
+The model starts on a failed check or a comment while other checks still run. Servo holds its commits, so
+that one push covers everything:
 
 ```text
 ✦ Holding 2 commits for #312 until its 4 running checks finish
+```
+
+Once all checks are done, Servo wakes the model to push them:
+
+```text
+↵ Servo activated from finished checks on #312
 ```
 
 ## Answer the question

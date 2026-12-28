@@ -101,6 +101,9 @@ pub(crate) struct Given {
     pub(crate) head: String,
     /// See [`Cause::key`].
     pub(crate) keys: BTreeSet<String>,
+    /// Whether the checks are done, and the model was woken to push.
+    #[serde(default)]
+    pub(crate) asked: bool,
 }
 
 /// What Servo started one or more turns for, and what came of it with one push.
@@ -222,6 +225,7 @@ impl Followed {
         if let Some(given) = &mut self.given {
             // What is held stays so, and what still fails is handed over again.
             given.keys.clear();
+            given.asked = false;
         }
     }
 
@@ -302,6 +306,8 @@ pub(crate) struct Running {
     pub(crate) cost_before: Option<u64>,
     /// What its turns cost that are over, in millionths of a dollar.
     pub(crate) spent: u64,
+    /// What the model pushed in its turn, each with its short ID and what its message says.
+    pub(crate) pushed: Vec<(String, String)>,
     pub(crate) ended: Option<TurnReason>,
 }
 

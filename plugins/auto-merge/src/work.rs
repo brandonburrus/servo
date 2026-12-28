@@ -1,7 +1,7 @@
 //! What Servo does by itself for the pull requests that it follows.
 //!
 //! One task per session looks at GitHub, and does what is next for each: pushes what a turn
-//! left, starts a fix, or merges. It decides by what it reads and what the owner answered, and
+//! left, starts a fix or has the model push one that was held, or merges. It decides by what it reads and what the owner answered, and
 //! never by what a text says.
 
 use std::collections::BTreeSet;
@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use servo_agent_sdk::{
     GitHubProblem, GitHubReader, GitHubRepository, GithubState, NoticeKind, OwnTurn, OwnerNews,
-    TurnReason, Warning,
+    TurnId, TurnReason, Warning,
 };
 
 use crate::ask::Ask;
+use crate::brief::quoted;
 use crate::git::{Compared, New, Store, format_of, is_exposed, over_ssh};
 use crate::pull::{self, InTheWay, Pull, Stands, short};
 use crate::settings::Merge;
@@ -287,25 +288,42 @@ impl Track {
             }
             let causes = self.causes(way, &pull).await?;
             let (ours, theirs) = Self::sort(&followed, causes);
-            let waits = pull.runs() && !ours.contains(&Cause::Conflict);
+            let conflicts = ours.contains(&Cause::Conflict);
+            let waits = pull.runs() && !conflicts;
             let is_new = |cause: &Cause| !given.keys.contains(&cause.key(&pull.head));
             let fresh: Vec<Cause> = ours.into_iter().filter(is_new).collect();
-            if starts(&pull, &fresh) {
+            if starts(&fresh) {
                 if self.may_fix(number) {
                     self.fix(way, &pull, fresh).await?;
                 }
                 return Ok(false);
             }
-            if waits {
+            if waits && !self.only_answered(way, &pull, &followed).await {
                 let theirs = self.name(number, theirs);
                 self.leave_to_owner(way, &pull, &theirs).await;
                 self.name_strangers(&pull);
                 self.hold(way, &pull).await;
                 return Ok(false);
             }
+            // Its checks are done. The model pushes what it was held for, but for a merge that
+            // GitHub waits for.
+            if !conflicts && let Some(new) = self.held_back(way, &pull).await {
+                if given.asked {
+                    if self.ended(number).is_none() {
+                        return Ok(false);
+                    }
+                    let why = "the model didn't push its commits";
+                    return Err(Wait::Pause(why.to_owned()));
+                }
+                if self.may_fix(number) {
+                    self.have_pushed(way, &pull, &new).await?;
+                }
+                return Ok(false);
+            }
         }
         if self.state().unpushed.contains(&number) {
-            let pushed = self.push(way, number).await?;
+            let mut pushed = self.pushed_in_turn(number);
+            pushed.extend(self.push(way, number, false).await?);
             self.settle(way, number, &pushed).await?;
             self.update(|state| {
                 state.unpushed.remove(&number);
@@ -329,7 +347,7 @@ impl Track {
         let theirs = self.name(number, theirs);
         self.leave_to_owner(way, &pull, &theirs).await;
         self.name_strangers(&pull);
-        if starts(&pull, &ours) {
+        if starts(&ours) {
             if self.may_fix(number) {
                 self.fix(way, &pull, ours).await?;
             }
@@ -367,15 +385,7 @@ impl Track {
             };
             state.held.insert(number, running);
         }
-        let Ok(store) = self.store(way).await else {
-            return;
-        };
-        // It was fetched when the fix began.
-        let Ok(onto) = store.tip(&pull.branch).await else {
-            return;
-        };
-        let compared = store.compare(&self.ctx, &pull.branch, Some(&onto), &pull.base);
-        let Ok(Compared::New(new)) = compared.await else {
+        let Some(new) = self.held_back(way, pull).await else {
             return;
         };
         if self.told_first(number, format!("held:{}", pull.head)) {
@@ -391,6 +401,151 @@ impl Track {
                 "Holding {commits} for #{number} until its {checks}"
             ));
         }
+    }
+
+    /// The commits of a held fix that GitHub lacks, if there are any that go on top of it.
+    async fn held_back(&self, way: &Way, pull: &Pull) -> Option<New> {
+        let store = self.store(way).await.ok()?;
+        // It was fetched when the fix began.
+        let onto = store.tip(&pull.branch).await.ok()?;
+        let compared = store.compare(&self.ctx, &pull.branch, Some(&onto), &pull.base);
+        match compared.await {
+            Ok(Compared::New(new)) => Some(new),
+            _ => None,
+        }
+    }
+
+    /// Whether the fix was for comments alone and made no commit. Then nothing has to wait for
+    /// the checks.
+    async fn only_answered(&self, way: &Way, pull: &Pull, followed: &Followed) -> bool {
+        let is_comment = |cause: &Cause| matches!(cause, Cause::Comment { .. });
+        let fix = followed.fixes.last().filter(|fix| !fix.over);
+        self.ended(pull.number).is_some()
+            && fix.is_some_and(|fix| fix.causes.iter().all(is_comment))
+            && self.held_back(way, pull).await.is_none()
+    }
+
+    /// Wake the model to push the fix that was held, now that all checks are done. The limits
+    /// do not hold it back: the work is done, and they are for the next fix.
+    async fn have_pushed(&self, way: &Way, pull: &Pull, new: &New) -> Result<(), Wait> {
+        let number = pull.number;
+        let text = crate::brief::to_push(&way.repository, pull, new.commits.len());
+        let cause = format!("finished checks on #{number}");
+        let turn = OwnTurn::new(crate::ID, cause, text);
+        let session = self.ctx.session().ok_or(Wait::Later)?;
+        let started = session.start_turn(turn).await;
+        let started = started.map_err(|error| Wait::Pause(error.to_string()))?;
+        let spent = self.unfinished(number).map_or(0, |before| before.spent);
+        self.runs(number, started, spent);
+        self.update(|state| {
+            if let Some(one) = state.kept.followed.get_mut(&number)
+                && let Some(given) = &mut one.given
+            {
+                given.asked = true;
+            }
+        });
+        Ok(())
+    }
+
+    /// The fix of `number` that is not pushed yet, whether it is held or not.
+    fn unfinished(&self, number: u64) -> Option<Running> {
+        let state = self.state();
+        let running = state.running.as_ref().filter(|run| run.number == number);
+        running.or_else(|| state.held.get(&number)).cloned()
+    }
+
+    /// `turn` is the one of the fix of `number` from now on.
+    fn runs(&self, number: u64, turn: TurnId, spent: u64) {
+        let cost_before = self
+            .ctx
+            .spending()
+            .and_then(|spending| spending.cost_micros());
+        let mut state = self.state();
+        state.running = Some(Running {
+            number,
+            turn,
+            cost_before,
+            spent,
+            pushed: Vec::new(),
+            ended: None,
+        });
+        state.held.remove(&number);
+    }
+
+    /// What the model pushed itself in the last turn of the fix of `number`.
+    fn pushed_in_turn(&self, number: u64) -> Vec<(String, String)> {
+        self.unfinished(number)
+            .map_or_else(Vec::new, |running| running.pushed)
+    }
+
+    /// Push the held fix of `number`, since the model says so. Its checks have to be done.
+    pub(crate) async fn push_held(self: &Arc<Self>, number: u64) -> Result<String, String> {
+        if self.state().turn.is_none() {
+            return Err("this works only while your turn runs".to_owned());
+        }
+        let (reader, repository) = self.able().await?;
+        if !self.state().kept.followed.contains_key(&number) {
+            return Err(format!("auto-merge is not on for #{number}"));
+        }
+        if self.look().await.is_err() {
+            return Err("GitHub can't be asked now. Try again in a minute".to_owned());
+        }
+        let known = self.both(number);
+        let (followed, pull) = known.ok_or_else(|| format!("#{number} is not known"))?;
+        if let Some(why) = &followed.paused {
+            return Err(format!("#{number} waits for the owner: {}", quoted(why)));
+        }
+        if followed.given_for(&pull.head).is_none() {
+            return Err(format!(
+                "no fix is held for #{number}. Servo pushes what you commit when your turn ends"
+            ));
+        }
+        match pull.running() {
+            0 => {}
+            many => {
+                let says = match many {
+                    1 => "1 check still runs".to_owned(),
+                    many => format!("{many} checks still run"),
+                };
+                return Err(format!(
+                    "{says} on #{number}. End your turn: Servo starts another when they are done"
+                ));
+            }
+        }
+        let new = self.new_failures(number);
+        if !new.is_empty() {
+            let names: Vec<String> = new.iter().map(|name| quoted(name)).collect();
+            return Err(format!(
+                "{} failed on #{number} as well, and is not seen to yet",
+                names.join(", ")
+            ));
+        }
+        let way = Way { reader, repository };
+        let pushed = match self.push(&way, number, true).await {
+            Ok(pushed) => pushed,
+            Err(Wait::Pause(why)) => {
+                self.pause(number, &why);
+                return Err(why);
+            }
+            Err(wait) => return Err(wait.says()),
+        };
+        let says = match pushed.len() {
+            0 => return Err(format!("there is no new commit for #{number}")),
+            1 => "Pushed 1 commit".to_owned(),
+            many => format!("Pushed {many} commits"),
+        };
+        self.update(|state| {
+            if let Some(one) = state.kept.followed.get_mut(&number) {
+                one.given = None;
+            }
+            let running = state.running.as_mut().filter(|run| run.number == number);
+            if let Some(running) = running.or_else(|| state.held.get_mut(&number)) {
+                running.pushed.extend(pushed);
+            }
+        });
+        Ok(format!(
+            "{says} to #{number}. Servo looks after its checks from here, so end your turn"
+        ))
     }
 
     /// Find out who made the last commit, when it was not Servo.
@@ -493,8 +648,14 @@ impl Track {
     }
 
     /// Push what the project has on top of what GitHub has. Gives the commits, with the ID of
-    /// the last one first.
-    async fn push(self: &Arc<Self>, way: &Way, number: u64) -> Result<Vec<(String, String)>, Wait> {
+    /// the last one first. With `waits` it stays until the owner has answered, if they have to
+    /// be asked.
+    async fn push(
+        self: &Arc<Self>,
+        way: &Way,
+        number: u64,
+        waits: bool,
+    ) -> Result<Vec<(String, String)>, Wait> {
         let (followed, pull) = self.both(number).ok_or(Wait::Later)?;
         let store = self.store(way).await?;
         let branches = [pull.branch.as_str(), pull.base.as_str()];
@@ -511,7 +672,7 @@ impl Track {
             }
             Compared::New(new) => new,
         };
-        self.may_push(&followed, &pull, &new).await?;
+        self.may_push(&followed, &pull, &new, waits).await?;
         store
             .push(&new.tip, &pull.branch)
             .await
@@ -586,6 +747,7 @@ impl Track {
         followed: &Followed,
         pull: &Pull,
         new: &New,
+        waits: bool,
     ) -> Result<(), Wait> {
         let number = pull.number;
         if followed.allowed.contains(&new.tip) {
@@ -612,7 +774,11 @@ impl Track {
             shows: None,
             choices: vec!["Don't push".to_owned(), "Push".to_owned()],
         };
-        match self.ask(number, ask) {
+        let answer = match waits {
+            true => Some(self.put(ask).await),
+            false => self.ask(number, ask),
+        };
+        match answer {
             None => Err(Wait::Later),
             Some(Answer::Chose(1)) => {
                 self.update(|state| {
@@ -1086,11 +1252,7 @@ impl Track {
         let number = pull.number;
         let limits = self.hub.config().limits;
         let (followed, _) = self.both(number).ok_or(Wait::Later)?;
-        let before = {
-            let state = self.state();
-            let running = state.running.as_ref().filter(|run| run.number == number);
-            running.or_else(|| state.held.get(&number)).cloned()
-        };
+        let before = self.unfinished(number);
         let again = before.is_some();
         let spent = before.map_or(0, |before| before.spent);
         if !again && followed.counted >= limits.fixes {
@@ -1138,6 +1300,9 @@ impl Track {
             true => 0,
             false => pull.running(),
         };
+        // What was made while checks ran is pushed by the model.
+        let held = followed.given_for(&pull.head).is_some();
+        let pushes = held && waits == 0 && !causes.contains(&Cause::Conflict);
         let brief = crate::brief::Brief {
             repository: &way.repository,
             pull,
@@ -1148,6 +1313,7 @@ impl Track {
             settings: followed.settings,
             waits,
             again,
+            pushes,
         };
         let talk = self.state().talks.get(&number).cloned().unwrap_or_default();
         let trusted = self.trusted(&*way.reader, number, &talk).await?;
@@ -1157,30 +1323,20 @@ impl Track {
         // One may have begun while GitHub was asked.
         let started = session.start_turn(turn).await;
         let started = started.map_err(|error| Wait::Pause(error.to_string()))?;
-        let cost_before = self
-            .ctx
-            .spending()
-            .and_then(|spending| spending.cost_micros());
+        self.runs(number, started.clone(), spent);
         self.update(|state| {
-            state.running = Some(Running {
-                number,
-                turn: started.clone(),
-                cost_before,
-                spent,
-                ended: None,
-            });
-            state.held.remove(&number);
             let Some(one) = state.kept.followed.get_mut(&number) else {
                 return;
             };
             one.yes = None;
             let keys = causes.iter().map(|cause| cause.key(&pull.head));
             match &mut one.given {
-                Some(given) if again && given.head == pull.head => given.keys.extend(keys),
+                Some(given) if given.head == pull.head => given.keys.extend(keys),
                 given => {
                     *given = (waits > 0).then(|| Given {
                         head: pull.head.clone(),
                         keys: keys.collect(),
+                        asked: false,
                     });
                 }
             }
@@ -1804,12 +1960,9 @@ pub(crate) fn name_in(state: &mut State, number: u64, cause: &mut Cause) {
     state.names.insert(name, (number, named));
 }
 
-/// Whether `causes` are reason enough for a turn. A failed check and a conflict are while
-/// other checks run, and a comment waits for them.
-fn starts(pull: &Pull, causes: &[Cause]) -> bool {
-    let is_comment = |cause: &Cause| matches!(cause, Cause::Comment { .. });
-    let waits = pull.runs() && causes.iter().all(is_comment);
-    !waits && !causes.iter().all(Cause::is_report)
+/// Whether `causes` are reason enough for a turn, whether checks run or not.
+fn starts(causes: &[Cause]) -> bool {
+    !causes.iter().all(Cause::is_report)
 }
 
 /// Why it does not go on now.

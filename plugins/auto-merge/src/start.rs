@@ -94,6 +94,15 @@ impl Track {
         self.wake.notify_one();
     }
 
+    /// The checks of `number` that failed and that the model was not told of.
+    pub(crate) fn new_failures(&self, number: u64) -> Vec<String> {
+        let most = self.hub.config().limits.same_check;
+        let state = self.state();
+        let one = state.kept.followed.get(&number);
+        one.zip(state.pulls.get(&number))
+            .map_or_else(Vec::new, |(one, pull)| new_failures(one, pull, most))
+    }
+
     /// Checks that failed since the fix began whose turn runs, for the model to see to in the
     /// same turn. Each is given once.
     pub(crate) fn also_failed(&self) -> Option<String> {
@@ -106,20 +115,10 @@ impl Track {
             }
             let pull = state.pulls.get(&running.number)?;
             let one = state.kept.followed.get(&running.number)?;
-            let given = one.given_for(&pull.head)?;
-            if one.paused.is_some() || !one.settings.ci {
+            if one.paused.is_some() {
                 return None;
             }
-            let mut names: Vec<String> = Vec::new();
-            for check in pull.failed() {
-                let name = check.name.clone();
-                let key = Cause::Check { name: name.clone() }.key(&pull.head);
-                // One that fails too often is for the owner, once this turn is over.
-                let often = one.tried.get(&name).is_some_and(|tried| *tried >= most);
-                if !often && !given.keys.contains(&key) && !names.contains(&name) {
-                    names.push(name);
-                }
-            }
+            let names = new_failures(one, pull, most);
             (running.number, names)
         };
         if names.is_empty() {
@@ -179,7 +178,8 @@ impl Track {
             "These are the owner's to decide. Act on one only if their message asks for it. \
              `auto-merge status` prints the comments and the ends of the logs. Names in quotes \
              are from GitHub. Servo pushes what you commit on the pull request's branch once your \
-             turn ends and no fix is held for checks that still run.",
+             turn ends. While a fix is held for its checks, `auto-merge push NUMBER` pushes it once \
+             they are done.",
         );
         if let Some(again) = again {
             text.push_str("\n\n");
@@ -685,6 +685,24 @@ impl Track {
         });
         self.hurry();
     }
+}
+
+/// The failed checks of a held fix that the model was not given yet. One that fails after `most`
+/// fixes is for the owner, once the turn is over.
+fn new_failures(one: &Followed, pull: &Pull, most: u32) -> Vec<String> {
+    let Some(given) = one.given_for(&pull.head).filter(|_| one.settings.ci) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for check in pull.failed() {
+        let name = check.name.clone();
+        let key = Cause::Check { name: name.clone() }.key(&pull.head);
+        let often = one.tried.get(&name).is_some_and(|tried| *tried >= most);
+        if !often && !given.keys.contains(&key) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 #[cfg(test)]
