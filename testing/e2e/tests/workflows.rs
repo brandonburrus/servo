@@ -215,7 +215,7 @@ fn a_person_starts_one_and_watches_it() {
     terminal.wait_until_gone("c Copy as Mermaid");
     shown(&terminal, "Work: two");
     press(&mut terminal, "x");
-    shown(&terminal, "Stop the Fix workflow?");
+    shown(&terminal, "Stop the workflow?");
     press(&mut terminal, "\u{1b}[B\r");
     shown(&terminal, "Stopped");
     press(&mut terminal, "\u{1b}");
@@ -249,4 +249,30 @@ fn a_person_runs_one_anyway_that_the_check_found_something_in() {
     if std::env::var_os("SHOW_SCREENS").is_some() {
         println!("{}", terminal.text());
     }
+}
+
+/// "Fix it for me" has the model look at the file, with what was found and the line that was
+/// typed.
+#[test]
+fn a_person_has_one_fixed_that_is_broken() {
+    let mock = Mock::start(vec![
+        to("asked with this line", runs("workflow check fix")),
+        to("asked with this line", says("it is seen to")),
+    ])
+    .answering_titles("Fixing");
+    let workspace = workspace();
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    std::fs::write(&file, FIX.replace("fix {{what}}", "fix {{waht}}")).expect("a workflow");
+    let mut terminal = workspace.terminal(&mock, &[]);
+    terminal.enter("/fix what=cart");
+    terminal.wait_for("Fix it for me");
+    assert!(!terminal.text().contains("Run anyway"));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("1");
+    terminal.wait_for("before the start");
+    terminal.wait_for("it is seen to");
+    let asked = mock.requests_to("asked with this line");
+    let told = messages(&asked[0]).iter().map(text).collect::<String>();
+    assert!(told.contains("waht"), "{told}");
+    assert!(told.contains("/fix what=cart"), "{told}");
 }

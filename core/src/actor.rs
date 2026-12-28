@@ -1045,6 +1045,25 @@ impl SessionOps for Driven {
         self.hosted.host_job(job).await
     }
 
+    async fn start_turn(&self, turn: servo_agent_sdk::OwnTurn) -> Result<TurnId> {
+        self.hosted.start_turn(turn).await
+    }
+
+    async fn ask_owner(
+        &self,
+        question: servo_agent_sdk::QuestionRequest,
+    ) -> Result<Option<servo_agent_sdk::QuestionReply>> {
+        self.hosted.ask_owner(question).await
+    }
+
+    fn apply_config_later(&self) -> Result<()> {
+        self.hosted.apply_config_later()
+    }
+
+    fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+        self.hosted.log_event(plugin, kind, data)
+    }
+
     async fn stop_job(&self, id: &str) -> Result<bool> {
         self.hosted.stop_job(id).await
     }
