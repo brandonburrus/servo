@@ -81,7 +81,7 @@ data is used for ["training and fine-tuning models"](https://exa.ai/privacy-poli
 
 1. The model runs `search` in a session where `search.strategy` is not set.
 2. The [first box](#the-first-search) asks the owner.
-3. **Use the free trial** writes `"strategy": "exa-free"` to the user config, and the search runs. It is not asked again, in any session.
+3. **Use Exa's free trial** writes `"strategy": "exa-free"` to the user config, and the search runs. It is not asked again, in any session.
 4. **Set up a search service** goes on to [the setup](#setting-up-a-strategy).
 5. **Not in this session** stops search, as [below](#continuing-without-search).
 
@@ -173,23 +173,21 @@ The command stays in the prompt's index, since taking it out would change the ca
 
 They use the [owner question box](../DESIGN.md#owner-question-box), without its context field. These are mocks for the owner to approve.
 
-**`Asked by Servo` stands on the bottom edge** of every box that a plugin raises. `ask-user` lets the model choose a title and a text, so it could
-otherwise draw a box that asks for a key and receive the answer. It has no way to write on the edge.
-
 #### The first search
 
 ```text
 ╭ Web search ──────────────────────────────────────────────────────────╮
-│ Servo searches the web with a service called Exa. Its free trial     │
-│ needs no account, but allows only a few searches, and Exa may use    │
-│ them to train models.                                                │
+│ Servo can search the web through a service of your choice: Exa,      │
+│ Tavily, Firecrawl, or your own SearXNG server. To begin without an   │
+│ account, it uses Exa's free trial. The trial allows only a few       │
+│ searches, and Exa may use them to train models.                      │
 │                                                                      │
 │ The model wants to search for: axum graceful shutdown                │
 │                                                                      │
-│ › Use the free trial                                                 │
+│ › Use Exa's free trial                                               │
 │   Set up a search service                                            │
 │   Not in this session                                                │
-╰───────────────────────────────────────────────────── Asked by Servo ─╯
+╰──────────────────────────────────────────────────────────────────────╯
   j+k Move   Enter Choose   Esc Not in this session
 ```
 
@@ -197,26 +195,26 @@ otherwise draw a box that asks for a key and receive the answer. It has no way t
 
 ```text
 ╭ Web search is paused ────────────────────────────────────────────────╮
-│ Servo searches the web with a service called Exa. Until you set up a │
-│ service with your own key, it uses Exa's free trial, and the limit   │
-│ of that trial has been reached.                                      │
+│ Servo can search the web through a service of your choice: Exa,      │
+│ Tavily, Firecrawl, or your own SearXNG server. Until you set one up, │
+│ it uses Exa's free trial, and the limit of that trial has been       │
+│ reached.                                                             │
 │                                                                      │
 │ This session has stopped. To go on, set up a search service, or      │
 │ continue without web search.                                         │
 │                                                                      │
 │ › Set up a search service                                            │
 │   Continue without web search in this session                        │
-╰───────────────────────────────────────────────────── Asked by Servo ─╯
+╰──────────────────────────────────────────────────────────────────────╯
   j+k Move   Enter Choose   Esc Continue without search
 ```
 
 The query of the first box takes two rows at most and is then cut, so it cannot push the rest away.
 
-For HTTP `403` the second sentence of the second box is `Until you set up a service with your own key, it uses Exa's free trial, which
-does not work from this network.`
+For HTTP `403` the second sentence of the second box is `Until you set one up, it uses Exa's free trial, which does not work from this network.`
 
-**Both boxes first say that Servo searches with Exa, and that Exa is a service.** The owner never chose Exa, and may have agreed to the trial long
-ago, so the limit of a service they do not know would explain nothing.
+**Both boxes first say that the owner can choose the service, and name all four.** The owner never chose Exa, and may have agreed to the trial long ago. A
+limit of a service they do not know would explain nothing, and they could not tell that others are on offer.
 
 #### Service
 
@@ -226,7 +224,7 @@ ago, so the limit of a service they do not know would explain nothing.
 │   Firecrawl   About 500 free searches a month                        │
 │   Exa         With your key: $10 of credit a month. May need a card  │
 │   SearXNG     Your own server                                        │
-╰───────────────────────────────────────────────────── Asked by Servo ─╯
+╰──────────────────────────────────────────────────────────────────────╯
   j+k Move   Enter Choose   Esc Back
 ```
 
@@ -238,7 +236,7 @@ ago, so the limit of a service they do not know would explain nothing.
 │ It is kept in your keychain. The model never sees it.                │
 │                                                                      │
 │ 32 characters                                                        │
-╰───────────────────────────────────────────────────── Asked by Servo ─╯
+╰──────────────────────────────────────────────────────────────────────╯
   Enter Check   Esc Back
 ```
 
@@ -317,7 +315,10 @@ query to a company the owner did not choose. The trial also ends with exit `1` o
 - **A key** is typed in a masked field that shows how many characters it holds. It goes to the keychain and the strategy's host. It is in no event, log, snapshot,
   transcript, or message to a model, the [permission reviewer's](auto-permissions.md) included. Core gives it to the redactor of the asking and the top session before
   the plugin receives it, also when it is then rejected. As for every stored secret, one of fewer than 8 characters is not recognized.
-- **The masked field is for plugins only**, and `Asked by Servo` tells its box from one of the model's. An owner who types a key into an `ask-user` box still gives it to the model.
+- **The masked field is for plugins only**, since the answer to `ask-user` goes to the model. **A model can still imitate the box** with `ask-user`, whose title and text it
+  chooses, and an owner who types a key there gives it to the model. Nothing on the box tells the two apart but the masked field, by owner decision.
+  The redactor therefore learns the forms of the services' keys that have one, such as Tavily's `tvly-`, and removes such a key from the output of `ask-user` before the model reads
+  it. A key without a known form still gets through.
 - **Permissions** apply as to any command that acts: `manual` asks, and an `allow` entry for `search` settles it. That question comes before the first box, and a yes to it does not
   answer the box. A read-only agent may search, because nothing in its project changes, so the command says that it
   honors read-only.
@@ -367,12 +368,12 @@ The plugin is a new crate, `servo-agent-plugin-search` in `plugins/search`, with
 | Stop | The exact text for each reason; the next search sends nothing; resume, fork, new session; `search.strategy` changed and reloaded |
 | Together | Two searches at once, and the one that asked goes away; `Ctrl+C` and another search; two agents; an agent and its session; `Ctrl+C` in an agent's box |
 | Nobody there | `servo run`; each value of `on_ask_detached` and `--on-ask`, and a search after somebody attaches; a job and a `!` command |
-| Key | In no event, log, snapshot, reviewer request, or `Debug` text; redacted when a command prints it, before and after the check and in an agent; a variable that `bash` cannot read |
+| Key | In no event, log, snapshot, reviewer request, or `Debug` text; a key with a known form typed into an `ask-user` box; redacted when a command prints it, before and after the check and in an agent; a variable that `bash` cannot read |
 | End to end | A session in the terminal with a stand-in for each service: the trial runs out, the owner enters a key, and the answer cites a result. Again with `Continue without web search`, where the model says what it could not look up |
 
 ## Decided here
 
-The owner decided the first three. The rest follow from them and can be changed until the feature is built.
+The owner decided the first three and that the boxes have no mark. The rest follow from them and can be changed until the feature is built.
 
 | Decision | Why |
 |---|---|
@@ -380,6 +381,7 @@ The owner decided the first three. The rest follow from them and can be changed 
 | The trial's limit halts the session | A model that is only told would go on with less, and the owner would not know |
 | After that, the model gets an error that search is over | It would otherwise try again |
 | The first search asks | Queries can describe private work, and Exa may train on them |
+| No mark on the box says that Servo asks | The owner's choice. A model can imitate the box |
 | `Esc` continues without search | The box has to be answered, and this is the answer that changes nothing else |
 | The waiting search checks the key | A separate check would cost a search as well |
 | A limit on the owner's own account does not halt | They chose it and can see it |
