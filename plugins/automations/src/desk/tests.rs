@@ -713,9 +713,10 @@ async fn a_named_session_is_the_one_and_has_to_be_there() {
         .await
         .expect_err("it is not there");
     assert_eq!(why, "there is no session sess_mine");
-    let mut status = office.host.status.lock().expect("status");
-    status.insert("sess_mine".to_owned(), done("", 5));
-    drop(status);
+    {
+        let mut status = office.host.status.lock().expect("status");
+        status.insert("sess_mine".to_owned(), done("", 5));
+    }
     office.tick("28 09:00").await;
     assert_eq!(office.host.count(), 0);
     assert_eq!(office.host.sent.lock().expect("sent")[0].0, "sess_mine");

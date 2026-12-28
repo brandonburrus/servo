@@ -965,7 +965,7 @@ impl Served {
                         .with_from(sent.from);
                     input.typed = sent.typed;
                     input.send_id = sent.send_id;
-                    input.terms = sent.terms;
+                    input.terms = sent.terms.map(Box::new);
                     input.beside = sent.beside;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;

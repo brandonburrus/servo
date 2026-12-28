@@ -359,7 +359,7 @@ impl Desk {
                 }
                 Next::Start(first, place) => (first, place),
             };
-            let start = Start::Due(first.clone(), place);
+            let start = Start::Due(Box::new(first.clone()), place);
             match self.start(automation, start, now).await? {
                 Ok(_) => return Ok(()),
                 // Somebody was faster. It is looked at again.
@@ -604,7 +604,7 @@ impl Desk {
         let name = &automation.name;
         let past_limits = start == Start::PastLimits;
         let (due, waiting, place) = match start {
-            Start::Due(first, place) => (Some(first.due), first, place),
+            Start::Due(first, place) => (Some(first.due), *first, place),
             Start::ByOwner | Start::PastLimits => {
                 let state = self.store.read()?;
                 let entry = state.automations.get(name).cloned().unwrap_or_default();
@@ -1136,7 +1136,7 @@ impl Desk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Start {
     /// What was first in line, and where it goes.
-    Due(Waiting, Place),
+    Due(Box<Waiting>, Place),
     /// The owner, inside the limits of the day.
     ByOwner,
     /// The owner, who was told that a limit of the day is reached. The limits of the run

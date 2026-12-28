@@ -3411,7 +3411,7 @@ async fn serve(
     match call {
         Call::Send { mut message, reply } => {
             if let Some(terms) = message.input.terms.take()
-                && let Err(why) = session.begin_run(terms)
+                && let Err(why) = session.begin_run(*terms)
             {
                 idle.finish(None);
                 let _ = reply.send(Err(why));

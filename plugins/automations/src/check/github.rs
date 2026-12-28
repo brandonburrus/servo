@@ -586,10 +586,9 @@ impl Look<'_> {
         let watch = self.watch;
         let default = match watch.mine {
             true => String::new(),
-            false => format!(
-                " defaultBranchRef{{name target{{oid ... on Commit{{url author{{user{{login}}}} \
-                 statusCheckRollup{{state}}}}}}}}"
-            ),
+            false => " defaultBranchRef{name target{oid ... on Commit{url author{user{login}} \
+                      statusCheckRollup{state}}}}"
+                .to_owned(),
         };
         let query = format!(
             "query($owner:String!,$name:String!){{viewer{{login}} \

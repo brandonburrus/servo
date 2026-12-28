@@ -306,7 +306,7 @@ pub struct Input {
     /// where nothing is at work takes one; any other refuses it as [`Error::Busy`].
     ///
     /// [`Error::Busy`]: crate::Error::Busy
-    pub terms: Option<crate::RunTerms>,
+    pub terms: Option<Box<crate::RunTerms>>,
     /// What is read right after it, as words that are not its sender's. Each counts as one
     /// that has a [`from`](Self::from) does.
     pub beside: Vec<crate::OutsideText>,
@@ -360,7 +360,7 @@ impl Input {
     /// The same message, with which a run begins. See [`Input::terms`].
     #[must_use]
     pub fn with_terms(mut self, terms: Option<crate::RunTerms>) -> Self {
-        self.terms = terms;
+        self.terms = terms.map(Box::new);
         self
     }
 
