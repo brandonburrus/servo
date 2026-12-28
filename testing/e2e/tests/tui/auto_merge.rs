@@ -235,6 +235,8 @@ fn a_fix_is_held_until_the_other_checks_are_done() {
     let (_, told) = last_message(&desk.mock.requests()[0]);
     assert!(told.contains("1 check still runs"), "{told}");
     surface.wait_for("PRs: #312 ✓");
+    surface.type_at("/auto-merge stop\r");
+    surface.wait_for("Auto-Merge is off for #312");
     desk.leave(surface);
 }
 

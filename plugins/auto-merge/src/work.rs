@@ -352,7 +352,7 @@ impl Track {
     fn ended(&self, number: u64) -> Option<TurnReason> {
         let state = self.state();
         let running = state.running.as_ref().filter(|run| run.number == number);
-        running.or_else(|| state.held.get(&number))?.ended.clone()
+        running.or_else(|| state.held.get(&number))?.ended
     }
 
     /// Keep the fix back until the checks are done, and let others run meanwhile. The owner
