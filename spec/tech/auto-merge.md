@@ -80,8 +80,8 @@ merges never, after a question, or by itself. If there is no pull request yet, t
 
 ## Which pull requests
 
-A pull request belongs to the session when it is open and its head is a branch, in this repository, that the session or one of its agents had
-checked out while it worked. Servo asks GitHub for [pull requests by branch](github.md#pull-requests-by-branch), whoever opened them, and never goes by
+A pull request belongs to the session when its head is a branch, in this repository, that the session or one of its agents had
+checked out while it worked. Only an open one can be followed. Servo asks GitHub for [pull requests by branch](github.md#pull-requests-by-branch), whoever opened them, and never goes by
 what a command printed.
 
 | The session has | `/auto-merge` does |
@@ -269,14 +269,19 @@ not from being finished.
 
 ## What the owner sees
 
-In review: [the mock](https://claude.ai/artifact/9bLLJFKsJhj7Tk1mV9sHHi) has the form, the choice of pull requests, a line above the prompt field that says what each
-one waits for, the progress page, and the question. The progress page shows what is in the way, each fix with its cause and changes, and the
+In review: [the mock](https://claude.ai/artifact/9bLLJFKsJhj7Tk1mV9sHHi) has the form, the choice of pull requests, the session's pull requests under the
+prompt field, the progress page, and the question. The progress page shows what is in the way, each fix with its cause and changes, and the
 settings of that pull request, and it can change them, stop, continue, and merge.
 
 - **What is on or chosen has `✓`, and what is not `○`**, in the tones of a task list in a reply ([look](../DESIGN.md)). Of the `merge` choices `none` is `DIM`, `ask` is
   `ACCENT`, and `auto` is `WARN`, since it goes on without the owner. The chosen one is bold and underlined.
-- **A pull request's number, and the `⇡` before it, has the color of its state on GitHub**: open is GitHub's green (`#3fb950` in `dark`, `#1a7f37` in `light`), a draft is `DIM`, and a merged one
-  is GitHub's purple (`#a371f7`, `#8250df`). Green and purple are new roles of the palette, and `ansi` has `Green` and `Magenta` for them. A draft is also called one in words.
+- **The session's pull requests stand under the prompt field**, at the right end of the [attention line](../DESIGN.md#the-attention-line): `PRs: #309, #312, #298`, drafts first, then open, merged, and
+  closed ones, each by number. They are [all that belong to the session](#which-pull-requests), followed or not, and those that have been merged or closed since. Without one nothing is
+  drawn. What needs the owner comes first: in a narrow terminal the last numbers give way to `+2`. It is a `BelowRight` prompt adornment.
+- **Their states** come from the reading of [pull requests by branch](github.md#pull-requests-by-branch), which is asked for after each turn and every 5 minutes while a surface is attached. A followed one
+  is [asked about more often](#while-it-is-on).
+- **A pull request's number has the color of its state on GitHub**: open is GitHub's green (`#3fb950` in `dark`, `#1a7f37` in `light`), a draft is `DIM`, a merged one
+  is GitHub's purple (`#a371f7`, `#8250df`), and a closed one its red (`#f85149`, `#cf222e`). The three are new roles of the palette, and `ansi` has `Green`, `Magenta`, and `Red` for them. A draft is also called one in words.
 - **The number is a link**, wherever Servo draws it for auto-merge: underlined, and written as an OSC 8 link as [those in a reply](../DESIGN.md) are, so a terminal that takes
   one opens the pull request. Servo makes the address from the repository and the number it follows, never from text. No address follows the number, so the progress page shows it in
   full for the other terminals.
@@ -309,6 +314,7 @@ The state is in the plugin's folder of the session. The log has these events, wh
 - **A question to the owner outside a turn.** Today a question belongs to a command that runs in one. It keeps a [detached session](detached-sessions.md#what-counts-as-running)
   from being finished, as any other does.
 - **A hold** that keeps a session from being empty.
+- **A link on a prompt adornment's span**, and the roles for the states of a pull request.
 - **`CommandSpec::unlisted`**, for a command that is not in the prompt's index.
 - **In [`servo rpc`](rpc.md)**: `auto_merge.status`, `auto_merge.start`, `auto_merge.set`, `auto_merge.stop`, `auto_merge.continue`, and `auto_merge.merge`, which takes the
   commit that the owner saw, and the notification `auto_merge.changed`.
@@ -322,6 +328,7 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 | Area | Cases |
 |---|---|
 | Settings | First time, with and without words; `configure` while one is followed; a project that sets a key; each word; an unknown one |
+| Under the prompt | No pull request; each state and the order; more than fit; beside something that needs the owner; GitHub can't be asked |
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later; one by somebody else that the model checked out |
 | Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
