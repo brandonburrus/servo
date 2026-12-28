@@ -6,7 +6,9 @@ use servo_agent_sdk::protocol::connection::ClientKind;
 use tokio::net::UnixStream;
 
 use super::*;
-use crate::rpc::passing::Raw;
+use crate::rpc::passing::{Raw, Stance};
+use servo_agent_sdk::protocol::connection::OnLost;
+use servo_agent_sdk::protocol::rpc::Shown;
 
 /// The host at the other end of what `servo rpc` passes on.
 struct Far {
@@ -72,12 +74,16 @@ impl Far {
 
 /// Have a session open in `app` as `s1`, and be its host.
 async fn hosted(app: &Arc<App>) -> Far {
+    hosted_as(app, Stance::of(Shown::Surface)).await
+}
+
+async fn hosted_as(app: &Arc<App>, stance: Stance) -> Far {
     let (near, far) = UnixStream::pair().expect("a pair");
     let hello = host::Hello::new(ClientKind::Surface, SERVO_VERSION);
     let (greeted, far) = tokio::join!(RawHost::greet(near, &hello), Far::greeted(far, "first"));
     app.opened(
         "s1".to_owned(),
-        false,
+        stance,
         Raw(greeted.expect("greeted")),
         || {},
     );
@@ -312,6 +318,63 @@ fn a_session_goes_on_as_the_one_its_host_names() {
             let ended = other.hears().await.expect("it is told");
             assert_eq!(ended["method"], "sessions.ended", "{ended}");
             assert!(ended["params"]["problem"]["hint"].is_string(), "{ended}");
+        },
+    );
+}
+
+#[tokio::test]
+async fn a_host_hears_whether_the_owner_is_there() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let mut other = Other::greeting(&app).await;
+    let detaches = Stance {
+        on_lost: Some(OnLost::Detach),
+        ..Stance::of(Shown::Surface)
+    };
+    let mut far = hosted_as(&app, detaches).await;
+    // What the app said when it opened the session is told before anything else.
+    let heard = far.hears("present").await;
+    assert_eq!(heard["params"]["as"], "surface", "{heard}");
+    assert_eq!(heard["params"]["on_lost"], "detach", "{heard}");
+    far.answer(&heard, json!({})).await;
+
+    let away = json!({"handle": "s1", "as": "preview", "in_view": false});
+    let asked = other.ask("sessions.present", away).await;
+    let heard = far.hears("present").await;
+    let expected = json!({"as": "preview", "in_view": false, "on_lost": "detach"});
+    assert_eq!(heard["params"], expected);
+    far.answer(&heard, json!({})).await;
+    let answer = other.hears().await.expect("an answer");
+    assert_eq!(
+        (&answer["id"], &answer["result"]),
+        (&json!(asked), &json!({}))
+    );
+
+    let past = other.call("session.present", to_s1(json!({}))).await;
+    assert_eq!(past["error"]["code"], UNKNOWN_METHOD, "{past}");
+}
+
+#[test]
+fn the_session_that_took_the_place_of_another_hears_it_too() {
+    at_home(
+        "rpc::tests::passing::the_session_that_took_the_place_of_another_hears_it_too",
+        |root| async move {
+            let (_file, listener) = posing(&root, std::process::id());
+            let app = app(&root);
+            let mut other = Other::greeting(&app).await;
+            let mut far = hosted(&app).await;
+            let elsewhere = json!({"handle": "s1", "as": "surface", "in_view": false});
+            other.ask("sessions.present", elsewhere).await;
+            let heard = far.hears("present").await;
+            far.answer(&heard, json!({})).await;
+            other.hears().await.expect("an answer");
+
+            let next = tokio::spawn(next_host(listener));
+            far.ask(4, "ui.switch", json!({"type": "stored", "id": STORED}))
+                .await;
+            let mut next = next.await.expect("it is reached");
+            let heard = next.hears("present").await;
+            assert_eq!(heard["params"]["in_view"], false, "{heard}");
         },
     );
 }

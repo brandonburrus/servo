@@ -361,6 +361,30 @@ pub(crate) fn stream(
     }
 }
 
+/// What the stored session `id` and everything below it cost, in trillionths of a dollar.
+/// Nothing when that is not known of all of it.
+pub(crate) fn cost_of(store: &SessionStore, id: &SessionId, prices: &PriceTable) -> Option<u64> {
+    let mut sources = Vec::new();
+    let mut due = vec![id.clone()];
+    while let Some(id) = due.pop() {
+        sources.push(SessionSource {
+            id: id.to_string(),
+            title: None,
+            log: store.dir(&id).ok()?.join(EVENTS_FILE),
+        });
+        due.extend(store.children_of(&id).ok()?);
+    }
+    let query = Query {
+        scope: Scope::All(sources),
+        deleted: Vec::new(),
+        since: None,
+        cache_visible: true,
+    };
+    let outcome = report(&query, prices);
+    let whole = outcome.unreadable.is_empty() && outcome.report.unpriced_requests() == 0;
+    whole.then(|| outcome.report.total().cost_units())?
+}
+
 /// `report` as a surface has it.
 fn told(report: &Report) -> UsageReport {
     let priced: HashSet<&str> = report

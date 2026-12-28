@@ -3,19 +3,25 @@
 //! The protocol is `spec/tech/rpc.md`. This process holds no session: each runs in its host,
 //! and what the app says to one is passed on unread (`passing.rs`). What this process answers
 //! itself is which sessions there are (`listing.rs`), what a stored one says (`reading.rs`),
-//! how one is opened (`opening.rs`), which providers and models there are
+//! how one is opened (`opening.rs`), what else is done with one that is stored (`keeping.rs`), which providers and models there are
 //! (`providing.rs`), and which projects there are (`workspaces.rs`) with their files
 //! (`files.rs`). The settings, and what Servo says about itself, are in `settings.rs`,
 //! and the definitions of agents in `agents.rs`.
+//! The records behind a session are in `inspecting.rs`, and voice input is in `voicing.rs`.
 
 mod agents;
+mod card;
 mod files;
+mod inspecting;
+mod keeping;
 mod listing;
 mod opening;
 mod passing;
 mod providing;
 mod reading;
 mod settings;
+#[cfg(feature = "voice")]
+mod voicing;
 mod workspaces;
 
 use std::collections::BTreeMap;
@@ -34,12 +40,20 @@ use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, AddProvider, Bye, CheckProvider, CloseSession, CreateWorkspace, DeleteAgent,
-    FindFiles, Hello, IN_SESSION, InSession, ListAgents, ListChoices, ListFiles, ListFolders,
-    ListModels, ListPrompts, ListProviders, ListSessions, ListSettings, ListWorkspaces, OpenFolder,
-    OpenSession, PROTOCOL, ReadAgent, ReadChangelog, ReadFile, ReadSession, ReadStorage, ReadUsage,
-    RemoveProvider, RunDoctor, SetDefaultModel, SetSetting, SetWorkspace, StopSession,
-    TestProvider, UnsetSetting, WatchFiles, WatchSessions, Welcome, WriteAgent,
+    AddPrompt, AddProvider, ArchiveSession, Bye, CheckProvider, CloseRecords, CloseSession,
+    CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindRecords,
+    ForkSession, Hello, IN_SESSION, InSession, KeepSession, ListAgents, ListChoices, ListFiles,
+    ListFolders, ListModels, ListPrompts, ListProviders, ListSessions, ListSettings,
+    ListWorkspaces, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession,
+    ReadAgent, ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile,
+    ReadRecords, ReadSession, ReadStorage, ReadUsage, ReadVoice, RemoveProvider, RenameSession,
+    RunDoctor, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace, StopSession,
+    TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
+    WriteAgent,
+};
+#[cfg(feature = "voice")]
+use servo_agent_sdk::protocol::rpc::{
+    CancelVoice, InstallVoice, RemoveVoice, StartVoice, StopVoice,
 };
 use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -51,6 +65,8 @@ use crate::projects::Projects;
 use crate::sessions::{self, stopping};
 use crate::version::VERSION as SERVO_VERSION;
 use files::Watching;
+use inspecting::Inspecting;
+use keeping::Searching;
 use listing::Listing;
 use passing::{Joint, Link};
 use reading::Reading;
@@ -94,6 +110,10 @@ struct App {
     places: Arc<Places>,
     watching: Watching,
     reading: Reading,
+    inspecting: Inspecting,
+    searching: Searching,
+    #[cfg(feature = "voice")]
+    voicing: voicing::Voicing,
     greeting: Mutex<Greeting>,
     open: Mutex<Open>,
     asked: Mutex<Asked>,
@@ -136,6 +156,10 @@ impl App {
             places: Arc::new(Places::new(home.clone(), index, projects.clone())),
             watching: Watching::default(),
             reading: Reading::new(&home),
+            inspecting: Inspecting::default(),
+            searching: Searching::default(),
+            #[cfg(feature = "voice")]
+            voicing: voicing::Voicing::new(std::env::current_exe().ok()),
             home,
             out: Outbound::new(),
             hosts,
@@ -249,11 +273,27 @@ impl App {
                     Err(error) => self.refuse(id, &error),
                 }
             }
+            PresentSession::METHOD => self.run(id, params, opening::present),
             StopSession::METHOD => self.run(id, params, |_, asked: StopSession| async move {
                 let stopped = stopping::stop(&asked.id).await;
                 stopped.map_err(|fail| failure(&fail))?;
                 Ok(EmptyResult::new())
             }),
+            SearchSessions::METHOD => self.run(id, params, keeping::search),
+            RenameSession::METHOD => self.run(id, params, keeping::rename),
+            SeeSession::METHOD => self.run(id, params, keeping::seen),
+            KeepSession::METHOD => self.run(id, params, keeping::keep),
+            ArchiveSession::METHOD => self.run(id, params, keeping::archive),
+            PinSession::METHOD => self.run(id, params, keeping::pin),
+            ReadCard::METHOD => self.run(id, params, card::read),
+            ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
+            DeleteSession::METHOD => self.run(id, params, keeping::delete),
+            ExportSession::METHOD => self.run(id, params, keeping::export),
+            ForkSession::METHOD => self.run(id, params, keeping::fork),
+            ReadForkChanges::METHOD => self.run(id, params, keeping::fork_changes),
+            ReadForkFile::METHOD => self.run(id, params, keeping::fork_file),
+            TakeFork::METHOD => self.run(id, params, keeping::take),
+            UntakeFork::METHOD => self.run(id, params, keeping::untake),
             ListProviders::METHOD => self.run(id, params, providing::list),
             ListChoices::METHOD => self.run(id, params, providing::choices),
             CheckProvider::METHOD => self.run(id, params, providing::check),
@@ -281,6 +321,29 @@ impl App {
             TrimRequest::METHOD => self.run(id, params, settings::trim),
             RunDoctor::METHOD => self.run(id, params, settings::examine),
             ReadChangelog::METHOD => self.run(id, params, settings::changelog),
+            OpenRecords::METHOD => self.run(id, params, inspecting::open),
+            ReadRecords::METHOD => self.run(id, params, inspecting::read),
+            FindRecords::METHOD => self.run(id, params, inspecting::find),
+            CloseRecords::METHOD => self.run(id, params, inspecting::close),
+            #[cfg(feature = "voice")]
+            ReadVoice::METHOD => self.run(id, params, voicing::status),
+            #[cfg(feature = "voice")]
+            InstallVoice::METHOD => self.run(id, params, voicing::install),
+            #[cfg(feature = "voice")]
+            RemoveVoice::METHOD => self.run(id, params, voicing::remove),
+            #[cfg(feature = "voice")]
+            StartVoice::METHOD => self.run(id, params, voicing::start),
+            #[cfg(feature = "voice")]
+            StopVoice::METHOD => self.run(id, params, voicing::stop),
+            #[cfg(feature = "voice")]
+            CancelVoice::METHOD => self.run(id, params, voicing::cancel),
+            #[cfg(not(feature = "voice"))]
+            ReadVoice::METHOD => {
+                self.answer(
+                    id,
+                    Ok(servo_agent_sdk::protocol::rpc::VoiceState::Unsupported),
+                );
+            }
             ListAgents::METHOD => self.run(id, params, agents::list),
             ReadAgent::METHOD => self.run(id, params, agents::read),
             WriteAgent::METHOD => self.run(id, params, agents::write),
@@ -299,6 +362,8 @@ impl App {
             false => Greeting::Mismatched,
         };
         *self.greeting.lock().unwrap_or_else(PoisonError::into_inner) = greeting;
+        #[cfg(feature = "voice")]
+        self.voicing.greet(hello.local_voice);
         Ok(Welcome::new(SERVO_VERSION, self.home.clone()))
     }
 

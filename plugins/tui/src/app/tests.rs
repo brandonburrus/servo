@@ -7552,6 +7552,7 @@ fn owner_question_full(
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
         allow_blank,
+        own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
     })
@@ -7860,6 +7861,7 @@ fn paged_question(id: &str) -> StreamItem {
         choices: vec!["Save".to_owned(), "No".to_owned()],
         multiple: false,
         allow_blank: false,
+        own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: Some(Box::new(page)),
     })

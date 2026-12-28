@@ -110,7 +110,7 @@ fn megabytes(bytes: u64) -> u64 {
     bytes.div_ceil(1_000_000)
 }
 
-fn said(error: &FetchError) -> Warning {
+pub(crate) fn said(error: &FetchError) -> Warning {
     let (why, hint) = match error {
         FetchError::Network(why) => (
             why.clone(),

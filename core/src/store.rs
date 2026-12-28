@@ -76,6 +76,7 @@ mod locking;
 pub(super) mod open;
 mod projection;
 mod sidecars;
+mod standing;
 mod unsaved;
 
 pub(crate) use blobs::read_blob_in;
@@ -118,6 +119,7 @@ use sidecars::{
     DroppedRecord, clear_dropped, clear_reaped, read_dropped, read_pid, read_reaped, write_dropped,
     write_reaped,
 };
+pub use standing::ModelInUse;
 use unsaved::{is_unsaved, mark_unsaved, unsaved_top};
 
 /// How much of a log's end a selection reads to date a session.

@@ -461,7 +461,7 @@ host's.
 | `title` | The session's title, if it has one |
 | `state`, `since` | `working`, `needs_you`, `idle`, or `ending`, and since when |
 | `line` | What waits for the owner, as one redacted line: ``Run `git push origin main`?``, or the text of a question. Absent while nothing waits |
-| `agents`, `surfaces` | How many agents are at work, and how many surfaces are attached |
+| `agents`, `surfaces`, `attended` | How many agents are at work, how many surfaces are attached, and whether any has the session in view |
 | `news` | The last thing that happened for the owner to hear of while no surface was attached: `at`, `kind` (`needs_you`, `error`, or `finished`), and the fixed `line` of the [notification](visibility.md#notifications). Gone once a surface attaches |
 
 The host holds a lock on that file for as long as it lives, and the system frees

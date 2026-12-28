@@ -27,6 +27,8 @@ pub enum Left {
 pub struct Attendance {
     /// How many clients are a person's screen.
     pub surfaces: usize,
+    /// How many of those have the session in view.
+    pub in_view: usize,
     /// How many only look at the session from somewhere else, which is not being there.
     pub previews: usize,
     /// How many have not said yet what they are.
@@ -73,9 +75,13 @@ impl Register {
     }
 
     pub(super) fn shows_surface(&self) -> Screen {
-        self.0.send_modify(|now| now.surfaces += 1);
+        self.0.send_modify(|now| {
+            now.surfaces += 1;
+            now.in_view += 1;
+        });
         Screen {
             of: self.clone(),
+            in_view: true,
             left: Left::Lost,
         }
     }
@@ -104,14 +110,28 @@ impl Drop for Counted {
 /// A person's screen, for as long as this is held.
 pub(super) struct Screen {
     of: Register,
+    in_view: bool,
     /// Lost, unless the client says otherwise before it goes.
     pub(super) left: Left,
+}
+
+impl Screen {
+    /// Its owner looks at the session, or does not.
+    pub(super) fn is_in_view(&mut self, in_view: bool) {
+        if std::mem::replace(&mut self.in_view, in_view) != in_view {
+            self.of.0.send_modify(|now| match in_view {
+                true => now.in_view += 1,
+                false => now.in_view -= 1,
+            });
+        }
+    }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
         self.of.0.send_modify(|now| {
             now.surfaces -= 1;
+            now.in_view -= usize::from(self.in_view);
             now.left = Some(self.left);
             now.left_at = Some(Instant::now());
         });

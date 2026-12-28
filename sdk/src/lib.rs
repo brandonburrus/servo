@@ -319,10 +319,10 @@ pub use paths::{
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
-    CommandGlob, FileAccess, FileRule, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob, PathMatcher,
-    PathPlaces, PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry,
-    PermissionModeSource, PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
-    folded_name,
+    CommandGlob, FileAccess, FileRule, GlobCheck, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob,
+    PathMatcher, PathPlaces, PermissionAnswer, PermissionCheck, PermissionCheckPart,
+    PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry, ProjectMode,
+    ReviewedLine, ReviewerReport, folded_name,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{

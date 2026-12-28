@@ -284,6 +284,8 @@ impl ErrorKind {
     pub const SERVER: &'static str = "server";
     /// The endpoint did not accept the API key.
     pub const INVALID_KEY: &'static str = "invalid_key";
+    /// The provider has no model by that name, or not for this account.
+    pub const NO_MODEL: &'static str = "no_model";
     /// The endpoint refused the request for a reason no other kind names.
     pub const INVALID_REQUEST: &'static str = "invalid_request";
     /// A failure the provider could not classify. Never retried.
@@ -2103,6 +2105,9 @@ event_payload! {
         /// Whether a free-form answer may be empty or whitespace-only.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         allow_blank: bool,
+        /// Whether the owner may answer in their own words instead of with a choice.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        own_words: bool,
         @serde(flatten)
         look: crate::protocol::QuestionLook,
         @serde(default, skip_serializing_if = "Option::is_none")
