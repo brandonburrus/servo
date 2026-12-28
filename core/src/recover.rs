@@ -561,6 +561,8 @@ fn turn_recovery(
         });
     }
 
+    // The provider may bill the request that was out, and nothing else says that it was.
+    recovery.repair.extend(crate::metering::left_out(events));
     recovery.repair.push(CommittedPayload::TurnFinished {
         turn_id,
         reason: TurnReason::Interrupted,

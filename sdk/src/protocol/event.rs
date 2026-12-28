@@ -809,7 +809,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 10;
+pub const EVENT_SCHEMA_VERSION: u32 = 11;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1698,6 +1698,26 @@ event_payload! {
         finish_reason: FinishReason,
         usage: Usage,
         latency_ms: u64,
+        /// How long the provider was asked to keep what the request wrote to its cache.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_ttl: Option<CacheTtl>,
+    },
+    /// One try of a request that went out and ended before the provider said what it
+    /// used: interrupted, broken off, or not answered in time. The provider may bill it
+    /// all the same.
+    ModelUnfinished("model.unfinished") {
+        /// That of the `model.request`, or a new one for a request beside the
+        /// conversation.
+        req_id: ReqId,
+        /// As in `model.side_request`. Absent for a request of the conversation.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        purpose: Option<String>,
+        provider: String,
+        model: String,
+        /// An estimate, except for what the provider had already said.
+        usage: Usage,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cache_ttl: Option<CacheTtl>,
     },
     ModelError("model.error") {
         req_id: ReqId,

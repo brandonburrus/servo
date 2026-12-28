@@ -67,6 +67,10 @@ Sessions from older versions of Servo don't have the reason, and the step says s
 Servo's own requests, such as `/btw`, are listed with their model, tokens, and
 cost. Their text is not in the log.
 
+A request that was cut off, by you or because the reply broke off, has
+[an estimate](/reference/commands/usage/#requests-that-were-cut-off) of its tokens and cost, and
+the step says so.
+
 When one request made several steps, its tokens and cost are on the first of
 them. A model with no known price shows `Unknown`, and a total that leaves one
 out says so.

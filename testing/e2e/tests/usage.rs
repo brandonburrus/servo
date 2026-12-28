@@ -54,12 +54,14 @@ fn world_with(replies: Vec<Reply>) -> World {
 }
 
 impl World {
-    /// `servo <overrides> <args>`, with `env` added to the harness's.
+    /// `servo <overrides> <args>`, with `env` added to the harness's. A title would add
+    /// its own tokens to the figures, so sessions here have none.
     fn servo(&self, overrides: &[&str], args: &[&str], env: &[(&str, &str)]) -> Output {
         let mut command = harness::command(self.scratch.path(), &self.mock.base_url());
         for (key, value) in env {
             command.env(key, value);
         }
+        command.args(["-c", "session.auto_title=false"]);
         for pair in overrides {
             command.arg("-c").arg(pair);
         }

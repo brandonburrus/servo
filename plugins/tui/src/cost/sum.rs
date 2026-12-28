@@ -1,8 +1,9 @@
 //! What the entries of a report come to, for each row of the screen.
 
 use servo_agent_sdk::{
-    COST_UNITS_PER_USD, REVIEW_PURPOSE, SessionId, SpendingCost, SpendingEntry, SpendingLimit,
-    SpendingLimitKind, SpendingReport, SpendingSession, format_usd,
+    COST_UNITS_PER_USD, Estimated, REVIEW_PURPOSE, SessionId, SpendingCost, SpendingEntry,
+    SpendingLimit, SpendingLimitKind, SpendingReport, SpendingSession, counts_as_request,
+    format_usd,
 };
 
 use super::Place;
@@ -16,6 +17,8 @@ pub(super) struct Sum {
     pub(super) cached: u64,
     pub(super) output: u64,
     cost: SpendingCost,
+    /// What of all this is an estimate.
+    pub(super) estimated: Estimated,
     /// Whether some of it is not known: a model has no known price, or a log could not be
     /// read.
     unknown: bool,
@@ -25,10 +28,12 @@ impl Sum {
     pub(super) fn of<'a>(entries: impl IntoIterator<Item = &'a SpendingEntry>) -> Self {
         let mut sum = Self::default();
         for entry in entries {
-            match entry.purpose.as_deref() == Some(REVIEW_PURPOSE) {
-                true => sum.reviews += entry.requests,
-                false => sum.requests += entry.requests,
+            match entry.purpose.as_deref() {
+                Some(REVIEW_PURPOSE) => sum.reviews += entry.requests,
+                purpose if counts_as_request(purpose) => sum.requests += entry.requests,
+                _ => {}
             }
+            sum.estimated.add(&entry.estimated);
             sum.input = sum.input.saturating_add(entry.usage.input_tokens);
             sum.output = sum.output.saturating_add(entry.usage.output_tokens);
             let cached = entry.usage.cached_tokens.unwrap_or(0);

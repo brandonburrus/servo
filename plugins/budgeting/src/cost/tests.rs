@@ -8,16 +8,16 @@ fn usage(input_tokens: u64, output_tokens: u64) -> Usage {
 
 /// What `usage` comes to at `price` when the provider does not say what it charged.
 fn of_usage(usage: Usage, price: &Pricing) -> u128 {
-    super::of_usage(usage, Some(price)).expect("a priced reply")
+    super::of_usage(usage, None, Some(price)).expect("a priced reply")
 }
 
 #[test]
 fn a_stated_charge_is_the_cost_whatever_the_tokens_come_to() {
     let charged = usage(1_000_000, 0).with_charged_nano_usd(Some(5));
     let price = Pricing::per_mtok(1.0, 1.0).unwrap();
-    assert_eq!(super::of_usage(charged, Some(&price)), Some(5_000));
-    assert_eq!(super::of_usage(charged, None), Some(5_000));
-    assert_eq!(super::of_usage(usage(1, 1), None), None);
+    assert_eq!(super::of_usage(charged, None, Some(&price)), Some(5_000));
+    assert_eq!(super::of_usage(charged, None, None), Some(5_000));
+    assert_eq!(super::of_usage(usage(1, 1), None, None), None);
 }
 
 #[test]

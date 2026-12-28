@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- [Usage records](tech/usage-records.md) are built, except for deleted sessions (`F188`, [ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)):
+  `/btw`, titles, and requests that were cut off count, and a cache write that lasts an hour costs twice the input. The event log is version 11.
 - [Usage records](tech/usage-records.md) (`F188`, `F189`, planned) bring `/usage` closer to a provider's bill, as the owner asked: `/btw`,
   titles, and requests that were cut off are recorded, the last with an estimate ([ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)). A deleted
   session leaves its token counts ([ADR-0116](adr/0116-usage-outlives-its-session.md)).

@@ -121,10 +121,10 @@ impl Book {
                 };
                 parts.push(PagePart::field(&agent.label, spent));
             }
-            if sum.review.requests > 0 {
+            if !sum.review.is_none() {
                 parts.push(PagePart::field("Reviews in it", for_requests(&sum.review)));
             }
-            if sum.compact.requests > 0 {
+            if !sum.compact.is_none() {
                 parts.push(PagePart::field(
                     "Compacting in it",
                     for_requests(&sum.compact),
@@ -640,6 +640,11 @@ impl Book {
                     token_fields(&mut lines, &own.model);
                     lines.push(PagePart::field("Cost", money_or_unknown(&own.model)));
                 }
+                EventPayload::ModelUnfinished { model, .. } if own.model.requests == 0 => {
+                    lines.push(PagePart::field("Model", model.as_str()));
+                    token_fields(&mut lines, &own.model);
+                    lines.push(PagePart::field("Cost", money_or_unknown(&own.model)));
+                }
                 EventPayload::ToolFinished { outcome, cwd, .. } => {
                     ran(&mut lines, step, outcome);
                     if let Some(cwd) = cwd {
@@ -655,7 +660,7 @@ impl Book {
             token_fields(&mut lines, &own.compact);
             lines.push(PagePart::field("Cost", money_or_unknown(&own.compact)));
         }
-        if own.review.requests > 0 {
+        if !own.review.is_none() {
             let mut said = format!(
                 "{}, {} tokens",
                 time(own.review_ms),
@@ -1230,10 +1235,10 @@ fn cost_heading(sum: &Figures) -> PagePart {
 
 fn cost_fields(parts: &mut Vec<PagePart>, name: &str, sum: &Figures) {
     parts.push(PagePart::field(name, for_requests(&sum.model)));
-    if sum.review.requests > 0 {
+    if !sum.review.is_none() {
         parts.push(PagePart::field("Reviews", for_requests(&sum.review)));
     }
-    if sum.compact.requests > 0 {
+    if !sum.compact.is_none() {
         parts.push(PagePart::field("Compacting", for_requests(&sum.compact)));
     }
     token_fields(parts, &sum.spent());
@@ -1249,7 +1254,7 @@ fn for_requests(spent: &Spent) -> String {
 }
 
 fn token_fields(parts: &mut Vec<PagePart>, sum: &Spent) {
-    if sum.requests == 0 {
+    if sum.is_none() {
         return;
     }
     let input = grouped(sum.input);
@@ -1265,6 +1270,16 @@ fn token_fields(parts: &mut Vec<PagePart>, sum: &Spent) {
         parts.push(PagePart::note(format!(
             "The cost leaves out {} to a model with no known price",
             many(sum.unpriced, "request")
+        )));
+    }
+    if sum.cut > 0 {
+        let (was, their) = match sum.cut {
+            1 => ("was", "its"),
+            _ => ("were", "their"),
+        };
+        parts.push(PagePart::note(format!(
+            "{} {was} cut off, and {their} part of these figures is an estimate",
+            many(sum.cut, "request")
         )));
     }
 }

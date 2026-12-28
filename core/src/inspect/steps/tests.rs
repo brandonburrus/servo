@@ -590,6 +590,45 @@ async fn a_hook_is_on_the_step_it_was_about() {
     );
 }
 
+/// A try that was cut off is on the step that says what came of it.
+#[tokio::test]
+async fn a_try_that_was_cut_off_is_with_what_came_of_it() {
+    let cut = |req_id: &str| {
+        json!({"type": "model.unfinished", "req_id": req_id, "provider": "p", "model": "m",
+            "usage": {"input_tokens": 5, "output_tokens": 0}})
+    };
+    let events = log(vec![
+        created("s"),
+        said("m1", "one"),
+        begun(),
+        request("r1", 1),
+        cut("r1"),
+        json!({"type": "model.retry", "req_id": "r1", "attempt": 1, "error_kind": "timeout",
+            "retry_in_ms": 10}),
+        request("r2", 2),
+        cut("r2"),
+        response("r2", "m2", json!([{"type": "text", "text": "half"}])),
+        request("r3", 1),
+        response("r3", "m3", json!([{"type": "text", "text": "a"}])),
+        cut("r3"),
+        request("r4", 1),
+        cut("r4"),
+        over("interrupted"),
+    ]);
+    let steps = inspected(events, None).await.steps;
+    let bodies: Vec<_> = told(&steps).into_iter().skip(3).collect();
+    assert_eq!(
+        bodies,
+        [
+            (StepKind::Message, "one", vec![2, 3, 15]),
+            (StepKind::Event, "", vec![4, 5, 6]),
+            (StepKind::Reply, "half", vec![7, 8, 9]),
+            (StepKind::Reply, "a", vec![10, 11, 12]),
+            (StepKind::End, "", vec![14, 15]),
+        ]
+    );
+}
+
 /// A turn that did not come to its own end has a step that says so, under the message that
 /// opened it. One that a request failed for has the tries at it.
 #[tokio::test]

@@ -281,6 +281,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         | EventPayload::ModelRetry { .. }
         | EventPayload::ModelError { .. }
         | EventPayload::ModelSideRequest { .. }
+        | EventPayload::ModelUnfinished { .. }
         | EventPayload::ToolStarted { .. }
         | EventPayload::ToolFinished { .. }
         | EventPayload::ToolVetoed { .. }

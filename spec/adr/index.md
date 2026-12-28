@@ -122,7 +122,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |
 | 0113 | [A configured hook can run without a session](0113-a-configured-hook-can-run-without-a-session.md) | Accepted, amends 0040 | 2026-12-27 |
 | 0114 | [The release workflow publishes the crates](0114-crates-are-published-by-the-release-workflow.md) | Accepted, amends 0014, 0081 | 2026-12-27 |
-| 0115 | [Every request leaves a usage record, with an estimate when it was cut off](0115-every-request-leaves-a-usage-record.md) | Proposed, amends 0029, 0032 | 2026-12-27 |
+| 0115 | [Every request leaves a usage record, with an estimate when it was cut off](0115-every-request-leaves-a-usage-record.md) | Accepted, amends 0029, 0032 | 2026-12-27 |
 | 0116 | [What a session used outlives it](0116-usage-outlives-its-session.md) | Proposed | 2026-12-27 |
 | 0117 | [The experimental block mirrors the config, and a build ignores what it does not take there](0117-experimental-mirrors-the-config.md) | Accepted, amends 0011 | 2026-12-27 |
 | 0118 | [A tool's parameters keep the order they are declared in](0118-a-tools-parameters-keep-their-order.md) | Accepted, amends 0106 | 2026-12-27 |

@@ -317,6 +317,27 @@ impl Parent {
         serde_json::to_vec(&(self.fanout.committed(), log)).expect("events serialize")
     }
 
+    /// What the session recorded after its first `before` events.
+    fn since(&self, before: usize) -> Vec<EventPayload> {
+        let all = self.fanout.committed();
+        all.into_iter()
+            .skip(before)
+            .map(|event| event.payload.clone())
+            .collect()
+    }
+
+    /// The question asked since then was cut off, once.
+    fn has_one_estimate(&self, before: usize) {
+        let since = self.since(before);
+        let cut = since.iter().filter_map(|event| match event {
+            EventPayload::ModelUnfinished { purpose, usage, .. } => {
+                Some((purpose.as_deref(), usage.input_tokens > 0))
+            }
+            _ => None,
+        });
+        assert_eq!(cut.collect::<Vec<_>>(), [(Some("btw"), true)], "{since:?}");
+    }
+
     async fn say(&self, input: &str) -> String {
         self.handle.ask(input).await.expect("the turn is answered")
     }
@@ -423,16 +444,14 @@ async fn until(what: &str, condition: impl Fn() -> bool) {
     .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
 }
 
-/// A fork answers from the transcript the session had, and what it does is
-/// nobody else's business: the session's record is the same bytes before and
-/// after, and nothing was handed to a subscriber of it.
+/// A fork answers from the transcript the session had, and all the session's record gets
+/// of it is what the request used.
 #[tokio::test]
 async fn a_fork_answers_and_leaves_the_session_it_was_cut_from_as_it_was() {
     let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
     let parent = parent(&model);
     parent.say("first").await;
-    let before = parent.record();
-    let mut watching = parent.handle.subscribe(None).await.expect("a stream");
+    let before = parent.fanout.committed().len();
 
     let fork = parent
         .handle
@@ -447,9 +466,18 @@ async fn a_fork_answers_and_leaves_the_session_it_was_cut_from_as_it_was() {
         parent.handle.id(),
         "a fork is a session of its own"
     );
-    assert_eq!(parent.record(), before, "the record is untouched");
-    let heard = tokio::time::timeout(Duration::from_millis(50), watching.next()).await;
-    assert!(heard.is_err(), "nothing reached the session's subscribers");
+    let [
+        EventPayload::ModelSideRequest {
+            req_id, purpose, ..
+        },
+    ] = &parent.since(before)[..]
+    else {
+        panic!("one record: {:?}", parent.since(before));
+    };
+    assert_eq!(purpose, "btw");
+    assert!(req_id.as_str().starts_with("side_"), "{req_id:?}");
+    let record = String::from_utf8(parent.record()).expect("JSON");
+    assert!(!record.contains("what was that?") && !record.contains("a side answer"));
 }
 
 #[tokio::test]
@@ -530,7 +558,7 @@ async fn a_call_the_fork_makes_is_refused_unrun_and_the_model_then_answers_in_te
     ]);
     let parent = parent(&model);
     parent.say("first").await;
-    let before = parent.record();
+    let before = parent.fanout.committed().len();
 
     let fork = parent.handle.ephemeral_fork().await.expect("a fork");
     let answer = fork.ask("make the marker").await.expect("the fork answers");
@@ -559,7 +587,9 @@ async fn a_call_the_fork_makes_is_refused_unrun_and_the_model_then_answers_in_te
             annotations: Vec::new(),
         })
     );
-    assert_eq!(parent.record(), before, "the session never saw the call");
+    let since = parent.since(before);
+    let used = |event: &EventPayload| matches!(event, EventPayload::ModelSideRequest { .. });
+    assert!(since.len() == 2 && since.iter().all(used), "{since:?}");
 }
 /// What makes a request the provider can serve from its cache is that it starts
 /// the way the last one did, so the fork's is the session's own next request:
@@ -966,13 +996,13 @@ async fn a_call_still_running_is_left_out_of_the_fork_and_left_to_finish() {
 
 /// The caller of a side question holds the only handle on the fork inside its
 /// future, so dropping the future is how it gives the question up: the request
-/// to the provider is cancelled with it, and the session is none the wiser.
+/// to the provider is cancelled with it, and the session records what it may have cost.
 #[tokio::test]
 async fn dropping_the_question_cancels_the_forks_request() {
     let model = Model::new([Play::Say("the first answer"), Play::Silence]);
     let parent = parent(&model);
     parent.say("first").await;
-    let before = parent.record();
+    let before = parent.fanout.committed().len();
     let fork = parent.handle.ephemeral_fork().await.expect("a fork");
 
     let asking = async move { fork.ask("a long one").await };
@@ -995,7 +1025,34 @@ async fn dropping_the_question_cancels_the_forks_request() {
         .cloned()
         .expect("the fork's request was sent");
     assert!(token.is_cancelled(), "the provider was told to stop");
-    assert_eq!(parent.record(), before);
+    parent.has_one_estimate(before);
+}
+
+/// Nobody could count a question that goes on after the session it was asked in.
+#[tokio::test]
+async fn a_session_that_ends_cancels_a_question_and_records_it() {
+    let model = Model::new([Play::Say("the first answer"), Play::Silence]);
+    let parent = parent(&model);
+    parent.say("first").await;
+    let before = parent.fanout.committed().len();
+    let fork = parent.handle.ephemeral_fork().await.expect("a fork");
+    let asking = tokio::spawn(async move { fork.ask("a long one").await });
+    until("the fork's request to be sent", || {
+        model.streams.load(Ordering::SeqCst) == 1
+    })
+    .await;
+
+    parent
+        .closer
+        .close(servo_agent_sdk::EndReason::Completed)
+        .await
+        .expect("the session closes");
+
+    parent.has_one_estimate(before);
+    let answer = tokio::time::timeout(Duration::from_secs(5), asking).await;
+    let answer = answer.expect("it stops").expect("the task ends");
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(model.streams.load(Ordering::SeqCst), 0);
 }
 
 /// A fork is not a place to start more sessions from.
@@ -1118,7 +1175,7 @@ async fn stored(model: &Arc<Model>) -> (Parent, Arc<crate::OpenSession>, tempfil
 
 /// The session's directory is its record. What a person attached is read from
 /// it so the fork sees what the session saw, and nothing the fork produces,
-/// its answer included, is written beside it.
+/// its answer included, is written beside it. The log gets what it used.
 #[tokio::test]
 async fn a_fork_reads_the_sessions_files_and_writes_nothing_beside_them() {
     let model = Model::new([Play::Say("a picture"), Play::Say("a side answer")]);
@@ -1131,7 +1188,19 @@ async fn a_fork_reads_the_sessions_files_and_writes_nothing_beside_them() {
 
     let picture = blob_ref(&sha256_hex(PNG));
     assert_eq!(model.asked()[1].media.get(&picture), Some(PNG));
-    assert_eq!(files_under(open.dir()), before);
+    let mut after = files_under(open.dir());
+    let log = open.dir().join(servo_agent_sdk::EVENTS_FILE);
+    let grown = after.insert(log.clone(), before[&log].clone());
+    // What the session list reads is kept up with the log.
+    let index = open.dir().join("meta.json");
+    after.insert(index.clone(), before[&index].clone());
+    assert_eq!(after, before);
+    // What the question used is all that the log gets.
+    let grown = grown.expect("a log");
+    let new = grown.strip_prefix(&before[&log][..]).expect("a longer log");
+    let new = String::from_utf8(new.to_vec()).expect("JSON");
+    assert_eq!(new.lines().count(), 1, "{new}");
+    assert!(new.contains(r#""type":"model.side_request""#), "{new}");
 }
 
 /// Whoever still holds a handle on a session that was closed must not hold its

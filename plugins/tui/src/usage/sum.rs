@@ -1,6 +1,6 @@
 //! What the rows of the table come to.
 
-use servo_agent_sdk::{REVIEW_PURPOSE, SpendingCost, SpendingEntry, UsageRow};
+use servo_agent_sdk::{Estimated, SpendingCost, SpendingEntry, UsageRow, counts_as_request};
 
 use super::Place;
 use crate::cost::money;
@@ -15,20 +15,22 @@ pub(super) struct Fact<'a> {
     cached: u64,
     output: u64,
     pub(super) cost: Option<u64>,
+    pub(super) estimated: Estimated,
 }
 
 impl<'a> From<&'a SpendingEntry> for Fact<'a> {
     fn from(entry: &'a SpendingEntry) -> Self {
-        // A review is asked for by nobody, but it costs the same.
-        let review = entry.purpose.as_deref() == Some(REVIEW_PURPOSE);
+        // What nobody asked of the model costs the same.
+        let counts = counts_as_request(entry.purpose.as_deref());
         Self {
             day: None,
             model: &entry.model,
-            requests: if review { 0 } else { entry.requests },
+            requests: if counts { entry.requests } else { 0 },
             input: entry.usage.input_tokens,
             cached: entry.usage.cached_tokens.unwrap_or(0),
             output: entry.usage.output_tokens,
             cost: entry.cost.as_ref().map(SpendingCost::total),
+            estimated: entry.estimated,
         }
     }
 }
@@ -43,6 +45,7 @@ impl<'a> From<&'a UsageRow> for Fact<'a> {
             cached: row.usage.cached_tokens.unwrap_or(0),
             output: row.usage.output_tokens,
             cost: row.cost,
+            estimated: row.estimated,
         }
     }
 }

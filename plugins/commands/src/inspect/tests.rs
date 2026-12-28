@@ -1821,6 +1821,43 @@ fn a_script_says_what_it_called() {
     assert!(!words(&book.read(OWN + 2, Sheet::Details)).contains("called"));
 }
 
+/// What the tries that were cut off used is in the figures of what came of them, and is
+/// said to be an estimate.
+#[test]
+fn a_reply_after_a_try_that_was_cut_off_has_the_cost_of_both() {
+    let cut = |req_id: &str, purpose: Option<&str>| {
+        let mut cut = json!({"type": "model.unfinished", "req_id": req_id, "provider": "acme",
+            "model": "large", "usage": {"input_tokens": 1_000, "output_tokens": 0}});
+        if let Some(purpose) = purpose {
+            cut["purpose"] = json!(purpose);
+        }
+        cut
+    };
+    let interrupted = {
+        let mut blocks = response(json!([{"type": "text", "text": "ha"}]), 100);
+        blocks["usage"] = json!({"input_tokens": 0, "output_tokens": 0});
+        blocks
+    };
+    let half = step(
+        StepKind::Reply,
+        "ha",
+        vec![(3, request("large")), (4, cut("r", None)), (5, interrupted)],
+    );
+    let title = step(StepKind::Event, "", vec![(6, cut("side_1", Some("title")))]);
+    let steps = [message("Go", 2, 20), under(half, OWN), under(title, OWN)];
+    let book = having(steps.into());
+    says(
+        &book.read(OWN + 1, Sheet::Details),
+        &[
+            "$0.0020",
+            "1 request was cut off, and its part of these figures is an estimate",
+        ],
+    );
+    let rows = listed(&book.browser(), "Everything");
+    assert_eq!(rows[OWN + 2].0, "Servo's own request, cut off: title");
+    says(&book.read(OWN + 2, Sheet::Details), &["$0.0020"]);
+}
+
 /// Messages that were dropped, and thinking that the provider refused, are said in one step
 /// that leads to what is not sent any more, and back.
 #[test]

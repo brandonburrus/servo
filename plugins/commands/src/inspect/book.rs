@@ -445,7 +445,7 @@ impl Book {
                 | StepKind::Shell
                 | StepKind::Event
                 | StepKind::Compaction
-        ) && (own.spent().requests > 0 || own.ms() > 0)
+        ) && (!own.spent().is_none() || own.ms() > 0)
         {
             figure_cells(&mut cells, own, own.ms());
             made.views.push(COST);
@@ -710,7 +710,7 @@ fn summary(took: u64, sum: &Figures) -> String {
 /// The cells of the view of cost and time.
 fn figure_cells(cells: &mut [BrowserCell], sum: &Figures, took: u64) {
     let spent = sum.spent();
-    if spent.requests > 0 {
+    if !spent.is_none() {
         cells[INPUT] = BrowserCell::new(count(spent.input), Role::Dim);
         cells[OUTPUT] = BrowserCell::new(count(spent.output), Role::Dim);
         cells[MONEY] = match spent.money() {

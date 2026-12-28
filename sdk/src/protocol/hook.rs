@@ -106,7 +106,7 @@ impl std::fmt::Display for HookPoint {
 /// The pair is what a price table is keyed by, so a plugin that prices a request
 /// looks the table up with exactly these two strings.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ModelRef {
     /// The provider id, as `providers.<id>` in the config.

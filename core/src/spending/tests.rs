@@ -110,8 +110,10 @@ fn a_log_counts_each_round_once_at_the_price_of_its_model() {
     ]);
     let used = tree(&host, None, &top).used(&id("top"));
 
-    assert_eq!((used.requests, used.tokens), (3, 2_000_000));
-    assert_eq!(used.cost_micros, Some(11_000_000));
+    // The last request was out when the process was killed, and ten bytes were sent. They are
+    // scaled by what the reply before it was, at most four times.
+    assert_eq!((used.requests, used.tokens), (3, 2_000_008));
+    assert_eq!(used.cost_micros, Some(11_000_080));
 }
 
 /// A compaction summary is a request of its session, by whichever model wrote it.
@@ -339,6 +341,7 @@ async fn what_the_run_spent_stays_the_runs_however_often_the_logs_are_read_again
             request.answered(Bill {
                 model: ModelRef::new("mock", "small"),
                 usage: servo_agent_sdk::Usage::new(10, 0, None, None),
+                cache_ttl: None,
             });
         }
     }

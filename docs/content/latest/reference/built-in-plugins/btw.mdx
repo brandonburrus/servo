@@ -1,6 +1,6 @@
 ---
 title: Btw
-description: "The btw built-in plugin: /btw, a side question that is answered from the conversation and recorded nowhere."
+description: "The btw built-in plugin: /btw, a side question that is answered from the conversation and leaves only its cost in the log."
 order: 27
 ---
 
@@ -23,7 +23,8 @@ session's next request plus the question, and refuses every command the model
 asks it to run.
 
 It has no log, no session directory, and no hooks, and it ends when it has
-answered or when you stop the question. The answer is shown through the
+answered, when you stop the question, or when the session ends. What its requests
+used is recorded in the log of the session, without a word of the question or the answer. The answer is shown through the
 surface's [`aside`](/reference/plugin-sdk/frontends/) service, so a surface that
 cannot show it apart from the conversation prints it under the question instead.
 

@@ -23,7 +23,10 @@ reply:
       completion_tokens: 12
       completion_tokens_details: { reasoning_tokens: 9, accepted_prediction_tokens: 0 }
 actions:
+  # What a title used is a record too, which would move the seq below.
   - run: ["run", "--json", "think hard"]
+    write:
+      .servo/config.json: '{"session": {"auto_title": false}}'
   - run: ["run", "-r", "--json", "answer fast"]
   - run: ["run", "-r", "--json", "--no-stream", "think hard again"]
   - run: ["session", "inspect", "response", "{session}", "5", "--json"]

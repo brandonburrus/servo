@@ -64,7 +64,7 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `9` and carry the fields listed in the reference.
+Records name schema version `11` and carry the fields listed in the reference.
 Servo reads versions 1 through 9, upgrading older records on read. Version 7 adds
 `message.queued`, `message.withdrawn`, `outside.message`, `run.started`, and `run.ended`, and
 changes nothing about how a version 6 log reads. Version 8 adds `thinking.dropped` and the

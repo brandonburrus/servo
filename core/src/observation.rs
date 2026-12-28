@@ -393,6 +393,7 @@ impl<'a> Observation<'a> {
                 finish_reason,
                 usage,
                 latency_ms,
+                cache_ttl: _,
             } => new("model.side_request", LogLevel::Info)
                 .log("req_id", req_id.as_str())
                 .log("purpose", purpose.as_str())
@@ -402,6 +403,20 @@ impl<'a> Observation<'a> {
                 .log("input_tokens", usage.input_tokens)
                 .log("output_tokens", usage.output_tokens)
                 .log("latency_ms", *latency_ms),
+            EventPayload::ModelUnfinished {
+                req_id,
+                purpose,
+                provider,
+                model,
+                usage,
+                cache_ttl: _,
+            } => new("model.unfinished", LogLevel::Info)
+                .log("req_id", req_id.as_str())
+                .log("purpose", purpose.as_deref())
+                .log("provider", provider.as_str())
+                .log("model", model.as_str())
+                .log("input_tokens", usage.input_tokens)
+                .log("output_tokens", usage.output_tokens),
             EventPayload::TurnStarted { turn_id } => new("turn.started", LogLevel::Info)
                 .both("turn_id", "turn.id", turn_id.as_str())
                 .trace(

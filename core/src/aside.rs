@@ -20,6 +20,7 @@ use crate::events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout};
 use crate::fork::settled;
 use crate::hash::sha256_hex;
 use crate::id::new_session_id;
+use crate::metering::Meter;
 use crate::plugins::RedactionBoundary;
 use crate::prompt::Prompt;
 use crate::recover::StoredLog;
@@ -56,6 +57,9 @@ pub(crate) struct Seed {
     /// The tools it offers. What they say depends on its settings, which a copy
     /// doesn't have.
     pub(crate) tools: Vec<ToolDefinition>,
+    /// Where the session records what a side question used. It holds nothing of the
+    /// session open, since a session that ends takes the log out of its emitter.
+    pub(crate) meter: Meter,
 }
 
 impl AsideSeed {
@@ -161,6 +165,7 @@ impl AsideSeed {
         }
         session.copy_tools(seed.tools);
         session.refuse_tools();
+        session.answer_beside(seed.meter);
         let hosting = Hosting::new(id, depth, cwd)
             .with_model(session.shared_model())
             .with_reasoning(session.shared_reasoning())

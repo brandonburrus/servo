@@ -2316,6 +2316,30 @@
       ],
       "type": "object"
     },
+    "Estimated": {
+      "description": "The part of what was used that no provider counted, because a request was cut off.",
+      "properties": {
+        "cost": {
+          "description": "What that cost, in trillionths of a US dollar. Absent when some of it has no known\nprice.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requests": {
+          "description": "How many times a request was cut off. One that was tried again can be several.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requests"
+      ],
+      "type": "object"
+    },
     "Event": {
       "description": "One line of `events.jsonl` and of the live broadcast.\n\n`seq` is present exactly when the event was committed to the log, so a\ntransient delta carries neither `seq` nor `ts`.",
       "oneOf": [
@@ -2461,7 +2485,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 10,
+              "default": 11,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -3441,6 +3465,17 @@
         },
         {
           "properties": {
+            "cache_ttl": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CacheTtl"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How long the provider was asked to keep what the request wrote to its cache."
+            },
             "finish_reason": {
               "$ref": "#/$defs/FinishReason"
             },
@@ -3479,6 +3514,53 @@
             "finish_reason",
             "usage",
             "latency_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "cache_ttl": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CacheTtl"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "purpose": {
+              "description": "As in `model.side_request`. Absent for a request of the conversation.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "req_id": {
+              "$ref": "#/$defs/ReqId",
+              "description": "That of the `model.request`, or a new one for a request beside the\nconversation."
+            },
+            "type": {
+              "const": "model.unfinished",
+              "type": "string"
+            },
+            "usage": {
+              "$ref": "#/$defs/Usage",
+              "description": "An estimate, except for what the provider had already said."
+            }
+          },
+          "required": [
+            "type",
+            "req_id",
+            "provider",
+            "model",
+            "usage"
           ],
           "type": "object"
         },
@@ -9943,6 +10025,10 @@
             }
           ],
           "description": "Absent when the model has no known price. A price of zero is a known one."
+        },
+        "estimated": {
+          "$ref": "#/$defs/Estimated",
+          "description": "What of all this is an estimate."
         },
         "message": {
           "anyOf": [

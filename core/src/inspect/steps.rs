@@ -72,6 +72,7 @@ impl Log<'_> {
             prompt: None,
             tools: None,
             asked: HashMap::new(),
+            cut: Vec::new(),
             compacting: None,
             hooks: Vec::new(),
             running: None,
@@ -85,6 +86,7 @@ impl Log<'_> {
             reader.read(event, first.as_ref());
         }
         reader.leave_hooks();
+        reader.leave_cut();
         let mut steps = reader.steps;
         replaced(&mut steps, self.events);
         unsent_thinking(&mut steps);
@@ -222,6 +224,8 @@ struct Reader<'a> {
     tools: Option<(Option<BlobRef>, usize)>,
     /// The tries at each request that has no reply yet.
     asked: HashMap<ReqId, Vec<Arc<Event>>>,
+    /// The tries that were cut off, until something says what came of them.
+    cut: Vec<Arc<Event>>,
     /// What hooks did about a call or a message that no record named yet.
     hooks: Vec<(HookPoint, Arc<Event>)>,
     /// The command that began last.
@@ -358,6 +362,7 @@ impl Reader<'_> {
                 if !matches!(reason, TurnReason::Completed) {
                     self.ended(opener, *reason, &event);
                 }
+                self.leave_cut();
             }
 
             EventPayload::ModelRequest {
@@ -380,6 +385,7 @@ impl Reader<'_> {
                 let asked = self.asked.get(req_id).cloned().unwrap_or_default();
                 let step = self.open(StepKind::Event, "", &event);
                 self.answers(step, &asked);
+                self.cut_before(step);
                 if matches!(&event.payload, EventPayload::ModelError { .. }) {
                     self.asked.remove(req_id);
                 }
@@ -395,6 +401,22 @@ impl Reader<'_> {
                 }
                 for step in from..self.steps.len() {
                     self.answers(step, &asked);
+                }
+                self.cut_before(from);
+            }
+            EventPayload::ModelUnfinished {
+                req_id,
+                purpose: None,
+                ..
+            } => {
+                let reply = self.steps.iter().position(|step| {
+                    step.events.iter().any(|event| {
+                        matches!(&event.payload, EventPayload::ModelResponse { req_id: of, .. } if of == req_id)
+                    })
+                });
+                match reply {
+                    Some(step) => self.note(step, &event),
+                    None => self.cut.push(event),
                 }
             }
 
@@ -460,7 +482,11 @@ impl Reader<'_> {
                 let step = self.open(StepKind::Event, "", &event);
                 self.ids.insert(asked_as(req_id), step);
             }
-            EventPayload::ModelSideRequest { purpose, .. } if purpose == COMPACTION_PURPOSE => {
+            EventPayload::ModelSideRequest { purpose, .. }
+            | EventPayload::ModelUnfinished {
+                purpose: Some(purpose),
+                ..
+            } if purpose == COMPACTION_PURPOSE => {
                 // Every summary is asked for before the first is put in place.
                 self.compacting = self.compacting.filter(|(_, edited)| !edited);
                 self.compaction(&event);
@@ -695,6 +721,20 @@ impl Reader<'_> {
     /// Put the hooks that nothing was heard of after on the last step.
     fn leave_hooks(&mut self) {
         for (_, event) in std::mem::take(&mut self.hooks) {
+            self.note_to(self.steps.len().checked_sub(1), &event);
+        }
+    }
+
+    /// Put the tries that were cut off on the step at `at`, which says what came of them.
+    fn cut_before(&mut self, at: usize) {
+        for event in std::mem::take(&mut self.cut) {
+            self.note(at, &event);
+        }
+    }
+
+    /// Put the tries that nothing came of on the last step.
+    fn leave_cut(&mut self) {
+        for event in std::mem::take(&mut self.cut) {
             self.note_to(self.steps.len().checked_sub(1), &event);
         }
     }
