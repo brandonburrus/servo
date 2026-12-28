@@ -194,9 +194,9 @@ A workspace is such a `root` with what the owner calls it.
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
   `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
 - **`pulls.list`** takes `root` and answers `pulls`, the open ones, at most 100, the one that changed last first. Each has `number`, `title`, `state`, `url`, `branch`,
-  `base`, `author`, `updated_at`, `checks` (`none`, `running`, `passed`, or `failed`), and `asks_me`, whether it waits for this login's review. `more` says that there are others,
+  `base`, `author`, `updated_at`, `comments`, `checks` (how many `passed`, `failed`, and `running`, with the `name` and start of each that failed or runs), and `asks_me`, whether it waits for this login's review. `more` says that there are others,
   and `repository`, `why`, and `reason` are those of `workspaces.pulls`.
-- **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, checks, reviews, comments, and files.
+- **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, commits, checks, reviews, comments, and files.
   Neither call changes anything at GitHub.
 - **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
   names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.

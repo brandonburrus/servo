@@ -223,16 +223,17 @@ older than those 100 shows none.
 For the [pull requests view](mac-app.md#the-pull-requests-view) of the Mac app, through [`servo rpc`](rpc.md#about-workspaces). The same rules hold: from the host, for a trusted project
 only, and with the login that reads.
 
-- **The open ones** are at most 100, with the state of their checks and whether the login was asked for a review. They come from one GraphQL query, since REST needs
+- **The open ones** are at most 100, with how many of their checks passed, failed, and still run, the names of the last two kinds, how many comments they have, and whether the login was asked for a review. They come from one GraphQL query, since REST needs
   a request for each one's checks. A query only reads: Servo sends its own fixed text, never a mutation.
-- **One** has its text, its branches, the lines added and removed, and:
+- **One** has its text, its branches, its labels, the issues it closes, the lines added and removed, and:
 
   | Part | Holds | At most |
   |---|---|---|
   | Checks | Name, state, time, and address of each check and commit status of its newest commit | 100 |
   | Reviews | Who, and whether they approved, asked for changes, or commented. The last one of each person, and those who were asked | 50 |
   | Comments | Who, when, the text, and for one on the code its file, lines, and whether the line is still there and the thread resolved | 100, the newest |
-  | Files | Path, status, and lines added and removed, without the changes themselves | 300 |
+  | Commits | Message, author, time, short ID, and the state of its checks | 100, the newest |
+  | Files | Path, status, lines added and removed, and the changes as GitHub gives them, which it leaves out for a large file | 300 |
 
 - **What is left out is said**, with the number and the address on GitHub. Each text is cut at 64 KiB.
 - **It is kept for 1 minute in memory**, and nowhere else. The model gets none of it unless the owner attaches it, and then in a

@@ -475,14 +475,20 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 `Pull requests` has those of the session's repository. It is there when the owner is [signed in](#github) and Servo can see the repository.
 
 - **The list has three groups**: the one of this session's branch, those that wait for the owner's review, and the others that are open. A row has the state's
-  icon, the title, the number, who opened it, when it last changed, and a mark for its checks.
-- **One of them shows**, in this order: what it is for, with its branches and size, its checks, who reviewed it and how, the comments, and the files with
-  the lines added and removed. Failed checks are first, and the ones that passed are one line. A check that passed or not opens on GitHub.
+  icon, the title, the number, who opened it, when it last changed, how many comments it has, and a mark for its checks.
+- **While checks run, the mark has a count**, those that are done out of all, such as `3/5`. Under the pointer a card names the ones that failed and those
+  that still run, with their time. When all are done only the mark is left.
+- **One of them has GitHub's layout**, without copying its look: the title, the state, and `sam wants to merge 2 commits into main from webhook-retry`, then the
+  tabs `Conversation`, `Commits`, `Checks`, and `Files changed`, each with its count.
+- **`Conversation` is a timeline** of the text, the commits, the reviews, and the comments, oldest first. Comments on the code are in the review that they came with, with the
+  lines they are about. Reviewers, labels, and the issue that it closes are above it, and in a column at the side when there is room.
+- **The box at its end says what stands in the way of merging**: reviews, checks, a draft or a conflict, and Auto-Merge.
+- **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub. **`Files changed`** shows the changes of each file, folded but for the first.
 - **`Ask to fix`** beside a failed check writes the request into the message field, with the check's name, and sends nothing. A comment
   is attached the same way, with its file and lines.
-- **`Show changes`** goes to `Changes`, with the view of the branch, when it is this session's.
+- **`Comment in Changes`** goes to `Changes`, with the view of the branch, when it is this session's.
 - **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request.
-- **`Auto-Merge is off`, with `Turn on…`**, is at the end of one that is this session's. It opens [the form](auto-merge.md#the-command) of `/auto-merge`,
+- **`Auto-Merge is off`, with `Turn on…`**, is in that box for one that is this session's. It opens [the form](auto-merge.md#the-command) of `/auto-merge`,
   and once it is on, the line says what it waits for, and has `Pause` and `Stop`.
 - **It creates, changes, and merges nothing itself.** To open a pull request the owner asks Servo in the conversation. Everything else is behind `Open on GitHub`.
 - **What others wrote is data.** Titles, texts, and comments are drawn as [Markdown](#markdown) without loading pictures from elsewhere, and reach the model only when the
