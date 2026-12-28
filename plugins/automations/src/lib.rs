@@ -64,7 +64,7 @@ impl Plugin for AutomationsPlugin {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Starts tasks by itself at set times, and adds /automation.",
+            "Starts tasks by itself, at set times or when something new turns up, and adds /automation.",
         )
         .with_narrow(NARROW_RULES)
     }

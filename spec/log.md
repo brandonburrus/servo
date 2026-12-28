@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+- [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
+  [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
+  from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most
+  a day, scripts are Python or Node by the ending of their name, and what an automation did is in the log as `ignored`.
 - [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
   `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub
   through the `github` plugin. What an app needs (`S915`) is still open.

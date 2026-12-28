@@ -19,8 +19,8 @@ use crate::manage::{Automations, Proposal};
 use crate::words::uncolored;
 
 /// Neutral on purpose: it says what the command does and never when to use it.
-const SUMMARY: &str = "Propose a task that starts by itself at set times, or look at the ones \
-                       there are. The owner sees each proposal and decides.";
+const SUMMARY: &str = "Propose a task that starts by itself, at set times or when something new \
+                       turns up, or look at the ones there are. The owner sees each proposal and decides.";
 
 const USAGE: &str = "usage: automation propose <file>
        automation enable <name>
@@ -30,7 +30,8 @@ const USAGE: &str = "usage: automation propose <file>
 const HELP: &str = "Run `automation <subcommand> --help` for one of them.
 
 An automation is one file: settings between two `---` lines, then the task. At each of
-its times a new session gets the task, with nobody there. `automation propose` shows
+its times, or for each new thing that a check finds, a new session gets the task, with
+nobody there. `automation propose` shows
 the owner all of a file, and they save it, turn it on, or say no. `automation enable`
 asks them to turn on one that is saved.
 
@@ -69,7 +70,8 @@ Settings:
                  git: { branch: main }            new commits on a branch of cwd
                  files: { paths: [\"docs/**\"] }   files in cwd that changed
                  session: { ends: true }          a session of the owner's in cwd that ended
-               The last three are looked at every 5 minutes, or as `every: 15m` beside them
+                 check: watch-prices.py           what a script prints, see below
+               The last four are looked at every 5 minutes, or as `every: 15m` beside them
                says. What is there when it is turned on starts nothing, and neither does
                what an automation did. The run is told what was found.
   worktree     true for a git worktree of its own for each run
@@ -87,6 +89,19 @@ A time that the owner gave without AM or PM, such as \"at 5\": look at the time 
 `date`, and take the reading that fits the task and their day. For one time that is the
 next 5 o'clock, unless that is in the night. When both readings make sense, ask with
 `ask-user` before you propose it.
+
+A check script is a Python or Node file next to <file>, for what no other entry can look
+up. The owner sees all of it. It starts with a line such as `#!/usr/bin/env python3` and
+prints one JSON object on a line for each thing that is there now:
+  {\"id\": \"order-41\", \"title\": \"Price fell below 40\", \"text\": \"...\", \"url\": \"...\"}
+Each `id` that was not there before starts one run; id and title are required. It exits
+with 0, also when there is nothing, and has 60 seconds. It has the standard library only,
+and its working folder for notes. It reads no other file, reaches no host, and gets no
+secret unless these stand beside `check`:
+  reads: [~/data/prices.csv]    hosts: [api.example.com]    secrets: [shop-token]
+A host is reached over HTTPS at port 443. The secret shop-token comes as $SHOP_TOKEN.
+Try the script here before you propose it. Without a sandbox on this computer a script
+is refused.
 
 A run has no memory of this conversation, so the task says everything it needs. It gets
 the last answer of the run before it.
@@ -113,7 +128,7 @@ Exit codes: 0 on success, 2 for bad usage, 1 for any other failure.";
 
 const SHOW: &str = "usage: automation show <name> [--json]
 
-Print an automation's settings, its task, how it stands, and its last runs. To change
+Print an automation's settings, its task, its script, how it stands, and its last runs. To change
 it, write a file with the same name and use `automation propose`.
 
 Exit codes: 0 on success, 2 for bad usage or an unknown name, 1 for any other failure.";
