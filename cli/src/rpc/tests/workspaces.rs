@@ -267,3 +267,37 @@ fn an_app_hears_of_the_files_it_watches() {
         },
     );
 }
+
+#[test]
+fn a_project_without_pull_requests_says_why() {
+    at_home(
+        "rpc::tests::workspaces::a_project_without_pull_requests_says_why",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let (project, _) = settings::trusted(&root);
+            let other_project = root.join("other");
+            fs::create_dir_all(&other_project).expect("made");
+            git(&other_project, &["init", "-q"]);
+            fs::write(other_project.join(".servo.json"), "{}").expect("written");
+            store_session(&root, STORED, &project.to_string_lossy());
+            store_session(&root, LATER, &other_project.to_string_lossy());
+            let mut other = Other::greeting(&app(&root)).await;
+
+            let asked = json!({"root": project});
+            let said = other.call("workspaces.pulls", asked.clone()).await;
+            let none = json!({"pulls": [], "why": "no_repository"});
+            assert_eq!(said["result"], none, "{said}");
+            let said = other
+                .call("workspaces.pulls", json!({"root": other_project}))
+                .await;
+            assert_eq!(said["result"]["why"], "untrusted", "{said}");
+            let said = other.call("workspaces.pulls", json!({"root": root})).await;
+            assert_eq!(code(&said), "not_found");
+
+            let config = root.join("home/.servo/config.json");
+            fs::write(config, r#"{"github": {"disabled": true}}"#).expect("written");
+            let said = other.call("workspaces.pulls", asked).await;
+            assert_eq!(said["result"]["why"], "off", "{said}");
+        },
+    );
+}

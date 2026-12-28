@@ -13,7 +13,7 @@ of the model's can turn Auto-Merge on, change its settings, or merge.
 
 ## Requirements
 
-- The [`github` plugin](/reference/built-in-plugins/github/) is on, and `gh` is signed in.
+- The [`github` plugin](/reference/built-in-plugins/github/) is on, and you [signed in with Servo](/docs/customize/github/) or with `gh`.
 - You [trust](/docs/customize/configuration-and-trust/) the project, and it has a repository on GitHub.
 - `git push` works without a question, over SSH or with a credential helper.
 
@@ -132,10 +132,11 @@ A followed pull request keeps a [session you left](/docs/use/detach/) running.
 
 | For | Login |
 |---|---|
-| Reading GitHub, merging, replying, resolving, opening | `gh` |
-| Pushing and fetching | Your own for Git |
+| Reading GitHub, merging, replying, resolving, opening | Your [sign-in with Servo](/docs/customize/github/), else `gh` |
+| Pushing and fetching | The same sign-in, else your own for Git |
 
-The model never sees either. Without a sandbox its commands can read whatever you can, `gh` included, and
+Servo changes a repository with its own sign-in only when you [chose it](/docs/customize/github/#choose-repositories) for Servo and can push to it
+yourself. The model never sees any of them. Without a sandbox its commands can read whatever you can, `gh` included, and
 Servo says so when you turn Auto-Merge on.
 
 ## Turning it off

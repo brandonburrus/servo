@@ -174,7 +174,10 @@ pub use tokio_util::sync::CancellationToken;
 pub use warning::Warning;
 
 #[cfg(feature = "plugin")]
-pub use github::{GitHubHandle, GitHubProblem, GitHubReader, GitHubRepository};
+pub use github::{
+    GitHubHandle, GitHubMethod, GitHubProblem, GitHubReader, GitHubRefusal, GitHubRepository,
+    GitHubWriter,
+};
 pub use grouping::{grouped, joined};
 
 #[cfg(feature = "plugin")]

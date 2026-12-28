@@ -128,6 +128,7 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `workspaces.list` | Lists the projects you have worked in, then reports when a name or trust changes |
 | `workspaces.set` | Names a project, gives it an icon and a color, or hides it with its sessions |
 | `workspaces.create` | Makes an empty folder, optionally as a git repository, and trusts it |
+| `workspaces.pulls` | Finds the newest pull request of each branch, through [the GitHub plugin](/reference/built-in-plugins/github) |
 | `folders.list` | Lists the folders inside a folder, for an app without a file dialog |
 | `folders.open` | Lets the app read a folder that you chose |
 | `files.list` | Lists one folder of a project |
@@ -135,9 +136,24 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |
 | `files.watch` | Reports when files or folders change |
 
-These calls only read, except for `workspaces.set` and `workspaces.create`. They never follow a link or run `git` on a project.
+These calls only read, except for `workspaces.set` and `workspaces.create`. Except for `workspaces.pulls`, they never follow a link or run `git` on a project.
+`workspaces.pulls` only asks GitHub about a project you trust.
 A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
 A hidden project comes back when you start a session there.
+
+## GitHub
+
+An app can sign you in to GitHub without the `gh` program. Servo then uses that sign-in for `github.com` before the one of `gh`,
+for everything [the GitHub plugin](/reference/built-in-plugins/github) reads.
+
+| Method | What it does |
+|---|---|
+| `github.status` | Says whose login is used: Servo's own, that of `gh`, or none |
+| `github.sign_in` | Gives a code to enter on GitHub, then reports whether you are signed in |
+| `github.cancel` | Waits for the code no longer |
+| `github.sign_out` | Deletes the sign-in on this computer |
+
+No answer holds a token. Servo keeps the sign-in in your system keychain, and there is none without a keychain.
 
 ## Session records
 

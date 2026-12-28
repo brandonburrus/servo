@@ -839,3 +839,27 @@ async fn what_apps_say_in_the_conversation_goes_along_and_starts_nothing() {
     world.step().await;
     assert_eq!(world.turns()[0].cause, "2 comments on #312");
 }
+
+#[tokio::test]
+async fn the_sign_in_merges_and_pushes_without_gh() {
+    let world = World::shaped(Shape {
+        gh: false,
+        signed_in: true,
+        ..Shape::default()
+    });
+    world.opened(312, "retry");
+    let settings = only(|settings| settings.merge = Merge::Auto);
+    let track = world.follow(312, settings).await;
+    assert!(track.can_write().await);
+    assert!(!world.heard.take().contains("can't merge"));
+    let tip = world.commit("retry", "b.txt", "two\n", "Add b");
+    world.steps(3).await;
+    assert_eq!(world.head("retry"), tip, "it is on GitHub");
+    let said = world.heard.all();
+    assert!(said.contains("Merged #312 into main at 77d01bf"), "{said}");
+    let servo = world.hall.signed_in.clone().expect("a sign-in");
+    let sent = servo.sent.lock().unwrap().clone();
+    assert_eq!(sent, ["Put pulls/312/merge-async"]);
+    let pushed_with = &servo.pushed_with;
+    assert!(pushed_with.load(std::sync::atomic::Ordering::SeqCst) > 0);
+}

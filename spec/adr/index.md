@@ -89,7 +89,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0079 | [A session writes in its own worktree under the Servo home](0079-a-session-writes-in-its-own-worktree.md) | Accepted, amends 0015, 0028, amended by 0080, 0108 | 2026-12-23 |
 | 0080 | [A session directory that became a link is refused under the sandbox](0080-a-directory-that-became-a-link-is-refused.md) | Accepted, amends 0015, 0079 | 2026-12-23 |
 | 0081 | [Release binaries are built in CI and updates are checked by checksum](0081-release-binaries-built-in-ci.md) | Accepted, amends 0014, amended by 0082, 0088, 0114, 0121 | 2026-12-24 |
-| 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081 | 2026-12-24 |
+| 0082 | [The Mac app is native, and every app reaches Servo through servo rpc](0082-native-mac-app-over-servo-rpc.md) | Accepted, amends 0005, 0050, 0081, amended by 0138 | 2026-12-24 |
 | 0083 | [Automations run from a small service that holds no session](0083-automations-run-from-a-small-service.md) | Accepted, amended by 0104 | 2026-12-24 |
 | 0084 | [The web interface signs in with a key, not a cookie](0084-the-web-interface-signs-in-with-a-key.md) | Accepted | 2026-12-24 |
 | 0085 | [Pages and panels share one locked frame and one set of messages](0085-pages-and-panels-share-one-locked-frame.md) | Accepted | 2026-12-24 |
@@ -117,7 +117,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0107 | [The title line and the status line are made of templates](0107-lines-are-templates.md) | Accepted | 2026-12-26 |
 | 0108 | [A chat is a session in a folder of its own](0108-a-chat-is-a-session-in-a-folder-of-its-own.md) | Accepted, amends 0079 | 2026-12-26 |
 | 0109 | [An edit that the owner makes in an app keeps the project's trust](0109-an-edit-in-an-app-keeps-trust.md) | Accepted, amends 0043, amended by 0124 | 2026-12-27 |
-| 0110 | [Servo can sign in to GitHub itself, and only to read](0110-servo-signs-in-to-github.md) | Proposed, amends 0099, amended by 0122 | 2026-12-27 |
+| 0110 | [Servo can sign in to GitHub itself, and only to read](0110-servo-signs-in-to-github.md) | Accepted, amends 0099, amended by 0122, 0140 | 2026-12-27 |
 | 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Accepted, amends 0036, 0056 | 2026-12-26 |
 | 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |
 | 0113 | [A configured hook can run without a session](0113-a-configured-hook-can-run-without-a-session.md) | Accepted, amends 0040 | 2026-12-27 |
@@ -129,7 +129,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0119 | [A call that would leave a process behind is not run](0119-a-call-leaves-no-process-behind.md) | Accepted, amends 0036 | 2026-12-27 |
 | 0120 | [A long command becomes a job](0120-a-long-command-becomes-a-job.md) | Accepted, amends 0036 | 2026-12-27 |
 | 0121 | [Merging the release pull request starts the release](0121-merging-the-release-pull-request-releases.md) | Accepted, amends 0014, 0081, 0114 | 2026-12-27 |
-| 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Accepted, amends 0110 | 2026-12-27 |
+| 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Accepted, amends 0110, amended by 0140 | 2026-12-27 |
 | 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Accepted | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
 | 0125 | [User-level context files come from the Servo home](0125-user-level-context-files.md) | Accepted | 2026-12-28 |
@@ -145,4 +145,6 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0135 | [A goal is met when a second model says so, asked only when the first one claims it](0135-a-goal-is-judged-by-a-second-model.md) | Accepted | 2026-12-28 |
 | 0136 | [Terminals in the Mac app are the owner's, and Servo sees nothing of them](0136-terminals-in-the-mac-app-are-the-owners.md) | Proposed | 2026-12-28 |
 | 0137 | [Servo draws the mermaid kinds that the renderer does not](0137-servo-draws-the-kinds-the-renderer-does-not.md) | Accepted, amends 0070 | 2026-12-28 |
+| 0138 | [The terminal keeps drawing from events, and a test holds it to what apps show](0138-the-terminal-keeps-drawing-from-events.md) | Accepted, amends 0082 | 2026-12-28 |
 | 0139 | [Menus look for a project's trust files where the last search found them](0139-menus-look-where-the-last-search-found-the-files.md) | Accepted, amends 0097 | 2026-12-28 |
+| 0140 | [Servo's sign-in to GitHub can write, so that auto-merge needs no gh](0140-servos-sign-in-can-write.md) | Accepted, amends 0110, 0122 | 2026-12-28 |

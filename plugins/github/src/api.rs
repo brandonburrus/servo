@@ -1,0 +1,273 @@
+//! Asking github.com itself, with a token of the owner's sign-in.
+//!
+//! A token goes to `github.com` and `api.github.com` over TLS and nowhere else, whatever an
+//! answer points to. What failed is told by its kind, and no answer is quoted.
+
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use reqwest::header::{ACCEPT, LOCATION, USER_AGENT};
+use reqwest::{Client, RequestBuilder, Response, StatusCode, Url, redirect};
+use serde_json::{Value, json};
+use servo_agent_sdk::{GitHubMethod, GitHubRefusal};
+
+use crate::gh::{ANSWER_MAX, End, Problem};
+use crate::repository::{GITHUB, Repository};
+
+const CONNECTING: Duration = Duration::from_secs(10);
+/// The version of GitHub's API that the answers are read as.
+const VERSION: &str = "2022-11-28";
+/// The most redirects of one question, such as those of a repository that was renamed.
+const REDIRECTS: usize = 5;
+
+/// What is asked of the API.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Asked<'a> {
+    /// A path after the address of the API.
+    Get(&'a str),
+    /// A GraphQL query with its variables.
+    Query(&'a str, &'a Value),
+}
+
+/// Something that is to change on GitHub.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Change<'a> {
+    /// A body for a path after the address of the API.
+    Send(GitHubMethod, &'a str, &'a Value),
+    /// A GraphQL mutation with its variables.
+    Mutate(&'a str, &'a Value),
+}
+
+/// Where GitHub is.
+#[derive(Debug)]
+pub(crate) struct Api {
+    /// Where one signs in, and where everything else is asked. Both end with a slash.
+    web: String,
+    rest: String,
+    client: OnceLock<Option<Client>>,
+}
+
+impl Default for Api {
+    fn default() -> Self {
+        Self::at("https://github.com/", "https://api.github.com/")
+    }
+}
+
+impl Api {
+    pub(crate) fn at(web: &str, rest: &str) -> Self {
+        Self {
+            web: web.to_owned(),
+            rest: rest.to_owned(),
+            client: OnceLock::new(),
+        }
+    }
+
+    fn client(&self) -> Result<&Client, Problem> {
+        let secure = self.rest.starts_with("https:");
+        let build = || {
+            let near = redirect::Policy::custom(|attempt| {
+                let origin = |url: &Url| url.origin();
+                let from = attempt.previous().last().map(origin);
+                match from == Some(origin(attempt.url())) && attempt.previous().len() <= REDIRECTS {
+                    true => attempt.follow(),
+                    false => attempt.stop(),
+                }
+            });
+            let client = Client::builder()
+                .connect_timeout(CONNECTING)
+                .https_only(secure)
+                .redirect(near);
+            client.build().ok()
+        };
+        self.client
+            .get_or_init(build)
+            .as_ref()
+            .ok_or(Problem::Unreachable)
+    }
+
+    /// Send `form` to a page of github.com that answers with JSON, whatever its status.
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        form: &[(&str, &str)],
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let request = self.client()?.post(format!("{}{path}", self.web));
+        let request = request.header(ACCEPT, "application/json").form(form);
+        within(limit, async { whole(sent(request).await?).await }).await
+    }
+
+    /// The answer to `asked`, for the owner of `token`.
+    pub(crate) async fn ask(
+        &self,
+        token: &str,
+        asked: Asked<'_>,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let request = match asked {
+            Asked::Get(path) => self.client()?.get(format!("{}{path}", self.rest)),
+            Asked::Query(query, variables) => {
+                let body = json!({ "query": query, "variables": variables });
+                self.client()?
+                    .post(format!("{}graphql", self.rest))
+                    .body(body.to_string())
+            }
+        };
+        within(limit, async {
+            let said = whole(good(sent(signed(request, token)).await?).await?).await?;
+            match asked {
+                Asked::Get(_) => Ok(said),
+                Asked::Query(..) => answered(said),
+            }
+        })
+        .await
+    }
+
+    /// Have GitHub make `change`, for the owner of `token`. What it says to a refusal is given
+    /// back, since it has the reason.
+    pub(crate) async fn change(
+        &self,
+        token: &str,
+        change: Change<'_>,
+        limit: Duration,
+    ) -> Result<Value, GitHubRefusal> {
+        let failed = |problem| GitHubRefusal::new(problem, None, None);
+        let client = self.client().map_err(failed)?;
+        let request = match change {
+            Change::Send(method, path, body) => {
+                let address = format!("{}{path}", self.rest);
+                match method {
+                    GitHubMethod::Post => client.post(address).body(body.to_string()),
+                    GitHubMethod::Put => client.put(address).body(body.to_string()),
+                    _ => client.get(address),
+                }
+            }
+            Change::Mutate(mutation, variables) => {
+                let body = json!({ "query": mutation, "variables": variables });
+                let address = format!("{}graphql", self.rest);
+                client.post(address).body(body.to_string())
+            }
+        };
+        let (status, said) = within(limit, async {
+            let response = sent(signed(request, token)).await?;
+            Ok((response.status(), whole(response).await?))
+        })
+        .await
+        .map_err(failed)?;
+        let answer = serde_json::from_slice::<Value>(&said).ok();
+        let is_wrong = matches!(change, Change::Mutate(..))
+            && answer.as_ref().is_some_and(|it| it.get("errors").is_some());
+        if status.is_success() && !is_wrong {
+            // Some of what is done has no answer.
+            return Ok(answer.unwrap_or(Value::Null));
+        }
+        let problem = match status.as_u16() {
+            401 => Problem::NotSignedIn(GITHUB.to_owned()),
+            429 => Problem::RateLimit,
+            500.. => Problem::Unreachable,
+            _ => Problem::NoSuch,
+        };
+        Err(GitHubRefusal::new(problem, Some(status.as_u16()), answer))
+    }
+
+    /// The last `most` bytes of the log of an Actions job, which GitHub keeps elsewhere.
+    pub(crate) async fn job_log(
+        &self,
+        token: &str,
+        repository: &Repository,
+        job: u64,
+        most: usize,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let Repository { owner, name, .. } = repository;
+        let address = format!("{}repos/{owner}/{name}/actions/jobs/{job}/logs", self.rest);
+        let client = self.client()?;
+        within(limit, async {
+            let first = sent(signed(client.get(address), token)).await?;
+            let mut log = if first.status().is_redirection() {
+                let there = first
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|to| to.to_str().ok());
+                let there = there.and_then(|to| Url::parse(to).ok());
+                // The address is good for a minute by itself, and the token stays here.
+                good(sent(client.get(there.ok_or(Problem::Unreachable)?)).await?).await?
+            } else {
+                good(first).await?
+            };
+            let mut end = End::of(most);
+            while let Some(piece) = log.chunk().await.map_err(|_| Problem::Unreachable)? {
+                end.push(&piece);
+            }
+            Ok(end.into_bytes())
+        })
+        .await
+    }
+}
+
+fn signed(request: RequestBuilder, token: &str) -> RequestBuilder {
+    request
+        .header(ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", VERSION)
+        .bearer_auth(token)
+}
+
+async fn sent(request: RequestBuilder) -> Result<Response, Problem> {
+    let request = request.header(USER_AGENT, "servo");
+    request.send().await.map_err(|_| Problem::Unreachable)
+}
+
+async fn within<T>(
+    limit: Duration,
+    asked: impl Future<Output = Result<T, Problem>>,
+) -> Result<T, Problem> {
+    let answer = tokio::time::timeout(limit, asked).await;
+    answer.unwrap_or(Err(Problem::TimedOut))
+}
+
+/// All of an answer, unless it is more than anything that is asked for can be.
+async fn whole(mut response: Response) -> Result<Vec<u8>, Problem> {
+    let mut read = Vec::new();
+    while let Some(piece) = response.chunk().await.map_err(|_| Problem::Unreachable)? {
+        if (read.len() + piece.len()) as u64 > ANSWER_MAX {
+            return Err(Problem::Unreachable);
+        }
+        read.extend_from_slice(&piece);
+    }
+    Ok(read)
+}
+
+/// The answer, if it is one to what was asked.
+async fn good(response: Response) -> Result<Response, Problem> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let left = response.headers().get("x-ratelimit-remaining");
+    let is_spent = left.is_some_and(|left| left == "0")
+        || response.headers().contains_key("retry-after")
+        || status == StatusCode::TOO_MANY_REQUESTS;
+    Err(match status.as_u16() {
+        401 => Problem::NotSignedIn(GITHUB.to_owned()),
+        403 | 429 if is_spent => Problem::RateLimit,
+        // Issues can be turned off, deleted, or behind a sign-in of an organization.
+        403 | 404 | 410 | 451 => Problem::NoSuch,
+        _ => Problem::Unreachable,
+    })
+}
+
+/// GraphQL says in a good answer what went wrong.
+fn answered(said: Vec<u8>) -> Result<Vec<u8>, Problem> {
+    let answer: Value = serde_json::from_slice(&said).map_err(|_| Problem::Unreadable)?;
+    let Some(error) = answer.pointer("/errors/0") else {
+        return Ok(said);
+    };
+    Err(match error["type"].as_str() {
+        Some("NOT_FOUND" | "FORBIDDEN") => Problem::NoSuch,
+        Some("RATE_LIMITED" | "RATE_LIMIT") => Problem::RateLimit,
+        _ => Problem::Unreachable,
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

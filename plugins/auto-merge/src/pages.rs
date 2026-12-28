@@ -531,7 +531,7 @@ async fn do_it(
     number: u64,
     act: &PageAct,
 ) -> Said<bool> {
-    let gh = track.hub.gh.is_some();
+    let gh = track.can_write().await;
     match act.action.as_str() {
         MERGE => {
             track.merge_now(number);

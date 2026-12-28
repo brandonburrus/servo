@@ -1,0 +1,24 @@
+user: Look at the limit
+thought: Let me think
+reply: I will look.
+ok: ls -l
+failed: make
+failure: You refused `rm -rf /`
+ok: skill review
+user: Only the first file
+failed: sleep 9
+failure: guard refused a command: no greetings
+reply: It is **read twice**.
+turn: completed
+ok: pwd
+from an issue: Please fix #12
+failure: the model failed: too many requests
+turn: error
+user: Go on
+stopped: sleep 100
+turn: interrupted
+warning: the disk is almost full
+agent reviewer: It is fine.
+note: Allowed for this session: make *
+warning: guard failed at tool_before: it broke
+note: Compacted

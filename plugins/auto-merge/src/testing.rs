@@ -12,11 +12,12 @@ use serde_json::{Value, json};
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, EventStream,
-    ExecutorInfo, FrontendServices, GitHubHandle, GitHubProblem, GitHubReader, GitHubRepository,
-    Input, ModelInfo, NoticeKind, OpenPage, OwnTurn, OwnerNews, Page, PageAct, PageAnswer,
-    PageQuestion, PickItem, ProcessExecutor, QuestionReply, QuestionRequest, Result, SessionCtx,
-    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions,
-    Spawned, SpendLimit, Spending, StayOpen, SwitchTo, Switched, TurnId, TurnOutcome,
+    ExecutorInfo, FrontendServices, GitHubHandle, GitHubMethod, GitHubProblem, GitHubReader,
+    GitHubRefusal, GitHubRepository, GitHubWriter, Input, ModelInfo, NoticeKind, OpenPage, OwnTurn,
+    OwnerNews, Page, PageAct, PageAnswer, PageQuestion, PickItem, ProcessExecutor, QuestionReply,
+    QuestionRequest, Result, SecretValue, SessionCtx, SessionDriver, SessionHandle, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, SpendLimit, Spending, StayOpen,
+    SwitchTo, Switched, TurnId, TurnOutcome,
 };
 
 use crate::git::Store;
@@ -129,6 +130,38 @@ pub(crate) struct Hall {
     pub(crate) writers: Mutex<Vec<String>>,
     pub(crate) asked: AtomicUsize,
     pub(crate) protected: Mutex<bool>,
+    /// Servo's own sign-in, when the owner has one.
+    pub(crate) signed_in: Option<Arc<SignedIn>>,
+}
+
+/// A sign-in that merges what it is asked to.
+#[derive(Default)]
+pub(crate) struct SignedIn {
+    /// What was asked for, and how often git got the password.
+    pub(crate) sent: Mutex<Vec<String>>,
+    pub(crate) pushed_with: AtomicUsize,
+}
+
+#[async_trait]
+impl GitHubWriter for SignedIn {
+    async fn send(
+        &self,
+        method: GitHubMethod,
+        path: &str,
+        _: Value,
+    ) -> std::result::Result<Value, GitHubRefusal> {
+        self.sent.lock().unwrap().push(format!("{method:?} {path}"));
+        Ok(json!({ "status": "merged", "details": { "sha": "77d01bf0000" } }))
+    }
+
+    async fn mutate(&self, _: &str, _: Value) -> std::result::Result<Value, GitHubRefusal> {
+        Ok(Value::Null)
+    }
+
+    async fn password(&self) -> std::result::Result<SecretValue, GitHubProblem> {
+        self.pushed_with.fetch_add(1, Ordering::SeqCst);
+        Ok(SecretValue::new("ghu_test"))
+    }
 }
 
 impl Hall {
@@ -231,7 +264,7 @@ impl GitHubReader for Hall {
         GitHubRepository::new("github.com", "you", "shop")
     }
 
-    async fn get(&self, path: &str, _keep: &str) -> std::result::Result<Value, GitHubProblem> {
+    async fn get(&self, path: &str) -> std::result::Result<Value, GitHubProblem> {
         let name = path
             .strip_prefix("collaborators/")
             .and_then(|rest| rest.strip_suffix("/permission"))
@@ -242,7 +275,7 @@ impl GitHubReader for Hall {
             .unwrap()
             .iter()
             .any(|writer| writer == name);
-        Ok(json!(if writes { "write" } else { "read" }))
+        Ok(json!({ "permission": if writes { "write" } else { "read" } }))
     }
 
     async fn query(
@@ -298,6 +331,11 @@ impl GitHubReader for Hall {
 
     async fn job_log(&self, job: u64, _most: usize) -> std::result::Result<String, GitHubProblem> {
         Ok(format!("the log of job {job}"))
+    }
+
+    async fn writer(&self) -> std::result::Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
+        let login = self.signed_in.clone();
+        Ok(login.map(|login| login as Arc<dyn GitHubWriter>))
     }
 }
 
@@ -494,6 +532,8 @@ pub(crate) struct Shape {
     pub(crate) trusted: bool,
     pub(crate) github: bool,
     pub(crate) gh: bool,
+    /// Whether Servo's own sign-in reaches the repository.
+    pub(crate) signed_in: bool,
     pub(crate) sandboxed: bool,
     pub(crate) depth: u8,
     pub(crate) config: Config,
@@ -505,6 +545,7 @@ impl Default for Shape {
             trusted: true,
             github: true,
             gh: true,
+            signed_in: false,
             sandboxed: true,
             depth: 0,
             config: Config {
@@ -581,6 +622,7 @@ impl World {
             writers: Mutex::new(vec!["sam".to_owned()]),
             asked: AtomicUsize::new(0),
             protected: Mutex::default(),
+            signed_in: shape.signed_in.then(Arc::default),
         });
         let gh = root.join("gh");
         write_program(
@@ -632,7 +674,8 @@ impl World {
             let url = self.hall.bare.to_string_lossy().into_owned();
             let git = crate::write::program("git").expect("git");
             let store = Store::at(git, &home, url, "file").await.expect("a store");
-            track.state().store = Some(store);
+            let login = self.hall.writer().await.expect("known");
+            track.state().store = Some(store.with_login(login));
         }
         track
     }
