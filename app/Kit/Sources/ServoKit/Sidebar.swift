@@ -1,7 +1,7 @@
 import Foundation
 import ServoProtocol
 
-/// What the sidebar shows: the sessions of each workspace.
+/// What the sidebar shows: the sessions that wait for the owner, and the others of each workspace.
 public enum Sidebar {
     /// What a session has to say for itself, at the right of its row.
     public enum Mark: Equatable, Sendable {
@@ -15,6 +15,10 @@ public enum Sidebar {
         /// What it asks, while it needs the owner.
         public var line: String?
         public var used: Date
+        /// Since when it is as it is, while it runs.
+        var since: Date?
+        /// The project it belongs to.
+        public var root = ""
     }
 
     public struct Group: Identifiable, Equatable, Sendable {
@@ -25,39 +29,57 @@ public enum Sidebar {
         public var items: [Item]
         /// How many more there are than ``items`` has.
         public var more: Int
-        /// Whether a session in it needs the owner, for a group that is closed.
-        public var needsYou: Bool
+        /// How many of its sessions are not here, because they wait for the owner.
+        public var waiting: Int
+    }
+
+    public struct Lists: Equatable, Sendable {
+        /// The sessions that wait for the owner, whichever workspace they are of, the one that
+        /// waits longest first.
+        public var waiting: [Item] = []
+        public var groups: [Group] = []
     }
 
     /// How many sessions of a workspace are shown before the owner asks for the rest.
     static let shown = 10
 
-    /// The groups, those used last first.
+    /// The groups, those used last first, and what waits.
     ///
     /// - Parameters:
     ///   - seen: When the owner last had each session in view.
     ///   - whole: The workspaces whose sessions are all shown.
-    static func groups(
+    ///   - held: The sessions that waited when the pointer came. No other row goes there or leaves.
+    static func lists(
         _ rows: some Collection<Servo.SessionRow>, workspaces: [Servo.Workspace],
-        seen: [Servo.SessionId: Date], inView: Set<Servo.SessionId> = [], whole: Set<String> = []
-    ) -> [Group] {
+        seen: [Servo.SessionId: Date], inView: Set<Servo.SessionId> = [], whole: Set<String> = [],
+        held: Set<Servo.SessionId>? = nil
+    ) -> Lists {
         // An agent's session is part of the one that started it.
         let own = rows.filter { $0.parentId == nil && $0.depth == 0 && !$0.archived }
         let byRoot = Dictionary(grouping: own) { $0.root ?? $0.cwd }
         let named = Dictionary(workspaces.map { ($0.root, $0) }) { first, _ in first }
         let roots = Set(byRoot.keys).union(named.keys)
+        func waits(_ item: Item) -> Bool { held?.contains(item.id) ?? (item.mark == .needsYou) }
+        var waiting: [Item] = []
         let groups = roots.map { root -> (Group, Date) in
-            let items = (byRoot[root] ?? []).map { item($0, seen: seen, inView: inView) }
+            let all = (byRoot[root] ?? []).map { item($0, seen: seen, inView: inView, root: root) }
                 .sorted { ($0.used, $0.id.rawValue) > ($1.used, $1.id.rawValue) }
+            let items = all.filter { !waits($0) }
+            waiting += all.filter(waits)
             let shown = whole.contains(root) ? items : first(of: items)
             let name = named[root]?.name ?? URL(filePath: root).lastPathComponent
             let group = Group(
                 id: root, name: name, isMissing: named[root]?.missing ?? false, items: shown,
                 more: items.count - shown.count,
-                needsYou: items.contains { $0.mark == .needsYou })
-            return (group, items.first?.used ?? .distantPast)
+                waiting: all.count - items.count)
+            return (group, all.first?.used ?? .distantPast)
         }
-        return groups.sorted { ($0.1, $1.0.id) > ($1.1, $0.0.id) }.map(\.0)
+        waiting.sort {
+            ($0.since ?? $0.used, $0.id.rawValue) < ($1.since ?? $1.used, $1.id.rawValue)
+        }
+        return Lists(
+            waiting: waiting,
+            groups: groups.sorted { ($0.1, $1.0.id) > ($1.1, $0.0.id) }.map(\.0))
     }
 
     /// The latest ones, with those that work or need the owner always among them.
@@ -74,12 +96,14 @@ public enum Sidebar {
     }
 
     private static func item(
-        _ row: Servo.SessionRow, seen: [Servo.SessionId: Date], inView: Set<Servo.SessionId>
+        _ row: Servo.SessionRow, seen: [Servo.SessionId: Date], inView: Set<Servo.SessionId>,
+        root: String
     ) -> Item {
         let used = date(row.updatedAt) ?? .distantPast
-        var item = Item(id: row.id, name: row.title ?? "New session", used: used)
+        var item = Item(id: row.id, name: row.title ?? "New session", used: used, root: root)
         guard let now = row.running else { return item }
-        item.used = max(used, date(now.since) ?? used)
+        item.since = date(now.since)
+        item.used = max(used, item.since ?? used)
         switch now.state {
         case .needsYou:
             item.mark = .needsYou
@@ -99,21 +123,22 @@ public enum Sidebar {
         return item
     }
 
-    /// `groups` in the order that `shown` has, with what is new at the end of its place.
+    /// `new` in the order that `shown` has, with what is new at the end of its place.
     ///
     /// Nothing moves under the pointer.
-    public static func held(_ groups: [Group], as shown: [Group]) -> [Group] {
+    static func held(_ new: Lists, as shown: Lists) -> Lists {
         func ordered<Element: Identifiable>(_ new: [Element], as old: [Element]) -> [Element] {
             let byId = Dictionary(new.map { ($0.id, $0) }) { first, _ in first }
             let known = Set(old.map(\.id))
             return old.compactMap { byId[$0.id] } + new.filter { !known.contains($0.id) }
         }
-        let before = Dictionary(shown.map { ($0.id, $0.items) }) { first, _ in first }
-        return ordered(groups, as: shown).map { group in
+        let before = Dictionary(shown.groups.map { ($0.id, $0.items) }) { first, _ in first }
+        let groups = ordered(new.groups, as: shown.groups).map { group in
             var group = group
             group.items = ordered(group.items, as: before[group.id] ?? [])
             return group
         }
+        return Lists(waiting: ordered(new.waiting, as: shown.waiting), groups: groups)
     }
 
     /// A time as Servo writes it.

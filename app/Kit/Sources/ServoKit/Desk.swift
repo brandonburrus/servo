@@ -11,7 +11,8 @@ import ServoProtocol
     @ObservationIgnored private var rows: [Servo.SessionId: Servo.SessionRow] = [:]
     public private(set) var workspaces: [Servo.Workspace] = []
     /// What the sidebar shows.
-    public private(set) var groups: [Sidebar.Group] = []
+    public private(set) var lists = Sidebar.Lists()
+    public var groups: [Sidebar.Group] { lists.groups }
     /// Whether the sessions were listed once.
     public private(set) var isListed = false
     /// Why the sessions could not be listed.
@@ -134,15 +135,17 @@ import ServoProtocol
 
     private func regroup() {
         let inView = Set(conversations.filter { $0.value.viewers > 0 }.keys)
-        let new = Sidebar.groups(
-            rows.values, workspaces: workspaces, seen: seen, inView: inView, whole: whole)
-        let next = holdsOrder ? Sidebar.held(new, as: groups) : new
-        if next != groups { groups = next }
+        let held = holdsOrder ? Set(lists.waiting.map(\.id)) : nil
+        let new = Sidebar.lists(
+            rows.values, workspaces: workspaces, seen: seen, inView: inView, whole: whole,
+            held: held)
+        let next = holdsOrder ? Sidebar.held(new, as: lists) : new
+        if next != lists { lists = next }
     }
 
-    /// Show `groups` without a Servo, for a picture.
-    func show(groups: [Sidebar.Group]) {
-        self.groups = groups
+    /// Show `lists` without a Servo, for a picture.
+    func show(_ lists: Sidebar.Lists) {
+        self.lists = lists
         isListed = true
     }
 

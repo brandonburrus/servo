@@ -26,8 +26,9 @@ import XCTest
             XCTAssertEqual(ask.title, "Step 1")
             XCTAssertEqual(ask.choices.map(\.kind), [.no, .always, .session, .once])
             try await until("the sidebar says so") {
-                desk.groups.first?.items.first?.mark == .needsYou
+                desk.lists.waiting.first?.mark == .needsYou && desk.groups.first?.waiting == 1
             }
+            XCTAssertEqual(ask.rules.map(\.glob), ["touch"])
             it.answer(ask, with: try XCTUnwrap(ask.choices.last))
             try await until("it asks again") { it.asks.first.map { $0.id != ask.id } ?? false }
             let second = try XCTUnwrap(it.asks.first)

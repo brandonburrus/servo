@@ -2,7 +2,7 @@ import ServoKit
 import ServoProtocol
 import SwiftUI
 
-/// Every session, by workspace.
+/// Every session: what waits for the owner first, and then the others by workspace.
 struct SidebarView: View {
     let desk: Desk
     let place: Place
@@ -10,6 +10,16 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: chosen) {
+            if !desk.lists.waiting.isEmpty {
+                Text("Needs you")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dim)
+                    .frame(height: 20).selectionDisabled()
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(desk.lists.waiting) { item in
+                    ItemRow(item: item, workspace: desk.name(ofWorkspace: item.root)).tag(item.id)
+                }
+                Color.clear.frame(height: 6).selectionDisabled().accessibilityHidden(true)
+            }
             ForEach(desk.groups) { group in
                 GroupHead(group: group, isOpen: isOpen(group.id)) {
                     toggle(group.id)
@@ -22,7 +32,7 @@ struct SidebarView: View {
                         ItemRow(item: item).tag(item.id)
                     }
                     if group.items.isEmpty {
-                        Text("No sessions yet").font(.system(size: 13)).foregroundStyle(Color.dim)
+                        Text(empty(group)).font(.system(size: 13)).foregroundStyle(Color.dim)
                             .padding(.leading, 25).selectionDisabled()
                     }
                     if group.more > 0 || desk.isWhole(group.id) && group.items.count > 10 {
@@ -42,6 +52,14 @@ struct SidebarView: View {
             if let problem = desk.problem, !desk.isListed {
                 Text(problem.message).font(.system(size: 13)).foregroundStyle(Color.dim).padding()
             }
+        }
+    }
+
+    private func empty(_ group: Sidebar.Group) -> String {
+        switch group.waiting {
+        case 0: "No sessions yet"
+        case 1: "1 needs you"
+        case let many: "\(many) need you"
         }
     }
 
@@ -80,7 +98,6 @@ private struct GroupHead: View {
                     .font(.system(size: isOver ? 10 : 13, weight: .medium))
                     .foregroundStyle(Color.dim).frame(width: 16)
                     Text(group.name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                    if !isOpen, group.needsYou { Dot() }
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
@@ -104,9 +121,15 @@ private struct GroupHead: View {
 
 private struct ItemRow: View {
     let item: Sidebar.Item
+    /// The workspace, for a row that does not stand under it.
+    var workspace: String?
 
     var body: some View {
         HStack(spacing: 9) {
+            if workspace != nil {
+                Image(systemName: "folder").font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.dim).frame(width: 16)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name).lineLimit(1).truncationMode(.middle)
                 if item.mark == .needsYou, let line = item.line {
@@ -117,11 +140,11 @@ private struct ItemRow: View {
             MarkView(mark: item.mark)
         }
         .font(.system(size: 13))
-        .padding(.leading, 25)
+        .padding(.leading, workspace == nil ? 25 : 0)
         .frame(minHeight: 24)
-        .help(item.name)
+        .help(workspace.map { "\(item.name), in \($0)" } ?? item.name)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.name)
+        .accessibilityLabel(workspace.map { "\(item.name), in \($0)" } ?? item.name)
         .accessibilityValue(MarkView.words(item.mark))
     }
 }

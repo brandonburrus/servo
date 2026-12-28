@@ -12,7 +12,6 @@ struct SessionView: View {
     @State private var fieldHeight: CGFloat = 34
     @State private var foot: CGFloat = 120
     /// A question is there, and the owner writes an ordinary message all the same.
-    @State private var isOrdinary = false
     @State private var pick = Int.random(in: 0..<1000)
     @State private var offers: Servo.ModelOffers?
     @FocusState private var isOnCard: Bool
@@ -46,7 +45,6 @@ struct SessionView: View {
             .animation(isStill ? nil : .smooth(duration: 0.28), value: conversation.isNew)
         }
         .onChange(of: conversation.isWorking) { pick += 1 }
-        .onChange(of: conversation.asks.first?.id) { isOrdinary = false }
         .onChange(of: place.cardCalls) { isOnCard = true }
         .task { place.focus.take() }
         .task(id: conversation.isNew ? conversation.root : nil) { await loadOffers() }
@@ -102,7 +100,7 @@ struct SessionView: View {
     // MARK: At the foot
 
     private var question: Ask.Question? { conversation.asks.first?.question }
-    private var isAnswering: Bool { question != nil && !isOrdinary }
+    private var isAnswering: Bool { question != nil }
 
     private func footer(most: CGFloat) -> some View {
         VStack(spacing: 8) {
@@ -125,7 +123,6 @@ struct SessionView: View {
                     conversation.take(next.id)
                 }
             }
-            if let ask = conversation.asks.first, ask.question != nil { answering(ask) }
             field(most: most)
             UnderField(
                 conversation: conversation, desk: desk, place: place, offers: offers,
@@ -164,19 +161,6 @@ struct SessionView: View {
         .font(.system(size: 13)).padding(.leading, 16).padding(.trailing, 6).frame(height: 24)
     }
 
-    private func answering(_ ask: Ask) -> some View {
-        HStack(spacing: 9) {
-            Text(isOrdinary ? "Writing a message" : "Answering: \(ask.title)")
-                .lineLimit(1).foregroundStyle(Color.need)
-            Spacer(minLength: 8)
-            Button(isOrdinary ? "Answer instead" : "Write a message instead") {
-                isOrdinary.toggle()
-            }
-            .buttonStyle(.plain).foregroundStyle(Color.dim)
-        }
-        .font(.system(size: 13)).padding(.leading, 16).padding(.trailing, 6).frame(height: 24)
-    }
-
     private var isEmpty: Bool {
         conversation.draft.allSatisfy(\.isWhitespace)
     }
@@ -199,7 +183,9 @@ struct SessionView: View {
     }
 
     private var hint: String {
-        if isAnswering { return "Your answer" }
+        if let question {
+            return question.choices.isEmpty ? "Answer" : "Or answer in your own words"
+        }
         if conversation.isNew {
             let now = Date.now
             return Words.opener(
@@ -253,9 +239,7 @@ struct SessionView: View {
     private func send(_ way: Conversation.Way?) {
         guard !isEmpty else { return }
         if isAnswering, let question {
-            let text = conversation.draft
-            conversation.draft = ""
-            conversation.reply(to: question, text)
+            conversation.reply(to: question, conversation.draft)
             return
         }
         place.reading.goToEnd()

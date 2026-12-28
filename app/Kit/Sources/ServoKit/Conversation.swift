@@ -541,8 +541,19 @@ import ServoProtocol
         give(choice.answer)
     }
 
+    /// Answer in the owner's own words, which come back to the field when Servo does not take them.
     public func reply(to question: Ask.Question, _ text: String) {
-        give(.questionId(.init(questionId: question.id, reply: .answered(text))))
+        guard let handle else { return }
+        draft = ""
+        let reply: Servo.QuestionReply =
+            question.choices.isEmpty
+            ? .answered(text) : .answeredChoices(.init(choices: [], context: text))
+        let answer = Servo.Answer.questionId(.init(questionId: question.id, reply: reply))
+        server.call(answer, in: handle) { [weak self] result in
+            guard let self, case .failure(let problem) = result else { return }
+            draft = draft.isEmpty ? text : text + "\n\n" + draft
+            fail(problem)
+        }
     }
 
     public func reply(to question: Ask.Question, choices: [String], context: String? = nil) {

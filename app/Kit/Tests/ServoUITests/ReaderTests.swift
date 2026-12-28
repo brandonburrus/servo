@@ -256,7 +256,7 @@ import XCTest
     private func permission(_ line: String) -> Ask {
         let mark = Servo.PermissionItem(
             cause: .mode(.init(mode: .manual, source: "/tmp/config.json")), end: 9, kind: .command,
-            start: 0, suggested: "git push *", verdict: .ask)
+            start: 0, suggested: "git push", verdict: .ask)
         let block = Servo.Block(
             id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
             content: .permission(
@@ -270,11 +270,11 @@ import XCTest
     func testCards() async throws {
         let (_, it) = conversation()
         try await picture(
-            "card-permission", CGSize(width: 720, height: 230),
+            "card-permission", CGSize(width: 720, height: 270),
             Card(conversation: it, ask: permission("git push origin main --force-with-lease")))
         let long = (1...40).map { "echo line \($0) of a long command" }.joined(separator: "\n")
         try await picture(
-            "card-long", CGSize(width: 720, height: 420),
+            "card-long", CGSize(width: 720, height: 460),
             Card(conversation: it, ask: permission(long)))
         let port = Servo.Block(
             id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
@@ -326,19 +326,22 @@ import XCTest
             Sidebar.Item(
                 id: Servo.SessionId(rawValue: name), name: name, mark: mark, line: line, used: .now)
         }
-        desk.show(groups: [
+        desk.show(
             .init(
-                id: "/Users/me/api", name: "Public API", isMissing: false,
-                items: [
-                    item("Rate limiter", .working),
-                    item("Fix the flaky login test that fails about once a day", .finished),
-                    item("Export as CSV", .needsYou, "Run a command: git push"),
-                    item("Upgrade the packages", .failed), item("Docs", nil),
-                ], more: 12, needsYou: true),
-            .init(
-                id: "/Users/me/billing", name: "Billing", isMissing: false, items: [], more: 0,
-                needsYou: false),
-        ])
+                waiting: [item("Export as CSV", .needsYou, "Run a command: git push")],
+                groups: [
+                    .init(
+                        id: "/Users/me/api", name: "Public API", isMissing: false,
+                        items: [
+                            item("Rate limiter", .working),
+                            item("Fix the flaky login test that fails about once a day", .finished),
+                            item("Upgrade the packages", .failed), item("Docs", nil),
+                        ], more: 12, waiting: 1),
+                    .init(
+                        id: "/Users/me/billing", name: "Billing", isMissing: false, items: [],
+                        more: 0,
+                        waiting: 0),
+                ]))
         try await picture(
             "sidebar", CGSize(width: 264, height: 400), SidebarView(desk: desk, place: Place(desk)))
     }

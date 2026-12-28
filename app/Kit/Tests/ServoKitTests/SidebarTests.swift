@@ -26,22 +26,43 @@ final class SidebarTests: XCTestCase {
             row("agent", 9, parent: Servo.SessionId(rawValue: "one")),
         ]
         let spaces = [Servo.Workspace(name: "Empty", root: "/c")]
-        let groups = Sidebar.groups(rows, workspaces: spaces, seen: [:])
+        let groups = Sidebar.lists(rows, workspaces: spaces, seen: [:]).groups
         XCTAssertEqual(groups.map(\.name), ["a", "b", "Empty"])
         XCTAssertEqual(groups[0].items.map(\.name), ["The two", "The one"])
     }
 
     func testOnlySoManyAreShownAndThoseThatWorkAlways() {
         var rows = (0..<30).map { row("s\($0)", $0) }
-        rows[2].running = now(.needsYou)
-        let groups = Sidebar.groups(rows, workspaces: [], seen: [:])
+        rows[2].running = now(.working)
+        let groups = Sidebar.lists(rows, workspaces: [], seen: [:]).groups
         XCTAssertEqual(groups[0].items.count, Sidebar.shown)
         XCTAssertEqual(groups[0].more, 20)
-        XCTAssertEqual(groups[0].items.last?.mark, .needsYou)
-        XCTAssert(groups[0].needsYou)
-        let whole = Sidebar.groups(rows, workspaces: [], seen: [:], whole: ["/a"])
+        XCTAssertEqual(groups[0].items.last?.mark, .working)
+        let whole = Sidebar.lists(rows, workspaces: [], seen: [:], whole: ["/a"]).groups
         XCTAssertEqual(whole[0].items.count, 30)
         XCTAssertEqual(whole[0].more, 0)
+    }
+
+    func testWhatWaitsIsFirstWhicheverWorkspaceItIsOf() {
+        var rows = [row("one", 1), row("two", 5), row("b", 3, root: "/b")]
+        func waits(since at: String) -> Servo.Now {
+            Servo.Now(agents: 0, line: "Run it?", since: at, state: .needsYou, surfaces: 0)
+        }
+        rows[1].running = waits(since: "2026-12-01T11:30:00Z")
+        rows[2].running = waits(since: "2026-12-01T11:10:00Z")
+        let lists = Sidebar.lists(rows, workspaces: [], seen: [:])
+        XCTAssertEqual(lists.waiting.map(\.name), ["The b", "The two"])
+        XCTAssertEqual(lists.waiting.map(\.root), ["/b", "/a"])
+        XCTAssertEqual(lists.groups.map(\.id), ["/a", "/b"])
+        XCTAssertEqual(lists.groups.map { $0.items.map(\.name) }, [["The one"], []])
+        XCTAssertEqual(lists.groups.map(\.waiting), [1, 1])
+        // Under the pointer no row goes there, and none leaves.
+        rows[0].running = waits(since: "2026-12-01T11:40:00Z")
+        rows[2].running = nil
+        let held = Sidebar.lists(
+            rows, workspaces: [], seen: [:], held: Set(lists.waiting.map(\.id)))
+        XCTAssertEqual(Sidebar.held(held, as: lists).waiting.map(\.name), ["The b", "The two"])
+        XCTAssertEqual(held.groups.first { $0.id == "/a" }?.items.map(\.mark), [.needsYou])
     }
 
     func testNewsIsNewUntilItIsSeen() {
@@ -50,7 +71,9 @@ final class SidebarTests: XCTestCase {
         let id = rows[0].id
         func mark(_ seen: String?, inView: Set<Servo.SessionId> = []) -> Sidebar.Mark? {
             let seen = seen.flatMap(Sidebar.date).map { [id: $0] } ?? [:]
-            return Sidebar.groups(rows, workspaces: [], seen: seen, inView: inView)[0].items[0].mark
+            return Sidebar.lists(rows, workspaces: [], seen: seen, inView: inView).groups[0].items[
+                0
+            ].mark
         }
         XCTAssertEqual(mark(nil), .finished)
         XCTAssertEqual(mark("2026-12-01T10:29:00Z"), .finished)
@@ -59,11 +82,11 @@ final class SidebarTests: XCTestCase {
     }
 
     func testNothingMovesWhileItIsHeld() {
-        let before = Sidebar.groups([row("one", 1), row("two", 2)], workspaces: [], seen: [:])
-        let after = Sidebar.groups(
+        let before = Sidebar.lists([row("one", 1), row("two", 2)], workspaces: [], seen: [:])
+        let after = Sidebar.lists(
             [row("one", 9), row("three", 10), row("b", 11, root: "/b")], workspaces: [], seen: [:])
-        XCTAssertEqual(after.map(\.id), ["/b", "/a"])
-        let held = Sidebar.held(after, as: before)
+        XCTAssertEqual(after.groups.map(\.id), ["/b", "/a"])
+        let held = Sidebar.held(after, as: before).groups
         XCTAssertEqual(held.map(\.id), ["/a", "/b"])
         XCTAssertEqual(held[0].items.map(\.name), ["The one", "The three"])
     }

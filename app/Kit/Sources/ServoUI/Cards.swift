@@ -27,6 +27,15 @@ struct AskCard: View {
                     Text("1 of \(count)").font(.system(size: 13)).foregroundStyle(Color.dim)
                         .monospacedDigit()
                 }
+                if let question = ask.question {
+                    Button("Skip") {
+                        guard gate.isReady() else { return }
+                        conversation.decline(question)
+                    }
+                    .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.dim)
+                    .focused(focus).disabled(!isReady)
+                    .help("Tell the model that you don't answer")
+                }
             }
             if !ask.reasons.isEmpty {
                 Text(ask.reasons.joined(separator: "\n"))
@@ -38,6 +47,7 @@ struct AskCard: View {
                 CommandPaper(command: command, marks: ask.marks) { gate.read(ask.id) }
                     .id(ask)
             }
+            if !ask.rules.isEmpty { rules }
             if let question = ask.question { choices(of: question) } else { buttons }
         }
         .padding(EdgeInsets(top: 16, leading: 16, bottom: 14, trailing: 16))
@@ -54,6 +64,24 @@ struct AskCard: View {
             try? await Task.sleep(for: Gate.pause)
             if !Task.isCancelled { isReady = true }
         }
+    }
+
+    /// What `This session` and `Always` would allow from now on.
+    private var rules: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(ask.rules, id: \.self) { rule in
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Text(rule.lead)
+                    Text(rule.glob).font(.system(size: 12.5, design: .monospaced))
+                        .foregroundStyle(Color.ink).textSelection(.enabled)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Color.paper, in: .rect(cornerRadius: 8))
+                    Text(rule.covers)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .font(.system(size: 13)).foregroundStyle(Color.dim).padding(.horizontal, 4)
     }
 
     private var buttons: some View {
@@ -106,6 +134,11 @@ struct AskCard: View {
                         }
                         Text(Seen.spelled(choice)).multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
+                        if !question.takesSeveral {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.dim)
+                        }
                     }
                     .font(.system(size: 14))
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -116,15 +149,9 @@ struct AskCard: View {
             }
         }
         .disabled(!isReady)
-        HStack(spacing: 8) {
-            Button("Don't answer") {
-                guard gate.isReady() else { return }
-                conversation.decline(question)
-            }
-            .buttonStyle(CardButton(isProminent: false))
-            .focused(focus)
-            Spacer(minLength: 8)
-            if question.takesSeveral {
+        if question.takesSeveral {
+            HStack(spacing: 8) {
+                Spacer(minLength: 8)
                 Button("Answer") {
                     guard gate.isReady() else { return }
                     // In the order that the model named them.
@@ -134,8 +161,8 @@ struct AskCard: View {
                 .buttonStyle(CardButton(isProminent: true))
                 .disabled(picked.isEmpty && !question.allowsBlank)
             }
+            .disabled(!isReady)
         }
-        .disabled(!isReady)
     }
 }
 

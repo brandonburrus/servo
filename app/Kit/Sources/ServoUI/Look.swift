@@ -10,6 +10,7 @@ nonisolated enum Look {
     static let need = color(dark: 0xffb52e, light: 0x8a5200)
     static let ok = color(dark: 0x82cb4d, light: 0x2f6e1c)
     static let bad = color(dark: 0xff5f5f, light: 0xc0201c)
+    static let failed = color(dark: 0xff5f5f, light: 0xc0201c, opacity: 0.11)
     static let ink = color(dark: 0xeeecf1, light: 0x2a2433)
     static let dim = color(dark: 0xaaa6b2, light: 0x635d58)
     static let base = color(dark: 0x17151c, light: 0xfdf6e3)

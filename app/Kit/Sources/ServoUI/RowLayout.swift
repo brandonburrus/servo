@@ -160,7 +160,8 @@ nonisolated struct Composer {
 
     private struct Pen {
         let layout: RowLayout
-        let width: CGFloat
+        /// Where the right edge is.
+        var width: CGFloat
         var old: RowLayout?
         var x: CGFloat = 0
         var y: CGFloat = 0
@@ -220,8 +221,7 @@ nonisolated struct Composer {
                 }
             case .turnEnd(let it): end(it, cost: cost)
             case .failure(let it):
-                note(block.text, "exclamationmark.octagon", Look.bad, color: Look.ink)
-                if let hint = it.hint { under(hint) }
+                failure(block.text, it.hint)
             case .warning(let it):
                 note(block.text, "exclamationmark.triangle", Look.need, color: Look.ink)
                 if let hint = it.hint { under(hint) }
@@ -410,6 +410,23 @@ nonisolated struct Composer {
                 width: left - inset)
             layout.add(.init(box: box, origin: CGPoint(x: x + inset, y: y)))
             y += box.size.height
+        }
+
+        /// Why a turn failed, on a ground of its own.
+        private mutating func failure(_ text: String, _ hint: String?) {
+            let whole = (x: x, y: y, width: width)
+            (x, y, width) = (x + 14, y + 12, width - 14)
+            layout.shapes.append(
+                .icon("xmark", CGRect(x: x, y: y + 4, width: 12, height: 12), Look.bad))
+            let ink = Look.attributes(Look.text(14, weight: .semibold), Look.ink, height: 20)
+            let box = TextBox(NSAttributedString(string: text, attributes: ink), width: left - 21)
+            layout.add(.init(box: box, origin: CGPoint(x: x + 21, y: y)))
+            y += box.size.height
+            if let hint { under(hint) }
+            y += 12
+            (x, width) = (whole.x, whole.width)
+            let ground = CGRect(x: x, y: whole.y, width: left, height: y - whole.y)
+            layout.shapes.insert(.ground(ground, radius: 14, Look.failed), at: 0)
         }
 
         private mutating func under(_ text: String) {

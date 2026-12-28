@@ -14,6 +14,23 @@ public struct Ask: Identifiable, Hashable, Sendable {
         var answer: Servo.Answer
     }
 
+    /// What `This session` and `Always` allow from now on.
+    public struct Rule: Hashable, Sendable {
+        public var pattern: Servo.PermissionPattern
+
+        public var glob: String { pattern.pattern }
+        public var lead: String {
+            guard pattern.kind == .file else { return "From now on, allow" }
+            return "From now on, allow \(pattern.access == .write ? "writing" : "reading")"
+        }
+        /// What it covers, in words.
+        public var covers: String {
+            if glob.contains(where: "*?[{".contains) { return "All that it matches" }
+            // Anything may follow the glob of a command.
+            return pattern.kind == .file ? "Only this file" : "Whatever follows it"
+        }
+    }
+
     /// A question of the model.
     public struct Question: Hashable, Sendable {
         public var id: Servo.QuestionId
@@ -35,6 +52,8 @@ public struct Ask: Identifiable, Hashable, Sendable {
     /// From left to right. `No` is first.
     public var choices: [Choice]
     public var question: Question?
+    /// One for each part of ``command`` that raised the question, or none when no answer outlasts it.
+    public var rules: [Rule] = []
 
     init(id: UInt64, title: String) {
         self.id = id
@@ -94,6 +113,9 @@ public struct Ask: Identifiable, Hashable, Sendable {
         }
         reasons = reasons.uniqued()
         choices = Ask.choices(asked)
+        if choices.count > 2 {
+            rules = Ask.globs(of: asked).uniqued().map(Rule.init)
+        }
     }
 
     private static func place(_ asked: Servo.PermissionBlock, call: Servo.CommandBlock?)
@@ -118,11 +140,7 @@ public struct Ask: Identifiable, Hashable, Sendable {
         let once = Choice(kind: .once, name: "Once", answer: answer(.once))
         // An answer that outlasts the line needs a glob for every part of it, which the owner can
         // read.
-        let globs = asked.items.compactMap { item -> Servo.PermissionPattern? in
-            guard let glob = item.suggested, !glob.unicodeScalars.contains(where: Seen.isHidden)
-            else { return nil }
-            return Servo.PermissionPattern(access: item.access, kind: item.kind, pattern: glob)
-        }
+        let globs = globs(of: asked)
         guard asked.unreadable == nil, !globs.isEmpty, globs.count == asked.items.count else {
             return [no, once]
         }
@@ -134,6 +152,14 @@ public struct Ask: Identifiable, Hashable, Sendable {
         let always = Choice(
             kind: .always, name: "Always", detail: covers, answer: answer(.always(unique)))
         return [no, always, session, once]
+    }
+
+    private static func globs(of asked: Servo.PermissionBlock) -> [Servo.PermissionPattern] {
+        asked.items.compactMap { item in
+            guard let glob = item.suggested, !glob.unicodeScalars.contains(where: Seen.isHidden)
+            else { return nil }
+            return Servo.PermissionPattern(access: item.access, kind: item.kind, pattern: glob)
+        }
     }
 
     static func because(_ cause: Servo.PermissionCause) -> String {
