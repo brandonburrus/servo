@@ -252,7 +252,7 @@ const NOINDEX = '<meta name="robots" content="noindex">';
 test('verifySite accepts noindex archives that repeat current titles', (t) => {
   const errors = indexingErrors(t, {
     'docs/hooks/index.html': '<title>Hooks</title>',
-    'reference/hooks/index.html': '<title>Hooks | Plugin SDK</title>',
+    'reference/hooks/index.html': '<title>Hooks | Servo SDK</title>',
     'v/0.1.0/docs/hooks/index.html': `${NOINDEX}<title>Hooks</title>`,
     'sitemap-0.xml': '<loc>https://getservo.dev/docs/hooks/</loc>',
   });

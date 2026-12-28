@@ -425,7 +425,7 @@ export function docsRsAvailable(release: Release): boolean {
   return release.cratesPublished === true;
 }
 
-/** Adds the published Rust API reference as the last Plugin SDK sidebar link. */
+/** Adds the published Rust API reference as the last Servo SDK sidebar link. */
 export function appendPluginSdkApiLink(items: NavEntry[], release: Release): NavEntry[] {
   if (!docsRsAvailable(release)) return items;
   const link: NavEntry = {

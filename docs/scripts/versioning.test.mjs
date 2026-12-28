@@ -277,7 +277,7 @@ test('changelog anchors, docs.rs links, and publication gating', () => {
 test('plugin sdk navigation links the published Rust API below its pages', () => {
   const sdk = {
     slug: 'reference/plugin-sdk',
-    title: 'Plugin SDK',
+    title: 'Servo SDK',
     description: '',
     area: 'reference',
     order: 60,
@@ -478,7 +478,7 @@ const referenceNav = [
     label: 'Reference',
     items: [
       page('reference/architecture', 'Architecture', [page('reference/architecture/agent-loop', 'Agentic Loop')]),
-      page('reference/plugin-sdk', 'Plugin SDK', [page('reference/plugin-sdk/hooks', 'Hooks')]),
+      page('reference/plugin-sdk', 'Servo SDK', [page('reference/plugin-sdk/hooks', 'Hooks')]),
     ],
   },
 ];
@@ -486,7 +486,7 @@ const referenceNav = [
 test('breadcrumbs lead from the section through the parent to the page', () => {
   assert.deepEqual(breadcrumbs(referenceNav, 'reference', 'reference/plugin-sdk/hooks'), [
     { name: 'Reference', href: '/reference/architecture/' },
-    { name: 'Plugin SDK', href: '/reference/plugin-sdk/' },
+    { name: 'Servo SDK', href: '/reference/plugin-sdk/' },
     { name: 'Hooks', href: '/reference/plugin-sdk/hooks/' },
   ]);
 });

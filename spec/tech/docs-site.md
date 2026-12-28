@@ -56,7 +56,7 @@ background jobs, budgets, and the sandbox; Customize Servo covers choosing an
 approach, skills, custom agents, MCP servers, instructions, hooks, secrets,
 themes, keybinds, the TUI, Harness Built-ins, and configuration and trust; Understand Servo covers turns, session memory,
 sandboxing and trust, and plugins. Reference orders Architecture, Configuration,
-Harness Built-ins, CLI Commands, Slash Commands, Plugin SDK, Help, Session
+Harness Built-ins, CLI Commands, Slash Commands, Servo SDK, Help, Session
 Files, Servo Protocol, and Servo Events. Frozen editions under
 `docs/content/versions/` are never edited after archiving. Changelog entries carry the release
 version and date. The inventory is whatever `docs/content/` holds, and the
