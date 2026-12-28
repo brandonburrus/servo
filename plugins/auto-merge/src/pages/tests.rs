@@ -93,10 +93,7 @@ async fn one_page_has_the_fixes_and_the_settings() {
     world.step().await;
     let page = drawn(&draw(&track, 312, OPENS).expect("a page"));
     let short = crate::pull::short(&commit);
-    assert!(
-        page.contains(&format!("✓ {short} Fix the test  a failed check: macOS")),
-        "{page}"
-    );
+    assert!(page.contains(&format!("✓ {short} Fix the test")), "{page}");
     assert!(
         page.contains("Fixes merge conflicts, failed checks and review comments"),
         "{page}"

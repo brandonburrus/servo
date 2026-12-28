@@ -823,7 +823,6 @@ async fn a_question_waits_behind_it_and_no_key_answers_it() {
         vec!["Up".to_owned(), "Down".to_owned()],
         false,
         false,
-        servo_agent_sdk::QuestionLook::default(),
     ));
     let frame = surface.wide();
     assert!(

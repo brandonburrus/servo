@@ -150,7 +150,7 @@ impl Desk {
     }
 }
 
-/// Take the form as it stands. It ignores a yes until it has been up long enough to be read.
+/// Say yes to what is up. It ignores one until it has been there long enough to be read.
 fn confirm(surface: &mut Surface) {
     surface.settle(Duration::from_millis(700));
     surface.type_at("\r");
@@ -173,7 +173,7 @@ fn a_failed_check_is_fixed_and_merged_after_a_yes() {
     let [ours, theirs] = desk.heads();
     assert_eq!(ours, theirs, "the fix was pushed");
     surface.mark("\x1b[B", "Merge");
-    surface.type_at("\r");
+    confirm(&mut surface);
     surface.wait_for("Merged #312 into main at 77d01bf. You said yes");
     surface.wait_for("PRs: #312");
 

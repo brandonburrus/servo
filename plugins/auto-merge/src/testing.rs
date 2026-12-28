@@ -52,6 +52,9 @@ pub(crate) fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&said.stdout).trim().to_owned()
 }
 
+/// The ID of what was said, who said it, and the words.
+type Said = (String, String, String);
+
 /// A pull request as the test has it. Its commit and whether it is behind come from the folder.
 #[derive(Clone, Debug)]
 pub(crate) struct Fake {
@@ -66,8 +69,8 @@ pub(crate) struct Fake {
     /// Each with its conclusion, or nothing while it runs.
     pub(crate) checks: Vec<(String, &'static str)>,
     /// Each with its ID, its file and line, and who said what under which ID.
-    pub(crate) threads: Vec<(String, String, u64, Vec<(String, String, String)>)>,
-    pub(crate) comments: Vec<(String, String, String)>,
+    pub(crate) threads: Vec<(String, String, u64, Vec<Said>)>,
+    pub(crate) comments: Vec<Said>,
     pub(crate) reviews: Vec<(String, String, String)>,
     pub(crate) set_to_merge: bool,
     pub(crate) queued: bool,

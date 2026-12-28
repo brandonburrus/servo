@@ -125,12 +125,11 @@ async fn a_question_is_taken_back() {
     let asked = tokio::spawn(async move { model.ask_owner(question()).await });
     let resolved = |wanted: bool| {
         let events = top.events();
-        let found = events.into_iter().find_map(|event| match event.payload {
+        events.into_iter().find_map(|event| match event.payload {
             EventPayload::QuestionRequested { .. } if !wanted => Some(None),
             EventPayload::QuestionResolved { outcome, .. } if wanted => Some(Some(outcome)),
             _ => None,
-        });
-        found
+        })
     };
     eventually(|| resolved(false)).await;
     asked.abort();

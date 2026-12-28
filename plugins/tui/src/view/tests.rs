@@ -4928,7 +4928,7 @@ fn an_adornment_that_lists_things_counts_what_it_leaves_out() {
     let frame = probe_at(&screen, 100, 24);
     let (x, y) = frame.find("#301");
     assert_eq!(frame.hue(x, y), hue(Role::GithubOpen));
-    let first = &frame.styles[y as usize * frame.width + x as usize];
+    let first = &frame.styles[y * frame.width + x];
     assert!(first.add_modifier.contains(Modifier::UNDERLINED));
 }
 
@@ -7802,7 +7802,6 @@ fn owner_question(text: &str, title: Option<&str>, choices: &[&str], multiple: b
         choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
         false,
-        servo_agent_sdk::QuestionLook::default(),
     )
 }
 

@@ -68,7 +68,8 @@ fn a_job_that_ran_again_counts_once() {
 async fn it_waits_for_the_first_thing_in_the_way() {
     let world = World::new();
     world.opened(312, "retry");
-    let cases: [(fn(&mut Fake), Option<&str>); 12] = [
+    type Case = (fn(&mut Fake), Option<&'static str>);
+    let cases: [Case; 12] = [
         (|_| {}, None),
         (
             |pull| pull.mergeable = "CONFLICTING",
@@ -170,7 +171,7 @@ fn the_method_is_one_that_the_repository_allows() {
 
 #[test]
 fn a_line_draws_as_itself() {
-    assert_eq!(line("a\n b\u{202e}c", 100).contains('\n'), false);
+    assert!(!line("a\n b\u{202e}c", 100).contains('\n'));
     assert_eq!(line("abcdef", 4), "abc…");
     assert_eq!(short("0123456789"), "0123456");
     assert_eq!(short("é"), "é");

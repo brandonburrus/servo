@@ -141,9 +141,9 @@ async fn several_are_offered_with_the_current_one_picked() {
         ..Settings::NOTHING
     };
     assert_eq!(on(&world), [(312, one), (320, one)]);
-    let questions = screen.questions.lock().unwrap();
-    assert_eq!(questions[0].path, ["Auto-Merge", "Which pull requests?"]);
-    let items: Vec<(String, bool, String)> = questions[0]
+    let asked = std::mem::take(&mut *screen.questions.lock().unwrap());
+    assert_eq!(asked[0].path, ["Auto-Merge", "Which pull requests?"]);
+    let items: Vec<(String, bool, String)> = asked[0]
         .form
         .as_ref()
         .expect("a form")
@@ -160,7 +160,6 @@ async fn several_are_offered_with_the_current_one_picked() {
             row("#312", true, "the current branch"),
         ]
     );
-    drop(questions);
 
     // Where no page can be shown, it has to be typed.
     let plain = Screen {

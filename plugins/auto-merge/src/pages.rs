@@ -292,6 +292,7 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
         }
         for (at, fix) in followed.fixes.iter().enumerate() {
             let causes: Vec<String> = fix.causes.iter().map(Cause::says).collect();
+            let causes = causes.join(", ");
             let (id, message) = match fix.commits.first() {
                 Some((id, message)) => (id.clone(), message.clone()),
                 None if fix.over => (String::new(), "No commit".to_owned()),
@@ -312,7 +313,12 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
                 format!("fix-{at}"),
                 text,
                 mark,
-                causes.join(", "),
+                // A narrow row has room for one of them, and the commit says more.
+                if fix.commits.is_empty() {
+                    causes
+                } else {
+                    String::new()
+                },
                 parts,
             ));
         }
