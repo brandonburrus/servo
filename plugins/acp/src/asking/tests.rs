@@ -284,6 +284,23 @@ fn a_question_without_choices_takes_words() {
 }
 
 #[test]
+fn a_question_can_warn_and_take_nothing_but_a_choice() {
+    let mut asked = QuestionBlock::new("q".into(), "c".into(), "Merge it?");
+    asked.choices = vec!["Merge".to_owned(), "Not now".to_owned()];
+    asked.look.warning = Some("A check was skipped".to_owned());
+    asked.look.only_choices = true;
+    let form = question(&asked);
+    assert_eq!(form.message, "A check was skipped\n\nMerge it?");
+    assert!(form.schema["properties"].get("answer").is_none());
+    let reply = replied(&asked, filled(json!({"choice": "Merge", "answer": "but"})));
+    let merge = QuestionReply::AnsweredChoices {
+        choices: vec!["Merge".to_owned()],
+        context: None,
+    };
+    assert_eq!(reply, merge);
+}
+
+#[test]
 fn a_question_with_choices_takes_only_those() {
     let mut asked = QuestionBlock::new("q".into(), "c".into(), "Which?");
     asked.choices = vec!["red".to_owned(), "blue".to_owned()];

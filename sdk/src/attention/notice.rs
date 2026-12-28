@@ -119,8 +119,9 @@ impl OwnerNotice {
 
     /// The notification `payload` is worth, if it is one that wants the owner's attention.
     ///
-    /// Work that ended is worth one when an agent ran or it took `min_work`. A kind this
-    /// build does not know is worth none.
+    /// Work that ended is worth one when an agent ran or it took `min_work`, or when it says
+    /// nothing of either, as [news](crate::OwnerNews) does. A kind this build does not know
+    /// is worth none.
     #[must_use]
     pub fn of(payload: &TransientPayload, min_work: Duration) -> Option<Self> {
         let TransientPayload::Attention {
@@ -135,7 +136,8 @@ impl OwnerNotice {
         let worth = match kind {
             AttentionKind::NeedsYou | AttentionKind::Error => true,
             AttentionKind::Finished => {
-                agents.is_some_and(|agents| agents > 0)
+                (agents.is_none() && work_ms.is_none())
+                    || agents.is_some_and(|agents| agents > 0)
                     || work_ms.is_some_and(|took| Duration::from_millis(took) >= min_work)
             }
             AttentionKind::Other(_) => false,

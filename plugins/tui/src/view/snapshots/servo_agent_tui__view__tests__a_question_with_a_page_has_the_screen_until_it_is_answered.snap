@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&view, 80, 24)"
+---
+ ~/src/servo ⤷ agents/tui-visual-design
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ Proposed automation › triage                                               │
+ │ ────────────────────────────────────────────────────────────────────────── │
+ │ Tell me which new issues need me                                           │
+ │                                                                            │
+ │ When ───────────────────────────────────────────────────────────────────── │
+ │ Runs         Monday to Friday at 09:00                                     │
+ │ Next         Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00                  │
+ │                                                                            │
+ │ Task ───────────────────────────────────────────────────────────────────── │
+ │ Look at the issues that were opened since yesterday.                       │
+ │                                                                            │
+ │ What it may do ─────────────────────────────────────────────────────────── │
+ │ Folder       ~/servo                                                       │
+ │ Commands     Runs every command without asking                             │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │ ────────────────────────────────────────────────────────────────────────── │
+ │  Save and turn on    Save    No                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+ Sonnet 5                            ↑↓ Scroll  ←→ Choose  Enter Answer  Esc No

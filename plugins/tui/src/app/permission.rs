@@ -799,7 +799,7 @@ impl App {
 }
 
 pub(crate) mod glob;
-pub(super) mod spell;
+pub(crate) mod spell;
 
 #[cfg(test)]
 pub(crate) mod tests;

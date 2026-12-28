@@ -33,6 +33,8 @@ pub(crate) enum Value {
     Package,
     /// A worktree Servo made.
     Worktree,
+    /// One of the owner's automations.
+    Automation,
     /// The name of a stored secret.
     Secret,
     /// A key the user config file sets.

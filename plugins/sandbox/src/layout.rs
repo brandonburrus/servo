@@ -3,10 +3,10 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, EDITOR_SETTINGS_FILE, Error, ExecutorContext, HOME_PROTECTED, LOCK_FILE,
-    LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE,
-    WORKTREES_DIR, follow_links, lock_beside,
+    CONFIG_FILE, EDITOR_SETTINGS_FILE, Error, ExecutorContext, HOME_PROTECTED,
+    HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, Result,
+    SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR,
+    SESSIONS_DIR, TURN_LOCK_FILE, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The files of a project that can name programs to start outside the sandbox: Servo's own, and
@@ -417,6 +417,13 @@ impl Layout {
                 let path = session.join(name);
                 write_denied.push(path.clone());
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
+            }
+        }
+        if let Some(home) = &context.home {
+            for relative in HOME_WRITE_PROTECTED {
+                let path = follow(&home.join(relative));
+                push_entry_with_ancestors(&mut write_denied_entries, &path);
+                write_denied.push(path);
             }
         }
         for path in protected.iter().chain(&lock_folders).chain(&config_locks) {

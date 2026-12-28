@@ -8,6 +8,7 @@ mod answer;
 mod app;
 mod args;
 mod assemble;
+mod automation;
 mod bare_hooks;
 mod blocking;
 mod changelog;
@@ -344,6 +345,12 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Automation(automation_args) => {
+            match automation::run(automation_args, verb, &overrides) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Worktree(worktree_args) => {
             match worktree_cmd::run(worktree_args, verb, &overrides) {
                 Ok(code) => ExitCode::from(code),
@@ -409,6 +416,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             }
         }
         Command::Plugin(PluginArgs::Add(asked)) => match packages::add(&asked) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Plugin(PluginArgs::Update(asked)) => match packages::update::run(&asked) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -803,6 +814,13 @@ fn surface(
     start.presentation = manager::presentation_of(&tui);
     style::adopt(&tui.theme);
     start.theme = tui.theme;
+    if chosen
+        .commands
+        .iter()
+        .any(|entry| entry.command().name() == "automation")
+    {
+        start.news = automation::news();
+    }
     // The commands go in before the surface can accept a typed line, so a
     // `/name` line always has somewhere to go.
     chosen.frontend.install(chosen.commands.clone());

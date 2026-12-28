@@ -27,6 +27,7 @@ fn start() -> Start {
         permissions: Some(PermissionMode::Manual),
         effort: Some(ReasoningEffort::parse("high").expect("a level")),
         run: None,
+        program: Some("/opt/servo".into()),
     }
 }
 

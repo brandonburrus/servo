@@ -22,6 +22,7 @@ use servo_agent_core::{
 use servo_agent_core::{ConfigDiagnosisSettings, ProviderDiagnosis, ResolvedModel};
 
 use crate::args::Fail;
+use crate::automation::service::Service;
 use crate::memory;
 use crate::storage::{Health, counted, size};
 use crate::update::daily::Looked;
@@ -1408,6 +1409,78 @@ pub(crate) fn storage_check(probe: Option<Result<Health, Fail>>) -> CheckResult 
         );
     }
     check("storage", Status::Pass, line + &memory, None, data)
+}
+
+/// The background service of the automations, when there is or should be one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AutomationsProbe {
+    /// Whether an automation is on, or why that is not known.
+    pub(crate) on: Result<bool, String>,
+    /// The `servo` that the installed service starts, and whether it is still there.
+    pub(crate) program: Option<(PathBuf, bool)>,
+    /// Whether the service runs, when the system says it.
+    pub(crate) runs: Option<bool>,
+}
+
+pub(crate) fn automations_probe() -> Option<AutomationsProbe> {
+    let service = Service::of_this_home().ok()?;
+    let program = service.installed().map(|program| {
+        let there = program.is_file();
+        (program, there)
+    });
+    Some(AutomationsProbe {
+        on: crate::automation::any_on(),
+        runs: program.is_some().then(|| service.runs()).flatten(),
+        program,
+    })
+}
+
+/// `automations`: whether the service that starts them runs. There is nothing to say while
+/// none is on and no service is installed.
+pub(crate) fn automations_check(probe: Option<AutomationsProbe>) -> Option<CheckResult> {
+    let AutomationsProbe { on, program, runs } = probe?;
+    if on == Ok(false) && program.is_none() {
+        return None;
+    }
+    let data = json!({
+        "any_on": on.as_ref().ok(),
+        "program": program.as_ref().map(|(program, _)| program.display().to_string()),
+        "program_exists": program.as_ref().map(|(_, there)| there),
+        "running": runs,
+    });
+    let again = "turn one of your automations off and on again, which installs the service anew";
+    let (status, line, hint) = match (on, program) {
+        (Err(why), _) => (Status::Warn, why, Some("servo automation ls says more")),
+        (_, Some((program, false))) => (
+            Status::Warn,
+            format!(
+                "the service of your automations starts {}, which is gone, so none of them runs",
+                program.display()
+            ),
+            Some(again),
+        ),
+        (Ok(true), None) => (
+            Status::Warn,
+            "an automation is on, and the service that starts it is not installed".to_owned(),
+            Some(again),
+        ),
+        (Ok(true), _) if runs == Some(false) => (
+            Status::Warn,
+            "an automation is on, and the service that starts it does not run".to_owned(),
+            Some(again),
+        ),
+        (Ok(true), _) if runs.is_none() => (
+            Status::Warn,
+            "it is not known whether the service that starts your automations runs".to_owned(),
+            None,
+        ),
+        _ => (
+            Status::Pass,
+            "the service that starts your automations is installed".to_owned(),
+            None,
+        ),
+    };
+    Some(check("automations", status, line, hint, data))
 }
 
 /// `log`: the active log file's path, size, and next rotation, without creating

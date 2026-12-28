@@ -167,6 +167,7 @@ pub(crate) fn blank(start: &FrontendStart, keymap: Keymap, history: History) -> 
         None => Ahead::Answer(None),
     });
     app.notice = start.notice.clone();
+    app.news = start.news.clone();
     // `--prompt` is a line sent before anything else could be typed, so it waits like one.
     // It takes the attached files with it, as it would have typed behind them, but a
     // command carries none, so they stay for the next line.

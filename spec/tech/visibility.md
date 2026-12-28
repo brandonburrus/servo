@@ -310,7 +310,8 @@ while no terminal shows its session, so the owner is told of a thing once. `meth
 - **Nothing for what the owner did**: an interrupted turn, a stopped agent, or a command typed
   with `!`.
 - **What it says:** the session's title, and one fixed line: `Needs you: permission`,
-  `Needs you: question`, `Needs you: keychain`, `Stopped: error`, or `Finished in 4m 12s`. A
+  `Needs you: question`, `Needs you: keychain`, `Needs you: Auto-Merge is paused`, `Stopped: error`, `Finished in 4m 12s`, or
+  `Auto-Merge merged a pull request`. A
   sandbox rerun counts as permission. It can show on a locked screen, so it never holds a command, a
   question, or an answer. The title is redacted, has control and invisible characters removed, and is
   cut to 80 characters.

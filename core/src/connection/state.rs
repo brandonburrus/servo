@@ -175,6 +175,7 @@ impl Surfaces {
         let adornments = adornments
             .iter()
             .filter_map(|adornment| {
+                adornment.shown(session);
                 let spans = adornment.render(&env).filter(|spans| !spans.is_empty())?;
                 Some(Adornment::new(
                     adornment.id(),

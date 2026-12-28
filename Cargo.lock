@@ -3834,6 +3834,8 @@ dependencies = [
  "servo-agent-core",
  "servo-agent-plugin-acp",
  "servo-agent-plugin-agents",
+ "servo-agent-plugin-auto-merge",
+ "servo-agent-plugin-automations",
  "servo-agent-plugin-btw",
  "servo-agent-plugin-budgeting",
  "servo-agent-plugin-checkpoints",
@@ -3883,6 +3885,7 @@ dependencies = [
  "opentelemetry_sdk",
  "proptest",
  "pulldown-cmark",
+ "regex",
  "reqwest 0.12.28",
  "serde",
  "serde-saphyr",
@@ -3959,10 +3962,33 @@ dependencies = [
 [[package]]
 name = "servo-agent-plugin-auto-merge"
 version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "servo-agent-plugin-automations"
 version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "insta",
+ "jiff 1.1.1",
+ "proptest",
+ "schemars 1.2.3",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "servo-agent-plugin-btw"

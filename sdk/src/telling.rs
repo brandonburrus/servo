@@ -479,6 +479,7 @@ pub fn wake_caption(trigger: &WakeTrigger) -> String {
         WakeTrigger::JobOutput { job } => {
             format!("Servo activated from the output of background job {job}")
         }
+        WakeTrigger::Plugin { cause, .. } => format!("Servo activated from {cause}"),
         _ => "Servo activated".to_owned(),
     }
 }

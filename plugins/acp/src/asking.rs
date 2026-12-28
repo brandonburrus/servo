@@ -378,12 +378,25 @@ pub(crate) struct Form {
     pub(crate) schema: Value,
 }
 
+/// Where to answer a question that comes with a page.
+pub(crate) fn elsewhere(asked: &QuestionBlock, session: &str) -> String {
+    let resume = code(&format!("servo session resume {session}"));
+    format!(
+        "Servo waits for an answer that takes a terminal, because there is a page to read \
+         first: {} Run {resume} there to answer it, or cancel this turn.",
+        plain(&asked.question)
+    )
+}
+
 pub(crate) fn question(asked: &QuestionBlock) -> Form {
-    let question = spelled(&asked.question);
-    let message = match &asked.title {
-        Some(title) => format!("{}\n\n{question}", spelled(title)),
-        None => question,
-    };
+    let said = [&asked.title, &asked.look.warning];
+    let mut message: Vec<String> = said
+        .into_iter()
+        .flatten()
+        .map(|text| spelled(text))
+        .collect();
+    message.push(spelled(&asked.question));
+    let message = message.join("\n\n");
     let mut fields = Map::new();
     let mut required = Vec::new();
     if asked.choices.is_empty() {
@@ -407,10 +420,12 @@ pub(crate) fn question(asked: &QuestionBlock) -> Form {
             false => json!({"type": "string", "title": "Choice", "oneOf": offered}),
         };
         fields.insert(CHOICE.to_owned(), field);
-        fields.insert(
-            ANSWER.to_owned(),
-            json!({"type": "string", "title": "Anything to add"}),
-        );
+        if !asked.look.only_choices {
+            fields.insert(
+                ANSWER.to_owned(),
+                json!({"type": "string", "title": "Anything to add"}),
+            );
+        }
         required.push(CHOICE);
     }
     Form {
@@ -448,7 +463,7 @@ pub(crate) fn replied(asked: &QuestionBlock, answer: Option<FormAnswer>) -> Ques
     if choices.is_empty() {
         return QuestionReply::Declined;
     }
-    let context = typed.filter(|text| !text.trim().is_empty());
+    let context = typed.filter(|text| !asked.look.only_choices && !text.trim().is_empty());
     QuestionReply::AnsweredChoices {
         choices,
         context: context.map(str::to_owned),

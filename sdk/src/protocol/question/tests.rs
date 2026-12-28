@@ -11,6 +11,8 @@ fn a_question_records_the_redacted_text_and_its_call() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        look: crate::protocol::QuestionLook::default(),
+        page: None,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -41,6 +43,8 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
         choices: vec!["Lint".to_owned(), "Tests".to_owned()],
         multiple: true,
         allow_blank: false,
+        look: crate::protocol::QuestionLook::default(),
+        page: None,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -78,6 +82,8 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            look: crate::protocol::QuestionLook::default(),
+            page: None
         }
     );
 }
@@ -98,6 +104,8 @@ fn a_question_trims_metadata_and_keeps_the_question_exact() {
             choices: vec!["Lint".to_owned(), "Tests".to_owned()],
             multiple: true,
             allow_blank: false,
+            look: QuestionLook::default(),
+            page: None,
         }
     );
 }
@@ -269,4 +277,65 @@ fn a_snapshot_without_questions_starts_with_none() {
 fn an_old_log_line_still_decodes_beside_question_events() {
     let old = r#"{"seq":1,"ts":"2026-12-09T10:00:00.000Z","type":"warning","code":"truncated","message":"reply hit the token limit"}"#;
     assert!(serde_json::from_str::<crate::protocol::Event>(old).is_ok());
+}
+
+fn page() -> QuestionPage {
+    let field = QuestionLine::Field {
+        name: "Folder".to_owned(),
+        value: "~/servo".to_owned(),
+        warns: false,
+    };
+    let text = |text: &str| text.to_owned();
+    let lines = vec![
+        field,
+        QuestionLine::Text { text: text("Look") },
+        QuestionLine::Note { text: text("Note") },
+        QuestionLine::Added { text: text("new") },
+        QuestionLine::Removed { text: text("old") },
+    ];
+    let path = vec!["Proposed automation".to_owned()];
+    QuestionPage::new(path, "What for", vec![QuestionSection::new("Task", lines)])
+}
+
+#[test]
+fn a_page_needs_choices_of_which_one_is_taken() {
+    let choices = || vec!["Save".to_owned(), "No".to_owned()];
+    let asked = |many| QuestionRequest::new("Save it?").with_choices(choices(), many);
+    let paged = asked(false).with_page(page()).validate().unwrap();
+    assert_eq!(paged.page.as_deref(), Some(&page()));
+    let many = asked(true).with_page(page());
+    assert!(many.validate().is_err());
+    let open = QuestionRequest::new("Save it?").with_page(page());
+    assert!(open.validate().is_err());
+}
+
+#[test]
+fn every_text_of_a_page_can_be_changed() {
+    let mut page = page();
+    let count = page.texts_mut().map(|text| *text = "x".to_owned()).count();
+    assert_eq!(count, 9);
+    let json = serde_json::to_string(&page).unwrap();
+    for text in [
+        "Folder", "servo", "Look", "Note", "new", "old", "What for", "Proposed",
+    ] {
+        assert!(!json.contains(text), "{text} is still in {json}");
+    }
+}
+
+/// A line that a later version adds is kept as something that is missing, so that the page
+/// can say so.
+#[test]
+fn a_page_with_a_line_of_a_later_version_still_reads() {
+    let json = serde_json::json!({
+        "path": [], "about": "",
+        "sections": [{ "title": "Task", "lines": [
+            { "type": "picture", "file": "a.png" },
+            { "type": "text", "text": "Look" },
+        ]}],
+    });
+    let page: QuestionPage = serde_json::from_value(json).unwrap();
+    let look = QuestionLine::Text {
+        text: "Look".to_owned(),
+    };
+    assert_eq!(page.sections[0].lines, [QuestionLine::Unknown, look]);
 }

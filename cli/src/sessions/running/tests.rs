@@ -23,6 +23,7 @@ pub(crate) fn host(session: &str, state: HostState) -> HostRecord {
         line: None,
         agents: 0,
         surfaces: 0,
+        automation: false,
         news: None,
     }
 }

@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use servo_agent_sdk::{
-    AttentionKind, BackgroundProcesses, EventPayload, OwnerNeed, Standing, StatusContribution,
-    StopKind, StoppedBy, TransientPayload, TurnReason,
+    AttentionKind, BackgroundProcesses, EventPayload, OwnerNeed, OwnerNews, Standing,
+    StatusContribution, StopKind, StoppedBy, TransientPayload, TurnReason,
 };
 use tokio::time::Instant;
 use tokio_util::task::AbortOnDropHandle;
 
+use crate::actor::OwnWork;
 use crate::agents::AgentTable;
 use crate::background::Background;
 use crate::clock::now_ms;
@@ -186,6 +187,16 @@ impl Attention {
         });
     }
 
+    /// A plugin has something to tell.
+    pub(crate) fn news(&self, news: OwnerNews) {
+        self.say(TransientPayload::Attention {
+            kind: news.kind(),
+            line: news.line().to_owned(),
+            work_ms: None,
+            agents: None,
+        });
+    }
+
     /// A turn failed, or something stopped it that the owner has to see to.
     pub(crate) fn stopped(&self) {
         self.say(TransientPayload::Attention {
@@ -338,6 +349,8 @@ impl Busy {
 /// Follows the work of one session, and says how the session stands.
 #[derive(Clone, Default)]
 pub(crate) struct Watch {
+    /// What the session does for a plugin.
+    pub(crate) own: OwnWork,
     pub(crate) attention: Attention,
     pub(crate) background: Option<Arc<Background>>,
     pub(crate) agents: AgentTable,
@@ -373,10 +386,10 @@ impl Watch {
             .as_ref()
             .is_some_and(|background| !background.active_ids().is_empty());
         let busy = busy();
-        let finished = !waited_for && busy.turns == 0;
+        let finished = !waited_for && busy.turns == 0 && !self.own.is_asking();
         Standing::default()
             .with_finished(finished)
-            .with_empty(finished && !jobs && busy.between == 0)
+            .with_empty(finished && !jobs && busy.between == 0 && !self.own.is_held())
             .with_used(self.fanout.as_ref().is_some_and(|fanout| fanout.used()))
     }
 

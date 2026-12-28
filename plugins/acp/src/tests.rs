@@ -1116,6 +1116,26 @@ async fn a_question_without_forms_waits_for_who_can_answer() {
     );
 }
 
+/// Nobody could tell here if the page was read, so not even an editor with forms asks it.
+#[tokio::test]
+async fn a_question_with_a_page_waits_for_a_terminal() {
+    let mut talk = Talk::new(FORMS).await;
+    talk.open().await;
+    let mut asked = question();
+    asked["choices"] = json!(["Turn it on", "No"]);
+    asked["page"] = json!({"path": ["Proposed"], "about": "Nightly", "sections": []});
+    talk.block("3.0", Some("t1"), "live", asked.clone()).await;
+    talk.chat("servo session resume s1").await;
+    talk.state(json!({"surfaces": 1})).await;
+    asked["outcome"] = json!("answered");
+    talk.block("3.0", Some("t1"), "done", asked).await;
+    talk.block("4.0", Some("t1"), "done", reply("Meanwhile"))
+        .await;
+    talk.chat("Meanwhile").await;
+    assert!(!talk.servo.is_told("session.answer"));
+    assert!(!talk.editor.is_told("elicitation/create"));
+}
+
 // ---- What a turn changed ----
 
 #[tokio::test]

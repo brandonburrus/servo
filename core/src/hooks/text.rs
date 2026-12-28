@@ -37,6 +37,17 @@ impl HookText {
         })
     }
 
+    /// What the plugin `plugin` says at `event`.
+    pub(super) fn of_plugin(event: HookPoint, plugin: &str, text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty()).then(|| Self {
+            event,
+            handler: plugin.to_owned(),
+            name: plain_name(plugin),
+            text: cut(text),
+        })
+    }
+
     /// The content of its `hook.context`, which
     /// [`hook_words`](servo_agent_sdk::hook_words) reads the text from.
     pub(crate) fn framed(&self) -> String {

@@ -894,6 +894,17 @@ impl Chat {
         if self.asked.contains_key(&block) || self.unasked.contains_key(&block) {
             return;
         }
+        // Its choices count only after the owner has read a page to its end, which nothing here
+        // could tell. So it waits for a surface with pages.
+        if asked.page.is_some() {
+            let kept = Asked {
+                call: None,
+                entry: None,
+            };
+            self.asked.insert(block, kept);
+            let line = asking::elsewhere(asked, &self.id);
+            return self.line(agent, &line);
+        }
         if !agent.has_forms() {
             match self.is_alone() {
                 true => {
