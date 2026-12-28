@@ -181,7 +181,7 @@ pub use admin::{
 #[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
-    read_only_mark,
+    SKILL_PARENTS, read_only_mark,
 };
 #[cfg(feature = "plugin")]
 pub use attachment::{
@@ -313,9 +313,9 @@ pub use paths::{
     PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR,
     SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
     SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE,
-    THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE,
-    WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links, lock_beside,
-    network_denials_path, resolve_links, resolve_read_deny,
+    THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR,
+    WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
+    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{

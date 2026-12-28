@@ -10,12 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::thread;
 
 use async_trait::async_trait;
 use servo_agent_core::{
     Background, Closer, DiscardEvents, FirstNames, Held, LoadedConfig, NewSession, OpenSession,
-    ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError, StoredLog,
-    TuiConfig,
+    PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError,
+    StoredLog, TuiConfig,
 };
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
@@ -104,6 +105,8 @@ struct Inner {
     /// The walk that the first session was opened with, until the surface has asked what to
     /// call the models it shows beside that session.
     names_walk: Mutex<ProjectWalk>,
+    /// The search of the project that startup left to do, until a session is ready.
+    search: Mutex<Option<PendingSearch>>,
     /// Where the surface's session settings come from, once startup has found that a
     /// session to bring back is stored somewhere other than here.
     cwd: OnceLock<PathBuf>,
@@ -334,6 +337,7 @@ impl Manager {
                 startup_load: Mutex::new(None),
                 walk: Mutex::default(),
                 names_walk: Mutex::default(),
+                search: Mutex::default(),
                 cwd: OnceLock::new(),
                 leftovers: OnceLock::new(),
                 swept: OnceLock::new(),
@@ -397,6 +401,25 @@ impl Manager {
     /// The session the command line asked for was opened, by a host in this one's place.
     pub(crate) fn note_opened(&self) {
         let _ = self.inner.opened.set(());
+        self.finish_search();
+    }
+
+    /// Search the project for what startup did not look for, now that a session is ready.
+    ///
+    /// On a thread of its own, because leaving servo waits for the ones of the runtime. A
+    /// search that is cut short has the next start make it.
+    fn finish_search(&self) {
+        if let Some(search) = self.search().take() {
+            let thread = thread::Builder::new().name("servo-trust-search".to_owned());
+            let _ = thread.spawn(move || search.finish());
+        }
+    }
+
+    fn search(&self) -> MutexGuard<'_, Option<PendingSearch>> {
+        self.inner
+            .search
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// Whether this manager ever opened a session, or noted that one was opened.
@@ -436,7 +459,7 @@ impl Manager {
             ProjectConfigPolicy::RequireTrust,
             self.given(),
         )
-        .and_then(|sources| self.settle_project(&sources))
+        .and_then(|sources| self.settle_project(&sources.of_a_start()))
         .map_err(|fail| self.unsettled(fail))
     }
 
@@ -529,6 +552,7 @@ impl Manager {
             plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
                 .map_err(app::fail_plugin)?;
         self.projects().treat_all(config.sources().project_config);
+        *self.search() = config.sources().pending_search();
         let answer = StartupAnswer::proceed()
             .with_warnings(warning.into_iter().collect())
             .with_commands(Some(plugins::commands(&plugins)))
@@ -759,7 +783,7 @@ impl Manager {
         if let Some(refresh) = refresh {
             self.keep_refresh(refresh);
         }
-        let _ = self.inner.opened.set(());
+        self.note_opened();
         let background = session
             .background()
             .map_or_else(Weak::new, |background| Arc::downgrade(&background));
