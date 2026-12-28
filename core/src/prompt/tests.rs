@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::Redactor as _;
 use servo_agent_sdk::{PromptBlock, Registry};
 
+use super::changes::difference;
 use super::*;
 
 fn env() -> PromptEnv {
@@ -310,6 +311,11 @@ async fn output_instructions_of_the_users_own_take_the_place_of_the_closing_line
         Some(&(CORE_OUTPUT_INSTRUCTIONS, "Answer in rhymes."))
     );
     assert_eq!(own.base_tokens(), nothing.base_tokens());
+    let known = own.layout().expect("rendered here").parts;
+    let gone = difference(&known, nothing.pieces().expect("rendered here"));
+    let gone = gone.expect("they no longer apply").text;
+    assert!(gone.contains("begins \"Answer in rhymes.\""), "{gone}");
+    assert_eq!(default.pieces(), nothing.pieces());
     for prompt in [&default, &own, &nothing] {
         let bytes: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
         assert_eq!(bytes, prompt.text().len());

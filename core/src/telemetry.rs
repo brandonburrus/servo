@@ -1062,7 +1062,7 @@ impl SessionTrace {
                     }
                 }
             }
-            EventPayload::ReasoningChanged { .. } => {
+            EventPayload::ReasoningChanged { .. } | EventPayload::PromptRenewed { .. } => {
                 if let Some(session) = &self.session {
                     session.span.add_event(observed.name, attrs);
                 }

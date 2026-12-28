@@ -7,15 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Allowance, AllowedBy, Command, CommandGlob, PermissionCause, PermissionItem, PermissionMode,
-    PermissionVerdict,
+    Allowance, AllowedBy, Command, CommandGlob, PermissionAccess, PermissionCause, PermissionItem,
+    PermissionMode, PermissionVerdict,
 };
 
 use super::builtins::BUILTINS;
 use super::entries::{Entries, Name};
 use super::files;
 use super::git;
-use super::line::{LineCommand, LineInput, Reading, Word};
+use super::harmful::{self, Harm, harm};
+use super::line::{LineCommand, LineInput, Reading, Text, Word};
 use super::links::Links;
 use super::plain;
 use super::policy::{Allowed, Policy};
@@ -299,6 +300,7 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
             }
         }
     }
+    check.harmful_line(&mut examined);
     examined
         .items
         .extend(files::check(reading, policy, around, &links));
@@ -542,6 +544,12 @@ impl Check<'_> {
         if let Some(denied) = entry(PermissionVerdict::Deny) {
             return Some(denied);
         }
+        if let Some(refused) = self.harmful(command, words) {
+            return Some((
+                PermissionVerdict::Deny,
+                PermissionCause::guard(refused.reason()),
+            ));
+        }
         if policy.answers.iter().any(
             |answer| matches!(answer, Allowed::Command(glob) if self.covers(glob, command, words)),
         ) {
@@ -556,6 +564,67 @@ impl Check<'_> {
             .any(|rule| self.covers(&rule.glob, command, words));
         (!allowed && policy.mode != PermissionMode::All)
             .then(|| (PermissionVerdict::Ask, mode_cause(policy)))
+    }
+
+    /// What Servo refuses a command for by itself. An entry of the owner's, or an answer,
+    /// takes that back when its own words name the harm: `sudo` does for any `sudo`,
+    /// and `rm` says nothing about `rm -rf /`.
+    fn harmful(&self, command: &LineCommand, words: &[Option<String>]) -> Option<Harm> {
+        let home = self.around.home.as_deref();
+        let harmful = harm(command, home)?;
+        let names_it = |glob: &CommandGlob| {
+            let words = glob.as_str().split(' ');
+            let written = LineCommand {
+                words: words
+                    .map(|word| Word::new(Text::Known(word.to_owned()), None))
+                    .collect(),
+                ..command.clone()
+            };
+            harm(&written, home) == Some(harmful)
+        };
+        let by_entry = self.policy.commands.iter().any(|rule| {
+            !rule.from_project
+                && match rule.verdict {
+                    PermissionVerdict::Allow => self.covers(&rule.glob, command, words),
+                    _ => rule.glob.touches(words),
+                }
+                && names_it(&rule.glob)
+        });
+        let by_answer = || {
+            self.policy.answers.iter().any(|answer| {
+                matches!(answer, Allowed::Command(glob)
+                    if self.covers(glob, command, words) && names_it(glob))
+            })
+        };
+        (!by_entry && !by_answer()).then_some(harmful)
+    }
+
+    /// Refuse what is harmful about the line itself and not about a command on it.
+    fn harmful_line(&self, examined: &mut Examined) {
+        if let Some(function) = &self.reading.copies_itself {
+            examined.items.push(PermissionItem::command(
+                vec![Some(function.clone())],
+                PermissionVerdict::Deny,
+                PermissionCause::guard(Harm::Copies.reason()),
+            ));
+        }
+        for redirect in &self.reading.redirects {
+            if redirect.access == PermissionAccess::Write
+                && harmful::overwrites(redirect)
+                && !files::allows_device(self.policy, self.around, redirect.target.known())
+            {
+                let mut item = PermissionItem::file(
+                    redirect.target.lead(),
+                    redirect.access,
+                    PermissionVerdict::Deny,
+                    PermissionCause::guard(Harm::Disk.reason()),
+                );
+                if let Some((start, end)) = redirect.target.at {
+                    item = item.at(start, end);
+                }
+                examined.items.push(item);
+            }
+        }
     }
 
     /// What lets a command run that nothing stands against.

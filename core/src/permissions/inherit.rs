@@ -39,6 +39,9 @@ pub(crate) struct InheritedEntry {
     pub(crate) verdict: PermissionVerdict,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<String>,
+    /// A project's file holds it, so it can only tighten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_project: bool,
 }
 
 /// What decides the calling session's commands.

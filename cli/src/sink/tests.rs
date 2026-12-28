@@ -38,6 +38,7 @@ fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
         closed: false,
         main: None,
         lost: Lost::default(),
+        screen: None,
     }
 }
 
@@ -251,6 +252,7 @@ fn an_answer_is_drawn_after_the_output_queued_before_it() {
         closed: false,
         main: None,
         lost: Lost::default(),
+        screen: None,
     };
     let (jobs, queue) = channel();
     jobs.send(Job::Event(Box::new(printed("what the command said"))))
@@ -1451,6 +1453,7 @@ fn a_line_of_the_log_that_was_not_written_is_remembered() {
             closed: false,
             main: None,
             lost: Arc::clone(&lost),
+            screen: None,
         };
         writer.event(&piece("hello"));
         drop(writer);
@@ -1517,4 +1520,98 @@ fn a_command_in_a_named_shell_says_which() {
     ));
     let text = String::from_utf8(out.out).expect("the block is text");
     assert!(text.contains("> [py] cd api\n> pytest\n"), "{text:?}");
+}
+
+#[cfg(feature = "tui")]
+type Buffered = Writer<Vec<u8>, Vec<u8>, Vec<u8>>;
+
+/// A run on a terminal, whose answer goes to a file or to the same terminal.
+#[cfg(feature = "tui")]
+fn on_a_terminal(answer_too: bool) -> (Buffered, Shared) {
+    let window = Shared::default();
+    let stream = || Box::new(window.clone()) as Box<dyn Write + Send>;
+    let look = servo_agent_tui::RunLook {
+        palette: Palette::none(),
+        commands: CommandLevel::Command,
+        thinking: servo_agent_sdk::ThinkingVerbosity::Line,
+        quiet: false,
+        max_width: None,
+    };
+    let streams = servo_agent_tui::RunStreams {
+        work: Some(stream()),
+        answer: answer_too.then(stream),
+        size: Box::new(|| Some((80, 40))),
+    };
+    let mut writer = writer(Mode::Human {
+        quiet: false,
+        commands: CommandLevel::Command,
+    });
+    writer.screen = Some(super::Screen::new(look, streams));
+    (writer, window)
+}
+
+#[cfg(feature = "tui")]
+fn shown(window: &Shared) -> String {
+    let log = window.0.lock().expect("the log is not poisoned");
+    String::from_utf8_lossy(&log).into_owned()
+}
+
+/// The terminal shows the work, and a file gets the words as the model wrote them.
+#[cfg(feature = "tui")]
+#[test]
+fn a_run_on_a_terminal_leaves_a_redirected_answer_as_the_model_wrote_it() {
+    let (mut writer, window) = on_a_terminal(false);
+    writer.event(&started());
+    writer.event(&printed("hi from bash\n"));
+    writer.event(&delta("so **bold**"));
+    writer.answer("so **bold**");
+    writer.job(Job::End);
+    assert_eq!(writer.answer, b"so **bold**\n".to_vec());
+    assert!(writer.out.is_empty(), "nothing is said twice");
+    let shown = shown(&window);
+    assert!(shown.contains("$ Print a line"), "{shown}");
+    assert!(shown.contains("↳ echo hi from bash"), "{shown}");
+    assert!(!shown.contains("bold"), "{shown}");
+}
+
+/// An answer on the terminal is formatted there and written nowhere else, and what the sink
+/// or the command line has to say is on the screen with it.
+#[cfg(feature = "tui")]
+#[test]
+fn a_run_on_a_terminal_draws_its_answer_and_what_is_said() {
+    let (mut writer, window) = on_a_terminal(true);
+    writer.event(&delta("so **bold**"));
+    writer.job(Job::Say("Error: no network".to_owned()));
+    writer.answer("so **bold**");
+    writer.job(Job::Cost(std::collections::BTreeMap::new()));
+    let (ack, _settled) = std::sync::mpsc::sync_channel(1);
+    writer.job(Job::Flush(ack));
+    assert!(writer.answer.is_empty(), "the screen has the answer");
+    let shown = shown(&window);
+    assert!(shown.contains("\x1b[1mbold\x1b[0m"), "{shown}");
+    assert!(shown.contains("▲ Error: no network"), "{shown}");
+}
+
+/// What only the sink words, such as a failure of the endpoint, takes the marks of the screen.
+#[cfg(feature = "tui")]
+#[test]
+fn a_failure_the_sink_words_is_said_on_the_screen() {
+    let (mut writer, window) = on_a_terminal(true);
+    writer.event(&Event::committed(
+        7,
+        "2026-01-01T00:00:00Z",
+        CommittedPayload::ModelError {
+            req_id: ReqId::from("r"),
+            error_kind: ErrorKind::new(ErrorKind::STREAM),
+            status: None,
+            message: "cut off".to_owned(),
+        },
+    ));
+    writer.job(Job::End);
+    assert!(writer.out.is_empty(), "nothing is said beside the screen");
+    let shown = shown(&window);
+    assert!(
+        shown.contains("▲ Error: ") && shown.contains("cut off"),
+        "{shown}"
+    );
 }

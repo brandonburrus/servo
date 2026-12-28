@@ -2,8 +2,8 @@
 
 use servo_agent_sdk::{
     AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, HookPoint,
-    InspectedStep, ModelNames, PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal,
-    display_safe, format_usd,
+    InspectedStep, ModelNames, PermissionDecision, PromptPart, ReqId, ReviewResult, StepKind,
+    Withdrawal, display_safe, format_usd,
 };
 use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
@@ -291,6 +291,9 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
     match &own.payload {
         EventPayload::SessionResumed { .. } => Told::new("The session was resumed"),
         EventPayload::SessionReloaded { .. } => Told::new("Plugins and config were loaded again"),
+        EventPayload::PromptRenewed { .. } => {
+            Told::new("The system prompt was written again, with its changes in it")
+        }
         EventPayload::SessionMoved { to, .. } => Told::new(format!("Moved to {to}")),
         EventPayload::ForkTaken { to, files, .. } => Told::new(match files.len() {
             1 => format!("1 file was taken into {to}"),
@@ -457,6 +460,11 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
             }
             // What goes to the model beside a message does not make it Servo's.
             EventPayload::DeveloperMessage { quiet: true, .. } if said.yours => {}
+            EventPayload::DeveloperMessage { prompt_changes, .. } if !prompt_changes.is_empty() => {
+                "Servo told the agent what changed".clone_into(&mut said.title);
+                said.text = changed(prompt_changes);
+                said.mark = BrowserCell::new("↵", Role::Dim);
+            }
             EventPayload::DeveloperMessage { .. } => {
                 "Servo told the agent".clone_into(&mut said.title);
                 said.mark = BrowserCell::new("↵", Role::Dim);
@@ -487,6 +495,25 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
         }
     }
     said
+}
+
+/// The names of what a message says has changed in the system prompt.
+fn changed(parts: &[PromptPart]) -> String {
+    let named = parts.iter().filter(|part| part.kind.is_some());
+    let mut names: Vec<String> = named
+        .map(|part| match part.hash {
+            Some(_) => display_safe(&part.name).into_owned(),
+            None => format!("{} (removed)", display_safe(&part.name)),
+        })
+        .collect();
+    if names.is_empty() {
+        names.extend(
+            parts
+                .iter()
+                .map(|part| display_safe(&part.name).into_owned()),
+        );
+    }
+    names.join(", ")
 }
 
 /// How an agent ended, and whether that is a problem.

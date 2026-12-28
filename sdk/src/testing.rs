@@ -635,6 +635,7 @@ impl FakeSession {
             seq,
             "2026-01-01T00:00:00.000Z",
             CommittedPayload::SessionCreated {
+                system_prompt_layout: None,
                 schema_version: crate::protocol::EVENT_SCHEMA_VERSION,
                 session_id: self.id.clone(),
                 parent_id: None,

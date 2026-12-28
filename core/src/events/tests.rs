@@ -1833,6 +1833,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         ),
         (
             CommittedPayload::SessionReloaded {
+                system_prompt_layout: None,
                 system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
                 plugins: Vec::new(),

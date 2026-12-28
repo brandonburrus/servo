@@ -26,6 +26,9 @@ With no model configured, Servo leads you through setting one up:
 3. **Wait for the check.** Servo asks the provider for its list of models, which costs
    nothing and shows whether the key works.
 4. **Choose a model.** New sessions start on it from now on.
+5. **Choose who checks commands.** Before a command that could change something runs, a second
+   model [reviews it](/docs/use/auto-review/). Servo recommends a small, cheap model of the same
+   provider. You can also have Servo ask you each time, or run everything without a check.
 
 Servo writes your choices to `~/.servo/config.json`, and your session opens on the new
 model. Nothing is written before the last step. `Esc` goes back one step.
@@ -43,7 +46,7 @@ A reply confirms that the provider, the key, and the model all work.
 
 ## Add another provider
 
-Run `/provider add` in a session. It opens the same steps, then asks whether to use the new
+Run `/provider add` in a session. It opens the first four steps, then asks whether to use the new
 model now, for new sessions too, or not yet.
 
 <Prompt>
@@ -63,7 +66,7 @@ copilot login
 ```
 
 Then run `/provider add` and choose **Copilot**. The models your plan includes appear in
-the last step, with Copilot Fusion as **Fusion**. [Choosing a Model](/docs/use/models/#use-copilot-fusion)
+the list of models, with Copilot Fusion as **Fusion**. [Choosing a Model](/docs/use/models/#use-copilot-fusion)
 says what Fusion does and how to choose its tier.
 
 ## Use a provider that is not listed
@@ -98,6 +101,8 @@ preset and where its key is:
   "model": {
     "default": "anthropic/claude-opus-5-6"
   },
+  // Who decides about commands: "auto" (a model, the default), "manual" (you), or "all" (nobody).
+  "permissions": { "mode": "auto" },
   "providers": {
     // The part before the / in "anthropic/claude-opus-5-6".
     "anthropic": {

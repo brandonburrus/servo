@@ -261,3 +261,58 @@ fn a_decision_model_holds_no_conversation() {
     let place = place(&json!({"model": {"default": "main/big"}}), None);
     load(&place.sources, Some("jev/jev-1.13")).expect_err("nor by -m");
 }
+
+/// Nobody named a reviewer, so the provider's small model does it for the one that sessions
+/// start on, whatever chose that.
+#[test]
+fn the_small_model_of_the_provider_reviews_when_nobody_names_one() {
+    let of = |provider: Value, model: Value| {
+        let mut user = json!({"model": model});
+        user["providers"] = json!({"mine": provider});
+        place(&user, None)
+    };
+    let anthropic = json!({"preset": "anthropic", "api_key_env": "K"});
+    let small = pair("mine/claude-haiku-5-5", CHOSEN_BY_SERVO);
+
+    let own = of(
+        anthropic.clone(),
+        json!({"default": "mine/claude-opus-5-6"}),
+    );
+    assert_eq!(reviewer(&own.sources), small);
+    let config = load(&own.sources, None).expect("loads");
+    let main = config.reviewer.and_then(|reviewer| reviewer.stands_in_for);
+    assert_eq!(main.expect("the main one").id, "claude-opus-5-6");
+    let flag = own
+        .sources
+        .clone()
+        .with_override(Override::model_flag("mine/claude-sonnet-5-6"));
+    assert_eq!(reviewer(&flag), small);
+
+    // A role names a model for this, and the small one needs no other.
+    let named = of(
+        anthropic.clone(),
+        json!({"default": "mine/claude-opus-5-6", "decision": "mine/claude-sonnet-5-6"}),
+    );
+    assert_eq!(
+        reviewer(&named.sources),
+        pair("mine/claude-sonnet-5-6", "model.decision")
+    );
+    let small_already = of(anthropic, json!({"default": "mine/claude-haiku-5-5"}));
+    assert_eq!(
+        reviewer(&small_already.sources),
+        pair("mine/claude-haiku-5-5", "model.default")
+    );
+
+    // What serves the provider somewhere else may not have it.
+    let moved = own
+        .sources
+        .clone()
+        .with_env("SERVO_BASE_URL", "https://proxy.test/v1");
+    let big = pair("mine/claude-opus-5-6", "model.default");
+    assert_eq!(reviewer(&moved), big);
+    let proxied = json!({
+        "preset": "anthropic", "api_key_env": "K", "base_url": "https://proxy.test/v1",
+    });
+    let proxied = of(proxied, json!({"default": "mine/claude-opus-5-6"}));
+    assert_eq!(reviewer(&proxied.sources), big);
+}

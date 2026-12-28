@@ -153,7 +153,7 @@ The same settings apply as for `chat_completions`, with these differences:
 - `capabilities.system_role` and `capabilities.reasoning.echo` do nothing.
 
 Claude rejects its own earlier thinking when anything before it has changed, such as
-after a compaction or a `/reload` that changes the system prompt. Servo leaves that
+after a compaction or in a fork with its own folder. Servo leaves that
 thinking out of later requests and keeps it in the session. The messages and results
 themselves are still sent.
 
