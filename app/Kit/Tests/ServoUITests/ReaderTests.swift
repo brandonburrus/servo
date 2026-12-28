@@ -491,11 +491,14 @@ import XCTest
             whole.cacheDisplay(in: whole.bounds, to: image)
             // The title bar has no band of its own.
             let scale = image.pixelsWide / Int(whole.bounds.width)
-            let colors = [6, 48, 120].map { (y: Int) -> NSColor? in
-                image.colorAt(x: (Int(width) - 14) * scale, y: y * scale)
+            for y in [6, 48] {
+                let color = try XCTUnwrap(
+                    image.colorAt(x: (Int(width) - 14) * scale, y: y * scale)?
+                        .usingColorSpace(.sRGB))
+                // `Look.base` in dark.
+                XCTAssertEqual(color.redComponent, 0x17 / 255, accuracy: 0.012, name)
+                XCTAssertEqual(color.greenComponent, 0x15 / 255, accuracy: 0.012, name)
             }
-            XCTAssertEqual(colors[0], colors[2], name)
-            XCTAssertEqual(colors[1], colors[2], name)
             if let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] {
                 try image.representation(using: .png, properties: [:])!
                     .write(to: URL(filePath: folder).appending(path: "\(name).png"))

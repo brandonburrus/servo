@@ -139,8 +139,8 @@ struct WindowView: View {
                     if columns != .detailOnly {
                         ToolbarItem { sidebarButton }.sharedBackgroundVisibility(.hidden)
                         ToolbarSpacer(.flexible)
-                        // Over the button of the list, and as far from the top as from the side.
-                        ToolbarItem { newButton.padding(.trailing, 4) }
+                        // In one line with the button of the list below it.
+                        ToolbarItem { newButton.padding(.trailing, 5) }
                             .sharedBackgroundVisibility(.hidden)
                     }
                 }
@@ -151,15 +151,15 @@ struct WindowView: View {
                 .toolbar { toolbar }
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
-        // macOS would lay a band with a line under it behind the title.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .background(ClearTitleBar())
     }
 
     private var sidebarButton: some View {
         let isHidden = columns == .detailOnly
         return BarButton(
             name: isHidden ? "Show Sidebar" : "Hide Sidebar", icon: "sidebar.left",
-            help: isHidden ? "Show the sidebar" : "Hide the sidebar", size: 28
+            help: isHidden ? "Show the sidebar" : "Hide the sidebar", size: 26
         ) {
             withAnimation { columns = isHidden ? .automatic : .detailOnly }
         }
@@ -167,7 +167,7 @@ struct WindowView: View {
 
     private var newButton: some View {
         BarButton(
-            name: "New Session", icon: "plus", help: "New session (⌘N)", size: 28,
+            name: "New Session", icon: "plus", help: "New session (⌘N)", size: 26,
             action: place.newHere)
     }
 
@@ -237,6 +237,32 @@ struct WindowView: View {
                     .help("The branch it works on: \(branch)")
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Branch \(branch)")
+                }
+            }
+        }
+    }
+}
+
+/// Keeps the title bar without a ground.
+///
+/// Where nothing scrolls below it, macOS lays a band with a line behind the title, which hiding the
+/// background of the toolbar does not take away.
+private struct ClearTitleBar: NSViewRepresentable {
+    func makeNSView(context: Context) -> Holder { Holder() }
+    func updateNSView(_ view: Holder, context: Context) {}
+
+    final class Holder: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // SwiftUI can set it again when the toolbar changes.
+            watch = window?.observe(\.titlebarAppearsTransparent, options: [.initial, .new]) {
+                window, _ in
+                MainActor.assumeIsolated {
+                    if !window.titlebarAppearsTransparent {
+                        window.titlebarAppearsTransparent = true
+                    }
                 }
             }
         }

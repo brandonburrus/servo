@@ -136,7 +136,7 @@ struct SidebarView: View {
                 .help("What the sidebar shows").accessibilityLabel("What the sidebar shows")
             }
         }
-        .padding(.leading, 9).padding(.trailing, 5).frame(height: 26)
+        .padding(.leading, 9).padding(.trailing, 4).frame(height: 26)
     }
 
     @ViewBuilder private func menu(of group: Sidebar.Group) -> some View {
@@ -217,7 +217,7 @@ private struct GroupHead: View {
                     .help("New session")
             }
         }
-        .padding(.trailing, 5)
+        .padding(.trailing, 4)
         .frame(height: SidebarView.rowHeight)
         .background(isOver ? Color.over : .clear, in: .rect(cornerRadius: 8))
         .opacity(group.isMissing ? 0.6 : 1)
