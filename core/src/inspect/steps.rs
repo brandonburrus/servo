@@ -12,7 +12,7 @@ use servo_agent_sdk::{
     ApprovalId, AssistantBlock, BlobRef, COMPACTION_PURPOSE, CallId, ContentPart, ContextOp, Event,
     EventPayload, HookPoint, InspectedAgent, InspectedStep, InvocationId, MsgId, NoticeKind,
     PermissionId, REVIEW_PURPOSE, ReqId, SentRequests, SentReview, SessionId, Sha256Hex, StepKind,
-    StoredRecord, ToolDefinition, TurnReason, WakeTrigger,
+    StoredRecord, ToolDefinition, TurnReason, WakeTrigger, hook_words,
 };
 
 use crate::clock::{local_clock, millis_of};
@@ -345,6 +345,23 @@ impl Reader<'_> {
                     }
                     false => {
                         self.head(content, &event);
+                    }
+                }
+            }
+            EventPayload::HookContext {
+                event: point,
+                content,
+                ..
+            } => {
+                let words = hook_words(content).map_or(content.as_str(), |(_, words)| words);
+                match point {
+                    // Nothing of the turn that it is for is written down yet, or the model
+                    // goes on because of it.
+                    HookPoint::SessionStart | HookPoint::PreTurnEnd => {
+                        self.head(words, &event);
+                    }
+                    _ => {
+                        self.open(StepKind::Message, words, &event);
                     }
                 }
             }

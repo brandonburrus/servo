@@ -267,6 +267,11 @@ impl Steering {
         })
     }
 
+    /// Whether input waits to be read.
+    pub(crate) fn has_input(&self) -> bool {
+        !self.inbox().pending.is_empty()
+    }
+
     /// Shut the inbox only if nothing is waiting, and say whether it was shut.
     ///
     /// The turn calls this once it knows a reply has no calls. Checking and

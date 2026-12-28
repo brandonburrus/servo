@@ -321,7 +321,7 @@ from a `bash` call, where `memory` is.
 
 | Addition | Why |
 |---|---|
-| Text that a plugin adds at the start of a conversation. The host adds it when the conversation holds none of that plugin's: at the first message, and at the turn after it was removed | The start hook only observes, runs again on each resume, and does not run after a compaction. The record is the one that `F184` brings for configured handlers |
+| Text that a plugin adds at the start of a conversation. The host adds it when the conversation holds none of that plugin's: at the first message, and at the turn after it was removed | Only a [configured handler](plugin-system.md#hooks) can add text today, and not a plugin's own start hook. The text would also be added again when a note changed before a resume, and be missing after a compaction. The record is the same |
 | `plugins` among the protected names of the Servo home | A plugin's protected folder is inside one session today |
 | `MemoryStore` in the SDK: list, read, write, mark, and remove, with who did it, and what a session needed. It tells reflection when the owner undid, declined, or removed a note | Reflection edits memory, and plugins depend on nothing but the SDK. The `memory` plugin registers it, commands and pages reach it through the session, and it is absent when the plugin is off. It is no wall between built-in plugins |
 | The project's identity, from the host | The SDK offers plugins no check that a repository lists a worktree. Core has one, and the `sandbox` plugin has its own |
