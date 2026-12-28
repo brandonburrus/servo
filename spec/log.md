@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
+  percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - A multi-select question marks its choices with the `✓` and `○` of a [task list](DESIGN.md) in place of `[x]` and `[ ]`, as the owner asked.
 - [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
   messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
