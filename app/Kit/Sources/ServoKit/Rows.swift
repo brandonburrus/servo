@@ -1,0 +1,182 @@
+import ServoProtocol
+
+/// One row of the conversation's list.
+public struct Row: Identifiable, Equatable, Sendable {
+    public struct ID: Hashable, Sendable {
+        /// Where the block stands, or the first block of a fold.
+        public var order: UInt64
+        public var isFold: Bool
+    }
+
+    public enum Content: Sendable {
+        case block(Servo.Block, isOpen: Bool, isInside: Bool)
+        case fold(Fold)
+    }
+
+    public var id: ID
+    /// Changes with everything that is drawn.
+    public var revision: Int
+    public var content: Content
+
+    public static func == (one: Self, other: Self) -> Bool {
+        one.id == other.id && one.revision == other.revision
+    }
+}
+
+/// Finished work next to each other, on one line until it is opened.
+public struct Fold: Equatable, Sendable {
+    public var line: String
+    /// How long all of it took, when that is known.
+    public var tookMs: UInt64?
+    public var isOpen: Bool
+}
+
+/// A block as the app holds it.
+struct Held {
+    var block: Servo.Block
+    var revision: Int
+}
+
+extension Servo.BlockId {
+    /// `<seq>.<place>` as the number that ``Servo/Block/order`` has.
+    var order: UInt64? {
+        let parts = rawValue.split(separator: ".")
+        guard parts.count == 2, let seq = UInt64(parts[0]), let place = UInt64(parts[1]) else {
+            return nil
+        }
+        return seq * 4096 + place
+    }
+}
+
+extension Servo.Block {
+    /// Whether it waits for the owner, who answers it on a card.
+    var waits: Bool {
+        guard state == .live else { return false }
+        return switch content {
+        case .question(let it): it.outcome == nil
+        case .permission(let it): it.answer == nil
+        case .sandbox(let it): it.answer == nil
+        default: false
+        }
+    }
+
+    /// Whether the conversation has a row for it.
+    var isShown: Bool {
+        if waits { return false }
+        return switch content {
+        // A reply that only calls commands has no words.
+        case .reply(let it): !it.markdown.allSatisfy(\.isWhitespace) || it.cut != nil
+        case .thought(let it):
+            state == .live || it.tookMs != nil || !it.markdown.allSatisfy(\.isWhitespace)
+        default: true
+        }
+    }
+
+    /// Whether it goes into the line of the work around it.
+    var isFolded: Bool {
+        if state == .live { return false }
+        // The command that was allowed is there itself.
+        return switch content {
+        case .permission(let it): it.answer != nil && it.answer != .deny
+        case .sandbox(let it): it.answer != nil && it.answer != .deny
+        default: folds
+        }
+    }
+
+    var tookMs: UInt64? {
+        switch content {
+        case .thought(let it): it.tookMs
+        case .command(let it), .shell(let it): it.tookMs
+        case .agent(let it): it.tookMs
+        default: nil
+        }
+    }
+
+    /// The line that stands for it when it is folded alone.
+    var foldedLine: String {
+        switch content {
+        case .command(let it): it.description ?? text
+        case .thought(let it):
+            it.tookMs.map { "Thought for \(Words.took($0))" } ?? "Thought"
+        default: text
+        }
+    }
+
+    /// Whether a click has anything more to show of it.
+    public var opens: Bool {
+        switch content {
+        case .command, .shell: true
+        case .thought(let it): !it.markdown.allSatisfy(\.isWhitespace)
+        case .agent(let it): !it.markdown.allSatisfy(\.isWhitespace)
+        case .hook: true
+        case .outside: true
+        default: false
+        }
+    }
+}
+
+extension Servo.Counts {
+    static func + (one: Self, other: Self) -> Self {
+        var sum = one
+        sum.thoughtMs += other.thoughtMs
+        sum.commands += other.commands
+        sum.jobs += other.jobs
+        sum.questions += other.questions
+        sum.skills += other.skills
+        sum.mcpCalls += other.mcpCalls
+        sum.agentsStarted += other.agentsStarted
+        sum.agentsFinished += other.agentsFinished
+        return sum
+    }
+}
+
+enum Rows {
+    /// The rows for `blocks`, oldest first. `open` has what the owner opened.
+    static func of(_ blocks: [Held], open: Set<Row.ID>) -> [Row] {
+        var rows: [Row] = []
+        rows.reserveCapacity(blocks.count)
+        var run: [Held] = []
+        for held in blocks where held.block.isShown {
+            if held.block.isFolded {
+                run.append(held)
+                continue
+            }
+            close(&run, into: &rows, open)
+            rows.append(row(held, open, isInside: false))
+        }
+        close(&run, into: &rows, open)
+        return rows
+    }
+
+    static func row(_ held: Held, _ open: Set<Row.ID>, isInside: Bool) -> Row {
+        let id = Row.ID(order: held.block.order, isFold: false)
+        let isOpen = open.contains(id)
+        return Row(
+            id: id, revision: held.revision * 4 + (isOpen ? 1 : 0) + (isInside ? 2 : 0),
+            content: .block(held.block, isOpen: isOpen, isInside: isInside))
+    }
+
+    private static func close(_ run: inout [Held], into rows: inout [Row], _ open: Set<Row.ID>) {
+        defer { run.removeAll(keepingCapacity: true) }
+        guard let first = run.first else { return }
+        // It grows at both ends, so it is open when any of it was opened.
+        let isOpen =
+            !open.isEmpty
+            && run.contains { open.contains(Row.ID(order: $0.block.order, isFold: true)) }
+        let counts = run.reduce(Servo.Counts()) { $0 + ($1.block.counts ?? Servo.Counts()) }
+        let told = Words.folded(counts)
+        let line = run.count == 1 || told.isEmpty ? first.block.foldedLine : told
+        let times = run.compactMap(\.block.tookMs)
+        let fold = Fold(
+            line: line, tookMs: times.isEmpty ? nil : times.reduce(0, +), isOpen: isOpen)
+        var revision = Hasher()
+        revision.combine(isOpen)
+        for held in run { revision.combine(held.revision) }
+        rows.append(
+            Row(
+                id: Row.ID(order: first.block.order, isFold: true), revision: revision.finalize(),
+                content: .fold(fold)))
+        guard isOpen else { return }
+        rows += run.map { row($0, open, isInside: true) }
+    }
+}

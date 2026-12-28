@@ -1,0 +1,321 @@
+import Foundation
+import ServoProtocol
+
+/// Something that waits for the owner, as its card shows it.
+public struct Ask: Identifiable, Equatable, Sendable {
+    public struct Choice: Identifiable, Equatable, Sendable {
+        public enum Kind: Sendable { case no, always, session, once }
+
+        public var kind: Kind
+        public var name: String
+        /// What it lets happen, when its name alone does not say that.
+        public var detail: String?
+        public var id: Kind { kind }
+        var answer: Servo.Answer
+    }
+
+    /// A question of the model.
+    public struct Question: Equatable, Sendable {
+        public var id: Servo.QuestionId
+        public var choices: [String]
+        public var takesSeveral: Bool
+        public var allowsBlank: Bool
+    }
+
+    /// Where the block that asks stands.
+    public var id: UInt64
+    /// What the command does, in the words of the model, or the model's question.
+    public var title: String
+    /// The folder, who asks, and which rule, mode, or reviewer.
+    public var reasons: [String]
+    /// The whole command, with everything in it visible.
+    public var command: String?
+    /// The parts of ``command`` that raised the question, in UTF-8 bytes.
+    public var marks: [Range<Int>]
+    /// From left to right. `No` is first.
+    public var choices: [Choice]
+    public var question: Question?
+
+    init(id: UInt64, title: String) {
+        self.id = id
+        self.title = title
+        reasons = []
+        marks = []
+        choices = []
+    }
+
+    /// The card for `block`. `ran` finds the command that a sandbox question is about.
+    init?(_ block: Servo.Block, ran: (Servo.CallId) -> Servo.CommandBlock?) {
+        guard block.waits else { return nil }
+        switch block.content {
+        case .question(let it): self.init(it, id: block.order)
+        case .permission(let it):
+            self.init(it, id: block.order, call: it.callId.flatMap(ran))
+        case .sandbox(let it): self.init(it, id: block.order, call: ran(it.callId))
+        default: return nil
+        }
+    }
+
+    // MARK: A question
+
+    private init(_ asked: Servo.QuestionBlock, id: UInt64) {
+        self.init(id: id, title: Seen.spelled(asked.question))
+        if let title = asked.title { reasons = [Seen.spelled(title)] }
+        question = Question(
+            id: asked.questionId, choices: asked.choices, takesSeveral: asked.multiple,
+            allowsBlank: asked.allowBlank)
+    }
+
+    // MARK: A permission
+
+    private init(_ asked: Servo.PermissionBlock, id: UInt64, call: Servo.CommandBlock?) {
+        let said = call?.description.map(Seen.spelled)
+        self.init(id: id, title: said ?? (asked.rerun ? "Run the command again" : "Run a command"))
+        let places = asked.items.compactMap { item -> Range<Int>? in
+            guard let start = item.start, let end = item.end, start <= end else { return nil }
+            return start..<end
+        }
+        let shown = Seen.spelled(asked.line, marks: places)
+        command = shown.text
+        marks = shown.marks
+        reasons = Ask.place(asked, call: call)
+        if let unreadable = asked.unreadable {
+            reasons.append("Servo could not read all of it: \(Seen.spelled(unreadable))")
+        }
+        for item in asked.items {
+            let because = Ask.because(item.cause)
+            guard item.kind == .file, let path = item.path else {
+                reasons.append(because)
+                continue
+            }
+            let does = item.access == .write ? "writes" : "reads"
+            reasons.append("It \(does) \(Seen.spelled(short(path))). \(because)")
+        }
+        reasons = reasons.uniqued()
+        choices = Ask.choices(asked)
+    }
+
+    private static func place(_ asked: Servo.PermissionBlock, call: Servo.CommandBlock?)
+        -> [String]
+    {
+        var place: [String] = []
+        if let agent = asked.agent {
+            place.append("Agent \(agent.id) (\(Seen.spelled(agent.label)))")
+        }
+        if let dir = asked.shell?.dir ?? asked.agent?.dir ?? call?.dir {
+            place.append("In \(Seen.spelled(short(dir)))")
+        }
+        if let shell = asked.shell { place.append("In the shell \(Seen.spelled(shell.name))") }
+        return place
+    }
+
+    private static func choices(_ asked: Servo.PermissionBlock) -> [Choice] {
+        func answer(_ answer: Servo.PermissionAnswer) -> Servo.Answer {
+            .answer(.init(answer: answer, permissionId: asked.permissionId))
+        }
+        let no = Choice(kind: .no, name: "No", answer: answer(.deny(.init(reason: nil))))
+        let once = Choice(kind: .once, name: "Once", answer: answer(.once))
+        // An answer that outlasts the line needs a glob for every part of it, which the owner can
+        // read.
+        let globs = asked.items.compactMap { item -> Servo.PermissionPattern? in
+            guard let glob = item.suggested, !glob.unicodeScalars.contains(where: Seen.isHidden)
+            else { return nil }
+            return Servo.PermissionPattern(access: item.access, kind: item.kind, pattern: glob)
+        }
+        guard asked.unreadable == nil, !globs.isEmpty, globs.count == asked.items.count else {
+            return [no, once]
+        }
+        let unique = globs.uniqued()
+        let covers = unique.map(\.pattern).joined(separator: ", ")
+        let session = Choice(
+            kind: .session, name: "This session", detail: covers, answer: answer(.session(unique)))
+        guard asked.items.allSatisfy(\.canBeAlways) else { return [no, session, once] }
+        let always = Choice(
+            kind: .always, name: "Always", detail: covers, answer: answer(.always(unique)))
+        return [no, always, session, once]
+    }
+
+    static func because(_ cause: Servo.PermissionCause) -> String {
+        func from(_ source: String?) -> String {
+            switch source {
+            case nil: ""
+            case "-c": " from -c"
+            case let file?: " in \(Seen.spelled(short(file)))"
+            }
+        }
+        switch cause {
+        case .entry(let it):
+            return "Asked by the entry “\(Seen.spelled(it.entry))”\(from(it.source))"
+        case .mode(let it): return "Asked by the mode \(it.mode.name)\(from(it.source))"
+        case .guard(let it): return Seen.spelled(it.reason).capitalizedFirst
+        case .reviewer(let it):
+            let reason = Seen.spelled(it.reason)
+            if it.failed { return "The permission reviewer could not check it: \(reason)" }
+            let before =
+                switch it.flagged {
+                case ...1: ""
+                case 2: ", after 1 other command"
+                default: ", after \(it.flagged - 1) other commands"
+                }
+            return "Flagged by the permission reviewer\(before): \(reason)"
+        case .newer: return "Asked by a permission rule"
+        }
+    }
+
+    // MARK: A rerun outside the sandbox
+
+    /// The most parts of a grant that a card names. A longer one can't be taken unread.
+    static let mostGrants = 8
+    static let mostDenials = 4
+
+    private init(_ asked: Servo.SandboxBlock, id: UInt64, call: Servo.CommandBlock?) {
+        let detail = asked.detail
+        let hasRun = !detail.denials.isEmpty || detail.exitCode != nil
+        self.init(
+            id: id, title: call?.description.map(Seen.spelled) ?? "Run a command")
+        command = call.map { Seen.spelled($0.command) }
+        if let dir = call?.dir { reasons.append("In \(Seen.spelled(short(dir)))") }
+        if hasRun {
+            var denied = detail.denials.prefix(Ask.mostDenials).map {
+                "\(Seen.spelled($0.operation)) \(Seen.spelled(short($0.target)))"
+            }
+            let more = detail.denials.count - denied.count
+            if more > 0 { denied.append("and \(more) more") }
+            reasons.append("The sandbox refused: \(denied.joined(separator: ", "))")
+            reasons.append("Running it again does twice what it already did")
+        } else {
+            reasons.append("It reads a secret, which the sandbox blocks")
+        }
+        func answer(_ decision: Servo.ApprovalDecision) -> Servo.Answer {
+            .approvalId(.init(approvalId: asked.approvalId, decision: decision))
+        }
+        choices = [Choice(kind: .no, name: "No", answer: answer(.deny))]
+        if let grant = detail.grant {
+            if let allowed = Ask.named(grant) {
+                choices.append(
+                    Choice(
+                        kind: .once, name: "Once, and allow this", detail: allowed,
+                        answer: answer(.allowOnce)))
+            } else {
+                reasons.append("What it asks for is too long to show")
+            }
+        }
+        // A run with no sandbox would get around the rule that denied the file.
+        if detail.guarded {
+            reasons.append("A deny rule covers part of it, so it stays in the sandbox")
+        } else {
+            let kind = choices.count == 1 ? Choice.Kind.once : .always
+            let at = kind == .once ? choices.count : 1
+            choices.insert(
+                Choice(
+                    kind: kind, name: "Once, without the sandbox",
+                    answer: answer(.allowUnsandboxed)), at: at)
+        }
+    }
+
+    private static func named(_ grant: Servo.Capabilities) -> String? {
+        var allowed: [String] = []
+        var parts = grant.write.count
+        if !grant.write.isEmpty {
+            let paths = grant.write.map { Seen.spelled(short($0)) }
+            allowed.append("write \(paths.joined(separator: ", "))")
+        }
+        switch grant.network {
+        case nil: break
+        case .open: allowed.append("network access")
+        case .hosts(let hosts):
+            parts += hosts.count
+            allowed.append("connect to \(hosts.map(Seen.spelled).joined(separator: ", "))")
+        case .newer: return nil
+        }
+        return parts > mostGrants || allowed.isEmpty ? nil : allowed.joined(separator: " and ")
+    }
+}
+
+extension Servo.PermissionItem {
+    /// Whether an entry in the owner's config can settle it.
+    var canBeAlways: Bool {
+        guard kind == .command, suggested != nil else { return false }
+        return switch cause {
+        case .mode, .reviewer: true
+        default: false
+        }
+    }
+}
+
+extension Servo.PermissionMode {
+    public var name: String {
+        switch self {
+        case .all: "All"
+        case .auto: "Auto"
+        case .manual: "Manual"
+        case .newer(let word): word.capitalizedFirst
+        }
+    }
+
+    public var about: String {
+        switch self {
+        case .all: "Runs every command that no rule asks about"
+        case .auto: "A model reviews each command, and you are asked about what it keeps flagging"
+        case .manual: "Asks you before each command that can change something"
+        case .newer: ""
+        }
+    }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+extension Array where Element: Equatable {
+    /// Without those that came before.
+    func uniqued() -> [Element] {
+        reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+}
+
+/// `path` with `~` for the home folder.
+public func short(_ path: String, home: String = NSHomeDirectory()) -> String {
+    if path == home { return "~" }
+    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+}
+
+/// When the buttons of a card can be pressed.
+///
+/// A card can appear under a click that was meant for something else, so it waits before it takes
+/// one. Whoever allows a command has had all of it in view.
+public struct Gate: Equatable, Sendable {
+    public static let pause = Duration.milliseconds(500)
+
+    private var shown: Ask?
+    private var since: ContinuousClock.Instant?
+    private var isRead = false
+
+    public init() {}
+
+    /// The card is `ask` now. It says whether that is another one than before.
+    @discardableResult
+    public mutating func show(_ ask: Ask?, at now: ContinuousClock.Instant = .now) -> Bool {
+        guard ask != shown else { return false }
+        shown = ask
+        since = now
+        isRead = ask?.command == nil
+        return true
+    }
+
+    /// The end of the command was in view.
+    public mutating func read(_ ask: Ask.ID) {
+        if shown?.id == ask { isRead = true }
+    }
+
+    public func isReady(at now: ContinuousClock.Instant = .now) -> Bool {
+        since.map { now - $0 >= Gate.pause } ?? false
+    }
+
+    public func allows(_ kind: Ask.Choice.Kind, at now: ContinuousClock.Instant = .now) -> Bool {
+        isReady(at: now) && (kind == .no || isRead)
+    }
+
+    /// Whether all but `No` waits for the rest of the command to be read.
+    public var isUnread: Bool { shown != nil && !isRead }
+}

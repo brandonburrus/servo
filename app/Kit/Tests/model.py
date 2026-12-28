@@ -1,0 +1,95 @@
+"""A model that answers from a script, for the tests of the Mac app.
+
+`model.py <script.json>` prints the port it listens on. The script is a list of replies, each with
+`text`, `thought`, `run` (commands), and `pause` (seconds before each word). Past the last one it
+says "Done.".
+"""
+
+import json
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock, Thread
+
+replies = json.loads(Path(sys.argv[1]).read_text())
+taking = Lock()
+
+
+def next_reply() -> dict:
+    with taking:
+        return replies.pop(0) if replies else {"text": "Done."}
+
+
+def chunks(reply: dict) -> list[dict]:
+    deltas = [{"reasoning_content": word} for word in words(reply.get("thought", ""))]
+    deltas += [{"content": word} for word in words(reply.get("text", ""))]
+    commands = reply.get("run", [])
+    for index, command in enumerate(commands):
+        call = {"command": command, "description": f"Step {index + 1}"}
+        function = {"name": "bash", "arguments": json.dumps(call)}
+        deltas.append(
+            {
+                "tool_calls": [
+                    {
+                        "index": index,
+                        "id": f"call_{time.time_ns()}",
+                        "type": "function",
+                        "function": function,
+                    }
+                ]
+            }
+        )
+    reason = "tool_calls" if commands else "stop"
+    said = [{"choices": [{"index": 0, "delta": delta}]} for delta in deltas]
+    said.append({"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]})
+    said.append({"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 30}})
+    return said
+
+
+def words(text: str) -> list[str]:
+    return text.replace(" ", " \0").split("\0") if text else []
+
+
+class Model(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        asked = self.rfile.read(int(self.headers["Content-Length"]))
+        # A session's title is asked for beside its first turn.
+        titled = b"You write short titles" in asked
+        reply = {"text": "The title"} if titled else next_reply()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        try:
+            for chunk in chunks(reply):
+                time.sleep(reply.get("pause", 0))
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+        except BrokenPipeError:
+            # The turn was stopped.
+            pass
+
+    def do_GET(self) -> None:
+        body = json.dumps({"data": [{"id": "scenario"}, {"id": "other"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+
+
+def end_with_the_test() -> None:
+    sys.stdin.read()
+    server.shutdown()
+
+
+Thread(target=end_with_the_test, daemon=True).start()
+print(server.server_port, flush=True)
+server.serve_forever()

@@ -1,0 +1,145 @@
+import Foundation
+import ServoProtocol
+
+/// What the app says, in the words of the terminal.
+public enum Words {
+    /// A time that something took: `320ms`, `4.2s`, or `3m 05s`.
+    public static func took(_ milliseconds: UInt64) -> String {
+        switch milliseconds {
+        case ..<1000: "\(milliseconds)ms"
+        case ..<60_000:
+            "\(milliseconds / 1000).\(milliseconds % 1000 / 100)s"
+        default: "\(milliseconds / 60_000)m \(twoDigits(milliseconds % 60_000 / 1000))s"
+        }
+    }
+
+    /// A time in whole seconds, for what still counts: `9s`, `3m 05s`, or `1h 04m`.
+    public static func clock(_ seconds: Int) -> String {
+        let seconds = max(seconds, 0)
+        return switch seconds {
+        case ..<60: "\(seconds)s"
+        case ..<3600: "\(seconds / 60)m \(twoDigits(UInt64(seconds % 60)))s"
+        default: "\(seconds / 3600)h \(twoDigits(UInt64(seconds % 3600 / 60)))m"
+        }
+    }
+
+    private static func twoDigits(_ number: UInt64) -> String {
+        number < 10 ? "0\(number)" : "\(number)"
+    }
+
+    /// How long ago, for a row of the sidebar.
+    public static func ago(_ date: Date, now: Date = .now) -> String {
+        let seconds = Int(now.timeIntervalSince(date))
+        return switch seconds {
+        case ..<60: "now"
+        case ..<3600: "\(seconds / 60)m"
+        case ..<86_400: "\(seconds / 3600)h"
+        case ..<(86_400 * 7): "\(seconds / 86_400)d"
+        case ..<(86_400 * 365): "\(seconds / 86_400 / 7)w"
+        default: "\(seconds / 86_400 / 365)y"
+        }
+    }
+
+    /// A cost in millionths of a dollar: `$1.84`, or `<$0.01`.
+    public static func cost(_ micros: UInt64) -> String {
+        if micros == 0 { return "$0.00" }
+        let cents = (micros + 5000) / 10_000
+        if cents == 0 { return "<$0.01" }
+        return "$\(cents / 100).\(twoDigits(cents % 100))"
+    }
+
+    /// `1 command`, or `3 commands`.
+    static func count(_ number: UInt64, _ one: String, _ many: String) -> String? {
+        switch number {
+        case 0: nil
+        case 1: "1 \(one)"
+        default: "\(number) \(many)"
+        }
+    }
+
+    /// The line that stands for folded blocks: `Thought for 4.2s and ran 3 commands`.
+    public static func folded(_ counts: Servo.Counts) -> String {
+        var parts: [String] = []
+        if counts.thoughtMs > 0 { parts.append("Thought for \(took(counts.thoughtMs))") }
+        let rest = [
+            count(counts.commands, "command", "commands").map { "ran \($0)" },
+            count(counts.jobs, "background job", "background jobs").map { "started \($0)" },
+            count(counts.questions, "question", "questions").map { "asked \($0)" },
+            count(counts.skills, "skill", "skills").map { "loaded \($0)" },
+            count(counts.mcpCalls, "MCP tool", "MCP tools").map { "called \($0)" },
+            count(counts.agentsStarted, "agent", "agents").map { "started \($0)" },
+            count(counts.agentsFinished, "agent", "agents").map { "\($0) completed" },
+        ]
+        parts += rest.compactMap { $0 }
+        if let first = parts.first { parts[0] = first.prefix(1).uppercased() + first.dropFirst() }
+        return parts.count == 2 ? parts.joined(separator: " and ") : parts.joined(separator: ", ")
+    }
+
+    /// How a turn ended: `Completed in 21.0s`.
+    public static func ended(_ turn: Servo.TurnEndBlock) -> String {
+        let did =
+            switch turn.reason {
+            case .completed: "Completed in"
+            case .interrupted, .stopped: "Stopped after"
+            case .error, .newer: "Failed after"
+            }
+        guard let time = turn.tookMs else { return String(did.prefix { $0 != " " }) }
+        return "\(did) \(time < 60_000 ? took(time) : clock(Int(time / 1000)))"
+    }
+
+    // MARK: What the empty field asks
+
+    static let night = [
+        "Ready to start a midnight project?", "Up late. What are we building?",
+        "Can't sleep? Let's fix something.", "One more commit before bed?",
+    ]
+    static let morning = [
+        "Good morning. What are we building?", "What should today's first commit be?",
+        "Fresh start. What's first?", "Coffee's ready. What's the plan?",
+    ]
+    static let afternoon = [
+        "Good afternoon. What are we working on?", "What do you want to finish today?",
+        "Time for one more feature?",
+    ]
+    static let evening = [
+        "Good evening. What are we working on?", "Got an evening project in mind?",
+        "One more thing before you call it a day?",
+    ]
+    static let weekend = [
+        "Got a weekend project in mind?", "What are we building this weekend?",
+        "No meetings today. What do you want to make?",
+    ]
+    static let anyTime = [
+        "What do you want to build today?", "What are we working on?",
+        "Ready to start your next project?", "What should we make?", "What's on your list?",
+        "Where do we start?",
+    ]
+    static let between = [
+        "What's next?", "Anything to change?", "Where to from here?",
+        "What should we look at next?",
+    ]
+    static let meanwhile = ["Anything to add?", "Thought of something else?"]
+
+    /// What a new conversation asks at `hour` of the day.
+    public static func opener(hour: Int, isWeekend: Bool, pick: Int) -> String {
+        let time =
+            switch hour {
+            case 5..<12: morning
+            case 12..<17: afternoon
+            case 17..<22: evening
+            default: night
+            }
+        // Late at night is itself on a weekend too.
+        let first = isWeekend && time != night ? weekend : time
+        return any(first + anyTime, pick)
+    }
+
+    /// What the field of a conversation asks.
+    public static func nudge(isWorking: Bool, pick: Int) -> String {
+        any(isWorking ? meanwhile : between, pick)
+    }
+
+    private static func any(_ words: [String], _ pick: Int) -> String {
+        words[Int(pick.magnitude) % words.count]
+    }
+}

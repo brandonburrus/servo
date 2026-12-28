@@ -1,0 +1,118 @@
+import ServoProtocol
+import XCTest
+
+@testable import ServoKit
+
+final class SidebarTests: XCTestCase {
+    private func row(
+        _ id: String, _ minute: Int, root: String = "/a", now: Servo.Now? = nil,
+        parent: Servo.SessionId? = nil
+    ) -> Servo.SessionRow {
+        let at = "2026-12-01T10:\(minute < 10 ? "0" : "")\(minute):00.000Z"
+        return Servo.SessionRow(
+            api: "messages", createdAt: at, cwd: root, depth: parent == nil ? 0 : 1,
+            id: Servo.SessionId(rawValue: id), model: "m", parentId: parent, provider: "p",
+            root: root, running: now, servoVersion: "0", status: .active, title: "The \(id)",
+            updatedAt: at)
+    }
+
+    private func now(_ state: Servo.RunState, event: Servo.LastEvent? = nil) -> Servo.Now {
+        Servo.Now(agents: 0, event: event, since: "2026-12-01T09:00:00Z", state: state, surfaces: 0)
+    }
+
+    func testTheLatestWorkspaceAndSessionAreFirst() {
+        let rows = [
+            row("one", 1), row("two", 5), row("b", 3, root: "/b"),
+            row("agent", 9, parent: Servo.SessionId(rawValue: "one")),
+        ]
+        let spaces = [Servo.Workspace(name: "Empty", root: "/c")]
+        let groups = Sidebar.groups(rows, workspaces: spaces, seen: [:])
+        XCTAssertEqual(groups.map(\.name), ["a", "b", "Empty"])
+        XCTAssertEqual(groups[0].items.map(\.name), ["The two", "The one"])
+    }
+
+    func testOnlySoManyAreShownAndThoseThatWorkAlways() {
+        var rows = (0..<30).map { row("s\($0)", $0) }
+        rows[2].running = now(.needsYou)
+        let groups = Sidebar.groups(rows, workspaces: [], seen: [:])
+        XCTAssertEqual(groups[0].items.count, Sidebar.shown)
+        XCTAssertEqual(groups[0].more, 20)
+        XCTAssertEqual(groups[0].items.last?.mark, .needsYou)
+        XCTAssert(groups[0].needsYou)
+        let whole = Sidebar.groups(rows, workspaces: [], seen: [:], whole: ["/a"])
+        XCTAssertEqual(whole[0].items.count, 30)
+        XCTAssertEqual(whole[0].more, 0)
+    }
+
+    func testNewsIsNewUntilItIsSeen() {
+        let done = Servo.LastEvent(at: "2026-12-01T10:30:00Z", kind: .finished, line: "Done")
+        let rows = [row("s", 1, now: now(.idle, event: done))]
+        let id = rows[0].id
+        func mark(_ seen: String?, inView: Set<Servo.SessionId> = []) -> Sidebar.Mark? {
+            let seen = seen.flatMap(Sidebar.date).map { [id: $0] } ?? [:]
+            return Sidebar.groups(rows, workspaces: [], seen: seen, inView: inView)[0].items[0].mark
+        }
+        XCTAssertEqual(mark(nil), .finished)
+        XCTAssertEqual(mark("2026-12-01T10:29:00Z"), .finished)
+        XCTAssertNil(mark("2026-12-01T10:31:00Z"))
+        XCTAssertNil(mark(nil, inView: [id]))
+    }
+
+    func testNothingMovesWhileItIsHeld() {
+        let before = Sidebar.groups([row("one", 1), row("two", 2)], workspaces: [], seen: [:])
+        let after = Sidebar.groups(
+            [row("one", 9), row("three", 10), row("b", 11, root: "/b")], workspaces: [], seen: [:])
+        XCTAssertEqual(after.map(\.id), ["/b", "/a"])
+        let held = Sidebar.held(after, as: before)
+        XCTAssertEqual(held.map(\.id), ["/a", "/b"])
+        XCTAssertEqual(held[0].items.map(\.name), ["The one", "The three"])
+    }
+}
+
+final class WordTests: XCTestCase {
+    func testTimesAndCosts() {
+        XCTAssertEqual([999, 4250, 185_000].map(Words.took), ["999ms", "4.2s", "3m 05s"])
+        XCTAssertEqual([9, 185, 3840].map(Words.clock), ["9s", "3m 05s", "1h 04m"])
+        XCTAssertEqual(
+            [0, 4_000, 1_844_000, 12_005_000].map(Words.cost),
+            ["$0.00", "<$0.01", "$1.84", "$12.01"])
+    }
+
+    func testFoldedWork() {
+        XCTAssertEqual(
+            Words.folded(.init(commands: 3, thoughtMs: 4200)), "Thought for 4.2s and ran 3 commands"
+        )
+        XCTAssertEqual(
+            Words.folded(.init(agentsStarted: 2, commands: 1, skills: 1)),
+            "Ran 1 command, loaded 1 skill, started 2 agents")
+    }
+
+    func testWhatIsHiddenIsSpelledOutAndMarksFollow() {
+        XCTAssertEqual(Seen.spelled("a\tb\nc\u{202e}d\u{a0}é"), "a\\tb\nc\\u{202e}d\\u{a0}é")
+        let text = "\u{200b}rm x"
+        let start = text.utf8.count - 4
+        let (spelled, marks) = Seen.spelled(text, marks: [start..<start + 2])
+        XCTAssertEqual(String(decoding: Array(spelled.utf8)[marks[0]], as: UTF8.self), "rm")
+    }
+
+    func testACardWaitsBeforeItTakesAnAnswer() {
+        var gate = Gate()
+        let start = ContinuousClock.now
+        var ask = Ask(id: 1, title: "Run")
+        ask.command = "make"
+        XCTAssertTrue(gate.show(ask, at: start))
+        XCTAssertFalse(gate.allows(.no, at: start + .milliseconds(400)))
+        let later = start + .milliseconds(500)
+        XCTAssertTrue(gate.allows(.no, at: later))
+        XCTAssertFalse(gate.allows(.once, at: later))
+        gate.read(2)
+        XCTAssertFalse(gate.allows(.once, at: later))
+        gate.read(1)
+        XCTAssertTrue(gate.allows(.once, at: later))
+        // Another one takes its place under the pointer.
+        ask.command = "rm -rf /"
+        XCTAssertTrue(gate.show(ask, at: later))
+        XCTAssertFalse(gate.allows(.once, at: later + .seconds(1)))
+        XCTAssertFalse(gate.show(ask, at: later))
+    }
+}
