@@ -4,7 +4,8 @@ impl Surface {
     /// Press `Enter` over a task, and wait for what comes of it.
     async fn starts(&mut self, held: KeyModifiers) -> Heard {
         self.chord(KeyCode::Enter, held);
-        assert!(self.frame(80, 24).contains("Starting in /"), "it is said");
+        // A long folder, as a temporary one is on macOS, goes on the next row.
+        assert!(self.frame(80, 24).contains("Starting in"), "it is said");
         self.comes_of_it().await
     }
 
