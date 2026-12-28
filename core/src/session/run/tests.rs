@@ -612,7 +612,7 @@ async fn no_run_begins_in_a_session_that_is_at_work() {
     until_asked(&top, "hold:a").await;
     let refused = begins(&top, "two", RunTerms::default()).await;
     assert!(matches!(refused, Err(Error::Busy(_))), "{refused:?}");
-    top.world.open("hold:a");
+    top.world.open("a");
     let _ = top.session.wait_idle().await;
 
     // Nor one while an agent works with no turn.
