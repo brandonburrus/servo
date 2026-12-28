@@ -41,6 +41,7 @@ mod snapshot;
 mod text;
 mod tool;
 mod transcript;
+pub mod view;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
 pub use answer::{AnswerError, AnswerResult};

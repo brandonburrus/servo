@@ -22,7 +22,9 @@ use servo_agent_sdk::{
     display_safe,
 };
 
-use crate::app::{accepted, skill_turns};
+use servo_agent_sdk::skill_turns;
+
+use crate::app::accepted;
 use crate::held::Line;
 use crate::input::{Draft, label};
 use taken::{Taken, TakenLine};

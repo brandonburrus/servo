@@ -16,8 +16,8 @@ use servo_agent_sdk::protocol::{MsgId, Routed};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
-    QuestionId, QuestionReply, ReapOutcome, ReportedAgent, StartupQuestion, ToolCallDelta,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta, TransientPayload,
+    TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
@@ -550,7 +550,7 @@ impl Tool {
         let (Some("skill"), Some(name), None) = (words.next(), words.next(), words.next()) else {
             return None;
         };
-        is_skill_name(name).then_some(name)
+        servo_agent_sdk::is_skill_name(name).then_some(name)
     }
 }
 
@@ -599,51 +599,6 @@ pub(crate) fn accepted(line: &str, sent: &str) -> bool {
         .is_some_and(|secret| !secret.is_empty())
 }
 
-/// The skills a user turn loads, when the turn is one or more skill turns sent
-/// by slash commands.
-///
-/// Each turn is the whole of what the skills plugin sends and what a stored
-/// session holds, so a resumed one reads the same way: a `<skill name="...">`
-/// line, the skill, a closing `</skill>` line, and either the next skill turn or
-/// the `ARGUMENTS:` the person typed. All of it has to be there. Words that only
-/// begin the same way are the person's own, and are drawn as they wrote them.
-///
-/// A block's closing line is the first `</skill>` after its name. The loaded
-/// text has its skill tags neutralised, so another close that does not belong to
-/// a following block leaves the frame ambiguous, and the turn is not read as one.
-///
-/// This is the shape of the text and not a record that a command sent it, which
-/// the log does not keep, so a person who types that whole shape hides their own
-/// words from themselves and from no one else: the model is sent them as written.
-pub(crate) fn skill_turns(text: &str) -> Vec<&str> {
-    let mut names = Vec::new();
-    let mut rest = text;
-    loop {
-        let Some((name, body)) = rest
-            .strip_prefix("<skill name=\"")
-            .and_then(|after| after.split_once("\">\n"))
-        else {
-            return Vec::new();
-        };
-        if !is_skill_name(name) {
-            return Vec::new();
-        }
-        let Some((_, after)) = body.split_once("\n</skill>") else {
-            return Vec::new();
-        };
-        names.push(name);
-        if after.is_empty()
-            || (after.starts_with("\n\nARGUMENTS: ") && !after.contains("\n</skill>"))
-        {
-            return names;
-        }
-        let Some(next) = after.strip_prefix("\n\n") else {
-            return Vec::new();
-        };
-        rest = next;
-    }
-}
-
 /// Whether a skill turn sent for a prompt that named skills mid-line carries
 /// `line` as its arguments, after the same redaction a typed line gets.
 pub(crate) fn skill_accepted(typed: &str, line: &str) -> bool {
@@ -659,16 +614,6 @@ fn skill_names(line: &str, expand: &[Range<usize>]) -> Vec<Range<usize>> {
         written.is_some_and(|written| written.starts_with('/'))
     });
     names.cloned().collect()
-}
-
-/// Whether `name` is spelled the way a skill's name is: lowercase letters, digits,
-/// and single hyphens between them, at most 64 characters.
-fn is_skill_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// A run of transcript blocks the condensed view treats as one thing.
@@ -1762,72 +1707,6 @@ pub(crate) struct App {
     /// Whether what the session asks stays behind the message that is being written, as it
     /// does in the preview of a session.
     pub(crate) held_back: bool,
-}
-
-/// The transcript's words for what activated the harness.
-fn wake_caption(trigger: &WakeTrigger) -> String {
-    match trigger {
-        WakeTrigger::BackgroundJobs { count } => {
-            format!("Servo activated from {} completing", jobs(*count))
-        }
-        WakeTrigger::Agents { count } => {
-            format!("Servo activated from {} ending", agents(*count))
-        }
-        WakeTrigger::WakeTime { count } => {
-            format!("Servo activated with {} still running", jobs(*count))
-        }
-        WakeTrigger::JobOutput { job } => {
-            format!("Servo activated from the output of background job {job}")
-        }
-        _ => "Servo activated".to_owned(),
-    }
-}
-
-/// The same news when a turn was already running to read it, or `None` when what comes
-/// next in the transcript says it better: each agent's answer has a block of its own.
-fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
-    match trigger {
-        WakeTrigger::BackgroundJobs { count } => Some(format!("{} completed", jobs(*count))),
-        WakeTrigger::Agents { .. } => None,
-        WakeTrigger::WakeTime { count } => Some(format!("{} still running", jobs(*count))),
-        WakeTrigger::JobOutput { job } => {
-            Some(format!("Background job {job} printed the text waited for"))
-        }
-        _ => Some("Background work ended".to_owned()),
-    }
-}
-
-fn jobs(count: usize) -> String {
-    format!(
-        "{count} background job{}",
-        if count == 1 { "" } else { "s" }
-    )
-}
-
-fn agents(count: usize) -> String {
-    format!("{count} agent{}", if count == 1 { "" } else { "s" })
-}
-
-/// What each of `agents` said, out of the one message that carries their words.
-///
-/// Each answer stands between two lines that name its agent and carry a token made
-/// after it was written, which the message's first line gives. Splitting on those
-/// whole lines is what keeps an answer that copies the format inside its own block.
-/// `None` when the message is not in that shape.
-fn answers<'a>(content: &'a str, agents: &[ReportedAgent]) -> Option<Vec<(String, &'a str)>> {
-    let (token, _) = content.strip_prefix('[')?.split_once(' ')?;
-    let mut rest = content;
-    agents
-        .iter()
-        .map(|ReportedAgent { id, .. }| {
-            let (words, after) = rest
-                .trim_start()
-                .strip_prefix(&format!("[{token} agent {id} begins]\n"))?
-                .split_once(&format!("\n[{token} agent {id} ends]"))?;
-            rest = after;
-            Some((id.clone(), words))
-        })
-        .collect()
 }
 
 impl std::ops::Deref for App {

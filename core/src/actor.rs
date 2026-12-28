@@ -23,7 +23,7 @@ use servo_agent_sdk::{
     ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason,
     Error, EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider, QuestionId,
     QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
-    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, TurnOutcome,
+    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, TurnOutcome, Viewed,
     WakeTrigger, WatchFrom, Watched, Withdrawal,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
@@ -1138,6 +1138,15 @@ impl SessionDriver for Driven {
             .as_ref()
             .map(|fanout| fanout.history(before, limit))
             .ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))
+    }
+
+    async fn view(&self, limit: usize) -> Result<Viewed> {
+        let fanout = self.fanout.clone();
+        let fanout =
+            fanout.ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))?;
+        tokio::task::spawn_blocking(move || fanout.view(limit))
+            .await
+            .map_err(|error| Error::Other(format!("the log could not be read: {error}")))
     }
 
     // Not through the mailbox: a message handed over by another task is for a moment in
