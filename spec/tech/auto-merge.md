@@ -275,6 +275,8 @@ settings of that pull request, and it can change them, stop, continue, and merge
 
 - **What is on or chosen has `✓`, and what is not `○`**, in the tones of a task list in a reply ([look](../DESIGN.md)). Of the `merge` choices `none` is `DIM`, `ask` is
   `ACCENT`, and `auto` is `WARN`, since it goes on without the owner. The chosen one is bold and underlined.
+- **A pull request's number, and the `⇡` before it, has the color of its state on GitHub**: open is GitHub's green (`#3fb950` in `dark`, `#1a7f37` in `light`), a draft is `DIM`, and a merged one
+  is GitHub's purple (`#a371f7`, `#8250df`). Green and purple are new roles of the palette, and `ansi` has `Green` and `Magenta` for them. A draft is also called one in words.
 - **Settings beside the list.** Where the owner chooses between pull requests, the settings stand to the right of them, and `→` goes into them. A change there holds for the pull
   requests chosen this time, all of them alike, and leaves the defaults. In a narrow terminal the settings take the place of the list, which then sums them up in one line.
 - **A turn that Servo starts begins like a [wake](wakes.md)**, since the owner didn't send it: the [activation note](../DESIGN.md) with `↵`, as in
