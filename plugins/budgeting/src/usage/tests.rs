@@ -106,6 +106,7 @@ fn round(
 
 fn all(sources: Vec<SessionSource>, since: Option<&str>) -> Query {
     Query {
+        deleted: Vec::new(),
         scope: Scope::All(sources),
         since: since.map(|day| Day::parse(day).unwrap()),
         cache_visible: true,
@@ -1348,6 +1349,7 @@ fn a_log_whose_last_line_was_torn_by_a_crash_still_reports_what_precedes_it() {
 fn one_session_scope_names_the_session_and_reports_only_its_log() {
     let sessions = Sessions::new();
     let query = Query {
+        deleted: Vec::new(),
         scope: Scope::Session(sessions.source(
             "s1",
             Some("fix the build"),
@@ -1373,6 +1375,7 @@ fn one_session_scope_names_the_session_and_reports_only_its_log() {
 #[test]
 fn one_session_scope_whose_log_cannot_be_read_is_reported_unreadable_and_empty() {
     let query = Query {
+        deleted: Vec::new(),
         scope: Scope::Session(SessionSource {
             id: "gone".to_owned(),
             title: None,
@@ -1432,6 +1435,7 @@ fn row(day: &str, model: &str, figures: Figures) -> Row {
 /// A report over one day and one model, which the tests then reshape.
 fn simple_report() -> Report {
     Report {
+        deleted: 0,
         heading: Heading::All,
         since: None,
         sessions: 3,
@@ -1850,7 +1854,7 @@ fn the_json_is_one_object_with_exactly_the_documented_keys() {
     assert_eq!(json["schema_version"], 1);
     assert_eq!(
         keys(&json["scope"]),
-        ["kind", "session", "sessions", "since"]
+        ["deleted_sessions", "kind", "session", "sessions", "since"]
     );
     assert_eq!(
         keys(&json["rows"][0]),
@@ -1957,7 +1961,8 @@ fn the_scope_says_all_with_no_session_or_session_with_its_id_and_title() {
     let mut report = simple_report();
     assert_eq!(
         report.to_json()["scope"],
-        json!({"kind": "all", "session": null, "since": null, "sessions": 3})
+        json!({"kind": "all", "session": null, "since": null, "sessions": 3,
+                "deleted_sessions": 0})
     );
 
     report.heading = Heading::Session {
@@ -1969,7 +1974,7 @@ fn the_scope_says_all_with_no_session_or_session_with_its_id_and_title() {
     assert_eq!(
         report.to_json()["scope"],
         json!({"kind": "session", "session": {"id": "01ABC", "title": "fix the build"},
-                "since": "2026-12-01", "sessions": 1})
+                "since": "2026-12-01", "sessions": 1, "deleted_sessions": 0})
     );
 
     report.heading = Heading::Session {
@@ -2151,6 +2156,7 @@ fn what_was_cut_off_is_in_the_total_and_named_as_an_estimate() {
             log: path,
         };
         let query = Query {
+            deleted: Vec::new(),
             scope: Scope::Session(session),
             since: None,
             cache_visible: true,

@@ -23,7 +23,7 @@ pub(crate) struct Gone {
     pub(crate) left: Vec<String>,
     /// The worktrees that a hook kept, for good.
     pub(crate) kept: Vec<Kept>,
-    /// The hooks that failed.
+    /// The hooks that failed, and the sessions whose usage was not kept.
     pub(crate) faults: Vec<String>,
 }
 
@@ -107,15 +107,15 @@ impl Deletes for ForSpace<'_> {
 
     fn carry_out(&self, deleting: &Deleting<'_>, going: Going) -> Vec<String> {
         let hooks = Hooks::Leave;
-        carry_out(
+        let gone = carry_out(
             self.store,
             deleting,
             going,
             self.overrides,
             hooks,
             Gone::default(),
-        )
-        .left
+        );
+        gone.faults.into_iter().chain(gone.left).collect()
     }
 }
 
@@ -152,6 +152,11 @@ pub(crate) fn finish(store: &SessionStore) -> Vec<String> {
         .collect()
 }
 
+/// That the deleted session `id` is in no usage report any more.
+pub(crate) fn unkept(id: &SessionId, why: &StoreError) -> String {
+    format!("what session {id} used could not be kept, so servo usage leaves it out: {why}")
+}
+
 /// Remove all of `going`, and write down again what of it is left.
 fn carry_out(
     store: &SessionStore,
@@ -162,8 +167,10 @@ fn carry_out(
     mut gone: Gone,
 ) -> Gone {
     for id in &going.sessions {
-        if let Err(error) = deleting.take_out(id) {
-            gone.left.push(format!("session {id}: {error}"));
+        match deleting.take_out(id) {
+            Ok(None) => {}
+            Ok(Some(why)) => gone.faults.push(unkept(id, &why)),
+            Err(error) => gone.left.push(format!("session {id}: {error}")),
         }
     }
     outside::remove(store, &mut going, overrides, hooks, &mut gone);
