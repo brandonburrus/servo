@@ -75,7 +75,7 @@ impl Projects {
             Some(question) => Err(question.about_a_session()),
             None => {
                 self.treat(dir, policy);
-                Ok(found.loaded.sources().walk())
+                Ok(trust::walk_of(&found.loaded))
             }
         })
     }

@@ -2,7 +2,7 @@ use std::io::{BufRead as _, BufReader as Lines, Write as _};
 
 use serde_json::{Value, json};
 use servo_agent_core::host::{HostFile, HostState};
-use servo_agent_core::project_walks;
+use servo_agent_core::{ProjectWalk, project_walks};
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::protocol::rpc::TrustAnswer;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf};
@@ -230,6 +230,14 @@ fn the_host_of_a_session_is_told_where_the_files_are() {
                 assert_eq!(review.is_trusted(), accept != Some(false));
                 assert_eq!(project_walks(&project), before, "{accept:?}");
             }
+
+            // A plugin that looks elsewhere opens files that only a search of its own finds.
+            text["skills"] = json!({"project_dirs": ["tools/skills"]});
+            std::fs::write(&config, text.to_string()).expect("written");
+            let projects = Projects::new(ProjectConfigPolicy::RequireTrust, given.clone());
+            let settled = opening::trusted(&projects, &project, None).expect("settled");
+            let (walk, _) = settled.expect("it is trusted");
+            assert_eq!(walk, ProjectWalk::default());
         },
     );
 }

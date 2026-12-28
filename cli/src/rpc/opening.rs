@@ -19,7 +19,7 @@ use crate::host::{Asked, Hosts, Start};
 use crate::projects::Projects;
 use crate::providers::admin::Admin;
 use crate::sessions::{self, stopping};
-use crate::trust::Decision;
+use crate::trust::{Decision, walk_of};
 
 type Result<T> = std::result::Result<T, RpcError>;
 
@@ -283,7 +283,7 @@ pub(super) fn trusted(
     match decision.map_err(|fail| failure(&fail))? {
         Decision::Continue { loaded, warning } => {
             projects.treat(dir, loaded.sources().project_config);
-            Ok(Ok((loaded.sources().walk(), warning)))
+            Ok(Ok((walk_of(&loaded), warning)))
         }
         Decision::Quit(_) => Err(RpcError::of(
             ErrorCode::Invalid,
