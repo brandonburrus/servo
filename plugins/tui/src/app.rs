@@ -2741,6 +2741,12 @@ impl App {
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
         let covered = self.approval.is_some();
+        // It leaves the dock for the transcript, so the dock's rows are not given back.
+        if matches!(&item, StreamItem::Event { event, .. }
+            if matches!(event.payload, EventPayload::UserMessage { .. }))
+        {
+            self.rendered.get_mut().stays_up();
+        }
         let changed = self.conversation.apply(item);
         if covered && self.approval.is_none() {
             self.stand_leaving();
@@ -3059,6 +3065,9 @@ impl App {
         if names_skills {
             return Action::InlineSkills { line, steer };
         }
+        // The rows that the field pushed up as this was written stay up: the message fills
+        // the room under them.
+        self.rendered.get_mut().stays_up();
         match steer {
             true => Action::Steer(line),
             false => Action::Send(line),

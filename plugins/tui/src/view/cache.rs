@@ -611,9 +611,20 @@ pub(crate) struct Rendered {
     /// The first row the last draw settled on, to tell an explicit scroll from
     /// rows moving under the reader.
     pub(super) top: usize,
+    /// The rows of the terminal on the last draw, and none before the first.
+    pub(super) screen: u16,
+    /// What the field and the dock have pushed up.
+    pub(super) lift: super::Lift,
+    /// Whether the last draw left a reader where the whole end was in view.
+    pub(super) beyond: bool,
 }
 
 impl Rendered {
+    /// Keep the rows that the field pushed up where they are as it shrinks again.
+    pub(crate) fn stays_up(&mut self) {
+        self.lift.rose = 0;
+    }
+
     /// Where the last draw left the view, for [`Rendered::goes_back`].
     pub(crate) fn mark(&self) -> Mark {
         Mark(self.anchor)

@@ -505,6 +505,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **It scrolls past its end.** Scrolling down goes on until one row of the conversation is left at the top, so a person
   can start on a clear screen. New rows fill the space from there, and the view follows again once they reach the bottom.
   Sending a message keeps the space. `Ctrl+End` puts the newest row back at the bottom.
+- **Writing and sending do not scroll it.** The field, the dock and what opens over them push the rows up as they grow,
+  and give back only the rows that they pushed up. A message that is sent or steered gives none back: it fills the room
+  under the rows once it is read. A reader who scrolled up stays scrolled up while the window grows, even when it then
+  reaches the end. Only another height of the terminal puts the newest row back at the bottom.
+- **A frame is shown whole.** It goes out in one write, marked as synchronized output (mode 2026), so a terminal that
+  knows the marks never shows half of one. One that does not know them ignores them.
 - **The question stays in view.** While the message that a person reads an answer to is above the window, its first words
   stand on the transcript's first row behind their `◆`, with how far up it is at the right: `↑ 42 rows`. More than 400 blocks
   up only the arrow is drawn, because counting would lay out every row between.

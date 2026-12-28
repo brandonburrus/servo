@@ -2386,6 +2386,7 @@ struct Placement<'a> {
     freeze: bool,
     unseen: usize,
     high: usize,
+    lift: Lift,
 }
 
 /// What the last draw left behind for this one to place itself by.
@@ -2399,6 +2400,35 @@ struct Last {
     rebuilt: bool,
     /// Whether that was a new width or verbosity, which moves rows too.
     reflowed: bool,
+    /// Whether the terminal has another height since.
+    resized: bool,
+    /// Whether the reader stood where the whole end was in view, without having gone there.
+    beyond: bool,
+    lift: Lift,
+}
+
+/// How far the field, the dock, and what opens over them have grown into the transcript.
+///
+/// The rows they pushed up come back down as they shrink again, and no others do: a view
+/// that stands higher than its newest row stays where it is.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lift {
+    /// How many rows shorter the window is than it was at its tallest.
+    taken: usize,
+    /// How many rows the transcript rose for it.
+    rose: usize,
+}
+
+impl Lift {
+    /// How many rows come back down as the window goes from `before` to `now` rows.
+    fn lower(&mut self, before: usize, now: usize) -> usize {
+        let grown = now.saturating_sub(before);
+        let known = grown.min(self.taken);
+        let back = known.min(self.rose);
+        self.taken -= known;
+        self.rose -= back;
+        back + (grown - known)
+    }
 }
 
 /// Settle the first row: following, anchored on a frozen row, or on a live one.
@@ -2410,6 +2440,18 @@ fn place<'a>(
     live_arrived: usize,
     last: Last,
 ) -> Placement<'a> {
+    let mut lift = last.lift;
+    let taken = view.window.saturating_sub(height);
+    let mut lowers = 0;
+    if last.resized || view.window == 0 {
+        lift = Lift::default();
+    } else {
+        lowers = lift.lower(view.window, height);
+        lift.taken += taken;
+        if !view.follow {
+            lift.rose += taken;
+        }
+    }
     let width = rendered.width();
     // While the cursor is in the transcript nothing moves under it.
     let holds = view.spot.is_some();
@@ -2436,7 +2478,18 @@ fn place<'a>(
         };
         let at = sheet.scrolled(view.scroll, last.top, last.anchor, true);
         let bottom = sheet.bottom(height);
-        if holds || at.min(bottom) < bottom {
+        // The field that gave rows back did not scroll to the end: the person did not
+        // move, so they stay on the rows they were reading.
+        let stays =
+            !last.resized && view.scroll == last.top && (last.beyond || height > view.window);
+        if stays && at >= bottom {
+            let seen = view.frozen_high.max(snapshot.arrived);
+            high = seen.max(live_arrived);
+            unseen = view
+                .unseen
+                .saturating_add(live_arrived.saturating_sub(seen));
+            (live_bottom, at, false, Some(snapshot))
+        } else if holds || at.min(bottom) < bottom {
             let seen = view.frozen_high.max(snapshot.arrived);
             high = seen.max(live_arrived);
             unseen = view
@@ -2471,14 +2524,22 @@ fn place<'a>(
             None => live.at_row(view.scroll),
         };
         let live_bottom = live.bottom(height);
-        // A viewport change rebases it because the old height's row no longer
-        // sits at the bottom. A person who made room under the end keeps it though: the
-        // field and the queue change their height as a message is sent.
-        let top = if view.window != 0 && view.window != height && !view.past_end {
+        let held = held.min(live.back(live.end(), 1));
+        // Another height of the terminal rebases it, because the old height's row no
+        // longer sits at the bottom. The field and the dock change the window too, as a
+        // message is written and sent, and take back only the rows that they pushed up. A
+        // person who made room under the end keeps all of it.
+        let top = if last.resized && !view.past_end {
             live_bottom
         } else {
-            live_bottom.max(held.min(live.back(live.end(), 1)))
+            let lowers = if view.past_end { 0 } else { lowers };
+            live_bottom.max(live.back(held, lowers))
         };
+        if let Some(rose) = (0..taken).find(|&rows| live.back(top, rows) <= held) {
+            lift.rose += rose;
+        } else {
+            lift.rose += taken;
+        }
         (live_bottom, top, true, None)
     } else {
         let mut at = live.scrolled(view.scroll, last.top, last.anchor, last.rebuilt);
@@ -2503,6 +2564,7 @@ fn place<'a>(
         freeze,
         unseen,
         high,
+        lift,
     }
 }
 
@@ -2657,6 +2719,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         // A cache that has drawn nothing has had nothing rebuilt.
         rebuilt: rendered.width() != 0 && rendered.stale(&settings),
         reflowed: rendered.reflows(&settings),
+        resized: rendered.screen != 0 && rendered.screen != frame.area().height,
+        beyond: rendered.beyond,
+        lift: rendered.lift,
     };
     let changed = Changed {
         from: view.dirty,
@@ -2672,6 +2737,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         freeze,
         unseen,
         high,
+        lift,
     } = place(view, &mut rendered, &layout, height, live_arrived, last);
     let mut sheet = Sheet {
         rendered: &mut rendered,
@@ -2680,6 +2746,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         kept,
         marked: view.above != Above::Nothing,
     };
+    let beyond = !follow && top >= sheet.bottom(height);
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
     // than one scrolled away from it.
@@ -2738,6 +2805,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         .flatten();
     rendered.anchor = captured;
     rendered.top = top_row;
+    rendered.lift = lift;
+    rendered.screen = frame.area().height;
+    rendered.beyond = beyond;
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
     if let Some((stood, _)) = &stood {
