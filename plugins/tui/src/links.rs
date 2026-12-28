@@ -132,6 +132,18 @@ fn without_punctuation(mut address: &str) -> &str {
     address
 }
 
+/// The number and the target of the link that `tag` names, for text that goes to a stream
+/// rather than to a frame.
+pub(crate) fn target_of(tag: Option<Color>) -> Option<(u32, String)> {
+    let Color::Rgb(red, green, blue) = tag? else {
+        return None;
+    };
+    let id = u32::from_be_bytes([0, red, green, blue]);
+    let targets = TARGETS.lock().unwrap_or_else(|poison| poison.into_inner());
+    let target = targets.get((id as usize).checked_sub(1)?)?;
+    Some((id, target.clone()))
+}
+
 /// Turn every tag left in a drawn frame into a link around its cell.
 ///
 /// Each cell opens and closes its own link, because only the cells that changed

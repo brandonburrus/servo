@@ -285,7 +285,7 @@ fn starting_another_session_reads_nothing_more_of_a_long_one() {
     let (mut terminal, relay) = overheard(&home, &mock, &id);
     let read = relay.calls::<History>();
     terminal.type_at("/new\r");
-    terminal.wait_for(&format!("The previous session is {id}"));
+    terminal.wait_until_gone(&newest());
     assert_eq!(relay.calls::<History>(), read, "its log was read");
     drop(terminal);
     home.stop_all();

@@ -44,8 +44,8 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `--cwd <dir>` | Run as if Servo had been started in `<dir>`. Refused from a `bash` call in a session. Paths given to `--attach` and `--output-schema` stay relative to the folder you are in. See [Run in another folder](/reference/commands/#run-in-another-folder). |
 | `-j`, `--json` | Write every event to stdout as one JSON line per event. The first event names the stream's `schema_version`: `session.created` for a new or forked run, `session.resumed` for a resumed run. |
 | `-N`, `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
-| `-v`, `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
-| `-q`, `--quiet` | Keep the command block, drop its output and progress. |
+| `-v`, `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. A failed command always shows output. Overrides `tui.bash_verbosity` for this run. |
+| `-q`, `--quiet` | Show the commands and the answer only: no command output, thoughts, progress, or closing line. |
 | `-i`, `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
 | `-F`, `--from <name>` | Say where the task came from when it is not your own words, such as an issue or an email: `acme/app#7`, `mail`. The model is told that it is not from you. At most 40 letters, digits, and `-_./#:`. See [Text from somewhere else](/reference/commands/session/#text-from-somewhere-else). |
 | `-d`, `--detach` | Start the task, print the session's id, and exit. See [Leave it running](#leave-it-running). |
@@ -263,9 +263,9 @@ model reads why, with the entry or mode behind it, and may go on another way.
 In `auto` mode a model has to be able to review. If none can, the run exits `2` before
 it sends a request, and the hint names `--permissions`.
 
-stderr shows a `not run:` line for each refusal, which `-q` drops. When the run
-ends, stderr lists the commands that nobody could give permission for, once
-each. `-q` and `--json` keep this list:
+stderr shows a line for each refusal, which `-q` drops: `▲ Error:` in a terminal and
+`not run:` anywhere else. When the run ends, stderr lists the commands that nobody could
+give permission for, once each. `-q` and `--json` keep this list:
 
 ```text
 warning: 2 commands needed permission, and nobody could give it:
@@ -636,6 +636,37 @@ that child, and any session below it, left running, and names the session:
 A session that another process holds open, or that cannot be opened or read,
 gets a `warning:` line of its own. The child then lists as `interrupted` in
 `servo session ls`.
+
+## What you see in a terminal
+
+In a terminal, a run looks like the conversation in the [terminal interface](/docs/first-session/):
+
+```text
+ $ Run the discount tests                               ✗ (exit 101) 2.1s
+ ↳ cargo test discount
+     … 21 more lines above
+     test result: FAILED. 13 passed; 1 failed
+
+ $ Run them again                                                  ✓ 1.9s
+ ↳ cargo test discount
+
+ ● All 14 tests pass. The price was rounded before the discount.
+
+ ✓ Completed in 24s   $0.03
+```
+
+- Every command stays listed. A failed one shows the last 10 lines it printed.
+- `-v output` shows all output of every command, and `-v description` hides the command line.
+- The answer is formatted, with tables and highlighted code, and appears as it is written.
+- While Servo works, the bottom row says what it is doing and for how long.
+- The last line says how the run went, how long it took, and what it cost if the model's price
+  is known.
+- `tui.theme` and `tui.max_width` in your [config](/reference/configuration/terminal/) apply here too.
+
+Output sent to a file or another program is plain text without colors. The answer is then the
+Markdown the model wrote. Each stream is decided by itself, so
+`servo run "write release notes" > notes.md` saves the plain answer and still shows the commands
+in your terminal.
 
 ## Streams and exit codes
 
