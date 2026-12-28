@@ -61,9 +61,23 @@ impl Executor for ProcessExecutor {
         let stdout = sender.into_blocking_fd().map_err(|error| {
             Error::Process(format!("could not make the pipe blocking: {error}"))
         })?;
-        let stderr = stdout.try_clone().map_err(|error| {
-            Error::Process(format!("could not duplicate the output pipe: {error}"))
-        })?;
+        let stderr = match &spec.stderr {
+            None => Stdio::from(std::fs::File::from(stdout.try_clone().map_err(
+                |error| Error::Process(format!("could not duplicate the output pipe: {error}")),
+            )?)),
+            Some(path) => {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                let file = std::fs::File::options()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(path);
+                Stdio::from(file.map_err(|error| {
+                    Error::Process(format!("could not open {}: {error}", path.display()))
+                })?)
+            }
+        };
 
         let mut command = Command::new(&spec.program);
         command
@@ -72,7 +86,7 @@ impl Executor for ProcessExecutor {
             .env_clear()
             .envs(spec.env.iter().map(|(name, value)| (name, value)))
             .stdout(Stdio::from(std::fs::File::from(stdout)))
-            .stderr(Stdio::from(std::fs::File::from(stderr)))
+            .stderr(stderr)
             // One group for the command and everything it starts, so a signal sent
             // to the group reaches all of it and a signal from the terminal reaches
             // none of it.

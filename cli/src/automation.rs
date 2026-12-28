@@ -19,6 +19,9 @@ use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{sessions, style};
 
 pub(crate) mod host;
+mod links;
+mod runner;
+mod script;
 pub(crate) mod service;
 
 /// What to do about an automation that cannot be used as it is.
@@ -56,6 +59,9 @@ pub(crate) fn run(
         AutomationArgs::Show { name, json } => {
             let shown = runtime.block_on(all.show(&name, &now, form(json)));
             out.text(shown.map_err(refused)?)?;
+        }
+        AutomationArgs::Test { name, json } => {
+            return runtime.block_on(test(&all, &name, ask, &mut out, form(json)));
         }
         AutomationArgs::Log { name, limit, json } => {
             let limit = limit.unwrap_or(automations::LOGGED);
@@ -124,7 +130,10 @@ pub(crate) fn news() -> Vec<BrowserCell> {
 
 /// `text` in the color of `role`, on a terminal that has any.
 fn paint(role: Role, text: &str) -> String {
-    let ink = style::stdout_ink();
+    painted(&style::stdout_ink(), role, text)
+}
+
+fn painted(ink: &style::Ink, role: Role, text: &str) -> String {
     match role {
         // Bold as well, as it is on the page that the terminal shows.
         Role::Heading => match ink.paint(Role::Accent, text) {
@@ -250,9 +259,7 @@ async fn enable(
         return Ok(1);
     }
     let next = all.turn_on(&proposal, &now).await.map_err(refused)?;
-    out.line(style::stdout(format!(
-        "`{name}` is on. It runs next {next}."
-    )))?;
+    out.line(style::stdout(format!("`{name}` is on. {next}.")))?;
     Ok(0)
 }
 
@@ -279,6 +286,45 @@ async fn start(
     })?;
     out.line(session.as_str())?;
     Ok(0)
+}
+
+/// Look once for what would start `name`. A script that the owner has not approved is shown to
+/// them first.
+async fn test(
+    all: &Automations,
+    name: &str,
+    ask: Option<Ask<'_>>,
+    out: &mut Out,
+    form: Form<'_>,
+) -> Result<u8, Fail> {
+    let now = ZonedDateTime::now();
+    let unseen = all.unseen(name, &now).await.map_err(refused)?;
+    if let Some(proposal) = &unseen {
+        // What is found is all that a program is to read.
+        let ink = style::stderr_ink();
+        style::say(proposal.text(&|role, text| painted(&ink, role, text)));
+        let Some(ask) = ask else {
+            return Err(Fail::new(
+                format!("the script of {name} did not run, because you have not approved it"),
+                "run it in a terminal, or turn the automation on",
+            ));
+        };
+        if !yes(ask, "Run the script once? [y/N] ")? {
+            style::say(style::stderr("It did not run."));
+            return Ok(1);
+        }
+    }
+    let trial = all.test(name, unseen.as_ref(), &now, form).await;
+    let trial = trial.map_err(refused)?;
+    out.text(&trial.text)?;
+    if trial.problems.is_empty() {
+        return Ok(0);
+    }
+    Err(Fail::new(
+        trial.problems.join("\n"),
+        "an automation turns off after 5 failures in a row; this one does not count",
+    )
+    .exiting(1))
 }
 
 fn rm(

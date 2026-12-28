@@ -292,7 +292,7 @@ fn page() -> QuestionPage {
     let text = |text: &str| text.to_owned();
     let lines = vec![
         field,
-        QuestionLine::Text { text: text("Look") },
+        QuestionLine::code("Look", "python"),
         QuestionLine::Note { text: text("Note") },
         QuestionLine::Added { text: text("new") },
         QuestionLine::Removed { text: text("old") },
@@ -338,8 +338,6 @@ fn a_page_with_a_line_of_a_later_version_still_reads() {
         ]}],
     });
     let page: QuestionPage = serde_json::from_value(json).unwrap();
-    let look = QuestionLine::Text {
-        text: "Look".to_owned(),
-    };
+    let look = QuestionLine::text("Look");
     assert_eq!(page.sections[0].lines, [QuestionLine::Unknown, look]);
 }

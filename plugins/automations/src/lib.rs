@@ -6,6 +6,7 @@
 //!
 //! See `spec/tech/automations.md`.
 
+mod check;
 mod command;
 mod desk;
 mod file;
@@ -17,6 +18,7 @@ mod schedule;
 mod settings;
 mod slash;
 mod state;
+mod trial;
 mod words;
 
 use std::sync::Arc;
@@ -28,6 +30,7 @@ use servo_agent_sdk::{
 
 pub use listing::{DrawTable, Form, LOGGED, Table, plain_table};
 pub use manage::{Automations, NotStarted, Proposal};
+pub use trial::Trial;
 pub use words::{Paint, uncolored};
 
 /// The manifest id, which is also the top-level config key.
@@ -61,7 +64,7 @@ impl Plugin for AutomationsPlugin {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Starts tasks by itself at set times, and adds /automation.",
+            "Starts tasks by itself, at set times or when something new turns up, and adds /automation.",
         )
         .with_narrow(NARROW_RULES)
     }

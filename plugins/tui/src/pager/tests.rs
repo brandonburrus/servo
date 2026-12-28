@@ -581,6 +581,7 @@ fn marked(marker: &str, count: usize) -> PagePart {
     PagePart::Text {
         text: numbered(count),
         marker: Some(marker.to_owned()),
+        language: None,
     }
 }
 
@@ -613,10 +614,12 @@ fn a_page_of_parts_draws_lines_across_and_names_each_part_at_the_right() {
         PagePart::Text {
             text: "You are servo.\n".to_owned(),
             marker: Some("[core.base]".to_owned()),
+            language: None,
         },
         PagePart::Text {
             text: "Commands".to_owned(),
             marker: Some("[core.index]".to_owned()),
+            language: None,
         },
         PagePart::Rule,
     ]);
@@ -641,6 +644,7 @@ fn a_name_with_no_room_on_the_first_row_takes_a_row_above_it() {
     let pager = of_parts(vec![PagePart::Text {
         text: "a line that leaves no room at all".to_owned(),
         marker: Some("[core.base]".to_owned()),
+        language: None,
     }]);
     assert_eq!(
         inside(&pager, 34, 5),
@@ -721,6 +725,7 @@ fn parts_and_their_names_are_drawn_with_control_characters_spelled() {
         PagePart::Text {
             text: "a\u{1b}b".to_owned(),
             marker: Some("[x\u{202e}]".to_owned()),
+            language: None,
         },
         PagePart::Note {
             text: "n\u{1b}".to_owned(),
@@ -743,6 +748,7 @@ fn only_what_is_being_read_is_in_the_pages_own_ink() {
         PagePart::Text {
             text: "read".to_owned(),
             marker: Some("[m]".to_owned()),
+            language: None,
         },
     ]);
     let mut terminal = Terminal::new(TestBackend::new(30, 5)).expect("a buffer");
@@ -768,6 +774,7 @@ fn every_line_step_changes_what_is_on_screen() {
         PagePart::Text {
             text,
             marker: Some("[two]".to_owned()),
+            language: None,
         },
     ]);
     let walk = |pager: &mut Pager, code| {

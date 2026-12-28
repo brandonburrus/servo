@@ -205,7 +205,12 @@ fn a_session_that_cannot_be_published_in_its_worktree_stays() {
             std::fs::write(&folder, "").expect("write");
             let failed = terminal.before_first_send(&session).await.unwrap_err();
             std::fs::remove_file(&folder).expect("it is there");
-            std::fs::rename(&aside, &folder).expect("it is there");
+            // The host writes its record again once it can. When it did so by now, that is the
+            // one in force, and the old one is of no use.
+            if let Err(error) = std::fs::rename(&aside, &folder) {
+                assert_eq!(error.kind(), std::io::ErrorKind::DirectoryNotEmpty);
+                eventually("its record is back", || hosts(&home) == before).await;
+            }
             assert!(
                 failed.to_string().contains("could not say where"),
                 "{failed}"
