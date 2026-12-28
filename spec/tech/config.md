@@ -1009,8 +1009,8 @@ Future domains, owned by existing roadmap slices, are:
   tree (`core/src/config/schema.rs`), where every key states that timing, what a
   project file may do with it (user-only, project, narrow-only, or
   trust-gated), and the default and description the reference gives it. The
-  reference page's `budgets`, `sandbox`, `permissions`, `bash`, `tui`,
-  `telemetry`, `logging`, `session`, and `trust` tables are written from the tree:
+  reference pages' `budgets`, `sandbox`, `permissions`, `bash`, `tui`,
+  `telemetry`, `logging`, `update`, `session`, and `trust` tables are written from the tree:
   `task docs:config` rewrites them and a core test fails while one is stale.
   The timings a write reports are `after /reload` for what the reload refresher
   rebuilds (`providers`, `sandbox`, `bash`, `budgets`, `permissions`,

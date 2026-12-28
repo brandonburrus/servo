@@ -28,7 +28,7 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 |---|---|---|
 | `latest` | `docs/content/latest/` | `/docs/<slug>/` for `start/`, `/docs/<group>/<slug>/` for `use/`, `customize/`, `understand/`, and archived `concepts/` and `architecture/`, and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
 | `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
-| `changelog` | `docs/content/changelog/` | `/changelog/` and `/changelog/#<anchor>` |
+| `changelog` | `docs/content/changelog/` | `/changelog/`, `/changelog/#<anchor>`, and `/changelog/<version>/` |
 
 The current content has two content sections plus the changelog area:
 
@@ -53,10 +53,10 @@ reading path inside each group: Get started moves from what Servo is through
 installation, provider setup, and a first session; Use Servo covers prompting,
 steering, sessions, models, worktrees, checkpoints, context management,
 background jobs, budgets, and the sandbox; Customize Servo covers choosing an
-approach, skills, MCP servers, instructions, hooks, plugins, secrets, and
-configuration and trust; Understand Servo covers turns, session memory,
+approach, skills, custom agents, MCP servers, instructions, hooks, secrets,
+themes, keybinds, the TUI, Harness Built-ins, and configuration and trust; Understand Servo covers turns, session memory,
 sandboxing and trust, and plugins. Reference orders Architecture, Configuration,
-Built-in Plugins, CLI Commands, Slash Commands, Plugin SDK, Help, Session
+Harness Built-ins, CLI Commands, Slash Commands, Servo SDK, Help, Session
 Files, Servo Protocol, and Servo Events. Frozen editions under
 `docs/content/versions/` are never edited after archiving. Changelog entries carry the release
 version and date. The inventory is whatever `docs/content/` holds, and the
@@ -66,6 +66,12 @@ changelog has one entry per release. The repository root
 crates.io readers; each changelog entry here uses the same categories behind
 its frontmatter. An entry begins with a short headline in bold, which
 [`/changelog`](surfaces.md) lists it by; entries before headlines have none.
+
+`/changelog/` shows the five latest stable releases in full and lists the older ones
+with their date and description. Every release has a page of its own, and
+`#v0-9-0` still leads to the release on `/changelog/`. The build lists the
+entries of a release whose headline begins with `Breaking:` above its first
+category, under "Before you upgrade", each linked to its entry.
 
 The reference pages (`architecture`, `configuration`, `built-in-plugins`,
 `commands`, `slash-commands`, `plugin-sdk`, `help`, `session-files`,
@@ -123,7 +129,11 @@ when a current page keeps a component tag, so a new component needs both.
   group layout as the current release.
 - Versions are semver; release order is newest first and prereleases sort below
   their matching release (`compareVersions`).
-- `current` must appear in `releases`, and versions must be unique.
+- `current` must appear in `releases`, versions must be unique, and `current` is
+  never a release candidate.
+- A release candidate is upcoming until its release is out: `/changelog/` shows it
+  as a chip above the releases. After that the chip sits on the release it led to.
+  Its notes are `noindex`, and version menus and the search filter leave it out.
 - The root for a version is `/docs/` when it is current (a redirect to the first
   documentation page), or `/v/<version>/` for an archived older release (the
   edition overview); an unknown or unarchived non-current version is a build
@@ -158,7 +168,8 @@ only once `docs:release` names the successor. `task docs:archive` refuses to
 overwrite an existing archive, to archive a version other than `current`, or to
 archive without that tag's docs, and
 `task docs:release` refuses to reuse a version or to advance while the previous
-release lacks archived pages.
+release lacks archived pages. For a release candidate `docs:release` only adds the
+entry: it needs no archive and leaves `current` alone.
 
 `docs/scripts/verify-site.mjs` runs after the build and fails on:
 
@@ -171,7 +182,9 @@ release lacks archived pages.
 - a missing `llms.txt`, or a link in it to a page that was not built;
 - an archived page that is not `noindex`, or one listed in the sitemap;
 - two indexable pages with the same `<title>`. A nested page's `<title>` carries
-  its parent's title, which tells the Hooks plugin page from the SDK's.
+  its parent's title, which tells the Hooks plugin page from the SDK's, and a
+  top-level reference page's carries `Reference`, which tells it from a guide of
+  the same name.
 
 `docs/scripts/*.test.mjs` cover the pure versioning rules and the archive,
 release, and verification tools under Node's test runner.
@@ -200,7 +213,7 @@ the Lucide `key-round` icon. The landing page is a clean
 full-height cover without a header or footer, with a quiet flat `--dim`
 topographic contour backdrop drawn from a fresh random height map on each page
 load, three area cards with cyan accent icon tiles, and a quiet `v<version>`
-label under the cards. The footer carries a plain `Servo` wordmark and, on the
+label under the cards. The footer carries a `Servo` wordmark with a credit line below it and, on the
 right, a theme toggle and a bottom-anchored version menu with an in-menu search
 field, defaulting to the latest release. Hover changes alter fill, border, and
 wash only; nothing shifts, glows, or gains an inset edge.
@@ -218,8 +231,10 @@ without the archived editions) in a `Docs` job on every pull request and push to
 `main`. The ruleset on `main` requires it, so a failure blocks a merge. The full
 check, archives included, runs weekly and before a deployment. The separate
 `Deploy docs` workflow checks and deploys the site when a GitHub release is
-published (not a prerelease), checking out the release tag, or on manual dispatch with a chosen
-ref. It builds `docs/dist` and publishes it with GitHub Pages actions to the
+published, checking out the release tag, or on manual dispatch with a chosen
+ref. For a release candidate it checks out the tag of the current stable release
+instead and takes only `docs/versions.json` and `docs/content/changelog/` from the
+candidate, so the pages keep describing what `cargo install` and the install script give. It builds `docs/dist` and publishes it with GitHub Pages actions to the
 `github-pages` environment. The custom domain comes from `docs/public/CNAME`;
 repository Pages settings must keep `getservo.dev` as the custom domain.
 

@@ -46,7 +46,7 @@ This works from any clean checkout, in the cloud or on the owner's machine. Comm
      ```
 
      Verify `$PREV_TAG` is an ancestor of `HEAD` with `git merge-base --is-ancestor "$PREV_TAG" HEAD`. If there is no final tag, stop and ask for the baseline version.
-   - Read `docs/versions.json`. Its `current` version must match either `$PREV_TAG` without the leading `v` or the latest tag's version when an rc release is current; otherwise stop and report the drift.
+   - Read `docs/versions.json`. Its `current` version must match `$PREV_TAG` without the leading `v`; an rc release never becomes `current`. Otherwise stop and report the drift.
 
 2. **Choose the version.** Inspect the changes with `git log --no-merges --format='%h %s%n%b' "$PREV_TAG..HEAD"` and `git diff --stat "$PREV_TAG..HEAD"`. Review what changed and choose minor or patch per the rules above, and state the chosen version plus the commits that drove it. If there are no changes, stop.
    - Check local and remote tags: both `git tag --list "v$VERSION"` and `git ls-remote --tags origin "refs/tags/v$VERSION"` must be empty. A tag left by a version that was given up takes its number with it: use the next patch number.
@@ -113,9 +113,9 @@ This works from any clean checkout, in the cloud or on the owner's machine. Comm
      ```
 
      Follow it with a concise, user-facing intro and the same release notes under
-     level-two category headings (`## Added`, `## Changed`, and so on). The site
-     does not show a candidate, so link to its GitHub release instead of
-     `/changelog/#v…-rc-…`.
+     level-two category headings (`## Added`, `## Changed`, and so on). Link to
+     the notes of a candidate as `/changelog/<version>/`. The notes of a candidate
+     may link only to pages that the stable docs already have.
 
 4. **Run the script for the rest.**
 
@@ -123,7 +123,7 @@ This works from any clean checkout, in the cloud or on the owner's machine. Comm
    python3 scripts/prepare-release.py "$VERSION"
    ```
 
-   It archives the outgoing docs from their tag, makes `$VERSION` current in `docs/versions.json`, sets it in the manifests and `Cargo.lock`, builds Servo, records the golden log, runs its test, and stages the files of the release. Run it again after an error or a change to the notes. Never edit frozen archives or an earlier release's log.
+   It archives the outgoing docs from their tag, makes `$VERSION` current in `docs/versions.json`, sets it in the manifests and `Cargo.lock`, builds Servo, records the golden log, runs its test, and stages the files of the release. For an rc release it only adds the candidate to `docs/versions.json`: the docs stay on the latest stable release, and its changelog lists the candidate as upcoming. Run it again after an error or a change to the notes. Never edit frozen archives or an earlier release's log.
 
    Then run `task docs:check`, which needs `npm ci` in `docs/` once per checkout.
 
@@ -155,7 +155,7 @@ This works from any clean checkout, in the cloud or on the owner's machine. Comm
 
 ## Follow a release
 
-After the merge there is nothing to run. When asked how it stands, look at the runs of `tag-release.yml` on `main` and of `release.yml` on the tag, with the command above and `branch=v$VERSION`. A run that is `waiting` needs the owner: give them its link and say that approving publishes the crates, which cannot be taken back. A release that is public with its crates and, unless it is a candidate, a green `docs-pages.yml` run is complete.
+After the merge there is nothing to run. When asked how it stands, look at the runs of `tag-release.yml` on `main` and of `release.yml` on the tag, with the command above and `branch=v$VERSION`. A run that is `waiting` needs the owner: give them its link and say that approving publishes the crates, which cannot be taken back. A release that is public with its crates and a green `docs-pages.yml` run is complete.
 
 ## Recovery
 

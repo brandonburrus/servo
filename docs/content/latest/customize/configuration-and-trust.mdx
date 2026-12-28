@@ -17,9 +17,9 @@ Settings are applied from the broadest source to the most specific:
 |---|---|---|
 | 1 (lowest) | `~/.servo/config.json` | Every key, including user-only keys. |
 | 2 | `.servo.json` from the repository root down to your working directory | Project-safe keys. A nearer file overrides a farther one. |
-| 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_THEME` | The default model, provider endpoint, credential source, and theme. |
+| 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | The default model, provider endpoint, credential source, level of the local log, and theme. |
 | 4 | `-c <key>=<value>` before the command | Any key, including user-only keys, for that run only. It beats an environment variable for the same key and is never written to a file. |
-| 5 (highest) | `-m` or `--model`, `--bash-verbosity LEVEL`, and `--permissions` on `servo run`; `--permissions` on bare `servo` | The default model role, command verbosity, or permission mode. |
+| 5 (highest) | `-m` or `--model`, `--effort` or `--thinking`, and `--permissions` on `servo`, `servo session resume`, and `servo run`; `--bash-verbosity` and `--approve` on `servo run` only | The default model, reasoning effort, or permission mode; how much of a command block shows, or whether a command the sandbox refused is rerun. |
 
 Outside a git repository, Servo checks only the working directory for
 `.servo.json`. A resumed session reads project files from its stored working
@@ -76,12 +76,14 @@ default, and accepted value.
 
 A project `.servo.json` can set:
 
-- `model` and `budgets`.
+- `budgets`, `session.auto_title`, and `model.default`, `model.summarizer`, and
+  `model.decision`.
 - `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`,
   `bash.inline_output_lines`, and `bash.max_output_bytes`, only to keep or lower
   the effective value. A project cannot raise a limit set by your config, the
   defaults, or an earlier project file. `-c` is not narrowed.
-- `tui.bash_verbosity` and `tui.transcript_verbosity`.
+- `tui.bash_verbosity`, `tui.transcript_verbosity`, `tui.thinking_verbosity`, and the
+  templates in `tui.components`, but not the programs.
 - `sandbox`, only to narrow the policy. A project cannot weaken the mode, widen
   `sandbox.network.mode`, add an allowed destination outside your list, remove
   your deny or `read_deny` entries, or add an environment variable your
@@ -91,7 +93,7 @@ A project `.servo.json` can set:
   read-only list off.
   Its entries are added to yours and never replace one. An `allow` entry, a
   looser mode, or `auto` is refused, and `permissions.approval` stays yours. See
-  [Sandbox and Permissions](/docs/use/sandbox-and-permissions/#let-a-project-add-restrictions).
+  [Permissions](/docs/use/permissions/#let-a-project-add-restrictions).
 - `budgeting`, only to tighten limits. A project can add a limit you left
   unset, lower one of yours, or turn on `predictive_stopping`. It cannot raise
   or erase a limit or turn predictive stopping off. Your own `-c` overrides are
@@ -104,12 +106,15 @@ A project `.servo.json` can set:
 
 Security settings stay user-only even for a trusted project. Under `providers`,
 that covers everything but `extra_body`, including `base_url`, `api_key_env`,
-`api_key_secret`, `api`, `headers`, `pricing`, and `caching`. It also covers
-`telemetry`, `logging`, `experimental`, `trust.*`, `permissions.approval.*`,
-`bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`,
-`tui.submit_while_running`, `tui.editing_mode`, `tui.diff_tint`,
-`tui.notifications`, the `disabled` and `hook_timeout_s` keys on plugins and hooks, and `theme`, so a
-repository cannot change how your terminal looks.
+`api_key_secret`, `api`, `headers`, `pricing`, and `caching`. These are user-only too:
+
+- `telemetry`, `logging`, `update`, `voice`, `experimental`, and `trust`.
+- `model.permissions`, `model.backup`, and `model.backup_switch`.
+- `permissions.approval`, `permissions.auto.context`, and `permissions.auto.allow`.
+- `session.storage`, `session.on_disconnect`, and `session.on_ask_detached`.
+- `bash.env_strip`.
+- `theme`, and every other `tui` key, such as `tui.editing_mode` and `tui.notifications`.
+- The `disabled` and `hook_timeout_s` keys on plugins and hooks.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or the matching environment
@@ -164,7 +169,7 @@ which is back once you answer.
 Accepting records the project's current files and loads its settings. Declining
 follows `trust.deny_behavior`: `quit` is the default and exits without a session;
 with `no_config` the choice reads `Decline and open without its config`, and Servo starts with the project's settings skipped and a notice that names
-them the same way. A child session inherits its parent's choice. Trusting a
+them the same way. An agent inherits the choice of the session that started it. Trusting a
 project never unlocks the user-only keys above.
 
 A git worktree of a trusted project is trusted too, without a second question,
@@ -222,7 +227,9 @@ sandbox and your OS keychain's access controls.
 On macOS, `sandbox.mode` defaults to `macos`, so commands run under the macOS
 sandbox with credential paths protected and network access off unless
 configured. On other platforms the default is `none`, and every command runs
-with your user permissions. A project can narrow the sandbox but never widen or
+with your user permissions.
+
+A project can narrow the sandbox but never widen or
 remove it. Commands that plugins host run outside this containment. Run
 `servo sandbox status` before trusting a task with sensitive files, and treat
 the model's output as untrusted until you have checked it.
@@ -253,5 +260,6 @@ session starts or resumes; `/reload` does not apply them.
 ## Next
 
 - [Secrets](/docs/customize/secrets/)
-- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [Configuration reference](/reference/configuration/)

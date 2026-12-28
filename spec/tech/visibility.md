@@ -189,7 +189,7 @@ the owner's index.
 **A model with no known price makes the total unknown.** A partial sum would look like the
 real cost, so none is given. Priced rows still show their cost. Requests, tokens, and the cache
 rate are still given, and savings are not. Every model without a price is named, with
-https://getservo.dev/reference/configuration/config-json/#pricing. A price of `0` is a known price.
+https://getservo.dev/reference/configuration/models/#pricing. A price of `0` is a known price.
 A log that cannot be read makes the total unknown too, and is named.
 
 ## `/usage`

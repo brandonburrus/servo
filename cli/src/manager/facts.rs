@@ -117,7 +117,7 @@ fn spending(prepared: &Prepared, limits: SpendLimits) -> Result<(), Fail> {
                 model.provider, model.id
             ),
             "choose another model with -m, or set a price for this one, as \
-             https://getservo.dev/reference/configuration/config-json/#pricing says",
+             https://getservo.dev/reference/configuration/models/#pricing says",
         ));
     }
     Ok(())

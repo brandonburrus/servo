@@ -7,6 +7,7 @@ import { astroExpressiveCode, defineEcConfig } from 'astro-expressive-code';
 import { tuiDark, tuiLight, tuiTokenTransformer } from './src/tui-theme.mjs';
 import { lastModified } from './src/lib/last-modified.ts';
 import { remarkVersionLinks, rehypeDocEnhance } from './src/lib/markdown.ts';
+import { rehypePageStructure } from './src/lib/page-structure.ts';
 
 const ecConfig = defineEcConfig({
   themes: [tuiLight, tuiDark],
@@ -17,12 +18,9 @@ const ecConfig = defineEcConfig({
     overridesByLang: {
       'ansi,bash,console,fish,nu,nushell,powershell,ps,ps1,psd1,psm1,sh,shell,shellscript,shellsession,zsh': {
         frame: 'none',
+        wrap: true,
       },
-      rust: { title: 'Rust' },
-      json: { title: 'JSON' },
-      jsonc: { title: 'JSONC' },
-      toml: { title: 'TOML' },
-      text: { title: 'Text' },
+      'json,jsonc': { wrap: true },
     },
   },
   frames: { extractFileNameFromCode: false },
@@ -35,10 +33,10 @@ const ecConfig = defineEcConfig({
     borderWidth: '1px',
     borderColor: 'var(--code-border)',
     codeFontFamily: 'var(--mono)',
-    codeFontSize: '0.84rem',
-    codeLineHeight: '1.72',
-    codePaddingBlock: '0.4375rem',
-    codePaddingInline: '0.8125rem',
+    codeFontSize: '0.84375rem',
+    codeLineHeight: '1.704',
+    codePaddingBlock: '0.875rem',
+    codePaddingInline: '1.125rem',
     codeBackground: 'var(--code-bg)',
     codeForeground: 'var(--code-fg)',
     codeSelectionBackground: 'var(--code-selected)',
@@ -101,7 +99,8 @@ export default defineConfig({
     '/docs/concepts/mcp/': '/docs/customize/mcp/',
     '/docs/concepts/plugins/': '/docs/customize/plugins/',
     '/docs/concepts/providers-and-models/': '/docs/use/models/',
-    '/docs/concepts/sandboxing/': '/docs/use/sandbox-and-permissions/',
+    '/docs/concepts/sandboxing/': '/docs/use/permissions/',
+    '/docs/use/sandbox-and-permissions/': '/docs/use/permissions/',
     '/docs/concepts/secrets/': '/docs/customize/secrets/',
     '/docs/concepts/sessions/': '/docs/use/sessions/',
     '/docs/concepts/skills/': '/docs/customize/skills/',
@@ -123,7 +122,8 @@ export default defineConfig({
         const { pathname } = new URL(page);
         if (pathname === '/docs/' || pathname === '/reference/') return false;
         // Archives are noindex: near-copies of the current pages would compete with them.
-        return !pathname.startsWith('/v/');
+        // The notes of a candidate are noindex too: its release repeats them.
+        return !pathname.startsWith('/v/') && !/^\/changelog\/.+-/.test(pathname);
       },
       serialize: (item) => ({ ...item, lastmod: modified.get(new URL(item.url).pathname) }),
     }),
@@ -131,7 +131,7 @@ export default defineConfig({
   markdown: {
     processor: unified({
       remarkPlugins: [remarkVersionLinks],
-      rehypePlugins: [rehypeDocEnhance],
+      rehypePlugins: [rehypePageStructure, rehypeDocEnhance],
     }),
   },
 });
