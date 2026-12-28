@@ -239,15 +239,7 @@ const CANDIDATES: usize = 10;
 /// looked for in the whole store, because it can only mean one session.
 pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
     let (store, cwd) = store()?;
-    let checkouts = resume::checkouts(Path::new(&cwd));
-    let mut listed = store
-        .list(checkouts.is_empty().then_some(cwd.as_str()))
-        .map_err(fail)?;
-    if !checkouts.is_empty() {
-        listed
-            .entries
-            .retain(|meta| resume::checkout_of(Path::new(&meta.cwd), &checkouts).is_some());
-    }
+    let listed = store.list_repository(&cwd).map_err(fail)?;
     let refusal = match resume::named(&listed.entries, words.trim()) {
         Named::Id(id) => return store.resolve(id).map_err(fail),
         Named::Several(matched) => several(words, &matched),
@@ -256,9 +248,9 @@ pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
             if let Ok(id) = store.resolve(words.trim()) {
                 return Ok(id);
             }
-            let place = match checkouts.is_empty() {
-                true => "directory",
-                false => "repository",
+            let place = match resume::checkout(Path::new(&cwd)) {
+                None => "directory",
+                Some(_) => "repository",
             };
             Fail::new(
                 format!("no session in this {place} has a title that matches {words:?}"),
@@ -363,7 +355,7 @@ pub(crate) fn ls(
     let all = all || only_running;
     let mut listed = match all {
         true => store.list(None),
-        false => store.list_here(&cwd),
+        false => store.list_repository(&cwd),
     }
     .map_err(fail)?;
     warn_skipped(&listed.skipped);
@@ -403,9 +395,22 @@ pub(crate) fn ls(
             }
         }
     } else {
-        out.text(table(&rows, all))?;
+        // The folder says which worktree a session is in, once one is in another.
+        let folders = all || elsewhere(&cwd, rows.iter().map(|row| row.meta));
+        out.text(table(&rows, folders))?;
     }
     Ok(0)
+}
+
+/// Whether any of `sessions`, which are of the repository `cwd` is in, works in another of its
+/// checkouts than that one.
+fn elsewhere<'a>(cwd: &str, sessions: impl IntoIterator<Item = &'a SessionMeta>) -> bool {
+    let Some(here) = resume::checkout(Path::new(cwd)) else {
+        return false;
+    };
+    let folders: BTreeSet<_> = sessions.into_iter().map(|meta| meta.cwd.as_str()).collect();
+    let is_here = |folder: &&str| resume::checkout(Path::new(folder)).as_ref() == Some(&here);
+    !folders.iter().all(is_here)
 }
 
 /// Print the stored sessions that cannot be read, from every directory, and why.

@@ -2060,9 +2060,41 @@ fn here_is_the_whole_checkout_and_no_other() {
     }
     assert_eq!(here(&cloned), [started[&cloned].clone()]);
     assert_eq!(here(&worktree), [started[&worktree].clone()]);
+    // Git has not registered the one that looks like a worktree.
+    let listed = store.list_repository(&root).expect("list").entries;
+    let listed: Vec<_> = listed.into_iter().map(|meta| meta.id).collect();
+    assert_eq!(listed, here(&root));
     // The exact folder is still what a filter by folder asks for.
     let exact = store.list(Some(&docs)).expect("list").entries;
     assert!(exact.is_empty(), "{exact:?}");
+}
+
+#[test]
+fn a_repository_has_the_sessions_of_all_its_worktrees() {
+    let (_home, store) = store();
+    let work = tempfile::tempdir().expect("temp dir");
+    let base = work.path().canonicalize().expect("canonical");
+    let root = folder(&base, "repo", true);
+    let cloned = folder(&base, "repo/vendor/lib", true);
+    let tree = folder(&base, "fix", false);
+    let below = folder(&base, "fix/src", false);
+    let admin = Path::new(&root).join(".git/worktrees/fix");
+    fs::create_dir_all(&admin).expect("registered");
+    fs::write(admin.join("commondir"), "../..\n").expect("written");
+    fs::write(admin.join("gitdir"), format!("{tree}/.git\n")).expect("written");
+    let pointer = format!("gitdir: {}\n", admin.display());
+    fs::write(Path::new(&tree).join(".git"), pointer).expect("written");
+    let at = |hour: u8| format!("2026-12-09T1{hour}:00:00.000Z");
+    let main = stored_until(&store, &root, None, &at(0));
+    let linked = stored_until(&store, &below, None, &at(1));
+    stored_until(&store, &cloned, None, &at(2));
+
+    for cwd in [&root, &tree, &below] {
+        let listed = store.list_repository(cwd).expect("list").entries;
+        let listed: Vec<_> = listed.into_iter().map(|meta| meta.id).collect();
+        assert_eq!(listed, [linked.clone(), main.clone()], "{cwd}");
+    }
+    assert_eq!(store.latest_in(&root).expect("latest").0, main);
 }
 
 /// Without a checkout there is nothing to say two folders belong together.
@@ -2076,6 +2108,8 @@ fn outside_a_repository_here_is_the_folder_itself() {
     let id = stored_until(&store, &notes, None, "2026-12-09T10:00:00.000Z");
 
     assert_eq!(store.latest_in(&notes).expect("latest").0, id);
+    let listed = |cwd: &str| store.list_repository(cwd).expect("list").entries.len();
+    assert_eq!((listed(&notes), listed(&inner)), (1, 0));
     assert!(matches!(
         store.latest_in(&inner),
         Err(StoreError::NothingToResume { cwd, .. }) if cwd == inner

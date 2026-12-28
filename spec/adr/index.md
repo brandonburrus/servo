@@ -99,7 +99,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0089 | [Provider APIs are built into core](0089-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064, amended by 0106 | 2026-12-23 |
 | 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |
 | 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050 | 2026-12-24 |
-| 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027, amended by 0062 | 2026-12-24 |
+| 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027, amended by 0062, 0130 | 2026-12-24 |
 | 0093 | [A headless run can be trusted without saving it](0093-a-run-can-be-trusted-without-saving-it.md) | Accepted, amends 0017 | 2026-12-24 |
 | 0094 | [A closed session can be given another folder](0094-a-closed-session-can-be-moved.md) | Accepted, amends 0028, 0073 | 2026-12-24 |
 | 0095 | [A link in an endpoint's error keeps only its site](0095-a-link-in-an-endpoints-error-keeps-its-site.md) | Accepted | 2026-12-24 |
@@ -132,3 +132,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Proposed, amends 0110 | 2026-12-27 |
 | 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Proposed | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
+| 0130 | [A session is found from anywhere in its repository](0130-a-session-is-found-from-its-repository.md) | Proposed, amends 0092 | 2026-12-27 |

@@ -124,14 +124,26 @@ resume: an agent that is still running [opens inside it](#resume-an-agent).
 
 ## Which sessions are here
 
-`servo session ls` without `--all` or `--running`, and a resume without an id, cover the
-git checkout you are in: sessions started in its root or in any folder below it.
+`servo session ls` without `--all` or `--running` covers the git repository you are in:
+sessions started in any folder of your checkout or of another
+[worktree](/docs/use/worktrees/) of the repository. When one is in another worktree, the
+table has a `DIR` column that says where each one works.
 
-- Another worktree of the repository is another checkout. So is a repository or
-  submodule inside this one.
+- A repository or submodule inside this one is a repository of its own.
 - Outside a git repository, only sessions started in exactly this directory count.
-- A session whose directory no longer exists is in no checkout.
+- A session whose directory no longer exists is in no repository.
   `servo session ls --all` still lists it.
+
+`servo -r` and `servo session resume` without an ID open the first of these that there is:
+
+1. a session running in your checkout;
+2. a session running in another worktree of the repository;
+3. the latest saved session of your checkout;
+4. the latest saved session of another worktree.
+
+When several are running in the same step, the command lists them and asks. An agent is never
+chosen. `servo run -r` without an ID takes the latest session of your checkout alone, so a run
+never edits files in a worktree you did not name.
 
 ## `servo session search <text> [options]`
 
@@ -204,8 +216,8 @@ servo -r "login test"    # by words from its title
 ```
 
 Without `<session>`, it takes the session that is running
-[here](#which-sessions-are-here). When none is, it opens the most recent one a person
-started here. A session a plugin spawned (one with a `parent_id`) is never chosen, and
+[here](#which-sessions-are-here), your checkout before other worktrees. When none is, it
+opens the most recent one a person started. A session a plugin spawned (one with a `parent_id`) is never chosen, and
 resumes by its id while the session that started it is still stored. An
 [archived](#servo-session-archive-id) one is passed over too.
 

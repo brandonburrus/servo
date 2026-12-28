@@ -574,6 +574,13 @@ impl SessionStore {
         self.list_where(None, here(cwd))
     }
 
+    /// The sessions started anywhere in the repository `cwd` is in, whichever of its
+    /// checkouts that was in, newest activity first. Outside a repository it is what
+    /// [`list_here`](Self::list_here) finds.
+    pub fn list_repository(&self, cwd: &str) -> Result<Listed, StoreError> {
+        self.list_where(None, among(cwd, resume::checkouts(Path::new(cwd))))
+    }
+
     /// The walk behind every listing, over the sessions whose directory is `wanted`. What is in
     /// `known` and has not changed is not read again, and what was found takes its place there.
     fn list_where(
@@ -788,14 +795,18 @@ fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreE
 /// Whether a stored folder is in the checkout that `cwd` is in, or outside a repository is
 /// `cwd` itself.
 fn here(cwd: &str) -> impl FnMut(&str) -> bool {
-    let checkout = resume::checkout(Path::new(cwd));
+    among(cwd, Vec::from_iter(resume::checkout(Path::new(cwd))))
+}
+
+/// Whether a stored folder is in one of `checkouts`, or when there are none is `cwd` itself.
+fn among(cwd: &str, checkouts: Vec<PathBuf>) -> impl FnMut(&str) -> bool {
     let (cwd, resolved) = (cwd.to_owned(), fs::canonicalize(cwd).ok());
     // Many sessions share a directory, and finding its checkout reads the disk.
     let (mut in_checkout, mut resolved_stored) = (BTreeMap::new(), BTreeMap::new());
-    move |stored| match &checkout {
-        Some(here) => *in_checkout
+    move |stored| match checkouts.is_empty() {
+        false => *in_checkout
             .entry(stored.to_owned())
-            .or_insert_with(|| resume::checkout(Path::new(stored)).as_ref() == Some(here)),
-        None => same_workspace(stored, &cwd, resolved.as_deref(), &mut resolved_stored),
+            .or_insert_with(|| resume::checkout_of(Path::new(stored), &checkouts).is_some()),
+        true => same_workspace(stored, &cwd, resolved.as_deref(), &mut resolved_stored),
     }
 }

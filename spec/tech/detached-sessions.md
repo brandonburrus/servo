@@ -84,8 +84,8 @@ servo session stop <id>... | --all
   removes the folder and says so in the session it opened.
 - **`servo session resume`**, or `servo -r` for short, joins a session that is running and opens one that is
   saved, so nobody has to know which state it is in. Without an ID it takes the running session of this
-  [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks when there are several, and falls
-  back to the latest saved one.
+  [checkout](starting-sessions.md#which-session-is-taken-without-an-id), or else of another worktree of the
+  repository, asks when there are several, and falls back to the latest saved one.
 - **It asks before the terminal draws**, with a numbered list on standard output and the answer from
   standard input. No answer opens nothing and exits `2`. So does a start whose input or output is no
   terminal, and that one prints the list. An agent's session is opened by its ID alone.

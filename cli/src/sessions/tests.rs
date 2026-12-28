@@ -276,6 +276,29 @@ fn a_fork_is_listed_as_forked() {
 }
 
 #[test]
+fn the_folder_is_shown_once_a_session_is_in_another_worktree() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (repo, tree) = (temp.path().join("proj"), temp.path().join("fix"));
+    crate::worktree::testing::repository(&repo, false);
+    std::fs::create_dir(repo.join("src")).expect("a folder");
+    let (repo, tree) = (repo.to_str().expect("text"), tree.to_str().expect("text"));
+    crate::worktree::testing::git_in(Path::new(repo), &["worktree", "add", "--quiet", tree]);
+    let session = |cwd: &str| {
+        let mut meta = meta("a", None, "2026-01-01T00:00:00.000Z");
+        meta.cwd = cwd.to_owned();
+        meta
+    };
+    let here = [session(repo), session(&format!("{repo}/src"))];
+    assert!(!elsewhere(repo, &here));
+    assert!(!elsewhere(repo, &[]));
+    assert!(elsewhere(repo, &[session(repo), session(tree)]));
+    assert!(elsewhere(tree, &here));
+    // Outside a repository every session listed is of that very folder.
+    let outside = temp.path().to_str().expect("text");
+    assert!(!elsewhere(outside, &[session(outside)]));
+}
+
+#[test]
 fn an_agent_is_listed_as_an_agent() {
     let parent = meta(
         "01ARZ3NDEKTSV4RRFFQ69G5FAV",
