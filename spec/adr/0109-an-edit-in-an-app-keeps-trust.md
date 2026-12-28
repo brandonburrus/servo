@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0109: An edit that the owner makes in an app keeps the project's trust"
 description: When the owner changes a project's settings, agents, or MCP servers in an app, Servo stores the new digest if its own write is all that changed.
 tags: [spec, adr, config, security, desktop]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
 # ADR-0109: An edit that the owner makes in an app keeps the project's trust
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md)

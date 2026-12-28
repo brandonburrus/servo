@@ -34,6 +34,7 @@ In the field tables, `?` after a name means that the field can be absent.
 | [Servo commands](#servo-commands) | [`command.invoked`](#commandinvoked), [`command.finished`](#commandfinished), [`command.reaped`](#commandreaped) |
 | [Approvals](#approvals) | [`approval.requested`](#approvalrequested), [`approval.resolved`](#approvalresolved) |
 | [Permissions](#permissions) | [`permission.reviewed`](#permissionreviewed), [`permission.requested`](#permissionrequested), [`permission.resolved`](#permissionresolved), [`permission.remembered`](#permissionremembered), [`permission.forgotten`](#permissionforgotten), [`permission.mode_changed`](#permissionmode_changed) |
+| [Local grants](#local-grants) | [`grant.requested`](#grantrequested), [`grant.resolved`](#grantresolved), [`grant.forgotten`](#grantforgotten) |
 | [Owner questions](#owner-questions) | [`question.requested`](#questionrequested), [`question.resolved`](#questionresolved) |
 | [Agents](#agents) | [`agent.queued`](#agentqueued), [`child.spawned`](#childspawned), [`agent.ended`](#agentended), [`agent.report`](#agentreport), [`agent.directed`](#agentdirected), [`agent.directions`](#agentdirections) |
 | [Context, hooks, and plugins](#context-hooks-and-plugins) | [`context.edit`](#contextedit), [`hook.context`](#hookcontext), [`hook.completed`](#hookcompleted), [`mcp.elicitation.requested`](#mcpelicitationrequested), [`mcp.elicitation.resolved`](#mcpelicitationresolved), [`plugin.event`](#pluginevent), [`plugin.error`](#pluginerror) |
@@ -41,11 +42,11 @@ In the field tables, `?` after a name means that the field can be absent.
 
 ### Schema versions
 
-This build writes schema version `11`. `session.created` records it with the
+This build writes schema version `12`. `session.created` records it with the
 `servo_version` that wrote the log. `session.resumed` repeats it, so the `--json` stream
 of a resumed run starts with the version too.
 
-Servo reads versions 1 through 11 and upgrades older records as it reads them. It refuses
+Servo reads versions 1 through 12 and upgrades older records as it reads them. It refuses
 a newer schema with an error that names the schema and the version that wrote it, and
 tells you to upgrade Servo. An older schema it does not support counts as corrupt.
 
@@ -917,6 +918,16 @@ An answer was taken back. It has `kind?`, `pattern?`, and `access?`, as in
 
 `mode` is now `all`, `auto`, or `manual`.
 
+#### Local port grants
+
+`grant.requested` carries `grant_id`, optional `call_id`, a typed `request` (`{type: "listen",
+ports, command}`, with the command redacted), and optional `agent`. `grant.resolved` carries
+`grant_id`, the `decision` (`deny`, `once`, `session`, or `project`), and `by` (`user`, `policy`,
+or `hook`). A session answer is folded from its request and resolution and is left out of a
+fork's copied records; a project answer lives in `~/.servo/grants.json`. An unanswered request
+is closed `deny` by `policy` on resume or fork. `grant.forgotten` has `port?`, absent when every
+session grant was taken back.
+
 #### What let a line run
 
 `tool.started.allowed` is `{by, mode?, entry?, source?}`. `mode` is the permission
@@ -1165,6 +1176,7 @@ warning without one is shown as a plain message.
 | `refusal` | The reply ended as a refusal. |
 | `review_kept` | What a [permission review](#permissionreviewed) was asked could not be saved. |
 | `sandbox.audit` | A network denial could not be written to the audit log, or sandbox refusals could not be read. |
+| `sandbox.listen` | A listener is still open to others after its job was ended, or local ports could not be checked. |
 | `served_model` | The endpoint served a model other than the one requested, once per model per session. |
 | `skill_not_loaded` | A message was not sent, because a skill it names could not be loaded. |
 | `thinking_omitted` | A model switch leaves earlier thinking out, once per switch. |

@@ -190,7 +190,7 @@ that feature is delivered.
   - `testing/e2e/tests/scenarios.rs::a_stored_session_shows_up_in_the_listing`
   - `cli/src/sessions/tests.rs::a_listing_with_directories_keeps_its_columns_aligned`
 - "`servo run --resume` with no id"
-  - `testing/e2e/tests/resume.rs::a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other`
+  - `testing/e2e/tests/resume.rs::a_subfolder_lists_the_repository_and_continues_the_latest_of_its_checkout`
   - `testing/e2e/tests/scenarios.rs::a_resume_with_no_id_continues_the_parent_even_when_its_child_holds_the_newest_log`
   - `cli/src/child/tests.rs::a_resumed_child_keeps_the_filter_it_was_spawned_under`
 - "A session killed while a plugin's child session"

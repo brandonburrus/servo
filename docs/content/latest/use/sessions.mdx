@@ -18,8 +18,9 @@ servo -r
 ```
 
 This opens the session that is [still running](/docs/use/detach/) in the project,
-or asks which one when there are several. When none is running, it opens the most
-recent one you started.
+or asks which one when there are several. A session running in the
+[worktree](/docs/use/worktrees/) you are in comes before those in others. When none is
+running, it opens the most recent one you started there.
 
 To reopen another one, add its ID or a few words from its title:
 
@@ -226,10 +227,9 @@ servo session ls --limit 10
 
 The newest come first, so `--limit 10` lists the ten you used last.
 
-In a git repository, the project is the whole checkout, so it does not matter
-which of its folders you are in. Each [worktree](/docs/use/worktrees/) is a
-checkout of its own. Outside a repository, only sessions started in the same
-folder count.
+In a git repository, the project is the whole repository, so it does not matter
+which of its folders or [worktrees](/docs/use/worktrees/) you are in. Outside a
+repository, only sessions started in the same folder count.
 
 The `STATUS` column says which sessions are
 [running](/docs/use/detach/#see-what-is-running), and which saved ones were

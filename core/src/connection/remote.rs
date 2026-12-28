@@ -18,21 +18,22 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, Complete, Data, DeliveryKind,
-    DropQueued, History, Interrupt, Leave, Moved, Open, Phase, Place, ReadChangeViews, ReadChanges,
-    ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadSpending, ReadSpendingTotals,
-    Reload, RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
+    DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase, Place, ReadBlob,
+    ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadFileChanges, ReadModels,
+    ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RunShell, SendInput, SendUnsent, Set,
+    Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
-    BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
-    Completions, ConfigApplied, ContextUse, Delivery, Error, Event, EventPayload, EventStream,
-    FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
-    PermissionCheck, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
-    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
-    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SlashCommandEntry, Spawned, SpendingReport, SpendingTotals, Standing, StatusContribution,
-    StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome,
-    TurnReason, WarnParams, WatchFrom, Watched,
+    BackgroundProcesses, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
+    CommittedPayload, Completions, ConfigApplied, ContextUse, Delivery, Error, Event, EventPayload,
+    EventStream, FileDiff, ForkTake, GrantDecision, GrantId, HistoryPage, Input, ModelInfo,
+    ModelOffers, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
+    PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
+    QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
+    SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, SpendingReport,
+    SpendingTotals, Standing, StatusContribution, StoredSession, StreamItem, SwitchTo, Switched,
+    TransientPayload, TurnId, TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -820,7 +821,8 @@ impl SessionDriver for RemoteSession {
             .with_expand(input.expand)
             .with_front(input.front)
             .with_from(input.from)
-            .with_typed(input.typed);
+            .with_typed(input.typed)
+            .with_send_id(input.send_id);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
         self.keep(input.attachments, hashes);
         Ok(sent.turn_id)
@@ -834,7 +836,8 @@ impl SessionDriver for RemoteSession {
             .with_attachments(files)
             .with_expand(input.expand)
             .with_from(input.from)
-            .with_typed(input.typed);
+            .with_typed(input.typed)
+            .with_send_id(input.send_id);
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;
@@ -867,6 +870,14 @@ impl SessionDriver for RemoteSession {
 
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         self.call(Set::Mode(mode)).await.map(drop)
+    }
+
+    async fn resolve_grant(&self, id: &GrantId, decision: GrantDecision) -> Result<()> {
+        let answer = Answer::Grant {
+            grant_id: id.clone(),
+            decision,
+        };
+        self.call(answer).await.map(drop)
     }
 
     async fn resolve_permission(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {
@@ -1036,6 +1047,29 @@ impl SessionDriver for RemoteSession {
 
     async fn context_use(&self) -> Result<ContextUse> {
         self.call(ReadContextUse::default()).await
+    }
+
+    async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
+        self.call(ReadOutput::new(seq, offset).with_limit(limit))
+            .await
+    }
+
+    async fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        loop {
+            let read = bytes.len() as u64;
+            let part = self.call(ReadBlob::new(blob.clone(), read)).await?;
+            let more = STANDARD.decode(&part.data_b64);
+            bytes.extend(more.map_err(|error| Error::Decode(error.to_string()))?);
+            match part.next {
+                None => return Ok(bytes),
+                Some(next) if next == bytes.len() as u64 && next > read => {}
+                Some(_) => {
+                    let problem = "the session's host skipped a part of the file";
+                    return Err(Error::Decode(problem.to_owned()));
+                }
+            }
+        }
     }
 
     async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {

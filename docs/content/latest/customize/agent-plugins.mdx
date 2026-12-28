@@ -120,12 +120,10 @@ To give it a value later, or one from your
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "packages": {
-      "overrides": {
-        "team-tools": {
-          "env": { "TRACKER_TOKEN": { "secret": "tracker" } }
-        }
+  "packages": {
+    "overrides": {
+      "team-tools": {
+        "env": { "TRACKER_TOKEN": { "secret": "tracker" } }
       }
     }
   }
@@ -184,12 +182,10 @@ This is off unless you turn it on:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "packages": {
-      "auto_update": true,
-      "overrides": {
-        "team-tools": { "min_age_days": 14 }
-      }
+  "packages": {
+    "auto_update": true,
+    "overrides": {
+      "team-tools": { "min_age_days": 14 }
     }
   }
 }

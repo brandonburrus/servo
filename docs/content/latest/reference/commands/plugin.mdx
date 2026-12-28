@@ -104,9 +104,9 @@ Concurrent edits take turns on a `.lock` file beside the config, so neither
 drops the other's change. Enabling a plugin that is not mentioned in the file
 leaves the file absent rather than creating one.
 
-For an Agent Plugin the setting is `packages.overrides.<name>.disabled` under
-[`experimental`](/reference/configuration/config-json/#packages), and the change
-applies after `/reload`.
+For an Agent Plugin the setting is
+[`packages.overrides.<name>.disabled`](/reference/configuration/config-json/#packages),
+and the change applies after `/reload`.
 
 Both are hidden from agent help and refused inside bash tool calls
 (`SERVO_BASH`), so only a person changes which plugins load. `servo plugin ls`

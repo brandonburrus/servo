@@ -2,12 +2,15 @@
 //!
 //! A project's identity is its canonical local root plus the content of the
 //! project-owned files that can change host behavior (`.servo.json`, the files of the
-//! project's skills, and agent definitions). Changing any of them invalidates trust
-//! and asks again. The only trust state is `$SERVO_HOME/trust.json`; config can
+//! project's skills, and agent definitions). Changing config or an agent definition
+//! invalidates trust and asks again, and so does a skill with a name that was not trusted
+//! there. A trusted skill stays trusted by its name when its files change ([ADR-0131]).
+//! The only trust state is `$SERVO_HOME/trust.json`; config can
 //! never grant trust. A linked worktree also takes its main checkout's grant while
 //! every such file it has is that checkout's ([ADR-0072]).
 //!
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
+//! [ADR-0131]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0131-skills-are-trusted-by-name.md
 
 use crate::config::path_name;
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
@@ -45,6 +48,14 @@ pub const TRUST_VERSION: u64 = 2;
 
 /// The file that makes a directory a skill.
 const SKILL_FILE: &str = "SKILL.md";
+
+/// What the store calls a skill that is trusted by its name, where it keeps the plugin of an
+/// approved entry.
+const SKILLS: &str = "skills";
+
+/// The kinds of trust files that are trusted by name. Another kind joins them here and in
+/// [`ProjectContent::named`].
+const TRUSTED_BY_NAME: &[&str] = &[SKILLS];
 
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
@@ -156,6 +167,15 @@ impl ProjectRoot {
         Ok(Self(PathBuf::from(root)))
     }
 
+    /// The main checkout of the repository, when this is a worktree of one that lists it.
+    #[must_use]
+    pub fn main_checkout(self) -> Self {
+        match main_checkout(&self.0) {
+            Some(main) if main.to_str().is_some() => Self(main),
+            _ => self,
+        }
+    }
+
     pub fn as_path(&self) -> &Path {
         &self.0
     }
@@ -214,6 +234,9 @@ impl ProjectApproval {
     }
 }
 
+/// The kind of something that is trusted by name, from [`TRUSTED_BY_NAME`], and its name.
+type Name = (&'static str, String);
+
 /// A project root and the digest of its trust-relevant content.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ProjectContent {
@@ -250,14 +273,80 @@ impl ProjectContent {
         &self.digest
     }
 
+    /// What of these files is trusted by name: the kind and name each is part of, in the order
+    /// of the files, or `None` for one that is trusted by its bytes.
+    ///
+    /// A skill is called what its folder is, or it does not load. One in the project's root,
+    /// or whose folder has a name that the store cannot hold, is trusted by its bytes.
+    fn named(&self) -> Vec<Option<Name>> {
+        let skills: BTreeSet<&Path> = self
+            .files
+            .iter()
+            .map(|(file, _)| Path::new(file))
+            .filter(|file| file.file_name() == Some(OsStr::new(SKILL_FILE)))
+            .filter_map(Path::parent)
+            .collect();
+        let name = |file: &str| {
+            if is_config_or_agent(Path::new(file)) {
+                return None;
+            }
+            let mut folders = Path::new(file).ancestors().skip(1);
+            let name = folders
+                .find(|folder| skills.contains(folder))?
+                .file_name()?;
+            let name = name.to_str().filter(|name| validate_entry(name).is_ok())?;
+            Some((SKILLS, name.to_owned()))
+        };
+        self.files.iter().map(|(file, _)| name(file)).collect()
+    }
+
+    /// The names in [`Self::named`], each with the hash of the first file it has.
+    fn names(&self) -> BTreeMap<Name, String> {
+        let mut names = BTreeMap::new();
+        for (name, (_, fingerprint)) in self.named().into_iter().zip(&self.files) {
+            if let Some(name) = name {
+                names.entry(name).or_insert_with(|| hex(fingerprint));
+            }
+        }
+        names
+    }
+
+    /// The digest of the files that are trusted by their bytes, which is what a grant holds
+    /// beside the names. It is never equal to [`Self::digest`], which grants from before
+    /// ADR-0131 hold.
+    fn digest_beside_names(&self) -> Sha256Hex {
+        let mut hasher = Sha256::new();
+        hasher.update(b"servo-project-content-beside-names-v1\0");
+        for (name, (relative, fingerprint)) in self.named().iter().zip(&self.files) {
+            if name.is_none() {
+                let length = u64::try_from(relative.len()).unwrap_or(u64::MAX);
+                hasher.update(length.to_be_bytes());
+                hasher.update(relative.as_bytes());
+                hasher.update(fingerprint);
+            }
+        }
+        Sha256Hex::new(hex(&hasher.finalize()))
+    }
+
+    /// Whether trusting `trusted` trusts this content in its place: every name is one of its
+    /// names, and all else is the same.
+    #[must_use]
+    pub fn is_covered_by(&self, trusted: &Self) -> bool {
+        let known = trusted.names();
+        self.digest == trusted.digest
+            || (self.digest_beside_names() == trusted.digest_beside_names()
+                && self.names().keys().all(|name| known.contains_key(name)))
+    }
+
     /// Whether `after` is this project with the file at `path` changed from `old` to `new`,
-    /// and with nothing else changed. `old` is `None` for a file that was not there.
+    /// and with nothing else changed. `old` is `None` for a file that was not there, and `new`
+    /// for one that is gone.
     pub(crate) fn changed_only(
         &self,
         after: &Self,
         path: &Path,
         old: Option<&str>,
-        new: &str,
+        new: Option<&str>,
     ) -> bool {
         let hash = |text: &str| -> [u8; 32] { Sha256::digest(text.as_bytes()).into() };
         let Some(path) = path
@@ -268,14 +357,15 @@ impl ProjectContent {
             return false;
         };
         let mut expected = self.files.clone();
-        match (expected.iter_mut().find(|(file, _)| file == path), old) {
-            (Some((_, held)), Some(old)) if *held == hash(old) => *held = hash(new),
-            (None, None) => {
-                expected.push((path.to_owned(), hash(new)));
-                expected.sort();
-            }
+        let at = expected.iter().position(|(file, _)| file == path);
+        match (at, old, new) {
+            (Some(at), Some(old), _) if expected[at].1 != hash(old) => return false,
+            (Some(at), Some(_), Some(new)) => expected[at].1 = hash(new),
+            (Some(at), Some(_), None) => drop(expected.remove(at)),
+            (None, None, Some(new)) => expected.push((path.to_owned(), hash(new))),
             _ => return false,
         }
+        expected.sort();
         let mut found = after.files.clone();
         found.sort();
         self.root == after.root && expected == found
@@ -706,22 +796,35 @@ fn main_checkout(root: &Path) -> Option<PathBuf> {
 }
 
 /// Why the trust files of `worktree` are not all content of `checkout`, or `None`
-/// when each is there with the same bytes. Only what the checkout's own digest
+/// when each is there with the same bytes, or is part of what is trusted by a name that
+/// `checkout` has or that `is_known` there. Only what the checkout's own digest
 /// covers counts, because only that was reviewed, and the bytes compared are the
 /// ones each digest was made of, so a file edited meanwhile changes nothing here.
-fn difference(worktree: &ProjectContent, checkout: &ProjectContent) -> Option<String> {
-    worktree.files.iter().find_map(|(relative, bytes)| {
-        match checkout
-            .files
-            .binary_search_by(|(path, _)| path.cmp(relative))
-        {
-            Err(_) => Some(format!("{} is not there", path_name(relative))),
-            Ok(at) if checkout.files[at].1 != *bytes => {
-                Some(format!("{} differs there", path_name(relative)))
+fn difference(
+    worktree: &ProjectContent,
+    checkout: &ProjectContent,
+    is_known: impl Fn(&Name) -> bool,
+) -> Option<String> {
+    let names = checkout.names();
+    let files = worktree.files.iter().zip(worktree.named());
+    files
+        .filter(|(_, name)| {
+            !name
+                .as_ref()
+                .is_some_and(|name| names.contains_key(name) || is_known(name))
+        })
+        .find_map(|((relative, bytes), _)| {
+            match checkout
+                .files
+                .binary_search_by(|(path, _)| path.cmp(relative))
+            {
+                Err(_) => Some(format!("{} is not there", path_name(relative))),
+                Ok(at) if checkout.files[at].1 != *bytes => {
+                    Some(format!("{} differs there", path_name(relative)))
+                }
+                Ok(_) => None,
             }
-            Ok(_) => None,
-        }
-    })
+        })
 }
 
 /// Where a project stands with the trust store.
@@ -749,8 +852,8 @@ impl Standing {
 /// A project's content that is trusted for one run and the agents it starts, with
 /// nothing of it in the store.
 ///
-/// It is the content as it was when the run started, so a project that changes while the
-/// run goes on is not trusted by it any more.
+/// It is the content as it was when the run started, so a project whose config or agents
+/// change, or that gets a new skill, while the run goes on is not trusted by it any more.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "ProjectContent", into = "ProjectContent")]
 pub struct RunTrust(Arc<ProjectContent>);
@@ -780,15 +883,16 @@ impl RunTrust {
         self.0.root()
     }
 
-    /// Whether `content` is trusted by this: the same content in the same place, or a
-    /// worktree of that repository whose trust files are all among it.
+    /// Whether `content` is trusted by this: content [it covers](ProjectContent::is_covered_by)
+    /// in the same place, or a worktree of that repository whose trust files are all among it.
     #[must_use]
     pub fn covers(&self, content: &ProjectContent) -> bool {
         if content.root == self.0.root {
-            return content.digest == self.0.digest;
+            return content.is_covered_by(&self.0);
         }
         let main = |root: &ProjectRoot| main_checkout(&root.0).unwrap_or_else(|| root.0.clone());
-        main(&content.root) == main(&self.0.root) && difference(content, &self.0).is_none()
+        main(&content.root) == main(&self.0.root)
+            && difference(content, &self.0, |_| false).is_none()
     }
 }
 
@@ -1031,6 +1135,23 @@ fn add_trust_files(
     add_file(root, &relative.join(SKILL_FILE), files)
 }
 
+/// Whether the trust file at `relative` is config or an agent definition, which a skill's
+/// folder can hold too.
+///
+/// The walk writes the names of both as their loaders open them, however they are spelled on
+/// disk, so an exact match finds them.
+fn is_config_or_agent(relative: &Path) -> bool {
+    let is_markdown = relative
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+    let is_in_agents = relative.parent().is_some_and(|folder| {
+        servo_agent_sdk::AGENT_DEFINITION_PARENTS
+            .iter()
+            .any(|parent| folder.ends_with(Path::new(parent).join("agents")))
+    });
+    relative.file_name() == Some(OsStr::new(PROJECT_FILE)) || (is_markdown && is_in_agents)
+}
+
 /// Record the file listed as `name` in a directory of a skill at `relative`.
 fn add_skill_file(
     root: &Path,
@@ -1131,7 +1252,41 @@ impl StoreState {
     fn granted(&self, content: &ProjectContent) -> bool {
         self.grants
             .get(content.root.as_path())
-            .is_some_and(|digest| digest == content.digest.as_str())
+            .is_some_and(|digest| {
+                digest == content.digest.as_str()
+                    || (digest == content.digest_beside_names().as_str()
+                        && content
+                            .names()
+                            .keys()
+                            .all(|name| self.knows(&content.root, name)))
+            })
+    }
+
+    /// Whether `name` was trusted in `root`.
+    fn knows(&self, root: &ProjectRoot, (kind, name): &Name) -> bool {
+        let key = (root.0.clone(), (*kind).to_owned(), name.clone());
+        self.approvals.contains_key(&key)
+    }
+
+    /// Grant `content`, and say whether that changed anything. A name that was trusted before
+    /// stays so when the content no longer has it, since a branch without it may be checked out.
+    fn grant(&mut self, content: &ProjectContent) -> bool {
+        let root = &content.root.0;
+        let digest = content.digest_beside_names().as_str().to_owned();
+        let mut changed = self.grants.insert(root.clone(), digest.clone()) != Some(digest);
+        for ((kind, name), hash) in content.names() {
+            let key = (root.clone(), kind.to_owned(), name);
+            // The hash says what was trusted first. Nothing is decided by it.
+            changed |= !self.approvals.contains_key(&key);
+            self.approvals.entry(key).or_insert(hash);
+        }
+        changed
+    }
+
+    /// The approvals of plugin entries, without what is trusted by name.
+    fn entries(&self) -> impl Iterator<Item = &(PathBuf, String, String)> {
+        let keys = self.approvals.keys();
+        keys.filter(|(_, plugin, _)| !TRUSTED_BY_NAME.contains(&plugin.as_str()))
     }
 
     /// Where `content` stands. `inheritance` is what [`Self::inheritance`] gives, asked
@@ -1164,7 +1319,7 @@ impl StoreState {
         let granted = self.granted(&content);
         let run = run.filter(|run| run.covers(&content));
         let mut walked = None;
-        let inheritance = if granted && self.approvals.keys().all(|(other, _, _)| other == root) {
+        let inheritance = if granted && self.entries().all(|(other, _, _)| other == root) {
             Standing::Untrusted(None)
         } else {
             self.inheritance_from(&content, walk, &mut walked)
@@ -1187,6 +1342,7 @@ impl StoreState {
         let approvals = self
             .approvals
             .into_iter()
+            .filter(|((_, plugin, _), _)| !TRUSTED_BY_NAME.contains(&plugin.as_str()))
             .filter_map(|((root, plugin, entry), definition)| {
                 let root = roots.iter().find(|given| given.as_path() == root)?;
                 Some(ProjectApproval {
@@ -1236,7 +1392,7 @@ impl StoreState {
                 "{worktree}, which has changed since it was trusted"
             ));
         }
-        match difference(content, checkout) {
+        match difference(content, checkout, |name| self.knows(&checkout.root, name)) {
             None => Standing::Inherited(checkout.root.clone()),
             Some(why) => untrusted(format!("{worktree}, but {why}")),
         }
@@ -1327,7 +1483,7 @@ impl TrustStore {
     /// Each granted root, in path order, with how many entries are approved in it.
     pub fn grants(&self) -> Result<Vec<(ProjectRoot, usize)>, TrustError> {
         let state = self.read_state()?;
-        let approved = |root: &Path| state.approvals.keys().filter(|key| key.0 == root).count();
+        let approved = |root: &Path| state.entries().filter(|key| key.0 == root).count();
         Ok(state
             .grants
             .keys()
@@ -1335,16 +1491,12 @@ impl TrustStore {
             .collect())
     }
 
-    /// Record trust for this root and content digest. Existing server approvals
-    /// stay in place: each is bound to its own definition digest, so an unchanged
+    /// Record trust for this root, its content, and the names of its skills. Existing server
+    /// approvals stay in place: each is bound to its own definition digest, so an unchanged
     /// definition remains approved while a changed one stops matching. Returns
     /// whether the store changed.
     pub fn grant(&self, content: &ProjectContent) -> Result<bool, TrustError> {
-        self.mutate(|state| {
-            let digest = content.digest.as_str().to_owned();
-            Ok(state.grants.insert(content.root.0.clone(), digest)
-                != Some(content.digest.as_str().to_owned()))
-        })
+        self.mutate(|state| Ok(state.grant(content)))
     }
 
     /// Remove trust for `root`, whatever content it was granted for, and every
@@ -1384,9 +1536,7 @@ impl TrustStore {
             let inherits = !state.granted(content)
                 && matches!(state.inheritance(content), Standing::Inherited(_));
             if inherits {
-                state
-                    .grants
-                    .insert(root.0.clone(), content.digest.as_str().to_owned());
+                state.grant(content);
             }
             if !state.granted(content) {
                 return Err(TrustError::new(

@@ -112,7 +112,7 @@ somebody who means it: such a command runs with the owner's rights, and could re
 
 ## Updates
 
-Until the first release with Agent Plugins, `packages` is taken under
+Until a release has them, `auto_update` and `min_age_days` are taken under
 [`experimental`](config.md#experimental-settings) alone.
 
 ```jsonc

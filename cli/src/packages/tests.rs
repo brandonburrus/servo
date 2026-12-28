@@ -138,7 +138,7 @@ fn everything_is_shown_before_the_question() {
         "Commands (1):\n  /demo:go",
         "TOKEN: your environment has it",
         "MODE: it is not set, and there is a default",
-        "GONE: it is not set; give it a value with experimental.packages.overrides.demo.env.GONE",
+        "GONE: it is not set; give it a value with packages.overrides.demo.env.GONE",
         "Hooks, which are not in the sandbox:",
         "Stop runs say \\u{1b}[2J done",
         "PreToolUse runs node \"a b\"\n    only for the command git *",
@@ -162,7 +162,7 @@ fn each_variable_has_a_question_of_its_own() {
     assert_eq!(done.unwrap(), 0);
     assert!(asked[1].contains("variable A of"), "{asked:?}");
     assert!(asked[2].contains("variable B of"), "{asked:?}");
-    let given = &world.config()["experimental"]["packages"]["overrides"]["demo"]["env"];
+    let given = &world.config()["packages"]["overrides"]["demo"]["env"];
     assert_eq!(given, &json!({ "A": { "env": "A" } }));
     let rows = listing(&world.context().sources, false).unwrap();
     assert!(rows[0].contains("on; it needs B"), "{rows:?}");
@@ -298,7 +298,7 @@ fn removing_asks_about_what_the_programs_saved() {
     set_in(&world.context(), "demo", false, false, &mut Vec::new()).unwrap();
     assert_eq!(rm(&[]).0.unwrap(), 0);
     assert!(!world.installed());
-    let overrides = &world.config()["experimental"]["packages"]["overrides"];
+    let overrides = &world.config()["packages"]["overrides"];
     assert!(overrides.get("demo").is_none(), "{overrides}");
     assert_eq!(rm(&[]).0.unwrap_err().code(), 2);
 
@@ -459,7 +459,7 @@ fn an_update_shows_what_differs_and_asks() {
     assert_eq!(done.unwrap(), 0);
     assert!(said.contains("Updated demo"), "{said}");
     assert!(asked[1].contains("the variable NEW"), "{asked:?}");
-    let given = &world.config()["experimental"]["packages"]["overrides"]["demo"]["env"];
+    let given = &world.config()["packages"]["overrides"]["demo"]["env"];
     assert_eq!(given, &json!({ "NEW": { "env": "NEW" } }));
     assert_eq!(update(&[]).1, "demo is up to date\n");
 }

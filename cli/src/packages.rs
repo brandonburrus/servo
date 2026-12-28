@@ -22,7 +22,7 @@ use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::packages::PackageProgram;
 
 use crate::args::{AddPackage, Fail};
-use crate::table::printable;
+use crate::table::{Gives, printable};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{app, plugins, sessions, style, table};
 
@@ -667,7 +667,13 @@ pub(crate) fn listing(sources: &Sources, json: bool) -> Result<Vec<String>, Fail
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let headers = ["AGENT PLUGIN", "VERSION", "STATE", "CHECKED", "SOURCE"];
+    let columns = vec![
+        table::column("AGENT PLUGIN", Gives::Nothing),
+        table::column("VERSION", Gives::Nothing),
+        table::column("STATE", Gives::Wraps),
+        table::column("CHECKED", Gives::Nothing).extra(),
+        table::column("SOURCE", Gives::Start),
+    ];
     let body = rows.iter().map(|row| {
         vec![
             row.installed.name.clone(),
@@ -677,8 +683,7 @@ pub(crate) fn listing(sources: &Sources, json: bool) -> Result<Vec<String>, Fail
             source_of(&row.installed.origin),
         ]
     });
-    let headers = headers.map(str::to_owned).to_vec();
-    Ok(vec![table::render(headers, body.collect())])
+    Ok(vec![table::render(columns, body.collect())])
 }
 
 fn version_of(row: &Status) -> String {

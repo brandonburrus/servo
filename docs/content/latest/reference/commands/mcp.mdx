@@ -148,14 +148,14 @@ servo mcp add local --url http://127.0.0.1:8000/mcp --insecure
 
 | Flag | Applies to | Meaning |
 |---|---|---|
-| `--scope user\|project` | all | Where to write it. `user` (the default) is the user config. `project` is the trusted project root's `.servo.json`, created when absent. |
+| `-s`, `--scope user\|project` | all | Where to write it. `user` (the default) is the user config. `project` is the trusted project root's `.servo.json`, created when absent. |
 | `--description TEXT` | all | The server's line in the command index, sixty words at most. |
-| `--type stdio\|http\|sse` | all | The transport. `stdio` by default, or `http` when `--url` is given. |
-| `--env KEY=VALUE` | stdio | Set an environment variable for the program. Repeatable. |
+| `-t`, `--type stdio\|http\|sse` | all | The transport. `stdio` by default, or `http` when `--url` is given. |
+| `-e`, `--env KEY=VALUE` | stdio | Set an environment variable for the program. Repeatable. |
 | `--env-secret KEY=SECRET` | stdio | Set one from a stored secret. Repeatable. |
-| `--url URL` | `http`, `sse` | The server's address. |
+| `-u`, `--url URL` | `http`, `sse` | The server's address. |
 | `--insecure` | `http`, `sse` | Allow a plain `http` URL. Writes `"insecure": true`. |
-| `--header NAME=VALUE` | `http`, `sse` | Send a header with every request. Repeatable. |
+| `-H`, `--header NAME=VALUE` | `http`, `sse` | Send a header with every request. Repeatable. |
 | `--header-secret NAME=SECRET` | `http`, `sse` | Send a header whose value is a stored secret. Repeatable. |
 | `--oauth-client-id ID` | `http`, `sse` | Use a pre-registered OAuth client. |
 | `--oauth-client-secret SECRET` | `http`, `sse` | The stored secret holding that client's secret. |

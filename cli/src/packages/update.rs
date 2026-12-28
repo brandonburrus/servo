@@ -9,15 +9,13 @@ use jiff::Timestamp;
 use servo_agent_core::packages::{
     self, At, ByItself, Contents, Installed, Newer, Origin, PackagesConfig, Update,
 };
-use servo_agent_core::{
-    BASH_ENV, ConfigOverride, ProjectConfigPolicy, grant_to_package, load_packages_config,
-};
+use servo_agent_core::{BASH_ENV, ProjectConfigPolicy, grant_to_package, load_packages_config};
 
 use super::{
     Context, MANY, agrees, asking, day, fail, grants, hooks, installer_env, left_out, offered,
     origin_lines, refuse, section, servers, skipped, unwritten, variables, wants_packages,
 };
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::{Fail, UpdatePackages};
 use crate::table::printable;
 use crate::update::daily::{is_due, lock, now, write};
@@ -315,10 +313,10 @@ fn differences(old: &[Vec<String>], new: &[Vec<String>]) -> Vec<String> {
 
 /// Update the packages that may do so by themselves, when a day went by since the last time,
 /// and answer the line that says what came of it.
-pub(crate) fn by_itself(home: &Path, overrides: &[ConfigOverride]) -> Option<String> {
+pub(crate) fn by_itself(home: &Path, given: &Given) -> Option<String> {
     // The keys are the owner's alone, so they are read as from a folder with no project.
     let policy = ProjectConfigPolicy::IgnoreUntrusted;
-    let sources = app::sources_at(Some(Path::new("/")), policy, &overrides.into()).ok()?;
+    let sources = app::sources_at(Some(Path::new("/")), policy, given).ok()?;
     if sources.env.contains_key(BASH_ENV) {
         return None;
     }

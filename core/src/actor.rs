@@ -12,19 +12,22 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::fs::File;
+use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll, Waker, ready};
 
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
-    Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent, CallId,
-    ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart, Delivery, EndReason,
-    Error, EventStream, FileDiff, HistoryPage, Input, ModelInfo, Provider, QuestionId,
-    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
-    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, TurnOutcome, Viewed,
-    WakeTrigger, WatchFrom, Watched, Withdrawal,
+    Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent,
+    BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart,
+    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, Input, ModelInfo,
+    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
+    SessionError, SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing,
+    TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -32,8 +35,8 @@ use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 use servo_agent_sdk::{
-    PermissionAnswer, PermissionCheck, PermissionId, PermissionMode, PermissionPattern,
-    PermissionReport,
+    GrantDecision, GrantId, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
+    PermissionPattern, PermissionReport,
 };
 
 use crate::accounts::SpendingSources;
@@ -54,7 +57,8 @@ use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
     BlobStore, Ids, LastReply, OffersAsked, Providers, RefreshedPermissions, Session,
-    SessionRefresher, SessionSettings, check_attachments, keep_attachments,
+    SessionRefresher, SessionSettings, blocking, check_attachments, keep_attachments,
+    stored_attachment,
 };
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
@@ -769,7 +773,58 @@ pub(crate) struct Answered {
 
 /// Refuse input that says it came from somewhere no text comes from, or that names files or
 /// skills all the same: whoever wrote it is not to choose what the model reads.
+/// The least that a read of a saved output is for, so that each gets further.
+const OUTPUT_PART_LEAST: usize = 1024;
+
+/// What `file` has from byte `offset` on: at most `limit` bytes, up to the end of a line
+/// when there is one among them.
+fn part_of(mut file: File, offset: u64, limit: usize) -> io::Result<OutputPart> {
+    let bytes = file.metadata()?.len();
+    file.seek(SeekFrom::Start(offset))?;
+    let mut part = Vec::new();
+    file.take(limit as u64).read_to_end(&mut part)?;
+    let mut next = offset.saturating_add(part.len() as u64);
+    if next < bytes && !part.is_empty() {
+        let line = part.iter().rposition(|byte| *byte == b'\n');
+        let cut = line.map_or_else(|| whole_characters(&part), |at| at + 1);
+        part.truncate(cut);
+        next = offset + cut as u64;
+    }
+    let text = String::from_utf8_lossy(&part);
+    Ok(OutputPart::new(
+        display_safe(&text),
+        (next < bytes).then_some(next),
+        bytes,
+    ))
+}
+
+/// How much of `part` is left without a character that it ends in the middle of.
+fn whole_characters(part: &[u8]) -> usize {
+    let last = part.len().saturating_sub(4);
+    let start = part[last..].iter().rposition(|byte| byte & 0xC0 != 0x80);
+    match start.map(|at| last + at) {
+        Some(at) if at > 0 && std::str::from_utf8(&part[at..]).is_err() => at,
+        _ => part.len(),
+    }
+}
+
+/// Refuse what is no [`Input::send_id`].
+fn check_send_id(id: &QueueId) -> Result<()> {
+    let name = id.as_str();
+    let known = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if (1..=64).contains(&name.len()) && name.chars().all(known) && !crate::queue::is_own(id) {
+        return Ok(());
+    }
+    Err(Error::Invalid(
+        "a send_id is at most 64 letters, digits, `-`, and `_`, and does not start with `queue_`"
+            .to_owned(),
+    ))
+}
+
 fn check_from(input: &Input) -> Result<()> {
+    if let Some(id) = &input.send_id {
+        check_send_id(id)?;
+    }
     let Some(from) = &input.from else {
         return Ok(());
     };
@@ -783,6 +838,30 @@ fn check_from(input: &Input) -> Result<()> {
 }
 
 impl Driven {
+    /// Read `limit` bytes of a saved output, for [`SessionDriver::read_output`].
+    async fn saved_output(&self, seq: u64, offset: u64, limit: usize) -> Result<OutputPart> {
+        let fanout = self.fanout.clone();
+        let fanout =
+            fanout.ok_or_else(|| Error::Invalid("this session has no event stream".to_owned()))?;
+        let (_, blobs) = keeps(&self.aside, &self.hosted.id())?;
+        blocking(move || {
+            let page = fanout.history(seq.saturating_add(1), 1);
+            let ended = page.events.iter().find(|event| event.seq() == Some(seq));
+            let path = ended.and_then(|event| match &event.payload {
+                EventPayload::ToolFinished { outcome, .. }
+                | EventPayload::ShellFinished { outcome, .. } => outcome.output_path.as_deref(),
+                _ => None,
+            });
+            let (Some(path), Some(blobs)) = (path, blobs) else {
+                let problem = format!("no output was saved with event {seq}");
+                return Err(Error::Invalid(problem));
+            };
+            part_of(blobs.output(path)?, offset, limit)
+                .map_err(|error| Error::Other(format!("{path} could not be read: {error}")))
+        })
+        .await
+    }
+
     /// Check the names an input marks, and check and store its files, here rather than in
     /// the task that owns the session: the turn that is running holds it, and the caller
     /// is owed a refusal before it hears the input was delivered or queued.
@@ -1047,6 +1126,23 @@ impl SessionDriver for Driven {
         self.accounts.report(self).await
     }
 
+    async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
+        let limit = limit.unwrap_or(OUTPUT_PART_MOST);
+        self.saved_output(
+            seq,
+            offset,
+            limit.clamp(OUTPUT_PART_LEAST, OUTPUT_PART_MOST),
+        )
+        .await
+    }
+
+    async fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {
+        let (_, blobs) = keeps(&self.aside, &self.hosted.id())?;
+        let blobs = blobs.ok_or_else(|| Error::Other("this session keeps no files".to_owned()))?;
+        let blob = blob.clone();
+        blocking(move || stored_attachment(blobs.as_ref(), &blob)).await
+    }
+
     async fn file_changes(&self, set: &ChangeSet, file: usize) -> Result<FileDiff> {
         self.changes.hunks(self, set, file).await
     }
@@ -1087,6 +1183,11 @@ impl SessionDriver for Driven {
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
         reached_itself(&self.hosted.id())?;
         self.permissions.forget(pattern)
+    }
+
+    async fn resolve_grant(&self, grant_id: &GrantId, decision: GrantDecision) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        self.approvals.resolve_grant(grant_id, decision)
     }
 
     async fn resolve_permission(
@@ -1604,21 +1705,26 @@ impl Queue {
         }
     }
 
-    /// Write a person's `message` down if it `waits` or its sender counts on it, and
-    /// describe one that waits for the list.
+    /// Write a person's `message` down, which the turn `reader` will read, if it `waits` or
+    /// its sender counts on it, and describe one that waits for the list.
     ///
     /// One that was unsent is not from here on, and an error if it no longer was.
-    fn record(&self, message: &mut Accepted, waits: bool) -> Result<Option<Described>> {
+    fn record(
+        &self,
+        message: &mut Accepted,
+        waits: bool,
+        reader: &TurnId,
+    ) -> Result<Option<Described>> {
         if let Some(unsent) = &message.queue_id
             && !self.board.claim(unsent)
         {
             return Err(not_waiting(unsent));
         }
-        if !waits && !message.remote {
+        if !waits && !message.remote && message.input.send_id.is_none() {
             return Ok(None);
         }
         let described = self.board.describe(message);
-        self.board.record(&described, false)?;
+        self.board.record(&described, false, reader)?;
         message.queue_id = Some(described.id.clone());
         Ok(waits.then_some(described))
     }
@@ -1642,7 +1748,7 @@ impl Queue {
         let _turns = self.turns();
         self.steering.offer(message, |turn, message| {
             let described = self.board.describe(message);
-            self.board.record(&described, true)?;
+            self.board.record(&described, true, turn)?;
             message.queue_id = Some(described.id.clone());
             self.board.steered(described, turn.clone());
             Ok(())
@@ -1756,13 +1862,14 @@ fn enqueue_next(
     idle: &Idle,
     reply: oneshot::Sender<Result<TurnId>>,
 ) {
-    if let Err(refused) = queue.record(&mut message, false) {
+    let turn = TurnId::from(ids.next("turn"));
+    if let Err(refused) = queue.record(&mut message, false, &turn) {
         idle.finish(None);
         let _ = reply.send(Err(refused));
         return;
     }
     let next = Pending {
-        turn: TurnId::from(ids.next("turn")),
+        turn,
         message,
         source: TurnSource::User,
         answer: None,
@@ -1794,15 +1901,15 @@ fn queued(
     queue: &Queue,
     idle: &Idle,
 ) -> Result<TurnId> {
+    let turn = TurnId::from(ids.next("turn"));
     let described = queue
-        .record(&mut message, waits)
+        .record(&mut message, waits, &turn)
         .inspect_err(|_| idle.finish(None))?;
     // It goes ahead of what a turn that is over left unread, which has to be in the queue
     // for that, and is not while the turn's last hooks run.
     if message.input.front && !queue.steering.is_open() {
         queue.requeue_unread(ids, idle);
     }
-    let turn = TurnId::from(ids.next("turn"));
     let pending = Pending {
         turn: turn.clone(),
         message,
@@ -2825,7 +2932,10 @@ fn serve_while_running(
 /// [`Queue::once_keyed`] says, or one with a file the session's model does not take, which
 /// is refused: the files were checked before the call was sent, while the session was free
 /// to change model.
+///
+/// One that repeats a message the session has is answered as that one was.
 fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call> {
+    let call = unrepeated(call, queue, idle)?;
     let checked = match &call {
         Call::Send { message, .. } | Call::Steer { message, .. } => {
             queue.steering.admit(&message.input)
@@ -2839,6 +2949,26 @@ fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call>
             None
         }
     }
+}
+
+/// Hand back `call`, unless it is a message under a name that its sender gave to one before,
+/// which it is told the turn of. It is no longer counted.
+fn unrepeated(call: Call, queue: &Queue, idle: &Idle) -> Option<Call> {
+    let (Call::Send { message, .. } | Call::Steer { message, .. }) = &call else {
+        return Some(call);
+    };
+    let first = message.input.send_id.as_ref();
+    let Some((turn, steered)) = first.and_then(|id| queue.board.sent(id)) else {
+        return Some(call);
+    };
+    match call {
+        Call::Send { reply, .. } => drop(reply.send(Ok(turn))),
+        Call::Steer { reply, .. } if steered => drop(reply.send(Ok(Delivery::Steered(turn)))),
+        Call::Steer { reply, .. } => drop(reply.send(Ok(Delivery::Queued(turn)))),
+        _ => {}
+    }
+    idle.finish(None);
+    None
 }
 
 /// Tell who sent `call` why the session did not take it. A turn is no longer counted.

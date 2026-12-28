@@ -226,9 +226,9 @@ fn changing_project_content_invalidates_trust() {
     );
 }
 
-/// A script says what a skill does as much as its `SKILL.md`, so changing one asks again.
+/// A trusted skill is trusted by its name, so tuning it does not ask again. A new one does.
 #[test]
-fn changing_a_script_of_a_skill_invalidates_trust() {
+fn a_changed_skill_stays_trusted_and_a_new_one_asks() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let (home, project) = project(&scratch);
     let scripts = project.join(".agents/skills/review/scripts");
@@ -255,6 +255,12 @@ fn changing_a_script_of_a_skill_invalidates_trust() {
     assert!(trust("status").contains("Trusted: yes"));
 
     std::fs::write(scripts.join("check.py"), "print('changed')").expect("a script");
+    std::fs::write(scripts.join("more.py"), "print('new')").expect("a script");
+    assert!(trust("status").contains("Trusted: yes"));
+
+    let new = project.join(".agents/skills/other");
+    std::fs::create_dir(&new).expect("a skill");
+    std::fs::write(new.join("SKILL.md"), "new").expect("instructions");
     assert!(trust("status").contains("Trusted: no"));
 }
 

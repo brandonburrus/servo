@@ -112,13 +112,17 @@ lists the settings in each group.
 
 ### Why a change ends the trust
 
-Trust covers one project and the exact contents of its config, skill, and agent
-definition files. A skill's scripts count too, because the model runs them. Editing or
-pulling a change to any of them ends the grant, and Servo asks again. A yes therefore
-never carries over to text you have not had the chance to read.
+Trust covers one project and the exact contents of its config and agent definition
+files. Editing or pulling a change to any of them ends the grant, and Servo asks again.
+These files can start programs outside the sandbox or decide what an agent may do.
 
-A git worktree whose files match the main checkout's needs no second question, since you
-already reviewed them. A linked worktree kept inside the repository under `worktrees` or
+Skills are trusted by name instead, so that you can tune one without a question after
+every edit. A skill with a new name asks. A trusted skill that a pull or the model
+rewrites does not, and its new instructions and scripts reach the model. What the model
+then runs is still held by the sandbox and your permissions.
+
+A git worktree needs no second question while its config and agent definitions match the
+main checkout's and you have trusted its skills there. A linked worktree kept inside the repository under `worktrees` or
 `.worktrees`, such as `.claude/worktrees/`, is checked on its own and is not part of the
 parent's grant. Worktrees anywhere else in the repository are. If you point
 `skills.project_dirs` at a `worktrees` directory, changes inside its worktrees do not
@@ -161,7 +165,8 @@ your other programs, Servo included.
 - An approved rerun covers one run and no later command.
 - A project can tighten your limits freely, never loosen them, and add programs and
   instructions only after you trust it.
-- Trust is tied to the contents of the files, so a change asks again.
+- Trust is tied to the contents of config and agent definitions, so a change asks again.
+  Skills are trusted by name.
 
 ## Next
 

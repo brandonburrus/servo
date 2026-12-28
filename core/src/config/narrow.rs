@@ -236,6 +236,17 @@ pub(super) fn narrow_project_network(
     effective: &NetworkPolicy,
     source: &Path,
 ) -> Result<(), ConfigError> {
+    for field in ["listen", "connect"] {
+        if network.contains_key(field) {
+            return Err(ConfigError::file(
+                source,
+                format!("only user config may set sandbox.network.{field}"),
+                format!(
+                    "remove sandbox.network.{field} from this project file, or set it in ~/.servo/config.json"
+                ),
+            ));
+        }
+    }
     let requested = match network.get("mode").and_then(Value::as_str) {
         Some(text) => {
             let Some(mode) = NetworkMode::parse(text) else {

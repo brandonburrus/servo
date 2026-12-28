@@ -1025,8 +1025,7 @@ async fn the_screen_opens_at_what_an_agent_said() {
         &surface.app,
         Vec::new(),
         SessionId::new("of agent 1"),
-        3,
-        words(),
+        Some((3, words())),
     );
     surface.app.agents = Some(screen);
     surface.watch = Watch::default();
@@ -1037,12 +1036,23 @@ async fn the_screen_opens_at_what_an_agent_said() {
         "its conversation is open"
     );
 
+    // Without a place in it, it opens where it is now.
+    let agent = SessionId::new("of agent 1");
+    surface.app.agents = Some(Screen::at(&surface.app, Vec::new(), agent, None));
+    surface.watch = Watch::default();
+    surface.until("Finding number 59.").await;
+    assert!(surface.screen().list().is_none(), "it is open");
+
+    let gone = SessionId::new("unknown");
+    surface.app.agents = Some(Screen::at(&surface.app, Vec::new(), gone, None));
+    surface.watch = Watch::default();
+    surface.until("That agent is not listed any more").await;
+
     let screen = Screen::at(
         &surface.app,
         Vec::new(),
         SessionId::new("unknown"),
-        3,
-        words(),
+        Some((3, words())),
     );
     surface.app.agents = Some(screen);
     surface.watch = Watch::default();

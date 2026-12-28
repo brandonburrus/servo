@@ -143,7 +143,17 @@ pub(crate) fn status_label_with(
         crate::manager::JobStatus::Exited => {
             format!("exited {}", record.exit_code.unwrap_or(-1))
         }
-        crate::manager::JobStatus::Killed => "killed".to_owned(),
+        crate::manager::JobStatus::Killed => match &record.reason {
+            Some(reason) => {
+                let reason = cell(reason, redact);
+                if reason.is_empty() {
+                    "killed".to_owned()
+                } else {
+                    format!("killed: {reason}")
+                }
+            }
+            None => "killed".to_owned(),
+        },
     }
 }
 
