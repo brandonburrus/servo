@@ -46,3 +46,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S959** — Install what the daily check finds when the owner turned on `update.auto`, with `/update auto [on|off]` to show and switch it.
 - [x] **F173 — Uninstall** (M13) (P3) (after `F76`) ([spec](../../tech/distribution.md#servo-uninstall))
   - [x] **S791** — Remove Servo and what it installed with `servo uninstall`, keeping the owner's data unless `--data` is given and never deleting a worktree that holds work.
+- [x] **F193 — Releases without the owner's machine** (P2) (after `F75`) ([ADR-0121](../../adr/0121-merging-the-release-pull-request-releases.md), [spec](../../tech/distribution.md#how-a-release-is-made))
+  - [x] **S909** — Do the mechanical part of a release pull request with one script that can be run again.
+  - [x] **S910** — Start the release when its pull request merges: the draft, the tag, and the build on that tag.
+  - [x] **S911** — Compile every crate from its package in CI, publish the GitHub release after the crates, deploy the docs, and comment the outcome on the pull request.

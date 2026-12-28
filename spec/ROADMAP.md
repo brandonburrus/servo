@@ -108,7 +108,6 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F193](roadmap/open/e10-release.md) | Releases without the owner's machine | P2 |  | `F75` |
 | [F198](roadmap/open/e05-plugins.md) | Remove `agent run` | P2 |  |  |
 | [F201](roadmap/open/e03-tui.md) | Title row branch stays current | P2 |  |  |
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
@@ -181,7 +180,7 @@ Each count links to the file that holds those features:
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [8](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [2](roadmap/open/e10-release.md) | [9](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
