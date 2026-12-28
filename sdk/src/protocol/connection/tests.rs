@@ -614,10 +614,12 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
         PagePart::Text {
             text: "words".into(),
             marker: Some("[core.base]".into()),
+            language: None,
         },
         PagePart::Text {
             text: "more".into(),
             marker: None,
+            language: Some("python".into()),
         },
     ];
     called(
@@ -627,7 +629,7 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
             {"type": "note", "text": "about"},
             {"type": "rule"},
             {"type": "text", "text": "words", "marker": "[core.base]"},
-            {"type": "text", "text": "more"},
+            {"type": "text", "text": "more", "language": "python"},
         ]}}),
     );
 }

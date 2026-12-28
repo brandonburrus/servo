@@ -738,6 +738,18 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Automation,
+        name: "test",
+        aliases: &[],
+        topic: HelpTopic::AutomationTest,
+        access: denied(Denial::Automation),
+        parse: args::automation_test,
+        help: args::AUTOMATION_TEST_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(&[Value::Automation], &[JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
         name: "log",
         aliases: &[],
         topic: HelpTopic::AutomationLog,

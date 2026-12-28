@@ -1,0 +1,47 @@
+---
+source: plugins/automations/src/manage/tests.rs
+expression: page
+---
+Proposed automation › news
+Tell me when a price falls below 40
+
+When
+  Checks  Runs prices.py every 15 minutes
+  Starts  One run for each new thing it finds. What is there at first starts nothing, and neither does what an automation did
+
+Task
+  Tell me whether to buy.
+
+Script: prices.py
+  #!/usr/bin/env python3
+  for price in prices:
+      if price < 40:
+          print(price)
+
+What the script may do
+  Internet   api.shop.example, to which it can send anything it can read
+  Secrets    shop-token, as SHOP_TOKEN
+  Reads      Its own notes, and ~/data/old.csv
+  Writes     Its own notes only
+  Runs with  Homebrew python@3.14. An upgrade within 3.14 is fine, and another version asks again
+  Time       At most 60 seconds. After 5 failures in a row the automation turns off
+
+What a run may do
+  Folder        ~/news
+  Commands      Asks you first, unless a rule allows it. Waits up to 24 hours for your answer, then takes it as no
+  Sandbox       None here, so its commands can reach everything that you can
+  Project       Its AGENTS.md, skills, config, and hooks apply, as they are at the time
+  What it gets  The title, text, and link of what was found, marked as not from you
+
+What it can cost
+  One run  At most $2.00, then it stops
+  One day  At most $10.00, and at most 20 runs
+  Time     At most 1 hour, without the time it waits for you
+
+Left at the default
+  Session    A new one for each run, without a worktree
+  Model      Yours: test/model
+  Tells you  About problems and questions
+
+
+  This is your first automation. Turning it on also installs a small background service, which goes again with the last one.

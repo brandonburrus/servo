@@ -63,16 +63,16 @@ fn usage_shows_the_reviewer_as_its_own_model_also_after_a_resume() {
 
 #[test]
 fn a_limit_reached_in_the_middle_of_a_script_stops_its_next_command() {
-    // One review passes this limit, and the estimate of a request with the whole
-    // system prompt does not.
-    let world = two_commands(World::running(&["sh ./both.sh"], []));
-    let output = world.servo(&["run", "--max-tokens", "1000", "go"]);
+    // One review passes this limit. A request costs next to nothing, however long the
+    // system prompt gets.
+    let world = two_commands(priced(World::running(&["sh ./both.sh"], [])));
+    let output = world.servo(&["run", "--max-cost", "0.5", "go"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     assert_eq!(world.reviewed().len(), 1, "{:?}", world.reviewed());
     assert!(!world.has("second"));
 
     // The limit of the session above holds in an agent.
-    let world = two_commands(World::scripted(
+    let world = two_commands(priced(World::scripted(
         vec![
             to("go", runs("agent start 'do it'")),
             to("do it", runs("sh ./both.sh")),
@@ -81,8 +81,8 @@ fn a_limit_reached_in_the_middle_of_a_script_stops_its_next_command() {
             to("go", says("noted")),
         ],
         [],
-    ));
-    let output = world.servo(&["run", "--max-tokens", "1000", "go"]);
+    )));
+    let output = world.servo(&["run", "--max-cost", "0.5", "go"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     assert_eq!(world.reviewed().len(), 1, "{:?}", world.reviewed());
     assert!(!world.has("second"));
