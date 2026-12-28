@@ -255,7 +255,7 @@ nonisolated struct Composer {
 
         private mutating func message(_ text: String, files: [String?]) {
             let most = (width * 0.82).rounded() - 32
-            let body = Look.attributes(Look.text(15), Look.ink, height: 22)
+            let body = Look.attributes(Look.text(16), Look.ink, height: 24)
             let names = files.map { $0 ?? "Image" }.joined(separator: ", ")
             var boxes: [TextBox] = []
             if !names.isEmpty {
@@ -500,13 +500,14 @@ nonisolated struct Composer {
 
         mutating func markdown(_ text: String, dim: Bool = false) {
             let slabs = Rich.slabs(text)
-            let isGrowing = grows
-            defer { grows = isGrowing }
-            layout.grows = grows
+            // A line that has ended may be a title. Before that, other words may follow.
+            let isGrowing = grows && !text.hasSuffix("\n")
+            defer { grows = false }
+            layout.grows = isGrowing
             bars = []
             for (at, slab) in slabs.enumerated() {
-                if at > 0 { y += space(before: slab, after: slabs[at - 1]) }
                 grows = isGrowing && at == slabs.count - 1
+                if at > 0 { y += space(before: slab, after: slabs[at - 1], size: dim ? 13 : 16) }
                 let boxes = kept(slab, at: at)
                 let first = layout.pieces.count
                 draw(slab, boxes: boxes, dim: dim)
@@ -533,13 +534,25 @@ nonisolated struct Composer {
             return old.slabs[at].boxes
         }
 
-        private func space(before slab: Slab, after: Slab) -> CGFloat {
+        /// The level, the size, and the height of a title among text of `size`.
+        private func title(_ slab: Slab, _ size: CGFloat) -> (level: Int, CGFloat, CGFloat)? {
+            guard slab.isTitle, !grows || slab.isHeading else { return nil }
+            var level = 3
+            if case .heading(_, let own) = slab.content { level = own }
+            let (more, high): (CGFloat, CGFloat) =
+                level == 1 ? (1.5, 1.3) : level == 2 ? (1.27, 1.35) : (1.13, 1.45)
+            return (level, size * more, (size * more * high).rounded())
+        }
+
+        private func space(before slab: Slab, after: Slab, size: CGFloat) -> CGFloat {
             if after.isAlertName { return 0 }
-            if slab.isTight { return 5 }
-            return switch slab.content {
-            case .heading(_, let level): level == 2 ? 20 : level > 2 ? 16 : 14
-            default: 14
-            }
+            let own = title(slab, size)?.1
+            let room =
+                if slab.isTight { 0.45 * size } else if after.isTitle {
+                    0.4 * (own ?? size)
+                } else if let own { 1.55 * own } else { 0.95 * size }
+            // Text is sharp on half points.
+            return (room * 2).rounded() / 2
         }
 
         private mutating func draw(_ slab: Slab, boxes: [TextBox]?, dim: Bool) {
@@ -556,9 +569,14 @@ nonisolated struct Composer {
                             ? slab.alert.map { Look.color(of: $0) } ?? Look.bar : Look.bar))
                 bars.append(layout.shapes.count - 1)
             }
-            x += CGFloat(slab.quotes) * 14 + CGFloat(min(slab.indent, 8)) * 22
-            if slab.indent > 0 { x += 3 }
-            let color = dim || slab.quotes > 0 && slab.alert == nil ? Look.dim : Look.ink
+            let (size, height): (CGFloat, CGFloat) = dim ? (13, 20) : (16, 26)
+            x += CGFloat(slab.quotes) * 14
+            if slab.indent > 0 {
+                x += (1.55 * size).rounded() + CGFloat(min(slab.indent, 8) - 1) * 22
+            }
+            let color =
+                dim || slab.quotes > 0 && slab.alert == nil
+                ? Look.dim : slab.alert == nil ? Look.prose : Look.ink
             switch slab.content {
             case .paragraph(let prose):
                 if let alert = slab.alert, slab.isAlertName {
@@ -567,18 +585,22 @@ nonisolated struct Composer {
                         box: boxes?.first, lead: nil)
                     break
                 }
-                let (size, height): (CGFloat, CGFloat) = dim ? (13, 20) : (15, 24)
+                if let (_, big, high) = title(slab, size) {
+                    write(
+                        prose, Look.text(big, weight: .bold), dim ? Look.dim : Look.ink, high,
+                        box: boxes?.first, lead: nil)
+                    break
+                }
                 marker(slab, size: size, height: height, color: color)
                 write(
                     prose, Look.text(size), color, height, box: boxes?.first,
                     lead: slab.marker.map { indented(slab) + $0 + " " })
-            case .heading(let prose, let level):
-                let sizes: [(CGFloat, CGFloat)] = [(23, 30), (18, 26), (15, 24)]
-                let (size, height) = sizes[min(max(level, 1), 3) - 1]
-                marker(slab, size: size, height: height, color: color)
+            case .heading(let prose, _):
+                guard let (level, big, high) = title(slab, size) else { break }
+                marker(slab, size: big, height: high, color: color)
                 write(
-                    prose, Look.text(size, weight: .semibold), color, height, box: boxes?.first,
-                    lead: String(repeating: "#", count: level) + " ")
+                    prose, Look.text(big, weight: .bold), dim ? Look.dim : Look.ink, high,
+                    box: boxes?.first, lead: String(repeating: "#", count: level) + " ")
             case .code(let text, let language): code(text, language)
             case .table(let table): self.table(table, boxes, color)
             case .rule:
@@ -603,7 +625,8 @@ nonisolated struct Composer {
         private func marker(_ slab: Slab, size: CGFloat, height: CGFloat, color: NSColor) {
             guard let marker = slab.marker else { return }
             if marker == "☑" || marker == "☐" {
-                let box = CGRect(x: x - 24, y: y + (height - 15) / 2, width: 15, height: 15)
+                let box = CGRect(
+                    x: x - 15 - 0.6 * size, y: y + (height - 15) / 2, width: 15, height: 15)
                 layout.shapes.append(
                     marker == "☑"
                         ? .icon("checkmark.square.fill", box, Look.button)
@@ -614,7 +637,7 @@ nonisolated struct Composer {
                 string: marker,
                 attributes: Look.attributes(Look.text(size), Look.dim, height: height))
             let box = TextBox(mark, width: 200)
-            layout.marks.append((box, CGPoint(x: x - 9 - box.size.width, y: y)))
+            layout.marks.append((box, CGPoint(x: x - 0.6 * size - box.size.width, y: y)))
         }
 
         private mutating func write(
@@ -639,23 +662,41 @@ nonisolated struct Composer {
                 style.lineBreakStrategy = .pushOut
             }
             let text = NSMutableAttributedString(string: prose.text, attributes: plain)
+            if font.fontName.contains("Strong") {
+                let all = NSRange(location: 0, length: text.length)
+                text.addAttribute(.kern, value: -0.006 * font.pointSize, range: all)
+            }
             var chips: [NSRange] = []
             for span in prose.spans {
                 let range = NSRange(span.range)
                 let look = span.look
                 var own = font
                 if look.isCode {
-                    own = Look.mono(font.pointSize * 0.87, bold: look.isStrong)
+                    own = Look.mono(font.pointSize * 0.84, bold: look.isStrong)
                     chips.append(range)
+                    let room = TextBox.room(beside: own)
+                    let all = prose.text as NSString
+                    if range.location == 0 || all.character(at: range.location - 1) == 10,
+                        let style = (plain[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy()
+                            as? NSMutableParagraphStyle
+                    {
+                        // Its ground begins where the text does.
+                        style.firstLineHeadIndent = room
+                        text.addAttribute(
+                            .paragraphStyle, value: style, range: all.paragraphRange(for: range))
+                    }
                     // Room for its ground, so that it doesn't touch what is beside it.
                     for at in [range.location - 1, NSMaxRange(range) - 1] where at >= 0 {
                         text.addAttribute(
-                            .kern, value: TextBox.chipGap, range: NSRange(location: at, length: 1))
+                            .kern, value: room, range: NSRange(location: at, length: 1))
                     }
                 } else if look.isStrong || look.isEmphasized {
                     own = Look.styled(font, bold: look.isStrong, italic: look.isEmphasized)
                 }
                 text.addAttribute(.font, value: own, range: range)
+                if look.isStrong, color == Look.prose {
+                    text.addAttribute(.foregroundColor, value: Look.ink, range: range)
+                }
                 if look.isStruck {
                     text.addAttribute(
                         .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
@@ -674,7 +715,7 @@ nonisolated struct Composer {
             let text = NSMutableAttributedString(
                 string: code,
                 attributes: Look.attributes(
-                    Look.mono(12.5), Look.ink, height: 20, breaking: .byCharWrapping))
+                    Look.mono(13), Look.ink, height: 21, breaking: .byCharWrapping))
             if let language {
                 if let colors = Painter.shared.colors(of: code, language) {
                     Pen.color(text, colors)
@@ -726,7 +767,7 @@ nonisolated struct Composer {
                 let range = NSRange(span.range)
                 text.addAttribute(.foregroundColor, value: Look.color(of: span.kind), range: range)
                 if span.kind == .keyword || span.kind == .comment {
-                    text.addAttribute(.font, value: Look.mono(12.5, italic: true), range: range)
+                    text.addAttribute(.font, value: Look.mono(13, italic: true), range: range)
                 }
             }
         }
@@ -740,7 +781,7 @@ nonisolated struct Composer {
             var widths = [CGFloat](repeating: 24, count: count)
             for (at, row) in table.rows.enumerated() {
                 for (column, cell) in row.enumerated() {
-                    let font = Look.text(14, weight: at == 0 ? .semibold : .regular)
+                    let font = Look.text(15, weight: at == 0 ? .semibold : .regular)
                     // Code in it is wider, and one long cell doesn't need all the room.
                     let wide = NSAttributedString(string: cell.text, attributes: [.font: font])
                         .size().width
@@ -772,7 +813,7 @@ nonisolated struct Composer {
                 var high: CGFloat = 22
                 var across = begin + side
                 for (column, cell) in row.enumerated() {
-                    let font = Look.text(14, weight: at == 0 ? .semibold : .regular)
+                    let font = Look.text(15, weight: at == 0 ? .semibold : .regular)
                     let box =
                         kept?.next() ?? Pen.box(cell, font, color, 22, width: widths[column])
                     let end = table.sides.indices.contains(column) ? table.sides[column] : .left

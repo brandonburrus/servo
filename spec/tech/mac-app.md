@@ -291,9 +291,9 @@ opens the session there. The arrows and
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
-- **The app brings its fonts**: Figtree for the interface and the conversation, and JetBrains Mono for code, inline code, commands, changes, files, and
-  the terminal. Code has no ligatures, so `->` and `!=` look as they were typed. Characters that a font lacks come from the system's. Both are under the SIL Open Font License 1.1, and
-  the license of each ships with it.
+- **The app brings its fonts**: Geist for the interface and the conversation, and Geist Mono for code, inline code, commands, changes, files, and
+  the terminal, as the docs have. Code has no ligatures, so `->` and `!=` look as they were typed. Characters that a font lacks come from the system's. Both are under the SIL Open Font License 1.1, and
+  the license ships with them.
 - **Text is as heavy as its font**: the app turns off the smoothing with which macOS makes text heavier, by about a third in dark mode.
 - **The colors have the terminal's hues** ([DESIGN](../DESIGN.md)), adjusted for a window, which has large areas and small icons that a terminal has not. In dark they are
   a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The main
@@ -451,6 +451,11 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
+- **Replies are 16 points on lines of 26**, in the text's color at 88% over the ground. Bold text and titles have the full color. The user's messages are 16
+  on 24, code blocks 13 on 21, and tables 15 on 22.
+- **A title is close to what it is about**: weight 650, 24, 20, or 18 points, with 1.55 times its size above it and 0.4 times the text's size below. Other
+  blocks are 0.95 of the text's size apart, and items of a list 0.45. A paragraph that is only bold is a title of the third level.
+- **Inline code shorter than 28 characters stays on one line**, except in a narrow column.
 - **No word stands alone on the last line of a paragraph**, once the paragraph is complete. While it is written, its words stay where they are.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
   app's colors. The library is part of the app and runs in a web view without network, and gets the text of the

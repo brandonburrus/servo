@@ -164,7 +164,7 @@ final class RowView: NSView {
             CGRect(origin: piece.origin, size: box.size).insetBy(dx: -4, dy: -4)
                 .intersects(dirty)
         else { return }
-        Look.paper.setFill()
+        Look.code.setFill()
         for chip in box.chips {
             for ground in box.grounds(of: chip) {
                 let ground = ground.offsetBy(dx: piece.origin.x, dy: piece.origin.y)

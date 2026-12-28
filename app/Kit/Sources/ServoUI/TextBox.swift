@@ -14,6 +14,7 @@ nonisolated final class TextBox: @unchecked Sendable {
     private let lift: CGFloat
     private let storage = NSTextContentStorage()
     private let manager = NSTextLayoutManager()
+    private let breaks: Breaks
 
     init(_ text: NSAttributedString, width: CGFloat, chips: [NSRange] = []) {
         self.text = text
@@ -22,9 +23,12 @@ nonisolated final class TextBox: @unchecked Sendable {
         lift =
             text.length > 0
             ? text.attribute(.servoLift, at: 0, effectiveRange: nil) as? CGFloat ?? 0 : 0
+        // In a narrow column all of it has to break.
+        breaks = Breaks(storage, width < 280 ? [] : chips.filter { $0.length < 28 })
         let container = NSTextContainer(size: CGSize(width: max(width, 1), height: 0))
         container.lineFragmentPadding = 0
         manager.textContainer = container
+        manager.delegate = breaks
         storage.addTextLayoutManager(manager)
         storage.attributedString = text
         manager.ensureLayout(for: storage.documentRange)
@@ -66,29 +70,28 @@ nonisolated final class TextBox: @unchecked Sendable {
         return rects
     }
 
-    /// How far the ground of code in a sentence goes past it, at each side.
-    static let chipRoom: CGFloat = 5
-    /// The same at the edge of the text, and where the code goes on in another line.
-    static let chipEdge: CGFloat = 3
-    /// The kerning after the character before such code, and after its last one.
-    static let chipGap: CGFloat = 5
+    /// How far the ground of code of `font` goes past it at each side. The characters before and
+    /// after it are kept as far away.
+    static func room(beside font: NSFont) -> CGFloat { 0.32 * font.pointSize }
 
     /// The grounds of `chip`, one on each line that it is on.
     func grounds(of chip: NSRange) -> [CGRect] {
+        guard let font = text.attribute(.font, at: chip.location, effectiveRange: nil) as? NSFont
+        else { return [] }
         let rects = rects(of: chip, selecting: false)
+        let room = Self.room(beside: font)
         let next = NSMaxRange(chip)
-        let endsLine = next >= length || (string as NSString).character(at: next) == 10
+        let words = string as NSString
+        let startsLine = chip.location == 0 || words.character(at: chip.location - 1) == 10
+        let endsLine = next >= length || words.character(at: next) == 10
+        let high = (font.pointSize * 1.58).rounded()
         return rects.enumerated().map { at, rect in
             // A rectangle has half of the kerning at its ends, unless a line starts or ends there.
-            let starts = at == 0 && rect.minX > 0
-            let ends = at == rects.count - 1
-            let left = starts ? Self.chipRoom - Self.chipGap / 2 : Self.chipEdge
-            let right =
-                !ends ? Self.chipEdge : Self.chipRoom - (endsLine ? 0 : Self.chipGap / 2)
-            let high: CGFloat = 21
+            let left = at == 0 && !startsLine && rect.minX > 0 ? room / 2 : 0
+            let right = at == rects.count - 1 && !endsLine ? room / 2 : 0
             return CGRect(
-                x: rect.minX - left, y: rect.midY - high / 2,
-                width: rect.width + left + right, height: high)
+                x: rect.minX + left - room, y: rect.midY - high / 2,
+                width: rect.width - left - right + 2 * room, height: high)
         }
     }
 
@@ -137,6 +140,26 @@ nonisolated final class TextBox: @unchecked Sendable {
     func link(at point: CGPoint) -> String? {
         guard let offset = offset(at: point, nearest: false), offset < length else { return nil }
         return text.attribute(.servoLink, at: offset, effectiveRange: nil) as? String
+    }
+}
+
+/// Keeps short code in a sentence on one line.
+nonisolated private final class Breaks: NSObject, NSTextLayoutManagerDelegate {
+    private weak var storage: NSTextContentStorage?
+    private let whole: [NSRange]
+
+    init(_ storage: NSTextContentStorage, _ whole: [NSRange]) {
+        self.storage = storage
+        self.whole = whole
+    }
+
+    func textLayoutManager(
+        _ manager: NSTextLayoutManager, shouldBreakLineBefore location: any NSTextLocation,
+        hyphenating: Bool
+    ) -> Bool {
+        guard !whole.isEmpty, let storage else { return true }
+        let at = storage.offset(from: storage.documentRange.location, to: location)
+        return !whole.contains { $0.location < at && at < NSMaxRange($0) }
     }
 }
 

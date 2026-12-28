@@ -143,16 +143,16 @@ import XCTest
     }
 
     func testTheFontsAreItsOwn() {
-        XCTAssertEqual(Look.text(15).fontName, "Figtree-Regular")
-        XCTAssertEqual(Look.text(13, weight: .medium).fontName, "Figtree-Medium")
-        XCTAssertEqual(Look.mono(12.5).fontName, "JetBrainsMono-Regular")
-        XCTAssertEqual(Look.mono(12.5, italic: true).fontName, "JetBrainsMono-Italic")
+        XCTAssertEqual(Look.text(15).fontName, "Geist-Regular")
+        XCTAssertEqual(Look.text(13, weight: .medium).fontName, "Geist-Medium")
+        XCTAssertEqual(Look.mono(12.5).fontName, "GeistMono-Regular")
+        XCTAssertEqual(Look.mono(12.5, italic: true).fontName, "GeistMono-Italic")
         let strong = Look.styled(Look.text(15), bold: true)
-        XCTAssertEqual(strong.fontName, "Figtree-Bold")
-        XCTAssertEqual(Look.styled(strong, italic: true).fontName, "Figtree-BoldItalic")
+        XCTAssertEqual(strong.fontName, "Geist-Strong")
+        XCTAssertEqual(Look.styled(strong, italic: true).fontName, "Geist-StrongItalic")
         XCTAssertEqual(
             Look.styled(Look.text(19, weight: .semibold), italic: true).fontName,
-            "Figtree-SemiBoldItalic")
+            "Geist-SemiBoldItalic")
         func wide(_ text: String, _ font: NSFont) -> CGFloat {
             NSAttributedString(string: text, attributes: [.font: font]).size().width
         }
@@ -288,18 +288,29 @@ import XCTest
     }
 
     func testTheGroundOfCodeIsAsWideEverywhere() {
-        let code = NSAttributedString(string: "burst", attributes: [.font: Look.mono(15 * 0.87)])
-        let wide = code.size().width + 2 * TextBox.chipRoom
+        let font = Look.mono(16 * 0.84)
+        let code = NSAttributedString(string: "burst", attributes: [.font: font])
+        let wide = code.size().width + 2 * TextBox.room(beside: font)
         for text in ["`burst`", "`burst`, now", "now `burst`", "now `burst` then", "(`burst`)"] {
             let transcript = Transcript()
             transcript.replay([block(1, .reply(.init(markdown: text)))])
             let box = Composer(width: 640).lay(.init(row: transcript.rows[0])).pieces[0].box
             let grounds = box.grounds(of: box.chips[0])
             XCTAssertEqual(grounds.count, 1, text)
-            // At the edge of the text it goes out less.
-            let less = text.hasPrefix("`") ? TextBox.chipRoom - TextBox.chipEdge : 0
-            XCTAssertEqual(grounds[0].width, wide - less, accuracy: 0.1, text)
-            XCTAssertEqual(grounds[0].midY, 12, text)
+            XCTAssertEqual(grounds[0].width, wide, accuracy: 0.1, text)
+            XCTAssertGreaterThanOrEqual(grounds[0].minX, -0.1, text)
+            XCTAssertEqual(grounds[0].midY, 13, text)
+        }
+    }
+
+    func testShortCodeStaysOnOneLine() {
+        let transcript = Transcript()
+        let text = String(repeating: "Run `task docs:check-current` and then ", count: 12)
+        transcript.replay([block(1, .reply(.init(markdown: text)))])
+        for width in stride(from: 400.0, to: 700, by: 23) {
+            let box = Composer(width: width).lay(.init(row: transcript.rows[0])).pieces[0].box
+            XCTAssertEqual(box.chips.count, 12)
+            for chip in box.chips { XCTAssertEqual(box.grounds(of: chip).count, 1, "\(width)") }
         }
     }
 

@@ -23,6 +23,13 @@ final class RichTests: XCTestCase {
         }
     }
 
+    func testALineThatIsOnlyBoldIsATitle() {
+        let titles = Rich.slabs(
+            "# a\n\n**b**\n\n**c**:\n\n**d `e` *f***\n\n**g** h\n\ni **j**\n\n- **k**\n\n> **l**\n\nm"
+        ).filter(\.isTitle).map { $0.prose?.text }
+        XCTAssertEqual(titles, ["a", "b", "c:", "d e f"])
+    }
+
     func testWhatIsInOneQuoteIsKnown() {
         let slabs = Rich.slabs("> a\n>\n> b\n>\n> > c\n\n---\n\n> d\n\n<!-- -->\n\n> e")
         XCTAssertEqual(slabs.filter { $0.quotes > 0 }.map(\.openQuotes), [0, 1, 1, 0, 0])

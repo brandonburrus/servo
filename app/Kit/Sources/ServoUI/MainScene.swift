@@ -8,6 +8,9 @@ public final class AppModel {
     let desk: Desk
 
     public init() {
+        // macOS draws text about a third heavier than its font is. It reads this once, when the
+        // first text is drawn, and does not see it when it is only registered.
+        UserDefaults.standard.set(0, forKey: "AppleFontSmoothing")
         let support = URL.applicationSupportDirectory.appending(path: "Servo")
         desk = Desk(folder: support)
         desk.again = { [weak self] in self?.start() }

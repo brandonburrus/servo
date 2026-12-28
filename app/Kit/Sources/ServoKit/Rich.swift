@@ -88,6 +88,25 @@ public struct Slab: Equatable, Sendable {
     /// Whether it stands close to the one before, as the items of a list do.
     public var isTight = false
 
+    public var isHeading: Bool { if case .heading = content { true } else { false } }
+
+    /// Whether it is a title: a heading, or a line that is only bold, as models often write one.
+    public var isTitle: Bool {
+        switch content {
+        case .heading: return true
+        case .paragraph(let prose):
+            guard indent == 0, quotes == 0 else { return false }
+            var end = 0
+            for span in prose.spans where span.look.isStrong {
+                guard span.range.lowerBound == end else { return false }
+                end = span.range.upperBound
+            }
+            let rest = prose.text.utf16.dropFirst(end)
+            return end > 0 && (rest.isEmpty || rest.elementsEqual(":".utf16))
+        default: return false
+        }
+    }
+
     /// Its text, when it is one piece of prose.
     public var prose: Prose? {
         switch content {
