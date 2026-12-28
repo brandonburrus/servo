@@ -97,27 +97,29 @@ nonisolated enum Look {
         guard let files, !files.isEmpty else { return false }
         for file in files { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
         return NSFont(name: "Geist-Regular", size: 12) != nil
-            && NSFont(name: "GeistMono-Regular", size: 12) != nil
+            && NSFont(name: "JetBrainsMono-Regular", size: 12) != nil
     }()
 
-    private static func font(_ name: String, _ size: CGFloat, isEven: Bool = false) -> NSFont? {
+    private static func font(
+        _ name: String, _ size: CGFloat, _ feature: (name: String, value: Int)? = nil
+    ) -> NSFont? {
         guard hasFonts, let font = NSFont(name: name, size: size) else { return nil }
-        guard isEven else { return font }
+        guard let feature else { return font }
         let features: [[NSFontDescriptor.FeatureKey: Any]] = [
             [
-                .init(rawValue: kCTFontOpenTypeFeatureTag as String): "tnum",
-                .init(rawValue: kCTFontOpenTypeFeatureValue as String): 1,
+                .init(rawValue: kCTFontOpenTypeFeatureTag as String): feature.name,
+                .init(rawValue: kCTFontOpenTypeFeatureValue as String): feature.value,
             ]
         ]
         let descriptor = font.fontDescriptor.addingAttributes([.featureSettings: features])
         return NSFont(descriptor: descriptor, size: size) ?? font
     }
 
-    /// Geist Mono, for code and what programs print. It has no ligatures, so `->` looks as it
-    /// was typed.
+    /// JetBrains Mono, for code and what programs print. Without ligatures, so that `->` looks
+    /// as it was typed.
     static func mono(_ size: CGFloat, italic: Bool = false, bold: Bool = false) -> NSFont {
         let style = (bold ? "SemiBold" : "") + (italic ? "Italic" : "")
-        return font("GeistMono-\(style.isEmpty ? "Regular" : style)", size)
+        return font("JetBrainsMono-\(style.isEmpty ? "Regular" : style)", size, ("calt", 0))
             ?? .monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
     }
 
@@ -136,7 +138,7 @@ nonisolated enum Look {
             }
         if italic { style += "Italic" }
         return font(
-            "Geist-\(style.isEmpty ? "Regular" : style)", size, isEven: isEven)
+            "Geist-\(style.isEmpty ? "Regular" : style)", size, isEven ? ("tnum", 1) : nil)
             ?? .systemFont(ofSize: size, weight: weight)
     }
 
@@ -144,7 +146,7 @@ nonisolated enum Look {
     static func styled(_ font: NSFont, bold: Bool = false, italic: Bool = false) -> NSFont {
         let name = font.fontName
         let isItalic = italic || name.contains("Italic")
-        if name.hasPrefix("GeistMono") {
+        if name.hasPrefix("JetBrains") {
             return mono(font.pointSize, italic: isItalic, bold: bold || name.contains("Bold"))
         }
         let isSemibold = name.contains("SemiBold")

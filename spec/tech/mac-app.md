@@ -291,9 +291,9 @@ opens the session there. The arrows and
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
-- **The app brings its fonts**: Geist for the interface and the conversation, and Geist Mono for code, inline code, commands, changes, files, and
-  the terminal, as the docs have. Code has no ligatures, so `->` and `!=` look as they were typed. Characters that a font lacks come from the system's. Both are under the SIL Open Font License 1.1, and
-  the license ships with them.
+- **The app brings its fonts**: Geist for the interface and the conversation, and JetBrains Mono for code, inline code, commands, changes, files, and
+  the terminal. Code has no ligatures, so `->` and `!=` look as they were typed. Characters that a font lacks come from the system's. Both are under the SIL Open Font License 1.1, and
+  the license of each ships with it.
 - **Text is as heavy as its font**: the app turns off the smoothing with which macOS makes text heavier, by about a third in dark mode.
 - **The colors have the terminal's hues** ([DESIGN](../DESIGN.md)), adjusted for a window, which has large areas and small icons that a terminal has not. In dark they are
   a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The main

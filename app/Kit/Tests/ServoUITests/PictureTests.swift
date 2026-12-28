@@ -145,8 +145,8 @@ import XCTest
     func testTheFontsAreItsOwn() {
         XCTAssertEqual(Look.text(15).fontName, "Geist-Regular")
         XCTAssertEqual(Look.text(13, weight: .medium).fontName, "Geist-Medium")
-        XCTAssertEqual(Look.mono(12.5).fontName, "GeistMono-Regular")
-        XCTAssertEqual(Look.mono(12.5, italic: true).fontName, "GeistMono-Italic")
+        XCTAssertEqual(Look.mono(12.5).fontName, "JetBrainsMono-Regular")
+        XCTAssertEqual(Look.mono(12.5, italic: true).fontName, "JetBrainsMono-Italic")
         let strong = Look.styled(Look.text(15), bold: true)
         XCTAssertEqual(strong.fontName, "Geist-Strong")
         XCTAssertEqual(Look.styled(strong, italic: true).fontName, "Geist-StrongItalic")
