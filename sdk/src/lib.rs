@@ -85,6 +85,7 @@ pub mod host;
 mod hosted;
 #[cfg(feature = "plugin")]
 mod inputs;
+#[cfg(feature = "plugin")]
 mod inspection;
 pub mod json;
 #[cfg(feature = "plugin")]
@@ -281,6 +282,7 @@ pub use hooks::{
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
 #[cfg(feature = "plugin")]
 pub use inputs::{FilledInputs, FormInput, InputForm, InputTakes};
+#[cfg(feature = "plugin")]
 pub use inspection::{
     InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };

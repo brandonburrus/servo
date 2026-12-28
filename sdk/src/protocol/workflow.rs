@@ -226,6 +226,7 @@ impl WorkflowNews {
 
     /// The line that says it, in parts.
     #[must_use]
+    #[cfg(feature = "plugin")]
     pub fn line(&self) -> Vec<(WorkflowInk, String)> {
         use WorkflowInk::{Name, Plain, Wrong};
         let plain = |text: &str| (Plain, text.to_owned());
@@ -304,6 +305,7 @@ impl WorkflowNews {
 
     /// The same as one text.
     #[must_use]
+    #[cfg(feature = "plugin")]
     pub fn text(&self) -> String {
         self.line().into_iter().map(|(_, text)| text).collect()
     }
