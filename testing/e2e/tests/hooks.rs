@@ -594,3 +594,76 @@ fn an_mcp_elicitation_during_a_tool_call_runs_hooks_and_declines_with_no_owner()
     assert!(events.contains(r#""handler":"command#0""#), "{events}");
     assert!(events.contains(r#""handler":"command#1""#), "{events}");
 }
+
+/// What handlers tell the model stands in the conversation, a resume sends the same one, and
+/// a script that is not satisfied keeps the model working.
+#[test]
+fn hooks_tell_the_model_things_and_keep_a_turn_going() {
+    let install = Install::scripted(vec![
+        reply("Done."),
+        bash("touch tests-passed", "Run the tests"),
+        reply("Really done."),
+        reply("Hello again."),
+    ]);
+    let script = install.home.join("check-tests.sh");
+    std::fs::write(
+        &script,
+        "cat >/dev/null\n[ -e tests-passed ] && exit 0\necho 'Run the tests.' >&2\nexit 2\n",
+    )
+    .expect("a script");
+    let facts = r#"cat >/dev/null; printf '{"context":"Use staging."}'"#;
+    let command = r#"grep -o '"command":"touch[^"]*"' | sed 's/.*:"/{"context":"It ran: /;s/$/}/'"#;
+    std::fs::write(
+        install.user_config(),
+        json!({"hooks": {"handlers": [
+            command_handler("session_start", facts, &[]),
+            command_handler("tool_after", command, &[]),
+            {"event": "pre_turn_end", "type": "command", "command": "/bin/sh", "args": [script]},
+        ]}})
+        .to_string(),
+    )
+    .expect("a config");
+
+    let ran = install.servo(&["run", "fix it"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert!(ran.stdout.contains("Really done."), "{ran:?}");
+    let sessions = std::fs::read_dir(install.home.join("sessions")).expect("sessions");
+    let session = (sessions.flatten())
+        .find(|entry| entry.path().join("events.jsonl").is_file())
+        .expect("a session")
+        .file_name();
+    let session = session.to_str().expect("an id");
+    let again = install.servo(&["run", "-r", session, "hello"]);
+    assert_eq!(again.code, Some(0), "{again:?}");
+    assert_eq!(install.mock.failures(), Vec::<String>::new());
+
+    let requests = install.mock.requests();
+    let messages = |at: usize| requests[at]["messages"].as_array().expect("messages");
+    let place = |at: usize, text: &str| {
+        let found: Vec<usize> = (messages(at).iter().enumerate())
+            .filter(|(_, message)| message["role"] == "user")
+            .filter(|(_, message)| message.to_string().contains(text))
+            .map(|(place, _)| place)
+            .collect();
+        assert_eq!(found.len(), 1, "{text} in {:#?}", messages(at));
+        found[0]
+    };
+    assert_eq!(requests.len(), 4);
+    assert!(place(0, "Use staging.") < place(0, "fix it"));
+    assert_eq!(place(1, "Run the tests."), messages(1).len() - 1);
+    assert!(
+        messages(1)
+            .last()
+            .expect("one")
+            .to_string()
+            .contains("hook check-tests.sh begins")
+    );
+    assert_eq!(
+        place(2, "It ran: touch tests-passed"),
+        messages(2).len() - 1
+    );
+    // Another process sends the same conversation, and the facts are not told again.
+    let sent = messages(2);
+    assert_eq!(&messages(3)[..sent.len()], &sent[..]);
+    place(3, "Use staging.");
+}

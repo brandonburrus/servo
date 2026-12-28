@@ -1,8 +1,8 @@
 use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
-    Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
-    Transcript, outside_words, split_mentions,
+    Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
+    StoppedBy, Transcript, hook_words, outside_words, split_mentions,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -750,6 +750,10 @@ impl Conversation {
                 Self::safe(text);
             }
             EventPayload::AgentReport { content, .. } => Self::safe(content),
+            EventPayload::HookContext { name, content, .. } => {
+                Self::safe(name);
+                Self::safe(content);
+            }
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
@@ -920,6 +924,12 @@ impl Conversation {
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::HookContext {
+                event,
+                name,
+                content,
+                ..
+            } => self.hook_context(event, &name, &content),
             EventPayload::UserMessage {
                 msg_id,
                 steered,
@@ -1351,6 +1361,29 @@ impl Conversation {
             });
         }
         self.reply = None;
+        true
+    }
+
+    /// What a hook gave the model to read, in one line. `/inspect` has all of it.
+    fn hook_context(&mut self, point: HookPoint, name: &str, content: &str) -> bool {
+        /// The most characters of its text.
+        const MOST: usize = 120;
+        let words = hook_words(content).map_or(content, |(_, words)| words);
+        let mut said = words.lines().map(str::trim).filter(|line| !line.is_empty());
+        let first = said.next().unwrap_or_default();
+        let mut line: String = first.chars().take(MOST).collect();
+        if line.len() < first.len() || said.next().is_some() {
+            line.push('…');
+        }
+        let did = match point {
+            HookPoint::PreTurnEnd => "kept the turn going",
+            _ => "told the model",
+        };
+        self.reply = None;
+        self.push_block(Block::Note {
+            kind: NoteKind::Feedback,
+            text: format!("Hook {name} {did}: {line}"),
+        });
         true
     }
 

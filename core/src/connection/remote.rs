@@ -643,6 +643,7 @@ fn reply_of(fanout: &Fanout, turn: &TurnId) -> Option<String> {
             EventPayload::UserMessage { .. }
             | EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
+            | EventPayload::HookContext { .. }
             | EventPayload::TurnStarted { .. } => Some(None),
             _ => None,
         })

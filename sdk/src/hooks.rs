@@ -182,8 +182,13 @@ pub enum HookOutcome {
     Allow { reason: String },
     /// Escalate to the owner. Valid only at permission and elicitation requests.
     Ask { reason: String },
-    /// Stop at an operation boundary without ending the turn.
+    /// Stop at an operation boundary without ending the turn. At
+    /// [`HookPoint::PreTurnEnd`] the turn goes on, and the model reads the reason.
     Block { reason: String },
+    /// Let the event go on and give the model `text`, which it reads as this handler's and
+    /// not as the owner's. Read at [`HookPoint::SessionStart`], [`HookPoint::UserMessage`],
+    /// and [`HookPoint::ToolAfter`], and the same as [`Continue`](Self::Continue) elsewhere.
+    Context { text: String },
 }
 
 impl HookOutcome {
@@ -856,6 +861,12 @@ pub struct HookPayload {
     pub accepted_fields: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<Value>,
+    /// The text of the reply that is about to end the turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// How often a hook already kept the turn going.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued: Option<u32>,
 }
 
 impl HookPayload {
@@ -910,6 +921,8 @@ impl HookPayload {
             action: None,
             accepted_fields: None,
             stopped_by: None,
+            answer: None,
+            continued: None,
         }
     }
 
@@ -923,6 +936,7 @@ impl HookPayload {
                 self.source.clone().or_else(|| self.reason.clone())
             }
             HookPoint::UserMessage => self.prompt.clone(),
+            HookPoint::PreTurnEnd => self.answer.clone(),
             HookPoint::TurnEnd => self.reason.clone(),
             HookPoint::ToolBefore | HookPoint::ToolAfter => self.tool_name.clone(),
             HookPoint::PreCompaction | HookPoint::PostCompaction => self.trigger.clone(),
@@ -1814,6 +1828,10 @@ pub trait ConfiguredHook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;
     /// `<type>#<index>`, as `hook.completed` names the handler.
     fn handler_id(&self) -> String;
+    /// What people and the model know the handler by, such as the name of its script.
+    fn name(&self) -> String {
+        self.handler_id()
+    }
     /// The longest the handler may run; the plugin's `hook_timeout_s` caps it.
     fn timeout(&self) -> Duration;
     /// Answer the point.
