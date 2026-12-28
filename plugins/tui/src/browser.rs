@@ -19,7 +19,7 @@ use servo_agent_sdk::{
     Sheet,
 };
 
-use crate::keymap::{By, Context, Keymap};
+use crate::keymap::{By, Context, Key, Keymap};
 use crate::pager::{Control, one_line};
 
 mod draw;
@@ -1465,7 +1465,7 @@ impl Browser {
         if actions.iter().filter(keyed).count() > TAUGHT
             || actions.iter().any(|action| action.key.is_none())
         {
-            hints.push(hint("Ctrl+K", "More"));
+            hints.push(hint(&key_name(PageKey::Ctrl('k')), "More"));
         }
         if !self.open {
             if self.page.views.len() > 1 {
@@ -1559,7 +1559,7 @@ pub(crate) fn key_name(key: PageKey) -> String {
     match key {
         PageKey::Enter => "Enter".to_owned(),
         PageKey::Letter(ch) => ch.to_string(),
-        PageKey::Ctrl(ch) => format!("Ctrl+{}", ch.to_ascii_uppercase()),
+        PageKey::Ctrl(ch) => Key::ctrl(ch.to_ascii_lowercase()).spelled(),
         _ => String::new(),
     }
 }

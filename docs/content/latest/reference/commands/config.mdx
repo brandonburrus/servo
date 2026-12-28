@@ -9,7 +9,8 @@ or the path in `SERVO_CONFIG` (`SERVO_HOME` moves `~/.servo`). It validates the
 whole file before every write and says when a running `servo` picks the change
 up. It never writes a project `.servo.json`, and it reads one only with
 [`--resolved`](#values-in-force---resolved), which shows the values in force and
-what sets each one.
+what sets each one. The shared `~/.agents/servo.json` is also only read, and only
+with `--resolved`.
 
 ## Synopsis
 
@@ -144,7 +145,7 @@ Sets `<key>` to `<value>`, then names the file it wrote and when the change
 applies:
 
 ```text
-Set tui.bash_verbosity in /Users/you/.servo/config.json
+Set tui.bash_verbosity in ~/.servo/config.json
 Applies: next session
 ```
 
@@ -165,7 +166,7 @@ file. A refusal exits 2, leaves the file untouched, and ends its hint with
 `nothing was written`:
 
 ```text
-Error: /Users/you/.servo/config.json sets bash.default_timeout_s to a string, where a whole number is expected
+Error: ~/.servo/config.json sets bash.default_timeout_s to a string, where a whole number is expected
 Hint: write bash.default_timeout_s as a whole number; nothing was written
 ```
 
@@ -184,7 +185,7 @@ stays, even when it is left empty. The result is validated and reported as `set`
 is:
 
 ```text
-Removed tui.bash_verbosity in /Users/you/.servo/config.json
+Removed tui.bash_verbosity in ~/.servo/config.json
 Applies: next session
 ```
 
@@ -212,7 +213,7 @@ When the editor exits:
 | The draft is valid | The config is replaced, and the command prints `Wrote <path>` and one `Applies:` line per timing, naming the keys that changed. |
 
 ```text
-Wrote /Users/you/.servo/config.json
+Wrote ~/.servo/config.json
 Applies: after /reload (bash.default_timeout_s)
 Applies: next session (tui.bash_verbosity, tui.transcript_verbosity)
 Applies: restart (telemetry.otlp.endpoint)

@@ -5652,7 +5652,6 @@ fn a_command_is_opened_in_full_and_closed_again() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5774,7 +5773,6 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))].into();
@@ -5825,7 +5823,6 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let finish = || {
         event(CommittedPayload::TurnFinished {
@@ -5913,7 +5910,6 @@ fn several_items_are_open_at_once_until_escape_in_the_prompt() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -9392,14 +9388,8 @@ fn a_call_that_started_agents_counts_them_and_not_itself() {
         ])),
         (2, 0, 0)
     );
-    // It prints the answer itself, so the agent has come and gone.
-    assert_eq!(
-        counted(rolled_up(&[("agent", &["run", "look"], 0)])),
-        (0, 1, 0)
-    );
     for (argv, exit) in [
         (["start", "look"].as_slice(), 2),
-        (&["run", "look"], 3),
         (&["start", "--help"], 0),
         (&["list"], 0),
         (&["wake"], 0),

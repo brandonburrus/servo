@@ -111,10 +111,6 @@ fn times_of_one_day_have_their_time_each() {
 }
 
 #[test]
-fn a_folder_is_said_from_home_and_hidden_characters_are_spelled_out() {
-    let home = Some(Path::new("/home/me"));
-    assert_eq!(folder(Path::new("/home/me"), home), "~");
-    assert_eq!(folder(Path::new("/home/me/a"), home), "~/a");
-    assert_eq!(folder(Path::new("/srv/a"), home), "/srv/a");
+fn hidden_characters_are_spelled_out() {
     assert_eq!(spelled_out("a\tb\u{1b}\u{202e}"), "a    b<U+001B><U+202E>");
 }

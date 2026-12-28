@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Workspace, runs, says, to, told};
+use servo_agent_e2e::common::agents::{Workspace, asks, runs, says, to, told};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -270,7 +270,7 @@ fn a_resume_a_fork_and_an_agent_start_clean() {
             "lead it",
             py("export SECRET=$(printf do-not-%s write); cd /"),
         ),
-        to("lead it", runs("agent run 'do it'")),
+        to("lead it", asks("ask 'do it'")),
         to("do it", py(look)),
         to("do it", says("looked")),
         to("lead it", says("done")),

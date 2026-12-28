@@ -13,9 +13,10 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::PageKey;
+use servo_agent_sdk::{KeyNames, PageKey};
 
 /// The cap the surface draws for the Alt key: a Mac keyboard calls it Option, and a
 /// hint that names a key the reader cannot find on theirs teaches nothing.
@@ -24,6 +25,36 @@ pub(crate) const ALT: &str = if cfg!(target_os = "macos") {
 } else {
     "Alt"
 };
+
+/// Whether keys are named with symbols. All that a process draws is for one keyboard, so
+/// every key is asked this and no caller has to be told.
+static SYMBOLS: AtomicBool = AtomicBool::new(false);
+
+/// Name keys the way the person has it from here on.
+pub(crate) fn name_keys(names: KeyNames) {
+    let symbols = match names {
+        KeyNames::Symbols => true,
+        // Tests read the same words wherever they run.
+        KeyNames::Auto => cfg!(target_os = "macos") && !cfg!(test),
+        _ => false,
+    };
+    SYMBOLS.store(symbols, Ordering::Relaxed);
+}
+
+/// Apple's symbols, each with how a binding writes it.
+const SYMBOLS_OF: [(&str, &str); 3] = [("⌃", "ctrl+"), ("⌥", "alt+"), ("⇧", "shift+")];
+
+/// The caps of a key that a screen names itself, as they are drawn: `["Ctrl", "R"]`.
+pub(crate) fn caps(written: &[&str]) -> Vec<String> {
+    let key = match written {
+        ["Ctrl", key] => key.chars().next(),
+        _ => None,
+    };
+    match key {
+        Some(ch) => Key::ctrl(ch.to_ascii_lowercase()).caps(),
+        None => written.iter().map(|cap| (*cap).to_owned()).collect(),
+    }
+}
 
 /// The modifiers a binding can carry. A keypress can hold more (Super, Hyper, Meta
 /// on a terminal that reports them), and those stay part of the key it is: no
@@ -570,9 +601,23 @@ impl Key {
         }
     }
 
-    /// The caps joined as a chord is read: `Ctrl+Shift+Up`.
+    /// The key as it is taught: `Ctrl+Shift+Up`, or `⌃⇧Up` where keys are named with
+    /// symbols.
     pub(crate) fn spelled(self) -> String {
         self.caps().join("+")
+    }
+
+    /// `ch` held with Ctrl.
+    pub(crate) fn ctrl(ch: char) -> Self {
+        Self {
+            code: KeyCode::Char(ch),
+            modifiers: KeyModifiers::CONTROL,
+        }
+    }
+
+    /// Whether a modifier is held with it.
+    pub(crate) fn is_chord(self) -> bool {
+        !self.modifiers.is_empty()
     }
 
     /// Whether this is `Esc`, however it is held.
@@ -594,8 +639,46 @@ impl Key {
             || self.modifiers.is_empty()
     }
 
-    /// The caps the status row draws, one string each: `["Ctrl", "Shift", "Up"]`.
+    /// What the status row draws, a string for each cap: `["Ctrl", "Shift", "Up"]`. Symbols
+    /// are written against the key, so with those it is one: `["⌃⇧Up"]`.
     pub(crate) fn caps(self) -> Vec<String> {
+        match SYMBOLS.load(Ordering::Relaxed) {
+            true => vec![self.in_symbols()],
+            false => self.in_words(),
+        }
+    }
+
+    /// The key that is drawn as `caps`, whichever way keys are named: a click on one is
+    /// that key.
+    pub(crate) fn drawn_as(caps: &[String]) -> Option<Self> {
+        let drawn = caps.join("+");
+        let mut key = drawn.as_str();
+        let mut written = String::new();
+        while let Some((symbol, name)) = SYMBOLS_OF
+            .iter()
+            .find(|(symbol, _)| key.starts_with(symbol))
+        {
+            written.push_str(name);
+            key = &key[symbol.len()..];
+        }
+        Self::parse(&(written + key)).ok()
+    }
+
+    /// The modifiers as Apple's symbols, in Apple's order, and the key.
+    pub(crate) fn in_symbols(self) -> String {
+        let held = [
+            (KeyModifiers::CONTROL, "⌃"),
+            (KeyModifiers::ALT, "⌥"),
+            (KeyModifiers::SHIFT, "⇧"),
+        ];
+        let held = held
+            .iter()
+            .filter(|(held, _)| self.modifiers.contains(*held));
+        held.map(|(_, symbol)| *symbol).collect::<String>() + &self.name()
+    }
+
+    /// A cap for each modifier, by its name, and one for the key.
+    pub(crate) fn in_words(self) -> Vec<String> {
         let mut caps = Vec::new();
         if self.modifiers.contains(KeyModifiers::CONTROL) {
             caps.push("Ctrl".to_owned());
@@ -606,7 +689,13 @@ impl Key {
         if self.modifiers.contains(KeyModifiers::SHIFT) {
             caps.push("Shift".to_owned());
         }
-        caps.push(match self.code {
+        caps.push(self.name());
+        caps
+    }
+
+    /// The key alone, whatever is held with it.
+    fn name(self) -> String {
+        match self.code {
             KeyCode::Enter => "Enter".to_owned(),
             KeyCode::Esc => "Esc".to_owned(),
             KeyCode::Tab => "Tab".to_owned(),
@@ -628,8 +717,7 @@ impl Key {
             KeyCode::Char(ch) if self.is_typing() => ch.to_string(),
             KeyCode::Char(ch) => ch.to_uppercase().collect(),
             other => format!("{other:?}"),
-        });
-        caps
+        }
     }
 }
 

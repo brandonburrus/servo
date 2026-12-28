@@ -35,7 +35,7 @@ use crate::frontend::{
 use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::joining::join;
-use crate::keymap::Keymap;
+use crate::keymap::{Key, Keymap};
 use crate::sessions::{Ask, Chosen, Place, Screen as List, Watch, why};
 use crate::setup::Purpose;
 use crate::surface::{NOT_TRUSTED, Shared, Signals, Tty, tty};
@@ -432,9 +432,6 @@ enum Over {
     Signalled,
 }
 
-/// What the activity line adds once a first interrupt has not left.
-const AGAIN: &str = "press Ctrl+C again to quit";
-
 /// The loop itself. It awaits nothing the host does: that is all in `work`.
 async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Over> {
     let mut tick = tokio::time::interval(TICK);
@@ -611,7 +608,9 @@ fn is_press(event: &Input) -> bool {
 /// What the activity line says while the start is `doing` something.
 fn waiting_for(doing: &str, interrupted: bool) -> String {
     match interrupted {
-        true => format!("{doing}, {AGAIN}"),
+        true => {
+            format!("{doing}, press {} again to quit", Key::ctrl('c').spelled())
+        }
         false => doing.to_owned(),
     }
 }

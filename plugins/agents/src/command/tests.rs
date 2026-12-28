@@ -1,9 +1,8 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::testing::{FakeAgent, FakeSession};
-use servo_agent_sdk::{CallTimeout, CancellationToken, TimeoutPaused};
+use servo_agent_sdk::AgentState;
+use servo_agent_sdk::testing::FakeSession;
 
 use super::*;
 use crate::testing::{self, Capture, Stage, agents, definition, event};
@@ -44,21 +43,6 @@ fn fake() -> Arc<FakeSession> {
     Arc::new(testing::fake(0))
 }
 
-/// Run `argv`, which waits on an agent, and end that agent with `end`.
-async fn ran_until(argv: &[&str], end: impl FnOnce(&FakeAgent)) -> Ran {
-    let session = fake();
-    let ending = async {
-        loop {
-            if let Some(agent) = session.started_agents().first() {
-                break end(agent);
-            }
-            tokio::task::yield_now().await;
-        }
-    };
-    let (ran, ()) = tokio::join!(ran(argv, &session), ending);
-    ran
-}
-
 #[test]
 fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
     let command = AgentCommand::new(Arc::new(agents(json!({}), Vec::new())));
@@ -69,8 +53,7 @@ fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
     assert!(spec.summary_words() <= 60);
     for hint in [
         "reports its answer back here by itself",
-        "Use `agent start`",
-        "`agent run` waits and prints the answer, for a pipe",
+        "with `agent start`",
     ] {
         assert!(spec.summary.contains(hint), "{hint}");
     }
@@ -82,9 +65,7 @@ fn it_is_offered_to_a_read_only_session_and_says_what_the_spec_asks_of_it() {
         "with `agent list` in a loop, keeps its place, so end the turn instead",
         "To wait for agents, you can safely end your turn: each answer starts a new one.",
         "run `wake` first, with their ids or with `--only agents`. Never wait with `sleep`.",
-        "Prefer `agent start` over `agent run` for most uses. Use `agent run` to pipe the answer into another command.",
         "--max-cost <usd>",
-        "4 when a limit ended it",
     ] {
         assert!(help.contains(fact), "{fact}");
     }
@@ -117,12 +98,10 @@ fn every_subcommand_has_a_help_page() {
         verbs.push(verb);
     }
     assert_eq!(spec.subcommands.len(), verbs.len());
-    for verb in ["start", "run"] {
-        let page = spec
-            .subcommand_help(&[verb.to_owned(), "-h".to_owned()])
-            .expect("a page");
-        assert!(page.contains("--max-cost <usd>"), "{page}");
-    }
+    let page = spec
+        .subcommand_help(&["start".to_owned(), "-h".to_owned()])
+        .expect("a page");
+    assert!(page.contains("--max-cost <usd>"), "{page}");
 }
 
 #[tokio::test]
@@ -139,7 +118,7 @@ async fn following_and_stopping_agents_only_touches_the_session() {
         vec!["--help"],
         vec!["-h"],
         vec!["start", "--help"],
-        vec!["run", "-h"],
+        vec!["list", "-h"],
         vec!["send", "--help"],
         // Whether there is such an agent changes nothing about it.
         vec!["stop", "start"],
@@ -152,15 +131,14 @@ async fn following_and_stopping_agents_only_touches_the_session() {
 async fn putting_a_model_to_work_acts() {
     for argv in [
         vec!["start", "Fix the parser"],
-        vec!["run", "Fix the parser"],
         vec!["send", "1", "also this"],
         // The task comes on standard input, which nothing here has seen.
         vec!["start"],
         // Read-only keeps it from the project, and it still spends.
-        vec!["run", "--read-only", "look around"],
+        vec!["start", "--read-only", "look around"],
         // Words that name another verb, where they are not one.
         vec!["start", "list"],
-        vec!["run", "--", "--help"],
+        vec!["start", "--", "--help"],
         vec!["send", "1", "stop"],
     ] {
         assert_eq!(effect(&argv).await, CommandEffect::Acts, "{argv:?}");
@@ -180,7 +158,7 @@ async fn a_line_that_cannot_be_read_acts_unless_it_names_a_verb_that_does_not() 
     }
     for argv in [
         vec!["start", "two", "tasks"],
-        vec!["run", "--bogus", "t"],
+        vec!["start", "--bogus", "t"],
         vec!["send", "1"],
         vec!["spawn"],
         vec!["LIST"],
@@ -205,7 +183,6 @@ async fn start_prints_the_id_and_hands_over_the_task() {
     let started = session.started_agents();
     assert_eq!(started[0].spec().task, "Fix the parser");
     assert_eq!(started[0].spec().label.as_deref(), Some("parser"));
-    assert!(!started[0].spec().awaited);
     let second = ran(&["start", "--", "--name is a flag"], &session).await;
     assert_eq!(second.out, "2\n");
     assert_eq!(session.started_agents()[1].spec().task, "--name is a flag");
@@ -266,7 +243,7 @@ async fn a_start_that_cannot_be_read_or_is_refused_exits_2_and_starts_nothing() 
         (vec!["start", "-x", "t"], "unknown option -x"),
         (vec!["start", "--fork", "--model=a/b", "t"], "--fork keeps"),
         (
-            vec!["run", "--worktree", "--read-only", "t"],
+            vec!["start", "--worktree", "--read-only", "t"],
             "--worktree cannot",
         ),
         (
@@ -311,39 +288,7 @@ async fn a_failure_that_is_not_a_refusal_exits_1() {
 }
 
 #[tokio::test]
-async fn run_waits_and_prints_the_answer() {
-    let ran = ran_until(&["run", "say hi"], |agent| {
-        assert!(agent.spec().awaited);
-        agent.finish(AgentState::Finished, Some("hi\n"));
-    })
-    .await;
-    assert_eq!(
-        (ran.code, ran.out.as_str(), ran.err.as_str()),
-        (0, "hi\n", "")
-    );
-}
-
-#[tokio::test]
-async fn run_keeps_what_servo_says_about_the_work_apart_from_the_answer() {
-    let ran = ran_until(&["run", "--worktree", "t"], |agent| {
-        agent.edit(|outcome| {
-            outcome.notes = vec!["git cherry-pick a..b".to_owned()];
-            outcome.files = vec!["src/lib.rs".to_owned(), "a\nb\u{1b}[2J".to_owned()];
-        });
-        agent.finish(AgentState::Finished, Some("done"));
-    })
-    .await;
-    assert_eq!(
-        (ran.out.as_str(), ran.err.as_str()),
-        (
-            "done\n",
-            "git cherry-pick a..b\nFiles changed:\nsrc/lib.rs\na b\n"
-        )
-    );
-}
-
-#[tokio::test]
-async fn what_was_found_at_the_start_is_said_apart_from_the_id_and_the_answer() {
+async fn what_was_found_at_the_start_is_said_apart_from_the_id() {
     let copied = "Branch agents/work starts from a copy of hunter2, with 3 untracked files.";
     let shown = "Branch agents/work starts from a copy of [redacted], with 3 untracked files.\n";
     let stage = Arc::new(Stage {
@@ -356,98 +301,6 @@ async fn what_was_found_at_the_start_is_said_apart_from_the_id_and_the_answer() 
         (started.code, started.out.as_str(), started.err.as_str()),
         (0, "1\n", shown)
     );
-    let waited = ran(&["run", "--worktree", "t"], &stage).await;
-    assert!(waited.err.starts_with(shown), "{}", waited.err);
-}
-
-#[tokio::test]
-async fn run_exits_by_how_its_agent_ended() {
-    for (state, answer, code, said) in [
-        (
-            AgentState::Finished,
-            None,
-            0,
-            "agent 1 finished without an answer",
-        ),
-        (AgentState::Failed, Some("half"), 1, "agent 1 failed: why"),
-        (AgentState::Stopped, None, 1, "agent 1 was stopped: why"),
-        (AgentState::Interrupted, None, 1, "agent 1 was cut off: why"),
-        (
-            AgentState::Limited,
-            Some("half"),
-            4,
-            "agent 1 was stopped by a limit: why",
-        ),
-    ] {
-        let ran = ran_until(&["run", "t"], |agent| {
-            agent.edit(|outcome| {
-                outcome.info.reason = (code != 0).then(|| "why".to_owned());
-            });
-            agent.finish(state, answer);
-        })
-        .await;
-        assert_eq!(ran.code, code, "{state}");
-        assert_eq!(ran.err, format!("agent: {said}\n"));
-        assert_eq!(
-            ran.out,
-            answer.map_or_else(String::new, |said| format!("{said}\n"))
-        );
-    }
-}
-
-/// Counts the pauses that are held.
-#[derive(Clone, Default)]
-struct Clock(Arc<AtomicUsize>);
-
-impl CallTimeout for Clock {
-    fn pause(&self) -> Option<TimeoutPaused> {
-        struct Held(Clock);
-        impl Drop for Held {
-            fn drop(&mut self) {
-                self.0.0.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Some(TimeoutPaused::new(Held(self.clone())))
-    }
-}
-
-#[tokio::test]
-async fn the_calls_timeout_is_held_off_only_while_run_waits() {
-    let session = fake();
-    let clock = Clock::default();
-    let call =
-        invocation(&["run", "t"], Arc::clone(&session) as _).with_timeout(Arc::new(clock.clone()));
-    let watching = async {
-        while clock.0.load(Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-        }
-        session.started_agents()[0].finish(AgentState::Finished, Some("ok"));
-    };
-    let (ran, ()) = tokio::join!(invoke(agents(json!({}), Vec::new()), call), watching);
-    assert_eq!(ran.code, 0);
-    assert_eq!(clock.0.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn interrupting_run_stops_the_agent_it_waits_on() {
-    let session = fake();
-    let cancel = CancellationToken::new();
-    let call = invocation(&["run", "t"], Arc::clone(&session) as _).with_cancel(cancel.clone());
-    let interrupting = async {
-        while session.started_agents().is_empty() {
-            tokio::task::yield_now().await;
-        }
-        cancel.cancel();
-    };
-    let (ran, ()) = tokio::join!(invoke(agents(json!({}), Vec::new()), call), interrupting);
-    assert_eq!(ran.code, 1);
-    assert_eq!(
-        ran.err,
-        "agent: agent 1 was stopped because this call was interrupted\n"
-    );
-    let info = session.started_agents()[0].info().await;
-    assert_eq!(info.state, AgentState::Stopped);
 }
 
 fn family() -> Arc<Stage> {
@@ -624,6 +477,7 @@ async fn a_call_that_cannot_be_read_prints_the_usage_and_exits_2() {
     for (argv, said) in [
         (vec![], "expected a subcommand"),
         (vec!["spawn"], "unknown subcommand spawn"),
+        (vec!["run", "t"], "unknown subcommand run"),
         (vec!["send", "1"], "agent send takes an id and a message"),
         (
             vec!["send", "1", "a", "b"],

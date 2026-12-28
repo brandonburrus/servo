@@ -471,8 +471,6 @@ pub(crate) struct Tool {
     pub(crate) mcp_calls: usize,
     /// How many agents this call started, counted as [`Tool::background_jobs`] is.
     pub(crate) agents_started: usize,
-    /// How many agents this call started, waited for, and had an answer from.
-    pub(crate) agents_completed: usize,
     /// What this call did to memories.
     pub(crate) memories: Vec<MemoryTouch>,
 }
@@ -523,7 +521,6 @@ impl Tool {
             background_jobs: 0,
             mcp_calls: 0,
             agents_started: 0,
-            agents_completed: 0,
             memories: Vec::new(),
         }
     }
@@ -888,9 +885,8 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
-                if tool.agents_started + tool.agents_completed > 0 {
+                if tool.agents_started > 0 {
                     summary.agents_started += tool.agents_started;
-                    summary.agents_completed += tool.agents_completed;
                     ordinary = false;
                 }
                 if ordinary {
@@ -1781,6 +1777,8 @@ pub(crate) struct App {
     pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
+    /// How the Markdown of the prompt looks, for the text it was last read in.
+    pub(crate) written: std::cell::RefCell<crate::written::Written>,
     /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
     /// How many ticks the surface has seen, for prompt adornments; unlike the
@@ -1910,6 +1908,7 @@ impl App {
             sessions: None,
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            written: std::cell::RefCell::default(),
             reading: Reading::default(),
             aim: None,
             recall: None,
@@ -4787,13 +4786,8 @@ fn cwd() -> String {
 /// A path as the title row shows it, with the home directory as `~`. A name in it may
 /// come from a repository, so nothing in it can reorder the row or drive the terminal.
 pub(crate) fn shorten(path: &Path) -> String {
-    let rest = std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok());
-    let shown = match rest {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    };
-    display_safe(&shown).into_owned()
+    let home = servo_agent_sdk::home_dir();
+    display_safe(&servo_agent_sdk::shown_path(path, home.as_deref())).into_owned()
 }
 
 /// The branch the working tree the surface was started in is on.

@@ -140,3 +140,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S569** — Hold memory to fixed bounds in long sessions and with many agents, and measure it.
 - [x] **F174 — Hooks outside a session** (M12) (P3) (after `F170`) ([spec](../../tech/plugin-system.md), [ADR-0113](../../adr/0113-a-configured-hook-can-run-without-a-session.md), [code](../../../cli/src/bare_hooks.rs), [E2E](../../../testing/e2e/tests/worktree.rs))
   - [x] **S795** — Run `worktree_remove` hooks for `servo worktree rm` and for the worktree of a deleted session, with no session ID, naming a hook that fails and keeping the worktree when one blocks.
+- [x] **F200 — Home-relative paths in human-facing text** (P3) ([spec](../../tech/surfaces.md#showing-paths))
+  - [x] **S945** — Show paths under the user's home as `~/...` in CLI tables, errors, hints, terminal text, questions, and `servo doctor`'s diagnostic bundle, leaving `--json` and model-facing text absolute. ([helpers](../../../sdk/src/home.rs), [output](../../../cli/src/style.rs), [E2E](../../../testing/e2e/tests/session_archive.rs))

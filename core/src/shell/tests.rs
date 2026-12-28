@@ -2000,6 +2000,59 @@ async fn streaming_capture_matches_the_whole_buffer_view() {
     }
 }
 
+/// A pipe with `left` bytes in it, on a machine so busy that each read takes `takes`.
+struct Slow {
+    left: usize,
+    most: usize,
+    takes: Duration,
+}
+
+impl AsyncRead for Slow {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if self.left == 0 {
+            // A child in the background still has the other end.
+            return std::task::Poll::Pending;
+        }
+        std::thread::sleep(self.takes);
+        let count = self.left.min(self.most).min(buf.remaining());
+        buf.put_slice(&vec![b'x'; count]);
+        self.left -= count;
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+async fn drained(mut output: Slow) -> u64 {
+    let mut capture = Capture::new(64, 5, u64::MAX, None, None);
+    drain(&mut output, &mut capture, &mut Live::new(None)).await;
+    capture.raw_bytes
+}
+
+#[tokio::test]
+async fn what_a_command_left_in_its_pipe_is_read_however_long_that_takes() {
+    let pipe = Slow {
+        left: 64 * 1024,
+        most: CHUNK,
+        takes: DRAIN / 4,
+    };
+    assert_eq!(drained(pipe).await, 64 * 1024);
+}
+
+#[tokio::test]
+async fn a_child_that_goes_on_writing_does_not_hold_the_call() {
+    let endless = Slow {
+        left: usize::MAX,
+        most: 1,
+        takes: Duration::from_millis(1),
+    };
+    let begun = Instant::now();
+    assert!(drained(endless).await > 0);
+    assert!(begun.elapsed() < Duration::from_secs(5));
+}
+
 use proptest::prelude::*;
 
 proptest! {

@@ -1265,7 +1265,7 @@ pub(crate) fn named<'a>(
 impl FrontendServices for Shared {
     fn print(&self, markdown: &str) {
         seen::printed();
-        self.app().said(markdown);
+        self.app().said(&servo_agent_sdk::tilde_said(markdown));
         self.ask_for_frame();
     }
 

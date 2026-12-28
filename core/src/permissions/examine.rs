@@ -439,7 +439,7 @@ impl Check<'_> {
                 .words
                 .get(1)
                 .and_then(Word::known)
-                .is_some_and(|verb| matches!(verb, "start" | "run" | "send"))
+                .is_some_and(|verb| matches!(verb, "start" | "send"))
     }
 
     /// Whether the line gives a function the name of a command it then uses. What

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Output;
 
 use serde_json::Value;
-use servo_agent_e2e::common::agents::{Workspace, runs, says, to};
+use servo_agent_e2e::common::agents::{Workspace, asks, runs, says, to};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -49,7 +49,7 @@ fn a_moved_session_and_its_agent_go_on_in_the_new_folder() {
         ..runs("pwd")
     };
     let mock = Mock::start(vec![
-        parent(runs("cat docs/notes.txt; agent run 'say hi'")),
+        parent(asks("cat docs/notes.txt; ask 'say hi'")),
         child(says("hi")),
         parent(says("one")),
         parent(runs("cat docs/notes.txt; agent send 1 'where are you'")),
@@ -81,7 +81,11 @@ fn a_moved_session_and_its_agent_go_on_in_the_new_folder() {
 
     let said = work.succeeds(&mock, &["session", "move", &id, moved_path]);
     let said = String::from_utf8_lossy(&said.stdout).into_owned();
-    let line = format!("Moved {id} from {} to {moved_path}.", api.display());
+    let line = format!(
+        "Moved {id} from {} to {}.",
+        work.shown(&api),
+        work.shown(Path::new(moved_path))
+    );
     assert!(said.contains(&line), "{said}");
     assert!(
         log(&work, &agent)
@@ -131,7 +135,7 @@ fn a_moved_session_and_its_agent_go_on_in_the_new_folder() {
 #[test]
 fn a_session_that_cannot_move_is_refused() {
     let work = Workspace::repo();
-    let mock = Mock::start(vec![runs("agent run 'say hi'"), says("hi"), says("one")]);
+    let mock = Mock::start(vec![asks("ask 'say hi'"), says("hi"), says("one")]);
     work.succeeds(&mock, &["trust", "grant"]);
     work.succeeds(&mock, &["run", "repair the parser"]);
     let id = work.session_of("repair the parser");

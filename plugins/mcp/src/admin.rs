@@ -14,6 +14,7 @@ use crate::connection::{Connections, Status, Transports};
 use crate::error::{Kind, McpError};
 use crate::oauth::LoginPlan;
 use crate::packaged;
+use crate::project_file;
 
 /// How long a listing waits for one server before reporting it as failed.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -215,7 +216,8 @@ pub(crate) fn unknown_server(resolved: &Resolved, name: &str) -> McpError {
 /// The config edit that adds `def` to a file of `scope`.
 ///
 /// Refused when `resolved` already defines the name at that scope, so an add never
-/// replaces an entry unseen; `servo mcp rm` it first.
+/// replaces an entry unseen; `servo mcp rm` it first. One in a file that
+/// Servo does not write is left there, and [`overridden`] says so.
 pub fn add_edit(
     resolved: &Resolved,
     def: &ServerDef,
@@ -224,17 +226,17 @@ pub fn add_edit(
     let existing = resolved
         .servers
         .get(&def.name)
-        .map(|entry| (entry.scope, &entry.file))
+        .map(|entry| (entry.scope, &entry.file, entry.fixed))
         .into_iter()
         .chain(
             resolved
                 .shadowed
                 .iter()
                 .filter(|lost| lost.name == def.name)
-                .map(|lost| (lost.scope, &lost.file)),
+                .map(|lost| (lost.scope, &lost.file, lost.fixed)),
         )
-        .find(|(found, _)| *found == scope);
-    if let Some((_, file)) = existing {
+        .find(|(found, _, fixed)| *found == scope && !fixed);
+    if let Some((_, file, _)) = existing {
         let place = if file.as_os_str().is_empty() {
             "the config".to_owned()
         } else {
@@ -261,6 +263,13 @@ pub fn add_edit(
     ))
 }
 
+/// The project's `.mcp.json` or the user config that tools share, when it defines `name`. A
+/// definition in any config that Servo writes is used instead of that one.
+#[must_use]
+pub fn overridden<'a>(resolved: &'a Resolved, name: &str) -> Option<&'a Path> {
+    project_file::definition(resolved, name)
+}
+
 /// The file of `scope` that defines `name`, and whether that entry is turned off.
 ///
 /// For a project scope that is the nearest project file that defines it, and the
@@ -274,15 +283,22 @@ fn defined_in(
     let winner = resolved
         .servers
         .get(name)
-        .map(|entry| (entry.scope, &entry.file, entry.def.disabled));
+        .map(|entry| ((entry.scope, &entry.file, entry.def.disabled), entry.fixed));
     let losers = resolved
         .shadowed
         .iter()
         .rev()
         .filter(|lost| lost.name == name)
-        .map(|lost| (lost.scope, &lost.file, lost.disabled));
+        .map(|lost| ((lost.scope, &lost.file, lost.disabled), lost.fixed));
     // A winner is nearer than any loser, and a later loser nearer than an earlier one.
-    let defined: Vec<_> = winner.into_iter().chain(losers).collect();
+    let (fixed, defined): (Vec<_>, Vec<_>) = winner
+        .into_iter()
+        .chain(losers)
+        .partition(|(_, fixed)| *fixed);
+    if let (Some(((scope, file, _), _)), true) = (fixed.first(), defined.is_empty()) {
+        return Err(project_file::refusal(name, *scope, file));
+    }
+    let defined: Vec<_> = defined.into_iter().map(|(found, _)| found).collect();
     if let Some((_, file, disabled)) = defined.iter().find(|(found, ..)| *found == scope) {
         return Ok(((*file).clone(), *disabled));
     }
@@ -379,9 +395,10 @@ pub async fn login(
     if !entry.approved {
         return Err(McpError::needs_approval(name));
     }
-    let (url, oauth) = match &entry.def.transport {
+    let def = entry.def.filled()?;
+    let (url, oauth) = match &def.transport {
         Transport::Http { url, oauth, .. } | Transport::Sse { url, oauth, .. } => {
-            (url, oauth.as_ref())
+            (url.ready(name)?, oauth.as_ref())
         }
         Transport::Stdio { .. } => {
             return Err(McpError::usage(

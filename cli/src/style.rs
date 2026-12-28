@@ -13,6 +13,7 @@
 
 mod page;
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::io::{IsTerminal, Write as _};
@@ -45,19 +46,29 @@ pub(crate) fn say(line: impl Display) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
+/// `text` as whoever reads it here takes a path: a person with `~` for their home folder,
+/// and a model, whose command this is, whole.
+pub(crate) fn paths(text: &str) -> Cow<'_, str> {
+    static MODEL: OnceLock<bool> = OnceLock::new();
+    match MODEL.get_or_init(|| std::env::var_os("SERVO_BASH").is_some()) {
+        true => Cow::Borrowed(text),
+        false => servo_agent_sdk::tilde_said(text),
+    }
+}
+
 /// The problem line: `Error:` and the text.
 pub(crate) fn error(text: impl Display) -> String {
-    words(color_on()).error(text)
+    words(color_on()).error(paths(&text.to_string()))
 }
 
 /// The fix line: `Hint:` and the text.
 pub(crate) fn hint(text: impl Display) -> String {
-    words(color_on()).hint(text)
+    words(color_on()).hint(paths(&text.to_string()))
 }
 
 /// Text written to stdout, with inline values coloured for stdout's terminal.
 pub(crate) fn stdout(text: impl Display) -> String {
-    words(stdout_color_on()).values(text)
+    words(stdout_color_on()).values(paths(&text.to_string()))
 }
 
 /// A help page written to stdout, coloured for its terminal.
@@ -67,12 +78,12 @@ pub(crate) fn help(page: &str) -> String {
 
 /// Feedback written to stderr, kept plain for stderr's terminal.
 pub(crate) fn stderr(text: impl Display) -> String {
-    words(color_on()).plain(None, text)
+    words(color_on()).plain(None, paths(&text.to_string()))
 }
 
 /// Feedback written to stderr that has a command or a name to copy, so its backticks stay.
 pub(crate) fn literal(text: impl Display) -> String {
-    servo_agent_sdk::display_safe(&text.to_string()).into_owned()
+    servo_agent_sdk::display_safe(&paths(&text.to_string())).into_owned()
 }
 
 /// The roles stdout is written in, for a report that paints its own lines.

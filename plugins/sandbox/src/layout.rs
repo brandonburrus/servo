@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE,
-    LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
+    LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
     SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE,
     WORKTREES_DIR, follow_links, lock_beside,
 };
@@ -199,7 +199,7 @@ fn own_worktree(workspace: &Path, servo_home: &Path) -> Option<PathBuf> {
     linked.then(|| workspace.to_path_buf())
 }
 
-/// The project file in each directory Servo reads one from for a session in
+/// The project files in each directory Servo reads one from for a session in
 /// `workspace`: every directory from the nearest repository root down to
 /// `workspace`, or `workspace` alone outside a repository. This is the rule of
 /// core's `project_files`, which a plugin cannot depend on; the tests of both are
@@ -216,12 +216,14 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
         .position(|dir| dir.join(".git").exists())
         .map_or(1, |root| root + 1);
     dirs.truncate(kept);
-    dirs.into_iter().map(|dir| dir.join(PROJECT_FILE)).collect()
+    dirs.into_iter()
+        .flat_map(|dir| PROJECT_FILES.map(|name| dir.join(name)))
+        .collect()
 }
 
 /// A pattern for a project file at any depth below `workspace`. Servo can be
 /// started in any subdirectory of a trusted project and reads the file there,
-/// so the walk of [`project_config_files`] is not enough. Matches the exact name
+/// so the walk of [`project_config_files`] is not enough. Matches the exact names
 /// only, so `x.servo.json` and `.servo.json.d` stay writable.
 ///
 /// A rule names a path, so a directory tree holding a project file can still be
@@ -229,10 +231,8 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
 /// limit.
 pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
     let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
-    Some(format!(
-        "^{workspace}/(.*/)?{}$",
-        regex_escape(PROJECT_FILE)
-    ))
+    let names = PROJECT_FILES.map(regex_escape).join("|");
+    Some(format!("^{workspace}/(.*/)?({names})$"))
 }
 
 /// A pattern for every lock file directly in `folder`, those of a later version too.

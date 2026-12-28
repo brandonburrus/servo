@@ -4,7 +4,7 @@ use super::*;
 
 impl Surface {
     /// Press and let go of the left button on the last row that has `words`.
-    fn click(&mut self, words: &str) {
+    pub(super) fn click(&mut self, words: &str) {
         let text = self.screen.text();
         let (row, line) = text
             .lines()

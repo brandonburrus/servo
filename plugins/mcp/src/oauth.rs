@@ -892,9 +892,11 @@ fn failed(server: &str, what: impl std::fmt::Display, hint: &str) -> McpError {
 /// rmcp's messages describe what failed and never quote a token, code, or verifier.
 fn auth_error(server: &str, error: &AuthError) -> McpError {
     match error {
-        AuthError::DiscoveryRequestFailed { url, source } => {
-            McpError::connect(server, format!("{url}: {source}"))
-        }
+        // Not the address, which can have been filled in from the environment.
+        AuthError::DiscoveryRequestFailed { source, .. } => McpError::connect(
+            server,
+            format!("how it logs in could not be read: {source}"),
+        ),
         AuthError::RegistrationFailed(detail) => failed(
             server,
             format!(

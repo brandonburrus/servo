@@ -351,11 +351,13 @@ Nothing is ever larger than one cell tall.
 - **Metadata** (`DIM` then `FAINT`): what a command was, a duration, a state word,
   a count, a key's verb, a file's kind and name.
 - **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
-  `Ctrl+Enter Queue` reads as a key and a job. Planned with `S947`: on macOS the
+  `Ctrl+Enter Queue` reads as a key and a job. On macOS the
   modifiers are drawn as Apple's symbols in Apple's order without `+` (`⌃`, `⌥`,
-  `⇧`; no terminal binding carries `⌘`), so `Ctrl+Shift+Up` is `⌃⇧Up`, and the
-  `/keybinds` screen, its messages, and the status-row hints use that form while
-  the search still matches the written spelling.
+  `⇧`; no terminal binding carries `⌘`), so `Ctrl+Shift+Up` is `⌃⇧Up`. The
+  `/keybinds` screen, its messages, and the status-row hints use that form, and
+  the search matches the written spelling too. `tui.key_names` asks for the symbols
+  or the words on every system. Help text and what is printed after the surface has
+  gone keep the words.
 
 ### Case
 
@@ -643,13 +645,16 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   through the path, or `AGENT` purple when it is the whole name of an agent, and a paste is `PASTE` lavender as shown or held. A pasted
   slash, `!` or `@` is plain `PROSE`, and a mid-prompt path or unfinished slash
   word is plain `PROSE`.
-- **Planned (`S949`): Markdown in the field.** As a line is typed, the field draws
-  Markdown syntax in the role and syntax colours a reply's Markdown uses:
-  headings, emphasis, inline code, fenced code blocks, links, lists, and
-  blockquotes. The line is still plain text and is sent as typed; the role colours
-  for a typed `/`, `!`, or `@` mention and for a paste keep precedence, and the
-  caret and vim mode behave as they do without it. A mock is approved before it is
-  built.
+- **Markdown in the field.** As a line is typed, the field draws Markdown syntax in
+  the role and syntax colours a reply's Markdown uses: headings, emphasis, inline
+  code, fenced code blocks, links, lists, and blockquotes. The marks themselves are
+  `DIM`, and a fence with a known language has its syntax colours. The line is still
+  plain text and is sent as typed, and every character keeps its cell. The role
+  colours for a typed `/`, `!`, or `@` mention and for a paste keep precedence, and
+  the caret and vim mode behave as they do without it. A sent message keeps the
+  colours. A heading underlined with `=` or `-`, a single `~`, and code that is only
+  indented stay plain, since prose has them by accident. So does a line over 64 KiB,
+  and code past 400 lines of a fence has no syntax colours.
 - **The `→` reports what Enter will do**: `DIM` on a field with neither text nor
   files, `STEER` blue when the line will start a turn, and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the

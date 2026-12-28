@@ -106,6 +106,8 @@ pub(crate) struct View<'a> {
     /// Stretches of the prompt drawn in a role of their own: spoken words that may
     /// still change, pasted text, typed mentions, and a typed slash command, in that order of precedence.
     pub(crate) marks: Vec<(Range<usize>, Role)>,
+    /// How the Markdown of the prompt looks, below those.
+    pub(crate) written: crate::written::Looks,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     /// The most columns the conversation takes, or none for all there are.
@@ -459,6 +461,25 @@ impl<'a> From<&'a App> for View<'a> {
         // transcript as well. An ask has the field, and the field its own list.
         let up = app.shown();
         let writing = matches!(up, None | Some(Shown::Ask { .. }));
+        let marks: Vec<(Range<usize>, Role)> = app
+            .input
+            .unsettled()
+            .map(|range| (range, Role::Dim))
+            .into_iter()
+            .chain(prompt_marks(
+                &draft,
+                &app.candidates,
+                app.files.agents(),
+                &app.numbers,
+            ))
+            .collect();
+        let written = match prompt.starts_with(['/', '!']) {
+            true => crate::written::Looks::default(),
+            false => {
+                let own = marks.iter().map(|(range, _)| range.clone()).collect();
+                app.written.borrow_mut().of(prompt, own)
+            }
+        };
         Self {
             blocks: app.blocks.all(),
             prompt,
@@ -467,18 +488,8 @@ impl<'a> From<&'a App> for View<'a> {
                 .recalling()
                 .filter(|_| front == Front::Prompt && writing),
             way_back: app.way_back(),
-            marks: app
-                .input
-                .unsettled()
-                .map(|range| (range, Role::Dim))
-                .into_iter()
-                .chain(prompt_marks(
-                    &draft,
-                    &app.candidates,
-                    app.files.agents(),
-                    &app.numbers,
-                ))
-                .collect(),
+            marks,
+            written,
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
             thinking: app.look.thinking,
@@ -1443,7 +1454,7 @@ fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
         .iter()
         .map(|hint| {
             let piece = hint_piece(view.palette, hint);
-            let key = Key::parse(&hint.keys.join("+")).ok();
+            let key = Key::drawn_as(&hint.keys);
             let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
             let named = hint.keys.join("+");
             let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
@@ -1636,7 +1647,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let keys = view.keys;
     // These two screens have keys of their own, which are not bindings.
     let piece = |keys: &[&str], verb: &'static str| Hint {
-        keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+        keys: crate::keymap::caps(keys),
         verb: verb.into(),
     };
     if let Some(screen) = view.help {
@@ -1693,7 +1704,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let screen = view.models.map(crate::models::Models::hints);
     if let Some(hints) = screen.or_else(|| view.form.map(crate::form::Form::hints)) {
         let hints = hints.into_iter().map(|(keys, verb)| Hint {
-            keys: keys.iter().map(|cap| (*cap).to_owned()).collect(),
+            keys: crate::keymap::caps(keys),
             verb: verb.into(),
         });
         return hints.collect();
@@ -2339,7 +2350,9 @@ fn moving(keys: &Keymap, previous: KeyAction, next: KeyAction, letters: bool) ->
         Some((previous, next)) => {
             let (down, up) = (next.caps(), previous.caps());
             match (down.as_slice(), up.as_slice()) {
-                ([down], [up]) => vec![down.clone(), up.clone()],
+                ([down], [up]) if !next.is_chord() && !previous.is_chord() => {
+                    vec![down.clone(), up.clone()]
+                }
                 _ => vec![format!("{}/{}", down.join("+"), up.join("+"))],
             }
         }
@@ -4846,6 +4859,12 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         None => Role::Dim,
     });
 
+    let marks: Vec<_> = (view.marks.iter())
+        .map(|(range, role)| (range.clone(), view.palette.style(*role)))
+        .collect();
+    let chrome = crate::markdown::Chrome::new(view.palette);
+    let marks = crate::written::beneath(&marks, &view.written, &chrome);
+
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
     // seam the two boxes meet on, so they read as one object rather than two.
@@ -4918,12 +4937,10 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
                 continue;
             }
             Some(at) => {
-                spans.extend(marked_ranges(text, at, &view.marks, view.palette));
+                spans.extend(marked_each(text, at, &marks));
                 if cut {
-                    match mark_style(at + text.len(), &view.marks, view.palette) {
-                        Some(style) => spans.push(Span::styled("…", style)),
-                        None => spans.push(Span::raw("…")),
-                    }
+                    let style = style_at(at + text.len(), &marks).unwrap_or_default();
+                    spans.push(Span::styled("…", style));
                 }
             }
             None => spans.push(Span::raw(text.to_owned())),
@@ -5746,7 +5763,7 @@ fn block_lines_stream(
             };
             let mut marks: Vec<_> = named.iter().map(|at| (at.clone(), tone)).collect();
             marks.extend(numbers_of(text, files, ink));
-            marks.sort_by_key(|(at, _)| at.start);
+            let marks = sent_marks(text, marks, ink);
             user_lines(out, (text, *ran, &marks), files, attachments, width, ink);
         }
         Block::Reply {
@@ -6188,8 +6205,8 @@ fn output_lines(
 /// Feedback prose drawn as plain text: terminal controls never reach the screen
 /// and Markdown code marks are not shown as punctuation.
 pub(crate) fn plain_feedback(text: &str) -> String {
-    let safe = servo_agent_sdk::display_safe(text);
-    safe.replace('`', "")
+    let said = servo_agent_sdk::tilde_said(text);
+    servo_agent_sdk::display_safe(&said).replace('`', "")
 }
 
 /// A marked note: the machine's own working, a question, a compaction outcome,
@@ -6325,6 +6342,27 @@ fn warning_lines(out: &mut Vec<Line<'static>>, message: &str, hint: &str, width:
 fn failure_lines(out: &mut Vec<Line<'static>>, problem: &str, hint: &str, width: usize, ink: Ink) {
     labeled_lines(out, FAULT, "Error", problem, ink.alert, width);
     hint_lines(out, hint, width, ink);
+}
+
+/// How the words of a turn look: `marks`, the files it names, and its Markdown, as they
+/// looked in the field.
+fn sent_marks(
+    text: &str,
+    mut marks: Vec<(Range<usize>, Style)>,
+    ink: Ink,
+) -> Vec<(Range<usize>, Style)> {
+    if text.starts_with(['/', '!']) {
+        marks.sort_by_key(|(at, _)| at.start);
+        return marks;
+    }
+    let sent = crate::input::Draft {
+        text: text.to_owned(),
+        ..crate::input::Draft::default()
+    };
+    let files = crate::mention::ranges(&sent).into_iter();
+    marks.extend(files.map(|range| (range, ink.steer)));
+    let own: Vec<_> = marks.iter().map(|(range, _)| range.clone()).collect();
+    crate::written::beneath(&marks, &crate::written::looks(text, &own), &ink.chrome)
 }
 
 /// The numbers in the words of a turn that the model was sent an issue for, each in the color
@@ -6918,43 +6956,10 @@ fn prompt_offsets(prompt: &str, width: usize) -> Vec<usize> {
     offsets
 }
 
-/// The style a mark gives the byte at `at`, if one covers it.
-fn mark_style(at: usize, marks: &[(Range<usize>, Role)], palette: &Palette) -> Option<Style> {
-    marks
-        .iter()
-        .find(|(range, _)| range.contains(&at))
-        .map(|(_, role)| palette.style(*role))
-}
-
-/// `text`, a stretch of the prompt starting at byte `at`, as spans with each mark
-/// drawn in the role it carries. Where marks overlap, the first one listed wins.
-fn marked_ranges(
-    text: &str,
-    at: usize,
-    marks: &[(Range<usize>, Role)],
-    palette: &Palette,
-) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    let mut run = String::new();
-    let mut run_style: Option<Style> = None;
-    for (index, ch) in text.char_indices() {
-        let style = mark_style(at + index, marks, palette);
-        if !run.is_empty() && style != run_style {
-            spans.push(match run_style {
-                Some(style) => Span::styled(std::mem::take(&mut run), style),
-                None => Span::raw(std::mem::take(&mut run)),
-            });
-        }
-        run_style = style;
-        run.push(ch);
-    }
-    if !run.is_empty() {
-        spans.push(match run_style {
-            Some(style) => Span::styled(run, style),
-            None => Span::raw(run),
-        });
-    }
-    spans
+/// The style that one of `marks` gives the byte at `at`, if one covers it.
+fn style_at(at: usize, marks: &[(Range<usize>, Style)]) -> Option<Style> {
+    let mark = marks.iter().find(|(range, _)| range.contains(&at));
+    mark.map(|(_, style)| *style)
 }
 
 /// `text`, a stretch of the prompt starting at byte `at`, as spans with the

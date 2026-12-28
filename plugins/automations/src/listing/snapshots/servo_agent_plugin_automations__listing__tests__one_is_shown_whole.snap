@@ -7,7 +7,7 @@ news
   State          On
   Waits for you  sess_1, since Today 08:00
   Today          $0.84, 1 run
-  File           /home/me/.servo/automations/news.md
+  File           ~/.servo/automations/news.md
 
 When
   Runs       Every day at 09:00

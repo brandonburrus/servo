@@ -50,6 +50,7 @@ can be turned off with `tui.disabled`.
   of a file turns blue and one of an agent purple, a `#123` takes the color GitHub gives its
   status, and a line starting with `!` turns the prompt outline and send arrow orange. A large
   paste placeholder is pale purple.
+- [Markdown in the prompt](#markdown-in-the-prompt), drawn in the colors of a reply while you type.
 - The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
   `/sessions` (also `/resume`), `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
   that act on the session, such as `/model`, come from the
@@ -315,6 +316,7 @@ validation rules.
 | `thinking_verbosity` | `"line"` | How a thought is shown while the model writes it: `line` shows the start of its newest line, `block` shows its last rows. |
 | `max_width` | `120` | The most columns of the conversation, 60 or more, or `"full"`. In a wider terminal it is in the middle. Pages and other full screens use the whole terminal. User-only. |
 | `max_completions` | `8` | The most rows of the completion list, 1 to 32. `0` turns the list off. User-only. |
+| `key_names` | `"auto"` | How keys are named: `symbols`, such as `⌃⇧Up`, or `words`, such as `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` elsewhere. User-only. |
 | `tips` | `true` | Whether an empty conversation shows a tip. User-only. |
 | `components` | | What the [title line and the status line](/reference/configuration/terminal/#title-line-and-status-line) show. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
@@ -346,9 +348,22 @@ These fold into the row:
 | Skills | Loaded skills. |
 | Memories | Each one loaded, saved, changed, or removed. A command that did only this does not count as a command. |
 | MCP tool calls | A successful one counts as a called MCP tool instead of a command. Listing, `--grep`, and `--help` are not calls. |
-| Agents | A successful `agent start` counts as a started agent. A successful `agent run` and the answer of an agent that finished count as a completed one. |
+| Agents | A successful `agent start` counts as a started agent. The answer of an agent that finished counts as a completed one. |
 
 Prose, notes, failures, user turns, and an agent that ended any other way stay visible.
+
+### Markdown in the prompt
+
+Headings, emphasis, inline code, fenced code, links, lists, and quotes that you type take
+the colors they have in a reply, and a message you sent keeps them. The marks, such as `**`,
+stay visible and dim. Code in a fence that names its language is highlighted.
+
+The model gets the line exactly as you typed it. A command, a `!` line, a mention, and a
+paste keep their own colors. These have no Markdown colors:
+
+- a heading underlined with `=` or `-`, and code that is only indented
+- a line over 64 KiB
+- the code past the first 400 lines of a fence, which is not highlighted
 
 ### Keys and colors
 

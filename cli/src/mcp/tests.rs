@@ -242,6 +242,7 @@ impl Workspace {
     fn sources(&self) -> Sources {
         Sources::new(self.repo())
             .with_user_config(self.dir.path().join("home/config.json"))
+            .with_env("HOME", self.dir.path().join("me").to_str().expect("utf8"))
             .with_env(
                 "SERVO_HOME",
                 self.dir.path().join("servo-home").to_str().expect("utf8"),
@@ -1040,4 +1041,87 @@ fn logging_out_of_a_stdio_server_leaves_the_secret_store_alone() {
     assert_eq!(ran.code.expect("nothing to do is not a failure"), 0);
     assert_eq!(ran.out, "demo has no stored login\n");
     assert!(store.get("mcp/demo").expect("readable").is_some());
+}
+
+/// Servo reads the file that tools share and never writes it.
+#[test]
+fn a_server_of_the_shared_config_is_overridden_and_not_changed() {
+    let workspace = Workspace::new("{}");
+    let shared = workspace.dir.path().join("me/.agents/servo.json");
+    let text = r#"{ "mcp": { "servers": { "db": { "command": "gone-none" } } } }"#;
+    std::fs::create_dir_all(shared.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&shared, text).expect("write");
+
+    let ran = invoke(&workspace, listing(false));
+    assert!(ran.out.contains("db"), "{}", ran.out);
+    let refused = problem_of(invoke(&workspace, rm("db", ConfigScope::User)));
+    assert!(refused.contains("which Servo does not change"), "{refused}");
+    assert_eq!(workspace.user_config(), "{}");
+
+    let ran = invoke(&workspace, add("db", &[("scope", "user")], &[NO_PROGRAM]));
+    assert!(
+        ran.out.contains("It is used instead of the one in"),
+        "{}",
+        ran.out
+    );
+    assert!(workspace.user_config().contains(NO_PROGRAM));
+    let ran = invoke(&workspace, rm("db", ConfigScope::User));
+    assert!(!workspace.user_config().contains(NO_PROGRAM), "{}", ran.out);
+    assert_eq!(std::fs::read_to_string(&shared).expect("read"), text);
+}
+
+#[test]
+fn servers_of_a_projects_mcp_json_wait_for_trust_and_approval_and_can_be_overridden() {
+    let workspace = Workspace::new("{}");
+    let theirs = workspace.repo().join(".mcp.json");
+    let text = r#"{ "mcpServers": {
+        "Db": { "command": "${CARGO_PKG_NAME}-none", "alwaysLoad": true },
+        "socket": { "type": "ws" }
+    } }"#;
+    std::fs::write(&theirs, text).expect("write");
+
+    let ran = invoke(&workspace, listing(false));
+    assert!(!ran.out.contains("db"), "{}", ran.out);
+    assert!(ran.err.contains("is not trusted"), "{}", ran.err);
+    assert!(!ran.err.contains("socket"), "{}", ran.err);
+    let approval = || McpArgs::Approve {
+        name: "db".to_owned(),
+    };
+    let refused = problem_of(invoke(&workspace, approval()));
+    assert!(refused.contains("is not trusted"), "{refused}");
+
+    workspace.trust();
+    let ran = invoke(&workspace, listing(false));
+    assert!(ran.out.contains("needs approval"), "{}", ran.out);
+    assert!(ran.out.contains(".mcp.json"), "{}", ran.out);
+    assert!(
+        ran.err.contains("does not read alwaysLoad of Db"),
+        "{}",
+        ran.err
+    );
+    assert!(
+        ran.err.contains("the MCP server socket was skipped"),
+        "{}",
+        ran.err
+    );
+    let ran = invoke(&workspace, approval());
+    let reads = "It reads CARGO_PKG_NAME from Servo's environment.";
+    assert!(ran.out.contains(reads), "{}", ran.out);
+    // Approved, it starts with the variable filled in, which no message shows.
+    let ran = invoke(&workspace, listing(true));
+    let missing = "${CARGO_PKG_NAME}-none was not found on PATH";
+    assert!(ran.out.contains(missing), "{}", ran.out);
+
+    let refused = problem_of(invoke(&workspace, rm("db", ConfigScope::Project)));
+    assert!(refused.contains("which Servo does not change"), "{refused}");
+    let ran = invoke(
+        &workspace,
+        add("db", &[("scope", "project")], &[NO_PROGRAM]),
+    );
+    assert!(
+        ran.out.contains("It is used instead of the one in"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(std::fs::read_to_string(&theirs).expect("read"), text);
 }

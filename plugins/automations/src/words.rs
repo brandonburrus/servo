@@ -6,7 +6,9 @@
 use std::path::Path;
 
 use jiff::{Timestamp, ZonedDateTime};
-use servo_agent_sdk::{PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook};
+use servo_agent_sdk::{
+    PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook, shown_path,
+};
 
 use crate::desk::upcoming;
 use crate::file::{Asking, Automation, Missed, Tell};
@@ -101,15 +103,6 @@ pub(crate) fn times(times: &[ZonedDateTime], now: &ZonedDateTime) -> String {
 pub(crate) fn when(automation: &Automation) -> String {
     let on: Vec<_> = automation.on.iter().map(|on| on.words()).collect();
     on.join("; ")
-}
-
-/// `path` as a person writes it.
-pub(crate) fn folder(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// How the commands of a run are allowed.
@@ -237,7 +230,7 @@ pub(crate) fn sections(
     };
 
     let mut may = vec![
-        field("Folder", folder(&automation.cwd, home)),
+        field("Folder", shown_path(&automation.cwd, home)),
         commands(automation, outlook),
     ];
     if outlook.is_some_and(|outlook| !outlook.sandboxed) {

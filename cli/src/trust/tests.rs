@@ -793,3 +793,12 @@ fn a_folder_named_as_a_sentence_does_not_speak_in_the_question() {
         "{detail}"
     );
 }
+
+#[test]
+fn a_folder_outside_a_repository_is_asked_about_for_its_mcp_servers() {
+    let config = ("home/config.json", USER_CONFIG);
+    let dir = tree(&[config]);
+    assert!(inspect_with(&sources_in(&dir)).expect("inspects").is_none());
+    let dir = tree(&[config, (".mcp.json", "{}")]);
+    assert!(inspect_with(&sources_in(&dir)).expect("inspects").is_some());
+}

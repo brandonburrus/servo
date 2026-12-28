@@ -10527,6 +10527,36 @@ extension Servo {
         }
     }
 
+    /// How the terminal names the keys it teaches.
+    public enum KeyNames: RawRepresentable, Codable, Hashable, Sendable {
+        /// The way the keyboards of the platform have it: symbols on a Mac, else words.
+        case auto
+        /// Modifiers as Apple's symbols, such as `⌃⇧Up`.
+        case symbols
+        /// Modifiers in words, such as `Ctrl+Shift+Up`.
+        case words
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "auto": self = .auto
+            case "symbols": self = .symbols
+            case "words": self = .words
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .auto: "auto"
+            case .symbols: "symbols"
+            case .words: "words"
+            case .newer(let word): word
+            }
+        }
+    }
+
     /// Something that the owner of a session should hear of.
     public struct LastEvent: Codable, Hashable, Sendable {
         /// When it happened, as RFC 3339 UTC.
@@ -14736,6 +14766,8 @@ extension Servo {
         public var diffTint: Swift.Bool
         /// How keys edit the line in the prompt field.
         public var editingMode: Servo.EditingMode
+        /// How the keys that the surface teaches are named.
+        public var keyNames: Servo.KeyNames
         /// The most options a completion list shows at once, or 0 for no list.
         public var maxCompletions: Swift.Int
         /// The most columns the conversation takes, or `None` for all there are.
@@ -14756,6 +14788,7 @@ extension Servo {
             commands: Servo.CommandLevel,
             diffTint: Swift.Bool = true,
             editingMode: Servo.EditingMode,
+            keyNames: Servo.KeyNames = Servo.KeyNames.auto,
             maxCompletions: Swift.Int = 8,
             maxWidth: Swift.Int? = nil,
             notifications: Servo.Notifications? = nil,
@@ -14767,6 +14800,7 @@ extension Servo {
             self.commands = commands
             self.diffTint = diffTint
             self.editingMode = editingMode
+            self.keyNames = keyNames
             self.maxCompletions = maxCompletions
             self.maxWidth = maxWidth
             self.notifications = notifications
@@ -14780,6 +14814,7 @@ extension Servo {
             case commands
             case diffTint = "diff_tint"
             case editingMode = "editing_mode"
+            case keyNames = "key_names"
             case maxCompletions = "max_completions"
             case maxWidth = "max_width"
             case notifications
@@ -14794,6 +14829,7 @@ extension Servo {
             commands = try box.decode(Servo.CommandLevel.self, forKey: .commands)
             diffTint = try box.decodeIfPresent(Swift.Bool.self, forKey: .diffTint) ?? true
             editingMode = try box.decode(Servo.EditingMode.self, forKey: .editingMode)
+            keyNames = try box.decodeIfPresent(Servo.KeyNames.self, forKey: .keyNames) ?? Servo.KeyNames.auto
             maxCompletions = try box.decodeIfPresent(Swift.Int.self, forKey: .maxCompletions) ?? 8
             maxWidth = try box.decodeIfPresent(Swift.Int.self, forKey: .maxWidth)
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
@@ -14808,6 +14844,7 @@ extension Servo {
             try box.encode(commands, forKey: .commands)
             if diffTint != true { try box.encode(diffTint, forKey: .diffTint) }
             try box.encode(editingMode, forKey: .editingMode)
+            if keyNames != Servo.KeyNames.auto { try box.encode(keyNames, forKey: .keyNames) }
             if maxCompletions != 8 { try box.encode(maxCompletions, forKey: .maxCompletions) }
             try box.encodeIfPresent(maxWidth, forKey: .maxWidth)
             try box.encodeIfPresent(notifications, forKey: .notifications)

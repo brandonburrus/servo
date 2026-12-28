@@ -175,6 +175,7 @@ fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
 
 fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
     View {
+        written: crate::written::Looks::default(),
         blocks: blocks.into(),
         prompt: "run the tests",
         cursor: "run the tests".len(),
@@ -309,7 +310,6 @@ fn finished(output: &str) -> Tool {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     }
 }
 
@@ -4567,7 +4567,6 @@ fn a_call_is_drawn_while_it_is_being_written() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -6261,15 +6260,15 @@ fn the_typed_slash_command_and_mentions_are_drawn_in_their_roles() {
 /// A paste the field cuts off keeps its purple through the ellipsis.
 #[test]
 fn a_truncated_paste_is_still_purple() {
-    let marks = vec![(within(0, 18), Role::Paste)];
     let palette = palette();
+    let marks = [(within(0, 18), palette.style(Role::Paste))];
     assert_eq!(
-        mark_style(14, &marks, palette),
+        style_at(14, &marks),
         Some(palette.style(Role::Paste)),
         "the ellipsis takes the ink of the character it stands in for"
     );
     assert_eq!(
-        mark_style(18, &marks, palette),
+        style_at(18, &marks),
         None,
         "text past the paste keeps the plain ink"
     );

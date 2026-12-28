@@ -252,8 +252,8 @@ pub trait ChildHandle: Send + Sync {
 
     /// Wait until it ends.
     ///
-    /// The session that waits holds no slot meanwhile. For an agent started with
-    /// [`awaited`](crate::ChildSpec::awaited) this is where its answer goes.
+    /// The session that waits holds no slot meanwhile. The answer still reaches the
+    /// session that started the agent as well.
     async fn wait(&self) -> Result<AgentOutcome>;
 
     /// Everything its session has committed, oldest first. Empty for an agent that

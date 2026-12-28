@@ -8,6 +8,7 @@ use super::*;
 fn source(scope: ConfigScope, path: &str, value: Value) -> LayerSource {
     LayerSource {
         scope,
+        shared: false,
         path: PathBuf::from(path),
         value,
         origins: Origins::new(),

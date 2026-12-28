@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkPolicy, PROJECT_FILE};
+use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkPolicy, PROJECT_FILES};
 
 use crate::layout::is_shared_temp;
 
@@ -113,7 +113,7 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
     });
     let project_file = path
         .components()
-        .any(|part| part.as_os_str() == PROJECT_FILE);
+        .any(|part| PROJECT_FILES.iter().any(|name| part.as_os_str() == *name));
     let guarded = git_internal
         || project_file
         || !path.is_absolute()
@@ -133,8 +133,9 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
 }
 
 fn holds_git_or_project(folder: &Path) -> bool {
-    [".git", PROJECT_FILE]
+    [".git"]
         .iter()
+        .chain(&PROJECT_FILES)
         .any(|name| std::fs::symlink_metadata(folder.join(name)).is_ok())
 }
 

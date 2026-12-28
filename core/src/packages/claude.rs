@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::packages::placeholders;
 
 use super::contents::{
     self, CommandText, Contents, Format, Http, SKILL_FILE, Stdio, Transport, unreadable,
@@ -566,51 +567,4 @@ fn variables_of(transport: &Transport) -> Vec<(String, bool)> {
         .filter(|placeholder| !OWN_VARIABLES.contains(&placeholder.name))
         .map(|placeholder| (placeholder.name.to_owned(), placeholder.default.is_some()))
         .collect()
-}
-
-/// A `${NAME}` or `${NAME:-default}` in a text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Placeholder<'a> {
-    pub(crate) name: &'a str,
-    pub(crate) default: Option<&'a str>,
-    /// Where it starts, and where the text after it does.
-    pub(crate) from: usize,
-    pub(crate) to: usize,
-}
-
-/// The placeholders in `text`, in order. Anything else after a `$` is text.
-pub(crate) fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(start) = text[at..].find("${").map(|start| at + start) {
-        let Some(end) = text[start..].find('}').map(|end| start + end) else {
-            break;
-        };
-        let inner = &text[start + 2..end];
-        let (name, default) = match inner.split_once(":-") {
-            Some((name, default)) => (name, Some(default)),
-            None => (inner, None),
-        };
-        if is_variable(name) {
-            found.push(Placeholder {
-                name,
-                default,
-                from: start,
-                to: end + 1,
-            });
-            at = end + 1;
-        } else {
-            at = start + 2;
-        }
-    }
-    found
-}
-
-/// Whether `name` can be the name of an environment variable.
-pub(crate) fn is_variable(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
