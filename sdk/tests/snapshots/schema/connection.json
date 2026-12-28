@@ -1854,6 +1854,23 @@
           "type": "object"
         },
         {
+          "description": "The same for one turn, whatever started since. A source keeps it for the last few\nturns only, and offers it in no list.",
+          "properties": {
+            "kind": {
+              "const": "one_turn",
+              "type": "string"
+            },
+            "turn_id": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "kind",
+            "turn_id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "From before the session's first turn until now.",
           "properties": {
             "kind": {
@@ -6912,6 +6929,109 @@
         }
       ]
     },
+    "GiveServers": {
+      "description": "Give the session `servers` in place of those that a client gave it before. They are in use\nonce no turn runs, and stay when the client leaves, except for those on this machine's\nloopback.",
+      "properties": {
+        "servers": {
+          "items": {
+            "$ref": "#/$defs/GivenServer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "servers"
+      ],
+      "type": "object"
+    },
+    "GivenServer": {
+      "description": "An MCP server that a client knows and the session has for as long as its host runs. It is\nthe owner's, and in no config.",
+      "oneOf": [
+        {
+          "description": "A program that speaks on its standard input and output.",
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "stdio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "http",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "sse",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "name": {
+          "description": "What the client calls it. The session makes a name for its command from that.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "GlobCheck": {
       "description": "How a glob stands to one item of a permission question.",
       "properties": {
@@ -7502,6 +7622,12 @@
     },
     "Leave": {
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
+      "properties": {
+        "end": {
+          "description": "Stop the work too: end the session as [`Stop`] does when nobody else has it open,\nand otherwise only interrupt its turn.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "LineCounts": {
@@ -10860,6 +10986,11 @@
           "const": "declined",
           "description": "The owner declined to answer.",
           "type": "string"
+        },
+        {
+          "const": "unavailable",
+          "description": "This surface has no way to put the question to a person. It is not a no: the model is\ntold that it can ask in its reply instead.",
+          "type": "string"
         }
       ]
     },
@@ -12078,6 +12209,52 @@
       },
       "type": "object"
     },
+    "ServerOutcome": {
+      "description": "What came of one [`GivenServer`].",
+      "properties": {
+        "command": {
+          "description": "The command it is, or nothing for one that is left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "description": "Its program or the address of its host, or why it is left out.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What the client calls it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "ServersGiven": {
+      "description": "What came of [`GiveServers`].",
+      "properties": {
+        "servers": {
+          "description": "What came of each, in the order they were given. The project's own servers that wait for\nan approval come after them.",
+          "items": {
+            "$ref": "#/$defs/ServerOutcome"
+          },
+          "type": "array"
+        },
+        "waits": {
+          "description": "Whether the turn that runs has to end first. Nothing is known of them until then.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "waits",
+        "servers"
+      ],
+      "type": "object"
+    },
     "ServoCommand": {
       "description": "A command that Servo itself has, which a command of the model ran.",
       "properties": {
@@ -12487,6 +12664,10 @@
         "name": {
           "description": "The name, without the slash.",
           "type": "string"
+        },
+        "opens": {
+          "description": "Whether it opens a page or a list, changes to another session, or acts on the terminal\nitself, so that a surface without these has no use for it.",
+          "type": "boolean"
         },
         "section": {
           "anyOf": [
@@ -13947,6 +14128,13 @@
             "$ref": "#/$defs/UnsentInput"
           },
           "type": "array"
+        },
+        "withdrawn": {
+          "description": "Those that were taken back or dropped since the last time this was told, so that no\nturn will read them. A reader that fell behind may not be told of one.",
+          "items": {
+            "$ref": "#/$defs/QueueId"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -13984,6 +14172,13 @@
           "description": "Those that wait for a person to send them.",
           "items": {
             "$ref": "#/$defs/UnsentInput"
+          },
+          "type": "array"
+        },
+        "withdrawn": {
+          "description": "Those that were taken back or dropped since the last time this was told, so that no\nturn will read them. A reader that fell behind may not be told of one.",
+          "items": {
+            "$ref": "#/$defs/QueueId"
           },
           "type": "array"
         }
@@ -14503,6 +14698,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Sent"
+      }
+    },
+    "servers.give": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/GiveServers"
+      },
+      "reply": {
+        "$ref": "#/$defs/ServersGiven"
       }
     },
     "session.models": {

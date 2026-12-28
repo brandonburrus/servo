@@ -24,11 +24,11 @@ use servo_agent_core::{
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PermissionsConfig,
     PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt, PromptSetup,
     RedactionBoundary, ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig,
-    load_permissions_config, load_tui_config, render, render_with_blocks,
+    given_server_secrets, load_permissions_config, load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
-    AuditSink, BuildInfo, CommittedPayload, HostContext, ModelNames, NetworkDenial,
+    AuditSink, BuildInfo, CommittedPayload, GivenServers, HostContext, ModelNames, NetworkDenial,
     ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
 };
 
@@ -44,6 +44,9 @@ pub(crate) struct Given {
     pub(crate) trust: Option<RunTrust>,
     /// Whether `--simple` is among what `overrides` stands for.
     pub(crate) simple: bool,
+    /// What an editor or an app gave the session of this process.
+    #[serde(default)]
+    pub(crate) servers: GivenServers,
 }
 
 impl From<Vec<ConfigOverride>> for Given {
@@ -53,6 +56,7 @@ impl From<Vec<ConfigOverride>> for Given {
             entries: RunEntries::default(),
             trust: None,
             simple: false,
+            servers: GivenServers::default(),
         }
     }
 }
@@ -353,6 +357,7 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     }
     let packages = installed_packages(sources, &host);
     host.with_extension(packages)
+        .with_extension(sources.given_servers.clone())
 }
 
 /// What `loaded` comes to for a session, which was read as `given` says.
@@ -379,7 +384,8 @@ pub(crate) fn prepare_from(
     let store = plugins.secret_store();
     let redaction = plugins
         .redaction()
-        .with_seeds(config.credential_values_from_env(&sources.env));
+        .with_seeds(config.credential_values_from_env(&sources.env))
+        .with_seeds(given_server_secrets(&sources.given_servers));
     redaction.withhold(config.secret_env_names());
     let home = sources
         .servo_home()
@@ -487,7 +493,8 @@ pub(crate) fn sources_at(
         .with_project_config(policy)
         .with_overrides(&overrides.overrides)
         .with_overrides(&overrides.entries.now())
-        .with_run_trust(overrides.trust.clone()))
+        .with_run_trust(overrides.trust.clone())
+        .with_given_servers(overrides.servers.clone()))
 }
 
 /// Add what the project at `folder` asks about or refuses to `permissions`. One that is

@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-plugin-acp"
-description = "Placeholder for the Servo agent harness Agent Client Protocol plugin. No functionality yet."
+description = "Runs the Servo agent harness inside editors that speak the Agent Client Protocol."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,16 @@ authors.workspace = true
 repository.workspace = true
 publish = true
 license = "FSL-1.1-MIT"
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+servo-agent-sdk.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+agent-client-protocol-schema.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{Capabilities, Denial, HostPort, NetworkGrant, NetworkPolicy, PROJECT_FILES};
+use servo_agent_sdk::{
+    Capabilities, Denial, EDITOR_SETTINGS_FILE, HostPort, NetworkGrant, NetworkPolicy,
+    PROJECT_FILES,
+};
 
 use crate::layout::is_shared_temp;
 
@@ -113,7 +116,8 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
     });
     let project_file = path
         .components()
-        .any(|part| PROJECT_FILES.iter().any(|name| part.as_os_str() == *name));
+        .any(|part| PROJECT_FILES.iter().any(|name| part.as_os_str() == *name))
+        || path.ends_with(EDITOR_SETTINGS_FILE);
     let guarded = git_internal
         || project_file
         || !path.is_absolute()
@@ -133,10 +137,12 @@ fn writable_folder(rules: &Rules<'_>, path: &Path) -> Option<String> {
 }
 
 fn holds_git_or_project(folder: &Path) -> bool {
-    [".git"]
-        .iter()
-        .chain(&PROJECT_FILES)
-        .any(|name| std::fs::symlink_metadata(folder.join(name)).is_ok())
+    let settings = Path::new(EDITOR_SETTINGS_FILE);
+    settings.parent().is_some_and(|dir| folder.ends_with(dir))
+        || [".git"]
+            .iter()
+            .chain(&PROJECT_FILES)
+            .any(|name| std::fs::symlink_metadata(folder.join(name)).is_ok())
 }
 
 fn host(policy: &NetworkPolicy, target: &str) -> Option<String> {

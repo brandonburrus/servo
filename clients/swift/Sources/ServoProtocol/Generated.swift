@@ -2412,6 +2412,9 @@ extension Servo {
     public enum ChangeView: Codable, Hashable, Sendable {
         /// From when the last turn started until it ended, or until now while it runs.
         case turn
+        /// The same for one turn, whatever started since. A source keeps it for the last few
+        /// turns only, and offers it in no list.
+        case oneTurn(OneTurn)
         /// From before the session's first turn until now.
         case session
         /// From the last commit until now, new files included.
@@ -2422,6 +2425,22 @@ extension Servo {
         case agent(Agent)
         /// A form that is newer than this app, as it was sent.
         case newer(JSONValue)
+
+        /// The same for one turn, whatever started since. A source keeps it for the last few
+        /// turns only, and offers it in no list.
+        public struct OneTurn: Codable, Hashable, Sendable {
+            public var turnId: Servo.TurnId
+
+            public init(
+                turnId: Servo.TurnId
+            ) {
+                self.turnId = turnId
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case turnId = "turn_id"
+            }
+        }
 
         /// What an agent did in the worktree it has of its own.
         public struct Agent: Codable, Hashable, Sendable {
@@ -2447,6 +2466,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             switch try box.decode(Swift.String.self, forKey: .kind) {
             case "turn": self = .turn
+            case "one_turn": self = .oneTurn(try OneTurn(from: decoder))
             case "session": self = .session
             case "uncommitted": self = .uncommitted
             case "branch": self = .branch
@@ -2460,6 +2480,10 @@ extension Servo {
             case .turn:
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("turn", forKey: .kind)
+            case .oneTurn(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("one_turn", forKey: .kind)
+                try it.encode(to: encoder)
             case .session:
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("session", forKey: .kind)
@@ -2951,16 +2975,34 @@ extension Servo {
 
     /// Let go of a session, which goes on without this app. Its handle is good for nothing after.
     public struct CloseSession: Codable, Hashable, Sendable {
+        /// End the session too when nobody else has it open, and otherwise only interrupt its
+        /// turn.
+        public var end: Swift.Bool
         public var handle: Swift.String
 
         public init(
+            end: Swift.Bool = false,
             handle: Swift.String
         ) {
+            self.end = end
             self.handle = handle
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case end
             case handle
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            end = try box.decodeIfPresent(Swift.Bool.self, forKey: .end) ?? false
+            handle = try box.decode(Swift.String.self, forKey: .handle)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if end != false { try box.encode(end, forKey: .end) }
+            try box.encode(handle, forKey: .handle)
         }
     }
 
@@ -9818,6 +9860,195 @@ extension Servo {
         }
     }
 
+    /// Give the session `servers` in place of those that a client gave it before. They are in use
+    /// once no turn runs, and stay when the client leaves, except for those on this machine's
+    /// loopback.
+    public struct GiveServers: Codable, Hashable, Sendable {
+        public var servers: [Servo.GivenServer]
+
+        public init(
+            servers: [Servo.GivenServer]
+        ) {
+            self.servers = servers
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case servers
+        }
+    }
+
+    /// An MCP server that a client knows and the session has for as long as its host runs. It is
+    /// the owner's, and in no config.
+    public struct GivenServer: Codable, Hashable, Sendable {
+        /// What the client calls it. The session makes a name for its command from that.
+        public var name: Swift.String
+        /// What it is, with what only that has.
+        public var content: Content
+
+        public enum Content: Codable, Hashable, Sendable {
+            /// A program that speaks on its standard input and output.
+            case stdio(Stdio)
+            case http(Http)
+            case sse(Sse)
+            /// A form that is newer than this app, as it was sent.
+            case newer(JSONValue)
+
+            /// A program that speaks on its standard input and output.
+            public struct Stdio: Codable, Hashable, Sendable {
+                public var args: [Swift.String]
+                public var command: Swift.String
+                public var env: [Swift.String: Swift.String]
+
+                public init(
+                    args: [Swift.String] = [],
+                    command: Swift.String,
+                    env: [Swift.String: Swift.String] = [:]
+                ) {
+                    self.args = args
+                    self.command = command
+                    self.env = env
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case args
+                    case command
+                    case env
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    args = try box.decodeIfPresent([Swift.String].self, forKey: .args) ?? []
+                    command = try box.decode(Swift.String.self, forKey: .command)
+                    env = try box.decodeIfPresent([Swift.String: Swift.String].self, forKey: .env) ?? [:]
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    if args != [] { try box.encode(args, forKey: .args) }
+                    try box.encode(command, forKey: .command)
+                    if env != [:] { try box.encode(env, forKey: .env) }
+                }
+            }
+
+            public struct Http: Codable, Hashable, Sendable {
+                public var headers: [Swift.String: Swift.String]
+                public var url: Swift.String
+
+                public init(
+                    headers: [Swift.String: Swift.String] = [:],
+                    url: Swift.String
+                ) {
+                    self.headers = headers
+                    self.url = url
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case headers
+                    case url
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    headers = try box.decodeIfPresent([Swift.String: Swift.String].self, forKey: .headers) ?? [:]
+                    url = try box.decode(Swift.String.self, forKey: .url)
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    if headers != [:] { try box.encode(headers, forKey: .headers) }
+                    try box.encode(url, forKey: .url)
+                }
+            }
+
+            public struct Sse: Codable, Hashable, Sendable {
+                public var headers: [Swift.String: Swift.String]
+                public var url: Swift.String
+
+                public init(
+                    headers: [Swift.String: Swift.String] = [:],
+                    url: Swift.String
+                ) {
+                    self.headers = headers
+                    self.url = url
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case headers
+                    case url
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    headers = try box.decodeIfPresent([Swift.String: Swift.String].self, forKey: .headers) ?? [:]
+                    url = try box.decode(Swift.String.self, forKey: .url)
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    if headers != [:] { try box.encode(headers, forKey: .headers) }
+                    try box.encode(url, forKey: .url)
+                }
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case transport
+            }
+
+            public init(from decoder: any Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                switch try box.decode(Swift.String.self, forKey: .transport) {
+                case "stdio": self = .stdio(try Stdio(from: decoder))
+                case "http": self = .http(try Http(from: decoder))
+                case "sse": self = .sse(try Sse(from: decoder))
+                default: self = .newer(try JSONValue(from: decoder))
+                }
+            }
+
+            public func encode(to encoder: any Encoder) throws {
+                switch self {
+                case .stdio(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("stdio", forKey: .transport)
+                    try it.encode(to: encoder)
+                case .http(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("http", forKey: .transport)
+                    try it.encode(to: encoder)
+                case .sse(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("sse", forKey: .transport)
+                    try it.encode(to: encoder)
+                case .newer(let it):
+                    try it.encode(to: encoder)
+                }
+            }
+        }
+
+        public init(
+            name: Swift.String,
+            content: Content
+        ) {
+            self.name = name
+            self.content = content
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case name
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            content = try Content(from: decoder)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            try content.encode(to: encoder)
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(name, forKey: .name)
+        }
+    }
+
     /// How a glob stands to one item of a permission question.
     public struct GlobCheck: Codable, Hashable, Sendable {
         /// Whether the item would run without a question once the glob is allowed. A glob that
@@ -12316,6 +12547,10 @@ extension Servo {
         public var answers: Servo.Answers?
         /// How much it counts that this app has it open.
         public var `as`: Servo.Shown
+        /// MCP servers of the app, for a host that starts for this. To replace those of one that
+        /// runs, and to hear what came of them, the app gives them again with
+        /// `GiveServers`.
+        public var mcpServers: [Servo.GivenServer]?
         /// What it means when this app is gone without a word, if not what
         /// `session.on_disconnect` says.
         public var onLost: Servo.OnLost?
@@ -12362,11 +12597,13 @@ extension Servo {
         public init(
             answers: Servo.Answers? = nil,
             `as`: Servo.Shown = Servo.Shown.surface,
+            mcpServers: [Servo.GivenServer]? = nil,
             onLost: Servo.OnLost? = nil,
             content: Content
         ) {
             self.answers = answers
             self.as = `as`
+            self.mcpServers = mcpServers
             self.onLost = onLost
             self.content = content
         }
@@ -12374,6 +12611,7 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case answers
             case `as`
+            case mcpServers = "mcp_servers"
             case onLost = "on_lost"
         }
 
@@ -12381,6 +12619,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             answers = try box.decodeIfPresent(Servo.Answers.self, forKey: .answers)
             `as` = try box.decodeIfPresent(Servo.Shown.self, forKey: .`as`) ?? Servo.Shown.surface
+            mcpServers = try box.decodeIfPresent([Servo.GivenServer].self, forKey: .mcpServers)
             onLost = try box.decodeIfPresent(Servo.OnLost.self, forKey: .onLost)
             content = try Content(from: decoder)
         }
@@ -12390,6 +12629,7 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(answers, forKey: .answers)
             if `as` != Servo.Shown.surface { try box.encode(`as`, forKey: .`as`) }
+            try box.encodeIfPresent(mcpServers, forKey: .mcpServers)
             try box.encodeIfPresent(onLost, forKey: .onLost)
         }
     }
@@ -15884,6 +16124,9 @@ extension Servo {
         case answeredChoices(AnsweredChoices)
         /// The owner declined to answer.
         case declined
+        /// This surface has no way to put the question to a person. It is not a no: the model is
+        /// told that it can ask in its reply instead.
+        case unavailable
         /// A form that is newer than this app, as it was sent.
         case newer(JSONValue)
 
@@ -15919,6 +16162,7 @@ extension Servo {
             if let word = try? whole.decode(Swift.String.self) {
                 switch word {
                 case "declined": self = .declined
+                case "unavailable": self = .unavailable
                 default: self = .newer(.string(word))
                 }
                 return
@@ -15944,6 +16188,9 @@ extension Servo {
             case .declined:
                 var box = encoder.singleValueContainer()
                 try box.encode("declined")
+            case .unavailable:
+                var box = encoder.singleValueContainer()
+                try box.encode("unavailable")
             case .newer(let it):
                 try it.encode(to: encoder)
             }
@@ -17956,6 +18203,54 @@ extension Servo {
         }
     }
 
+    /// What came of one `GivenServer`.
+    public struct ServerOutcome: Codable, Hashable, Sendable {
+        /// The command it is, or nothing for one that is left out.
+        public var command: Swift.String?
+        /// Its program or the address of its host, or why it is left out.
+        public var detail: Swift.String
+        /// What the client calls it.
+        public var name: Swift.String
+
+        public init(
+            command: Swift.String? = nil,
+            detail: Swift.String,
+            name: Swift.String
+        ) {
+            self.command = command
+            self.detail = detail
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case command
+            case detail
+            case name
+        }
+    }
+
+    /// What came of `GiveServers`.
+    public struct ServersGiven: Codable, Hashable, Sendable {
+        /// What came of each, in the order they were given. The project's own servers that wait for
+        /// an approval come after them.
+        public var servers: [Servo.ServerOutcome]
+        /// Whether the turn that runs has to end first. Nothing is known of them until then.
+        public var waits: Swift.Bool
+
+        public init(
+            servers: [Servo.ServerOutcome],
+            waits: Swift.Bool
+        ) {
+            self.servers = servers
+            self.waits = waits
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case servers
+            case waits
+        }
+    }
+
     /// A command that Servo itself has, which a command of the model ran.
     public struct ServoCommand: Codable, Hashable, Sendable {
         /// Its first word, such as `start`, or the tool of the MCP server.
@@ -19053,6 +19348,9 @@ extension Servo {
         public var kind: Swift.String?
         /// The name, without the slash.
         public var name: Swift.String
+        /// Whether it opens a page or a list, changes to another session, or acts on the terminal
+        /// itself, so that a surface without these has no use for it.
+        public var opens: Swift.Bool
         /// What it adds to `/help` besides itself.
         public var section: Servo.HelpSection?
         /// The subcommands it takes, each documented like a command of its own.
@@ -19071,6 +19369,7 @@ extension Servo {
             echoed: Swift.Bool,
             kind: Swift.String? = nil,
             name: Swift.String,
+            opens: Swift.Bool = false,
             section: Servo.HelpSection? = nil,
             subcommands: [Servo.CommandDoc] = [],
             summary: Swift.String,
@@ -19083,6 +19382,7 @@ extension Servo {
             self.echoed = echoed
             self.kind = kind
             self.name = name
+            self.opens = opens
             self.section = section
             self.subcommands = subcommands
             self.summary = summary
@@ -19097,6 +19397,7 @@ extension Servo {
             case echoed
             case kind
             case name
+            case opens
             case section
             case subcommands
             case summary
@@ -19112,6 +19413,7 @@ extension Servo {
             echoed = try box.decode(Swift.Bool.self, forKey: .echoed)
             kind = try box.decodeIfPresent(Swift.String.self, forKey: .kind)
             name = try box.decode(Swift.String.self, forKey: .name)
+            opens = try box.decodeIfPresent(Swift.Bool.self, forKey: .opens) ?? false
             section = try box.decodeIfPresent(Servo.HelpSection.self, forKey: .section)
             subcommands = try box.decodeIfPresent([Servo.CommandDoc].self, forKey: .subcommands) ?? []
             summary = try box.decode(Swift.String.self, forKey: .summary)
@@ -19127,6 +19429,7 @@ extension Servo {
             try box.encode(echoed, forKey: .echoed)
             try box.encodeIfPresent(kind, forKey: .kind)
             try box.encode(name, forKey: .name)
+            if opens != false { try box.encode(opens, forKey: .opens) }
             try box.encodeIfPresent(section, forKey: .section)
             if subcommands != [] { try box.encode(subcommands, forKey: .subcommands) }
             try box.encode(summary, forKey: .summary)
@@ -21396,6 +21699,9 @@ extension Servo {
         public var queue: [Servo.QueuedInput]
         /// Those that wait for a person to send them.
         public var unsent: [Servo.UnsentInput]
+        /// Those that were taken back or dropped since the last time this was told, so that no
+        /// turn will read them. A reader that fell behind may not be told of one.
+        public var withdrawn: [Servo.QueueId]
 
         public init(
             blocks: [Servo.Block],
@@ -21403,7 +21709,8 @@ extension Servo {
             older: Swift.Bool = false,
             position: Swift.UInt64,
             queue: [Servo.QueuedInput] = [],
-            unsent: [Servo.UnsentInput] = []
+            unsent: [Servo.UnsentInput] = [],
+            withdrawn: [Servo.QueueId] = []
         ) {
             self.blocks = blocks
             self.newer = newer
@@ -21411,6 +21718,7 @@ extension Servo {
             self.position = position
             self.queue = queue
             self.unsent = unsent
+            self.withdrawn = withdrawn
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -21420,6 +21728,7 @@ extension Servo {
             case position
             case queue
             case unsent
+            case withdrawn
         }
 
         public init(from decoder: any Decoder) throws {
@@ -21430,6 +21739,7 @@ extension Servo {
             position = try box.decode(Swift.UInt64.self, forKey: .position)
             queue = try box.decodeIfPresent([Servo.QueuedInput].self, forKey: .queue) ?? []
             unsent = try box.decodeIfPresent([Servo.UnsentInput].self, forKey: .unsent) ?? []
+            withdrawn = try box.decodeIfPresent([Servo.QueueId].self, forKey: .withdrawn) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -21440,6 +21750,7 @@ extension Servo {
             try box.encode(position, forKey: .position)
             if queue != [] { try box.encode(queue, forKey: .queue) }
             if unsent != [] { try box.encode(unsent, forKey: .unsent) }
+            if withdrawn != [] { try box.encode(withdrawn, forKey: .withdrawn) }
         }
     }
 
@@ -21466,30 +21777,38 @@ extension Servo {
         public var queue: [Servo.QueuedInput]
         /// Those that wait for a person to send them.
         public var unsent: [Servo.UnsentInput]
+        /// Those that were taken back or dropped since the last time this was told, so that no
+        /// turn will read them. A reader that fell behind may not be told of one.
+        public var withdrawn: [Servo.QueueId]
 
         public init(
             queue: [Servo.QueuedInput] = [],
-            unsent: [Servo.UnsentInput] = []
+            unsent: [Servo.UnsentInput] = [],
+            withdrawn: [Servo.QueueId] = []
         ) {
             self.queue = queue
             self.unsent = unsent
+            self.withdrawn = withdrawn
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case queue
             case unsent
+            case withdrawn
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             queue = try box.decodeIfPresent([Servo.QueuedInput].self, forKey: .queue) ?? []
             unsent = try box.decodeIfPresent([Servo.UnsentInput].self, forKey: .unsent) ?? []
+            withdrawn = try box.decodeIfPresent([Servo.QueueId].self, forKey: .withdrawn) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if queue != [] { try box.encode(queue, forKey: .queue) }
             if unsent != [] { try box.encode(unsent, forKey: .unsent) }
+            if withdrawn != [] { try box.encode(withdrawn, forKey: .withdrawn) }
         }
     }
 
@@ -22721,6 +23040,11 @@ extension Servo.SendInput: SessionCall, AgentCall {
     public static let method = "send"
     public typealias Reply = Servo.Sent
     public typealias AgentReply = Servo.AgentTold
+}
+
+extension Servo.GiveServers: SessionCall {
+    public static let method = "servers.give"
+    public typealias Reply = Servo.ServersGiven
 }
 
 extension Servo.ReadModels: SessionCall {

@@ -20,6 +20,8 @@ mod completing;
 mod ending;
 #[path = "connection/environment.rs"]
 mod environment;
+#[path = "connection/giving.rs"]
+mod giving;
 #[path = "connection/names.rs"]
 mod names;
 #[path = "connection/permissions.rs"]
@@ -465,6 +467,8 @@ struct Contributed {
     /// Who compares the files.
     changes: servo_agent_core::ChangeSources,
     accounts: servo_agent_core::SpendingSources,
+    /// The MCP servers of its clients, for a host that takes any.
+    given: Option<servo_agent_sdk::GivenServers>,
 }
 
 impl Host {
@@ -556,6 +560,9 @@ impl Host {
         let mut frontend = owner.frontend();
         if let Some(config) = contributed.config {
             frontend = frontend.with_config(config);
+        }
+        if let Some(given) = contributed.given {
+            frontend = frontend.with_given_servers(given);
         }
         Self {
             cwd,

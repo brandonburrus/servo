@@ -42,6 +42,10 @@ impl SlashCommand for Permissions {
         "Look through and change what decides a command before it runs"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens a page with the mode, your rules, what the reviewer decided, and what the sandbox limits.\n\n\
          - With no argument, `ls`, or `list`, it opens on the mode\n\

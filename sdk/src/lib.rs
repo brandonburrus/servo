@@ -72,6 +72,8 @@ mod extensions;
 mod frontend;
 #[cfg(feature = "plugin")]
 mod github;
+#[cfg(feature = "plugin")]
+mod given;
 mod grouping;
 #[cfg(feature = "plugin")]
 mod home;
@@ -254,6 +256,8 @@ pub use frontend::{
     ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
+pub use given::GivenServers;
+#[cfg(feature = "plugin")]
 pub use home::{home_dir, shown_path, tilde, tilde_said};
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
@@ -316,10 +320,10 @@ pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
     AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE,
-    DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE,
-    HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE,
-    LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
-    PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
+    DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, EDITOR_SETTINGS_FILE, ENDED_FILE, EVENTS_FILE,
+    GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE,
+    KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE,
+    OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
     PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
     SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
     SESSION_TMP_DIR, SESSIONS_DIR, SHARED_CONFIG_FILE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,

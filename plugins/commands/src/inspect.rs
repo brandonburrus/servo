@@ -49,6 +49,10 @@ impl SlashCommand for Inspect {
         "Look through everything this session did, what it cost, and what the model was sent"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens a page that lists every step of this session, with the details of the selected one beside it.\n\n\
          - `Tab` goes between everything, commands, problems, permissions, and cost and time\n\

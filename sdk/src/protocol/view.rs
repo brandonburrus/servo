@@ -1032,12 +1032,26 @@ pub struct ViewQueue {
     /// Those that wait for a person to send them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsent: Vec<UnsentInput>,
+    /// Those that were taken back or dropped since the last time this was told, so that no
+    /// turn will read them. A reader that fell behind may not be told of one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withdrawn: Vec<QueueId>,
 }
 
 impl ViewQueue {
     #[must_use]
     pub fn new(queue: Vec<QueuedInput>, unsent: Vec<UnsentInput>) -> Self {
-        Self { queue, unsent }
+        Self {
+            queue,
+            unsent,
+            withdrawn: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_withdrawn(mut self, withdrawn: Vec<QueueId>) -> Self {
+        self.withdrawn = withdrawn;
+        self
     }
 }
 

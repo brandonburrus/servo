@@ -1,6 +1,6 @@
 //! One read of the config layers, and the views taken from it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -13,7 +13,7 @@ use crate::shell::applied_timeout;
 
 use super::extract::{self, Settings};
 use super::facts;
-use super::files::{self, FileStamp, Origins};
+use super::files::{self, FileStamp, KeyPath, Origins};
 use super::{
     Backups, Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
     PermissionsConfig, ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel,
@@ -150,6 +150,25 @@ pub(super) fn reviewer(
         of_role("default")?
     };
     Ok(chosen.map(|(model, chosen_by)| ReviewerModel { model, chosen_by }))
+}
+
+/// `providers` with the decision models that each of them last listed.
+pub(super) fn with_listed_decisions(
+    providers: BTreeMap<String, ProviderConfig>,
+    env: &BTreeMap<String, String>,
+    overridden: &BTreeSet<KeyPath>,
+) -> BTreeMap<String, ProviderConfig> {
+    let listings = ModelListings::under_home(env);
+    providers
+        .into_iter()
+        .map(|(name, provider)| {
+            let mut alone = BTreeMap::from([(name.clone(), provider.clone())]);
+            let listing = extract::endpoint_for((&name, None), &mut alone, env, false, overridden)
+                .ok()
+                .and_then(|endpoint| listings.read(&endpoint));
+            (name, provider.with_listed_decisions(listing.as_deref()))
+        })
+        .collect()
 }
 
 /// Refuse a decision model for a role that holds a conversation or writes prose.
@@ -496,15 +515,18 @@ impl LoadedConfig {
         })
     }
 
-    /// The configured providers, with what the catalog knows of a gateway's models.
-    pub(super) fn providers(&self) -> std::collections::BTreeMap<String, super::ProviderConfig> {
-        let configured = self.settings.providers.iter();
-        configured
-            .map(|(name, provider)| {
-                let provider = provider.clone().with_cataloged_apis(self.catalog());
-                (name.clone(), provider)
-            })
-            .collect()
+    /// The configured providers, with what the catalog and their own lists know of their
+    /// models.
+    pub(super) fn providers(&self) -> BTreeMap<String, ProviderConfig> {
+        let cataloged = self.settings.providers.iter().map(|(name, provider)| {
+            let provider = provider.clone().with_cataloged_apis(self.catalog());
+            (name.clone(), provider)
+        });
+        with_listed_decisions(
+            cataloged.collect(),
+            &self.sources.env,
+            &overridden_keys(&self.layers.origins),
+        )
     }
 
     /// Everything that needs no model or credential.

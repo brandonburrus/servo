@@ -129,6 +129,34 @@ fn what_waits_is_told_and_the_end_comes_after_the_last_change() {
     assert_eq!(surface.shows().len(), 1);
 }
 
+/// Without it, whoever sent the message would wait for a turn that never comes.
+#[test]
+fn a_message_that_was_taken_back_is_named_once() {
+    for capacity in [1_024, 2] {
+        let mut script = Script::new();
+        let fanout = fanout(capacity);
+        let mut surface = Surface::new(&fanout);
+        for (id, why) in [("q1", "taken"), ("q2", "refused"), ("q3", "dropped")] {
+            script.log(json!({"type": "message.withdrawn", "queue_id": id, "why": why}));
+        }
+        script.pass(json!({"type": "queue.changed", "queue": []}));
+        write(&fanout, &script.events);
+        assert!(surface.hears());
+        let named: Vec<String> = surface
+            .queue
+            .withdrawn
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(named, ["q1", "q3"], "room for {capacity}");
+        script.events.clear();
+        script.pass(json!({"type": "queue.changed", "queue": []}));
+        write(&fanout, &script.events);
+        assert!(surface.hears());
+        assert!(surface.queue.withdrawn.is_empty());
+    }
+}
+
 /// Writes what is committed to a log, as a session does.
 struct Log(Mutex<File>);
 

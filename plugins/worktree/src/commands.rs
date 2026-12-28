@@ -249,6 +249,10 @@ impl SlashCommand for WorktreeCommand {
         "Look through the worktrees, and create or remove them"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn usage(&self) -> &str {
         "[command]"
     }
@@ -1027,6 +1031,10 @@ impl SlashCommand for BranchCommand {
 
     fn summary(&self) -> &str {
         "Show this session's branch, or switch it in place"
+    }
+
+    fn opens(&self) -> bool {
+        true
     }
 
     fn usage(&self) -> &str {
