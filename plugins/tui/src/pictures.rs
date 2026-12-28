@@ -10,6 +10,8 @@
 //! small as it is shown, happens on a thread of its own, one picture at a time. The rows
 //! are blank until the terminal has it.
 //!
+//! The running mark is an image there too, in [`spinner`].
+//!
 //! There is one of these for the process, as there is one terminal, and because the rows
 //! that name a picture are cached and outlive the frame that made them.
 
@@ -37,6 +39,8 @@ use servo_agent_sdk::{BLOBS_DIR, BlobRef, SESSIONS_DIR, SessionId};
 use tokio::sync::Notify;
 
 use crate::notify::Known;
+
+pub(crate) mod spinner;
 
 /// The most cells a picture takes: enough to tell what a screenshot is of, and little
 /// enough that the reply to it is on the same screen.
@@ -242,6 +246,7 @@ struct Store {
     frame: u64,
     /// The size of the last frame. A frame of another size was cleared first.
     area: Rect,
+    spins: spinner::Spins,
 }
 
 fn store() -> MutexGuard<'static, Store> {
@@ -364,6 +369,7 @@ impl Store {
     /// The terminal has none of them any more.
     fn forget(&mut self) {
         self.sending = None;
+        self.spins.forget();
         for picture in self.pictures.values_mut() {
             if let State::Read { sent, .. } = &mut picture.state {
                 *sent = 0;
@@ -461,6 +467,7 @@ pub(crate) fn given_back() -> String {
         Err(TryLockError::WouldBlock) => return String::new(),
     };
     let mut out = store.ends().to_owned();
+    out.push_str(&store.spins.deletes());
     for (id, picture) in &store.pictures {
         if matches!(picture.state, State::Read { sent, .. } if sent > 0) {
             out.push_str(&deletes(*id));

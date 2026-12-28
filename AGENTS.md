@@ -5,10 +5,10 @@ Servo is a personal AI coding agent harness: a minimal model-facing core (one
 Code-level features shipped as removable plugins.
 
 **Two kinds of plugin.** *Harness plugins* extend Servo itself: the built-in crates in
-`plugins/`, and later external ones. *Agent Plugins* are folders of skills, MCP servers,
-and hooks in Claude Code's plugin format or the
+`plugins/`, and later external ones. *Agent Plugins* are folders of skills, commands,
+agents, MCP servers, and hooks in Claude Code's plugin format or the
 [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec)
-([spec](spec/tech/agent-plugins.md), not built). "Plugin" alone means a harness plugin
+([spec](spec/tech/agent-plugins.md), `core/src/packages`, "package" in code). "Plugin" alone means a harness plugin
 here; write "Agent Plugin" in full.
 
 Read `spec/index.md` first: it maps the PRD, architecture, roadmap, topic specs,

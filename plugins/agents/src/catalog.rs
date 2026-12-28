@@ -143,6 +143,21 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
             }
         }
     }
+    for package in &dirs.packages {
+        for agent in &package.agents {
+            let path = agent.file.clone();
+            let read = open(&path, None).and_then(|(_, text)| {
+                definition::parse_packaged(&text, &path, &agent.name, package)
+            });
+            match read {
+                Err(problem) => catalog.skipped.push(Skipped { path, problem }),
+                // Its name starts with that of its package, so no other file has it.
+                Ok(definition) => {
+                    by_name.insert(definition.name.clone(), definition);
+                }
+            }
+        }
+    }
     catalog.definitions = by_name.into_values().collect();
 
     if !dirs.project_trusted

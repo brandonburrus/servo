@@ -28,6 +28,7 @@ base64.workspace = true
 brush-parser.workspace = true
 futures.workspace = true
 getrandom.workspace = true
+icu_normalizer.workspace = true
 ignore.workspace = true
 jiff.workspace = true
 jsonc-parser.workspace = true
@@ -40,6 +41,7 @@ pulldown-cmark.workspace = true
 reqwest.workspace = true
 sha2.workspace = true
 serde.workspace = true
+serde-saphyr.workspace = true
 serde_json.workspace = true
 servo-agent-sdk = { workspace = true, features = ["host", "palette", "pricing", "process"] }
 subtle.workspace = true

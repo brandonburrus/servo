@@ -58,8 +58,8 @@ impl Shared {
         *listed = Some(Instant::now());
     }
 
-    /// List the agents as a call left them, so that no client reads after its answer how
-    /// they were before it.
+    /// List the agents as they are now, for a call that changed them or whose client reads
+    /// the list next. No client reads after its answer how they were before it.
     pub(super) async fn list_agents_now(&self) {
         let listed = Arc::clone(&self.listed).lock_owned().await;
         self.list_agents(listed).await;

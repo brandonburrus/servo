@@ -401,6 +401,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::Plugin,
         HelpTopic::PluginLs,
         HelpTopic::PluginEnable,
+        HelpTopic::PluginAdd,
+        HelpTopic::PluginRm,
         HelpTopic::PluginDisable,
         HelpTopic::Sandbox,
         HelpTopic::SandboxStatus,
@@ -485,6 +487,8 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::Plugin => "plugin",
             HelpTopic::PluginLs => "plugin ls",
             HelpTopic::PluginEnable => "plugin enable",
+            HelpTopic::PluginAdd => "plugin add",
+            HelpTopic::PluginRm => "plugin rm",
             HelpTopic::PluginDisable => "plugin disable",
             HelpTopic::Sandbox => "sandbox",
             HelpTopic::SandboxStatus => "sandbox status",
@@ -699,8 +703,8 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
         ),
         (
             &["plugin", "bogus"][..],
-            "plugin bogus is not a sub-command (the sub-commands are ls, enable, and \
-             disable)",
+            "plugin bogus is not a sub-command (the sub-commands are ls, enable, \
+             disable, add, and rm)",
         ),
         (
             &["config", "bogus"][..],
@@ -740,7 +744,7 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
 fn an_agent_refusal_names_the_verbs_it_covers() {
     assert_eq!(
         Denial::PluginToggle.fail().message(),
-        "servo plugin enable|disable is not available from a bash tool call (ask a person \
+        "servo plugin enable|disable|add|rm is not available from a bash tool call (ask a person \
          to change plugins; servo plugin ls shows what is on)"
     );
     assert_eq!(
@@ -878,6 +882,8 @@ const LINES: &[&str] = &[
     "plugin ls",
     "plugin enable a",
     "plugin disable a",
+    "plugin add a/b",
+    "plugin rm a",
     "sandbox status",
     "mcp ls",
     "mcp tools a",
@@ -1075,7 +1081,7 @@ fn the_override_refusal_names_every_command_that_writes_the_user_config() {
     assert_eq!(
         overrides_refused().message(),
         "-c does not apply to servo config, servo mcp add|add-json|rm|enable|disable, servo plugin \
-         enable|disable, or servo provider add|rm (-c changes one run; these read and write the user config file)"
+         enable|disable|add|rm, or servo provider add|rm (-c changes one run; these read and write the user config file)"
     );
 }
 

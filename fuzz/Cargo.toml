@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 servo-agent-core = { path = "../core", default-features = false, features = ["fuzz"] }
 servo-agent-plugin-context-files = { path = "../plugins/context-files", features = ["fuzz"] }
 servo-agent-plugin-sandbox = { path = "../plugins/sandbox", features = ["fuzz"] }
+tempfile = "3"
 
 [[bin]]
 name = "sse_parser"
@@ -72,6 +73,13 @@ bench = false
 [[bin]]
 name = "permission_line"
 path = "fuzz_targets/permission_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "package_reader"
+path = "fuzz_targets/package_reader.rs"
 test = false
 doc = false
 bench = false

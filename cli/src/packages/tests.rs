@@ -1,0 +1,384 @@
+use std::collections::VecDeque;
+use std::fs;
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::*;
+
+/// A servo home, and a folder `demo` that is a package.
+struct World {
+    dir: TempDir,
+    env: Vec<(&'static str, &'static str)>,
+}
+
+const MANIFEST: &str = r#"{"name":"demo","version":"1.0","description":"Does \u001b[2J things"}"#;
+
+impl World {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let world = Self {
+            dir: tempfile::tempdir().unwrap(),
+            env: Vec::new(),
+        };
+        fs::create_dir(world.dir.path().join("home")).unwrap();
+        world.write("demo/.claude-plugin/plugin.json", MANIFEST);
+        for (path, text) in files {
+            world.write(&format!("demo/{path}"), text);
+        }
+        world
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn context(&self) -> Context {
+        let root = self.dir.path();
+        let mut sources = Sources::new(root);
+        sources.user_config = Some(root.join("home/config.json"));
+        let home = root.join("home").display().to_string();
+        sources.env.insert("SERVO_HOME".to_owned(), home);
+        for (name, value) in &self.env {
+            sources.env.insert((*name).to_owned(), (*value).to_owned());
+        }
+        Context::of(sources).unwrap()
+    }
+
+    /// Run `command` with someone who gives `answers`, and answer what it printed and asked.
+    fn answering(
+        &self,
+        answers: &[&str],
+        command: impl FnOnce(&Context, Option<Ask<'_>>, &mut dyn Write) -> Result<u8, Fail>,
+    ) -> (Result<u8, Fail>, String, Vec<String>) {
+        let mut answers: VecDeque<&str> = answers.iter().copied().collect();
+        let mut asked = Vec::new();
+        let mut out = Vec::new();
+        let mut ask = |question: &str| {
+            asked.push(question.to_owned());
+            Ok(answers.pop_front().expect("a question too many").to_owned())
+        };
+        let done = command(&self.context(), Some(&mut ask), &mut out);
+        assert!(answers.is_empty(), "nobody asked for {answers:?}");
+        (done, String::from_utf8(out).unwrap(), asked)
+    }
+
+    fn add(&self, answers: &[&str]) -> (Result<u8, Fail>, String, Vec<String>) {
+        let asked = request("./demo");
+        self.answering(answers, |context, ask, out| {
+            add_in(context, &asked, ask, out)
+        })
+    }
+
+    fn unasked(&self, asked: &AddPackage) -> (Result<u8, Fail>, String) {
+        let mut out = Vec::new();
+        let done = add_in(&self.context(), asked, None, &mut out);
+        (done, String::from_utf8(out).unwrap())
+    }
+
+    fn installed(&self) -> bool {
+        !packages::installed(&self.context().home)
+            .unwrap()
+            .is_empty()
+    }
+
+    fn config(&self) -> Value {
+        let text = fs::read_to_string(self.dir.path().join("home/config.json"));
+        text.map_or(Value::Null, |text| serde_json::from_str(&text).unwrap())
+    }
+}
+
+fn request(source: &str) -> AddPackage {
+    AddPackage {
+        source: source.to_owned(),
+        name: None,
+        yes: false,
+        install_packages: false,
+    }
+}
+
+const SKILL: (&str, &str) = ("skills/a/SKILL.md", "a");
+const SERVERS: (&str, &str) = (
+    ".mcp.json",
+    r#"{"db":{"command":"npx","args":["-y","db","a b","${TOKEN}","${MODE:-x}"],"env":{"K":"${GONE}"},"cwd":"sub"},
+        "far":{"type":"http","url":"https://x.org/mcp","headers":{"X-A":"b"}}}"#,
+);
+
+#[test]
+fn everything_is_shown_before_the_question() {
+    let mut world = World::new(&[
+        SKILL,
+        SERVERS,
+        ("commands/go.md", "Go"),
+        ("agents/x.md", "---\ndescription: d\n---\n"),
+        ("hooks/hooks.json", r#"{"hooks":{"Stop":[{}]}}"#),
+        (".gitmodules", "[submodule \"m\"]\n\tpath = vendor/m\n"),
+    ]);
+    world.env = vec![("TOKEN", "t")];
+    let (done, said, asked) = world.add(&["n"]);
+    assert_eq!(done.unwrap(), 0);
+    assert_eq!(asked, ["Install demo? [y/N] "]);
+    for part in [
+        "demo 1.0\n",
+        "Does \\u{1b}[2J things",
+        "mcp-demo-db runs npx -y db \"a b\" ${TOKEN} ${MODE:-x}\n    in sub\n    with K=${GONE}",
+        "no version is fixed",
+        "mcp-demo-far connects to https://x.org/mcp\n    with the header X-A: b",
+        "Skills (1):\n  demo:a",
+        "Agents (1):\n  demo:x",
+        "Commands (1):\n  /demo:go",
+        "TOKEN: your environment has it",
+        "MODE: it is not set, and there is a default",
+        "GONE: it is not set; give it a value with experimental.packages.overrides.demo.env.GONE",
+        "the Stop hooks",
+        "Nothing was installed",
+    ] {
+        assert!(said.contains(part), "{part:?} is not in:\n{said}");
+    }
+    assert!(!world.installed());
+}
+
+#[test]
+fn each_variable_has_a_question_of_its_own() {
+    let mut world = World::new(&[(
+        ".mcp.json",
+        r#"{"s":{"command":"x","args":["${A}","${B}"]}}"#,
+    )]);
+    world.env = vec![("A", "1"), ("B", "2")];
+    let (done, _, asked) = world.add(&["y", "yes", ""]);
+    assert_eq!(done.unwrap(), 0);
+    assert!(asked[1].contains("variable A of"), "{asked:?}");
+    assert!(asked[2].contains("variable B of"), "{asked:?}");
+    let given = &world.config()["experimental"]["packages"]["overrides"]["demo"]["env"];
+    assert_eq!(given, &json!({ "A": { "env": "A" } }));
+    let rows = listing(&world.context().sources, false).unwrap();
+    assert!(rows[0].contains("on; it needs B"), "{rows:?}");
+}
+
+#[test]
+fn nothing_is_installed_with_nobody_to_ask() {
+    let mut world = World::new(&[SERVERS]);
+    world.env = vec![("TOKEN", "t")];
+    let (done, said) = world.unasked(&request("./demo"));
+    let fail = done.unwrap_err();
+    assert_eq!(fail.code(), 2);
+    assert!(fail.hint().contains("--yes"), "{fail:?}");
+    assert!(
+        said.contains("mcp-demo-db"),
+        "it is shown all the same: {said}"
+    );
+    assert!(!world.installed());
+
+    let yes = AddPackage {
+        yes: true,
+        ..request("./demo")
+    };
+    assert_eq!(world.unasked(&yes).0.unwrap(), 0);
+    assert!(world.installed());
+    assert_eq!(world.config(), Value::Null, "--yes gives no variable");
+    assert_eq!(world.unasked(&yes).0.unwrap(), 1, "it is there already");
+}
+
+const NEEDS: [(&str, &str); 2] = [
+    ("package.json", r#"{"dependencies":{"ms":"^2"}}"#),
+    (
+        "package-lock.json",
+        r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"ms":"^2"}},"node_modules/ms":{
+            "version":"2.1.3","resolved":"https://registry.npmjs.org/ms.tgz","integrity":"sha512-x"}}}"#,
+    ),
+];
+
+/// Put an `npm` first on `PATH` that writes `node_modules` or fails.
+fn npm(world: &mut World, script: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    world.write("tools/npm", &format!("#!/bin/sh\n{script}\n"));
+    let npm = world.dir.path().join("tools/npm");
+    fs::set_permissions(npm, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", world.dir.path().join("tools").display());
+    world.env = vec![("PATH", Box::leak(path.into_boxed_str())), ("SECRET", "s")];
+}
+
+#[test]
+fn npm_packages_are_fetched_only_after_a_yes_of_their_own() {
+    let mut world = World::new(&[SKILL, NEEDS[0], NEEDS[1]]);
+    npm(&mut world, "touch \"$HOME/ran\"; exit 1");
+    let (done, said, asked) = world.add(&["y", "n"]);
+    assert_eq!(done.unwrap(), 0);
+    assert!(
+        said.contains("npm packages it needs") && said.contains("\n  ms\n"),
+        "{said}"
+    );
+    assert!(asked[1].contains("Fetch the 1 npm package"), "{asked:?}");
+    assert!(said.contains("were not fetched"), "{said}");
+    let rows = listing(&world.context().sources, false).unwrap();
+    assert!(rows[0].contains("its npm packages are missing"), "{rows:?}");
+}
+
+#[test]
+fn yes_does_not_fetch_npm_packages_and_the_other_option_does() {
+    let mut world = World::new(&[SKILL, NEEDS[0], NEEDS[1]]);
+    npm(&mut world, "exit 1");
+    let yes = AddPackage {
+        yes: true,
+        ..request("./demo")
+    };
+    let both = AddPackage {
+        install_packages: true,
+        ..request("./demo")
+    };
+    let both = AddPackage { yes: true, ..both };
+    assert_eq!(world.unasked(&both).0.unwrap(), 1);
+    assert!(!world.installed(), "a failure leaves nothing");
+    npm(
+        &mut world,
+        "mkdir -p node_modules/ms; env > node_modules/ms/env",
+    );
+    let (done, said) = world.unasked(&both);
+    assert_eq!(done.unwrap(), 0, "{said}");
+    let installed = packages::installed(&world.context().home).unwrap();
+    assert_eq!(installed[0].dependencies_installed, Some(true));
+    assert_eq!(
+        rm_in(&world.context(), "demo", true, None, &mut Vec::new()).unwrap(),
+        0
+    );
+    let (done, said) = world.unasked(&yes);
+    assert_eq!(done.unwrap(), 0);
+    assert!(said.contains("--install-packages"), "{said}");
+}
+
+#[test]
+fn a_package_is_turned_off_and_on() {
+    let world = World::new(&[SKILL]);
+    world.add(&["y"]).0.unwrap();
+    let set = |enabled, json| {
+        let mut out = Vec::new();
+        let done = set_in(&world.context(), "demo", enabled, json, &mut out).unwrap();
+        assert_eq!(done, Some(0));
+        String::from_utf8(out).unwrap()
+    };
+    assert!(set(false, false).starts_with("disabled demo in "));
+    assert!(set(false, false).starts_with("demo is already disabled"));
+    let row = |world: &World| -> Value {
+        let rows = listing(&world.context().sources, true).unwrap();
+        serde_json::from_str(&rows[0]).unwrap()
+    };
+    assert_eq!(row(&world)["state"], "off");
+    let said: Value = serde_json::from_str(&set(true, true)).unwrap();
+    assert_eq!(
+        (&said["changed"], &said["enabled"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(row(&world)["state"], "on");
+    let missing = set_in(&world.context(), "other", true, false, &mut Vec::new());
+    assert_eq!(missing.unwrap(), None);
+}
+
+#[test]
+fn removing_asks_about_what_the_programs_saved() {
+    let world = World::new(&[SKILL]);
+    let rm = |answers: &[&str]| {
+        world.answering(answers, |context, ask, out| {
+            rm_in(context, "demo", false, ask, out)
+        })
+    };
+    world.add(&["y"]).0.unwrap();
+    set_in(&world.context(), "demo", false, false, &mut Vec::new()).unwrap();
+    assert_eq!(rm(&[]).0.unwrap(), 0);
+    assert!(!world.installed());
+    let overrides = &world.config()["experimental"]["packages"]["overrides"];
+    assert!(overrides.get("demo").is_none(), "{overrides}");
+    assert_eq!(rm(&[]).0.unwrap_err().code(), 2);
+
+    world.add(&["y"]).0.unwrap();
+    world.write("home/packages-data/demo/login", "x");
+    let refused = rm_in(&world.context(), "demo", false, None, &mut Vec::new());
+    assert!(refused.unwrap_err().hint().contains("--yes"));
+    assert!(world.installed());
+    let (done, said, asked) = rm(&["n"]);
+    assert_eq!(done.unwrap(), 0);
+    assert!(asked[0].contains("Also delete"), "{asked:?}");
+    assert!(said.contains("saved is in"), "{said}");
+    assert!(
+        world
+            .dir
+            .path()
+            .join("home/packages-data/demo/login")
+            .exists()
+    );
+    world.add(&["y"]).0.unwrap();
+    assert_eq!(rm(&["y"]).0.unwrap(), 0);
+    assert!(!world.dir.path().join("home/packages-data/demo").exists());
+}
+
+#[test]
+fn a_name_that_is_part_of_servo_is_refused() {
+    let world = World::new(&[SKILL]);
+    world.write("demo/.claude-plugin/plugin.json", r#"{"name":"skills"}"#);
+    assert_eq!(world.unasked(&request("./demo")).0.unwrap(), 1);
+    let refused = rm_in(&world.context(), "skills", true, None, &mut Vec::new());
+    assert!(refused.unwrap_err().hint().contains("disable skills"));
+    assert_eq!(set("skills", true, false).unwrap(), None);
+}
+
+#[test]
+fn a_package_with_nothing_for_servo_is_not_installed() {
+    let world = World::new(&[("hooks/hooks.json", r#"{"hooks":{"Stop":[{}]}}"#)]);
+    let yes = AddPackage {
+        yes: true,
+        ..request("./demo")
+    };
+    assert_eq!(world.unasked(&yes).0.unwrap(), 1);
+    assert!(!world.installed());
+}
+
+#[test]
+fn a_list_of_plugins_names_them() {
+    let world = World::new(&[]);
+    world.write(
+        "all/.claude-plugin/marketplace.json",
+        r#"{"plugins":[{"name":"b","source":"./b"},{"name":"a","source":"./a"}]}"#,
+    );
+    world.write("all/a/skills/s/SKILL.md", "s");
+    let fail = world.unasked(&request("./all")).0.unwrap_err();
+    assert_eq!(fail.code(), 2);
+    assert!(fail.problem().ends_with("a, b"), "{}", fail.problem());
+    assert!(
+        fail.hint().ends_with("servo plugin add ./all a"),
+        "{}",
+        fail.hint()
+    );
+    let named = AddPackage {
+        name: Some("a".to_owned()),
+        yes: true,
+        ..request("./all")
+    };
+    assert_eq!(world.unasked(&named).0.unwrap(), 0);
+    let names = installed(&world.context().sources);
+    assert_eq!(names[0].0, "a");
+}
+
+#[test]
+fn a_source_says_where_it_led() {
+    let from = |at, name: Option<&str>| {
+        source_of(&Origin::Repository {
+            address: "https://x.org/a/b".to_owned(),
+            at,
+            commit: "0123456789abcdef".to_owned(),
+            listed: name.map(|name| packages::Listed {
+                name: name.to_owned(),
+                folder: String::new(),
+                elsewhere: None,
+            }),
+        })
+    };
+    assert_eq!(
+        from(At::Default("main".to_owned()), None),
+        "https://x.org/a/b"
+    );
+    assert_eq!(
+        from(At::Tag("v1".to_owned()), Some("c")),
+        "https://x.org/a/b@v1 c"
+    );
+    assert_eq!(from(At::Commit, None), "https://x.org/a/b@0123456789ab");
+}

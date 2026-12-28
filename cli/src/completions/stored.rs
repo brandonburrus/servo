@@ -15,7 +15,7 @@ use servo_agent_sdk::{HostContext, SessionMeta};
 use super::{Candidate, Context};
 use crate::args::HelpTopic;
 use crate::takes::Value;
-use crate::{app, docs, plugins, servo_paths, sessions, verbs, worktree_cmd};
+use crate::{app, docs, packages, plugins, servo_paths, sessions, verbs, worktree_cmd};
 
 /// The names of the kind `value` that may complete `typed`, or `None` where they
 /// cannot be read.
@@ -50,12 +50,12 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
         Value::Plugin => {
             let manifests = plugins::builtins();
             let manifests = manifests.iter().map(|plugin| plugin.manifest());
-            described(
-                manifests
-                    .filter(|manifest| !plugins::REQUIRED.contains(&manifest.id.as_ref()))
-                    .map(|manifest| (manifest.id.to_string(), manifest.description.to_string())),
-            )
+            let builtin = manifests
+                .filter(|manifest| !plugins::REQUIRED.contains(&manifest.id.as_ref()))
+                .map(|manifest| (manifest.id.to_string(), manifest.description.to_string()));
+            described(builtin.chain(packages::installed(&read.sources()?)))
         }
+        Value::Package => described(packages::installed(&read.sources()?)),
         Value::Worktree => {
             let verb = verbs::page(HelpTopic::WorktreeRm)?;
             described(worktree_cmd::removable(verb, &context.overrides).ok()?)
