@@ -4012,6 +4012,12 @@ impl Session {
         self.beside_first.push((from.into(), text.into()));
     }
 
+    /// Have no message read `texts` that the one they came with did not, because it was
+    /// never read itself.
+    pub(crate) fn forget_beside(&mut self) {
+        self.beside_first.clear();
+    }
+
     /// Commit `text` as a message from the person and add it to the transcript, or as one
     /// `from` somewhere else, which the model is told is not theirs.
     ///

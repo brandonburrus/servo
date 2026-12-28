@@ -822,7 +822,9 @@ impl SessionDriver for RemoteSession {
             .with_front(input.front)
             .with_from(input.from)
             .with_typed(input.typed)
-            .with_send_id(input.send_id);
+            .with_send_id(input.send_id)
+            .with_terms(input.terms)
+            .with_beside(input.beside);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
         self.keep(input.attachments, hashes);
         Ok(sent.turn_id)

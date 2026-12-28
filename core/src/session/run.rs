@@ -201,6 +201,29 @@ pub(super) struct Run {
 }
 
 impl Session {
+    /// Hold this session, which goes on for something else, to a run that begins with the
+    /// next message.
+    ///
+    /// [`Error::Busy`] says that something is at work here, which would be held to the terms
+    /// too, or that a run is.
+    pub(crate) fn begin_run(&mut self, terms: RunTerms) -> Result<()> {
+        let at_work = match self.shell.background() {
+            Some(background) => background.has_more_to_say(),
+            None => self.place.agents.live() > 0 || self.place.agents.has_unread(),
+        };
+        if self.run.is_some() || at_work {
+            return Err(Error::Busy(
+                "the session is at work, so no run can begin in it".to_owned(),
+            ));
+        }
+        self.permissions.check_run(terms.permissions)?;
+        self.place
+            .tree
+            .limit_next_run(&self.settings.session_id, terms.limits.into());
+        self.run_limits = false;
+        self.hold_to(HeldRun::new(terms))
+    }
+
     /// Hold this session to `run` until it ends.
     ///
     /// One that begins now is recorded first. Its spend limits are not set here, see
@@ -235,6 +258,9 @@ impl Session {
             waited,
         };
         self.approvals.hold_to(&run.terms);
+        self.permissions.hold_run(&run.terms);
+        let automation = run.terms.automation.is_some();
+        self.place.automation.store(automation, Ordering::SeqCst);
         if run.terms.on_ask == Some(OnAsk::Fail) {
             self.permissions.end_run_on_ask();
         }
@@ -389,6 +415,7 @@ impl Session {
             .filter(|_| went.reason == TurnReason::Completed)
             .map(|check| check(&self.last_reply().unwrap_or_default(), self.cut_short()));
         self.permissions.release_run();
+        self.place.automation.store(false, Ordering::SeqCst);
         self.approvals.hold_to(&RunTerms::default());
         if let Some(released) = released {
             self.approvals.set_report(released());

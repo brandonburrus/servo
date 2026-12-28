@@ -350,7 +350,7 @@ impl Gate {
             return Err(WITHHELD);
         }
 
-        let mut facts = Vec::new();
+        let mut facts: Vec<String> = self.permissions.started_by().into_iter().collect();
         if let Some(paths) = &what.edits
             && self.agent.is_none()
         {

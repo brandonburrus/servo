@@ -223,6 +223,12 @@ impl Tree {
         self.state().accounts.limit_run(session, cap, None);
     }
 
+    /// [`limit_run`](Self::limit_run) for a run that begins now, whatever this process has
+    /// spent on `session` before.
+    pub(crate) fn limit_next_run(&self, session: &SessionId, cap: SpendCap) {
+        self.state().accounts.limit_next_run(session, cap);
+    }
+
     /// [`limit_run`](Self::limit_run) for a run that began at `since`, in milliseconds
     /// since the Unix epoch, and was cut off. What the logs say was used since then counts
     /// toward `cap` too, so it has to be set before any log is counted.

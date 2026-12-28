@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::Result;
 use crate::protocol::{
-    AutomationRun, PermissionMode, ReasoningEffort, RunTerms, SessionId, Sha256Hex,
+    AutomationRun, PermissionMode, ReasoningEffort, RunTells, RunTerms, SessionId, Sha256Hex,
 };
 
 /// Starts sessions for a plugin, and tells how they stand.
@@ -371,19 +371,6 @@ impl SeenSession {
         with_open => open: bool,
         with_automation => automation: bool,
     );
-}
-
-/// Which ends of a run the owner is told of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum RunTells {
-    /// Each of them.
-    #[default]
-    Always,
-    /// The ones that did not go well.
-    Problems,
-    Never,
 }
 
 /// How a run looks from outside.

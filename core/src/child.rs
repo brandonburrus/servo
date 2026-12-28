@@ -85,6 +85,9 @@ pub struct Place {
     pub agent: Option<AskingAgent>,
     /// Whether the running turn read text that came from somewhere else than the owner.
     pub outside: Arc<AtomicBool>,
+    /// Whether an automation's run is at work in it, which is not always the one that
+    /// started the session.
+    pub(crate) automation: Arc<AtomicBool>,
     /// What it does for a plugin rather than for a person or the model.
     pub(crate) own: OwnWork,
 }
@@ -958,7 +961,9 @@ impl Hosting {
             WorkOrigin::Agent
         } else if self.permissions.is_nested() {
             WorkOrigin::Nested
-        } else if self.identity.automation().is_some() {
+        } else if self.identity.automation().is_some()
+            || self.place.automation.load(Ordering::SeqCst)
+        {
             WorkOrigin::Automation
         } else if self.place.outside.load(Ordering::SeqCst) {
             WorkOrigin::Outside
@@ -1949,6 +1954,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         max_depth: above.max_depth,
         agent: None,
         outside: Arc::default(),
+        automation: Arc::default(),
         own: OwnWork::default(),
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;

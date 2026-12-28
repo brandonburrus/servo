@@ -199,7 +199,7 @@ pub use attention::{
 #[cfg(feature = "plugin")]
 pub use automation::{
     CheckScript, Checked, RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunStatus,
-    RunTells, Runner, SeenSession, StartRun, check_variable,
+    Runner, SeenSession, StartRun, check_variable,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
