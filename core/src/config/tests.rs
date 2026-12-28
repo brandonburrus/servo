@@ -4784,6 +4784,63 @@ fn sandbox_settings_parse_the_executor_and_network_policy() {
 }
 
 #[test]
+fn sandbox_network_local_ports_are_experimental_user_only_and_validated() {
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"experimental": {"sandbox": {"network": {"listen": [5173, 3000], "connect": [5432]}}}}"#,
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let setup = load_sandbox_config(&sources).expect("local ports load");
+    assert_eq!(setup.sandbox.network.listen, vec![5173, 3000]);
+    assert_eq!(setup.sandbox.network.connect, vec![5432]);
+
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"sandbox": {"network": {"listen": [5173]}}}"#,
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let error = load_sandbox_config(&sources).expect_err("experimental at root");
+    assert!(
+        error.problem().contains("experimental in this build"),
+        "{error}"
+    );
+    assert!(
+        error.hint().contains("experimental.sandbox.network.listen"),
+        "{error}"
+    );
+
+    for bad in ["[0]", "[70000]", r#"["5173"]"#, r#"[5173.5]"#] {
+        let config =
+            format!(r#"{{"experimental": {{"sandbox": {{"network": {{"listen": {bad}}}}}}}}}"#);
+        let dir = tree(&[("home/config.json", &config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let setup = load_sandbox_config(&sources).expect("a refused experimental value is ignored");
+        assert!(setup.sandbox.network.listen.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn a_project_cannot_set_local_ports() {
+    let dir = tree(&[
+        (
+            "home/config.json",
+            r#"{"experimental": {"sandbox": {"network": {"listen": [5173]}}}}"#,
+        ),
+        (
+            ".servo.json",
+            r#"{"sandbox": {"network": {"listen": [3000]}}}"#,
+        ),
+    ]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let error = load_sandbox_config(&sources).expect_err("refused in a project");
+    assert!(
+        error.problem().contains("sandbox.network.listen"),
+        "{error}"
+    );
+}
+
+#[test]
 fn sandbox_network_deny_is_the_alias_for_off_and_can_be_read_without_a_model() {
     let dir = tree(&[(
         "home/config.json",

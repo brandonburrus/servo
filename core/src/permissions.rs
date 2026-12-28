@@ -25,6 +25,7 @@ mod inherit;
 mod line;
 mod lineage;
 mod links;
+mod listen;
 mod old_bash;
 mod options;
 mod plain;
@@ -43,7 +44,8 @@ mod word;
 #[cfg(test)]
 pub(crate) use examine::Unsettled;
 pub(crate) use examine::{
-    Examined, InShell, Surroundings, ToReview, examine, examine_command, remembered_as,
+    Examined, InShell, ModelOnlyPlace, Surroundings, ToReview, examine, examine_command,
+    remembered_as,
 };
 pub(crate) use explain::check_permissions;
 pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissions};

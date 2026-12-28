@@ -443,6 +443,7 @@ async fn answers(
             return crate::frontend::settle(session, config, id, answer).await;
         }
         Answer::Approval(id, decision) => session.resolve_approval(&id, decision).await,
+        Answer::Grant(id, decision) => session.resolve_grant(&id, decision).await,
         Answer::Question(id, reply) => session.resolve_question(&id, reply).await,
     };
     taken.map(|()| Vec::new())

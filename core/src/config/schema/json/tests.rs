@@ -35,7 +35,23 @@ fn at<'a>(schema: &'a Value, path: &str) -> &'a Value {
     })
 }
 
+fn unreleased(path: &str) -> bool {
+    let segments: Vec<&str> = path.split('.').collect();
+    crate::config::experimental::UNRELEASED
+        .iter()
+        .any(|pattern| {
+            pattern.len() == segments.len()
+                && pattern
+                    .iter()
+                    .zip(&segments)
+                    .all(|(want, got)| *want == *got)
+        })
+}
+
 fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
+    if unreleased(path) {
+        return;
+    }
     *seen += 1;
     assert!(
         !schema["description"]
@@ -51,6 +67,9 @@ fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
     if let Node::Object(fields) | Node::OpenObject(fields) = node {
         for field in *fields {
             let path = format!("{path}.{}", field.name);
+            if unreleased(&path) {
+                continue;
+            }
             visit(field, at(schema, field.name), &path, seen);
         }
     }

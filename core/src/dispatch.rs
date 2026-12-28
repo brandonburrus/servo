@@ -149,18 +149,21 @@ impl CallScope {
     /// A model bash call, which can ask questions when an owner is attached and is
     /// timed out by `clock`. `settled` are the commands on its line and `approved`
     /// the guarded files it was allowed to touch.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_model(
         dispatcher: &Arc<Dispatcher>,
         call_id: &CallId,
         cancel: &CancellationToken,
         clock: Arc<CallClock>,
         settled: Vec<Vec<Option<String>>>,
+        model_only: Vec<crate::permissions::ModelOnlyPlace>,
         approved: Vec<FileRule>,
     ) -> Self {
         let mut caller = Caller::new(Origin::Model, Some(call_id.clone()), cancel.clone());
         caller.questions = true;
         caller.clock = Some(clock);
         caller.settled = Arc::new(settled);
+        caller.model_only = Arc::new(std::sync::Mutex::new(model_only));
         caller.approved = Arc::new(approved);
         Self::start(dispatcher, caller)
     }

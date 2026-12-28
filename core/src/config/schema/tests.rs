@@ -1156,6 +1156,8 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("sandbox.network.mode", json!("open"), Narrow(r#"{"sandbox":{"network":{"mode":"off"}}}"#), Reload),
         ("sandbox.network.allow", json!(["b.example"]), Narrow(r#"{"sandbox":{"network":{"mode":"allowlist","allow":["a.example"]}}}"#), Reload),
         ("sandbox.network.deny", json!(["b.example"]), Narrow(r#"{"sandbox":{"network":{"deny":["a.example"]}}}"#), Reload),
+        ("sandbox.network.listen", json!([3000]), UserOnly("sandbox.network.listen"), Reload),
+        ("sandbox.network.connect", json!([5432]), UserOnly("sandbox.network.connect"), Reload),
         ("tui", json!({}), Project, NextSession),
         ("tui.bash_verbosity", json!("x"), Project, NextSession),
         ("tui.transcript_verbosity", json!("x"), Project, NextSession),

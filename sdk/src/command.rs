@@ -238,6 +238,20 @@ pub trait Command: Send + Sync {
         CommandEffect::Acts
     }
 
+    /// Whether this command, with the arguments after its name, may only be used
+    /// from the model's own `bash` line. `None` is a word known only when the line
+    /// runs. A line that names such a command is parsed in every mode.
+    fn model_only(&self, _argv: &[Option<String>]) -> bool {
+        false
+    }
+
+    /// Whether this command can be one that [`model_only`](Command::model_only)
+    /// refuses for some arguments. A session with none never parses a line only
+    /// for this check.
+    fn has_model_only(&self) -> bool {
+        false
+    }
+
     /// Whether this command keeps to read-only in a session that has no write
     /// access to its project.
     ///

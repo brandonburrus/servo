@@ -411,6 +411,25 @@ fn turn_recovery(
         });
     }
 
+    // A grant nobody answered granted nothing. Close it as refused on resume.
+    let mut pending_grants: Vec<&servo_agent_sdk::GrantId> = Vec::new();
+    for event in events {
+        match &event.payload {
+            EventPayload::GrantRequested { grant_id, .. } => pending_grants.push(grant_id),
+            EventPayload::GrantResolved { grant_id, .. } => {
+                pending_grants.retain(|id| *id != grant_id);
+            }
+            _ => {}
+        }
+    }
+    for grant_id in pending_grants {
+        recovery.repair.push(CommittedPayload::GrantResolved {
+            grant_id: grant_id.clone(),
+            decision: servo_agent_sdk::GrantDecision::Deny,
+            by: ApprovalBy::Policy,
+        });
+    }
+
     // A permission nobody gave is a refusal. The whole log is read for them, and a
     // finished turn's too, because a background job can ask at any time and outlive
     // the turn it asked in.

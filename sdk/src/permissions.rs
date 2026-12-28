@@ -210,9 +210,39 @@ pub struct PermissionReport {
     /// Whether the sandbox also holds the file rules while a command runs.
     /// Without it they are checked only where a command names a path.
     pub files_enforced: bool,
+    /// Local ports the owner allowed for this session or for this project.
+    #[serde(default, skip_serializing_if = "LocalPortGrants::is_empty")]
+    pub local_ports: LocalPortGrants,
     /// The model that reviews commands in `auto`, whichever mode the session is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<ReviewerReport>,
+}
+
+/// Local ports the owner allowed jobs to listen on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct LocalPortGrants {
+    /// Ports allowed for this session, in the order they were given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session: Vec<u16>,
+    /// Ports allowed for this project, from `grants.json`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project: Vec<u16>,
+}
+
+impl LocalPortGrants {
+    /// The grants for one session and one project.
+    #[must_use]
+    pub fn new(session: Vec<u16>, project: Vec<u16>) -> Self {
+        Self { session, project }
+    }
+
+    /// Whether nothing is allowed for this session or project.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.session.is_empty() && self.project.is_empty()
+    }
 }
 
 /// The model that reviews commands, and what it goes by.

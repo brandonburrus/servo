@@ -15,6 +15,8 @@ pub const KEYBINDS_FILE: &str = "keybinds.json";
 pub const SECRETS_FILE: &str = "secrets.json";
 /// User provider credentials in the servo home.
 pub const CREDENTIALS_FILE: &str = "credentials.json";
+/// Project grants the owner gave from a question, in the servo home.
+pub const GRANTS_FILE: &str = "grants.json";
 
 /// Default directory name for the servo home under the user's home.
 pub const SERVO_HOME_DIR: &str = ".servo";
@@ -94,6 +96,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     SECRETS_FILE,
     CREDENTIALS_FILE,
     TRUST_FILE,
+    GRANTS_FILE,
     SESSIONS_DIR,
     DELETED_DIR,
     HISTORY_DIR,

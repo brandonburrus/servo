@@ -24,6 +24,7 @@ pub mod connection;
 mod context;
 mod dispatch;
 mod event;
+mod grant;
 mod hook;
 mod log;
 mod message;
@@ -62,6 +63,7 @@ pub use event::{
     SessionId, Sha256Hex, ShellRecord, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload,
     TurnId, TurnReason, WakeTrigger, log_schema,
 };
+pub use grant::{GrantDecision, GrantId, GrantRequest};
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words};
 pub use log::{LogReadError, visit_committed};
 pub use message::{

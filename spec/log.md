@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+- Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
+  `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
+  project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
+  `sandbox.network.connect`. `sandbox.network.listen` and `.connect` are experimental until the release.
+
 - [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
   messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
   `sessions.present`, and `attended` are still to come.

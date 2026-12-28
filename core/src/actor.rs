@@ -32,8 +32,8 @@ use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 use servo_agent_sdk::{
-    PermissionAnswer, PermissionCheck, PermissionId, PermissionMode, PermissionPattern,
-    PermissionReport,
+    GrantDecision, GrantId, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
+    PermissionPattern, PermissionReport,
 };
 
 use crate::accounts::SpendingSources;
@@ -1083,6 +1083,11 @@ impl SessionDriver for Driven {
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
         reached_itself(&self.hosted.id())?;
         self.permissions.forget(pattern)
+    }
+
+    async fn resolve_grant(&self, grant_id: &GrantId, decision: GrantDecision) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        self.approvals.resolve_grant(grant_id, decision)
     }
 
     async fn resolve_permission(

@@ -328,6 +328,7 @@ impl SessionStore {
         let mut named = false;
         let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
         let mut pending_permissions: Vec<servo_agent_sdk::PermissionId> = Vec::new();
+        let mut pending_grants: Vec<servo_agent_sdk::GrantId> = Vec::new();
         let mut pending_elicitations: Vec<(String, String, String)> = Vec::new();
         for event in kept {
             let mut event = event.clone();
@@ -384,6 +385,12 @@ impl SessionStore {
                 }
                 EventPayload::PermissionResolved { permission_id, .. } => {
                     pending_permissions.retain(|open| open != permission_id);
+                }
+                EventPayload::GrantRequested { grant_id, .. } => {
+                    pending_grants.push(grant_id.clone());
+                }
+                EventPayload::GrantResolved { grant_id, .. } => {
+                    pending_grants.retain(|open| open != grant_id);
                 }
                 EventPayload::McpElicitationRequested {
                     server,
@@ -463,6 +470,19 @@ impl SessionStore {
                     answer: servo_agent_sdk::PermissionDecision::Deny,
                     by: servo_agent_sdk::ApprovalBy::Policy,
                     reason: Some("the session was forked before the owner answered".to_owned()),
+                },
+            ));
+            rewritten.push(true);
+        }
+        for grant_id in pending_grants {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::GrantResolved {
+                    grant_id,
+                    decision: servo_agent_sdk::GrantDecision::Deny,
+                    by: servo_agent_sdk::ApprovalBy::Policy,
                 },
             ));
             rewritten.push(true);

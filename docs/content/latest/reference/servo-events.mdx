@@ -13,9 +13,9 @@ transcript for the next model request.
 An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
 `ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
 Transient events are broadcast only and carry neither `seq` nor `ts`; they are
-folded into a later committed event. Schema version for this build is `11`;
+folded into a later committed event. Schema version for this build is `12`;
 `session.created` records it with the `servo_version` that wrote the log, and `session.resumed` repeats `schema_version` so a resumed run's `--json` stream starts with the version too. Servo
-reads schema versions 1 through 11 and upgrades older records on read, refuses a
+reads schema versions 1 through 12 and upgrades older records on read, refuses a
 newer schema with an error naming the schema and writer, and treats an
 unsupported older schema as corrupt. The CLI's error hint tells you to upgrade
 Servo when the schema is newer.
@@ -65,6 +65,9 @@ Servo when the schema is newer.
 | `permission.remembered` | Yes | `kind` (`command` \| `file`), `pattern`, `access?` (`read` \| `write`, for a file) |
 | `permission.forgotten` | Yes | `kind?`, `pattern?`, `access?`; all absent when every answer was taken back |
 | `permission.mode_changed` | Yes | `mode` (`all` \| `auto` \| `manual`) |
+| `grant.requested` | Yes | `grant_id`, `call_id?`, `request` (`{type: "listen", ports, command}`: redacted), `agent?` (`id`, `label`, `dir?`) |
+| `grant.resolved` | Yes | `grant_id`, `decision` (`deny` \| `once` \| `session` \| `project`), `by` (`user` \| `policy` \| `hook`) |
+| `grant.forgotten` | Yes | `port?`; absent when every session grant was taken back |
 | `question.requested` | Yes | `question_id`, `call_id`, `question` (redacted), `title?`, `choices?`, `multiple`, `allow_blank?` (`true` when a free-form answer may be blank) |
 | `question.resolved` | Yes | `question_id`, `outcome` (`answered` \| `declined` \| `cancelled`) |
 | `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
@@ -86,7 +89,7 @@ Servo when the schema is newer.
 | `plugin.error` | Yes | `plugin`, `point`, `message`; emitted once per plugin per session for its first hook fault |
 | `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`, `kind?`, `hint?`} |
-| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `mention_unread` right after a `user.message` that names files with `@` which could not be read, with each name and reason; `skill_not_loaded` when a message was not sent because a skill it names could not be loaded; `config_not_applied` when a config that was changed during a turn could not be applied after it, so the session kept its settings; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `hook_continue_limit` when `pre_turn_end` hooks had kept a turn going five times and one of them still was not satisfied; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session; `reasoning_effort` when a reasoning level is sent that no source lists for the model, once per model, or when the endpoint rejected one and the session went back to the level before it; `thinking_omitted` when a model switch leaves earlier thinking out, once per switch; `truncated` when a reply with no calls stopped at the output token limit; `turn.failed` when a turn ended in `error`, with why in `message`; `commands.left-running` when a turn that broke off left a command that could not be stopped; `background_jobs` when a resume cannot verify a background job or read its guard record) |
+| `session.warning` | Yes | `code`, `message`, `hint?` (`hint` is the specific next step to resolve it and is present on every record this build writes; `message` is required: `sandbox.audit` when a sandbox network denial audit append fails, or when sandbox refusals cannot be read; `sandbox.listen` when a job's listener is still open to others after it was ended, or local ports could not be checked; `attachments` when a request left out a file the model is declared not to take, or an endpoint refused a request that carried a file for a model whose inputs the config never declared; a plugin's own warning carries the plugin's id, such as `compaction` or `budgeting`, as its code; `plugin`, `telemetry.export`, and `logging.file` for a child session's startup warnings, recorded in the child's log; `user_message_blocked` when a `user_message` hook blocks a prompt, with the refusing plugin and reason in `message`; `mention_unread` right after a `user.message` that names files with `@` which could not be read, with each name and reason; `skill_not_loaded` when a message was not sent because a skill it names could not be loaded; `config_not_applied` when a config that was changed during a turn could not be applied after it, so the session kept its settings; `prompt_cache` when a resume starts the provider's prompt cache cold, or when the endpoint's `system_fingerprint` changes between two replies of a session whose caching mode is not `none`; `hook_continue_limit` when `pre_turn_end` hooks had kept a turn going five times and one of them still was not satisfied; `refusal` when the reply ended as a refusal; `content_filter` when the endpoint's content filter ended it; `finish_reason` when it ended for a reason Servo does not know, named in the message; `served_model` when the endpoint served a model other than the one requested, once per model per session; `reasoning_effort` when a reasoning level is sent that no source lists for the model, once per model, or when the endpoint rejected one and the session went back to the level before it; `thinking_omitted` when a model switch leaves earlier thinking out, once per switch; `truncated` when a reply with no calls stopped at the output token limit; `turn.failed` when a turn ended in `error`, with why in `message`; `commands.left-running` when a turn that broke off left a command that could not be stopped; `background_jobs` when a resume cannot verify a background job or read its guard record) |
 | `session.notice` | Yes | `kind`, `message`, `models` (the ids of the models that `message` names, absent when it names none) (`kind: "compaction"` when automatic compaction replaced messages with summaries; `/compact` shows its outcome in the terminal interface and records no `session.notice`; carries no label, hint, or warning semantics) |
 | `session.progress` | No | `kind`, `message`. Something a plugin is busy with now, such as an automatic compaction. A `session.notice` of the same kind or a `session.warning` says how it went |
 | `session.attention` | No | `kind` (`needs_you` \| `error` \| `finished`), `line`, `work_ms?`, `agents?`. A session that a person has open wants their attention: something waits for them, a turn stopped with an error, or the work they asked for is over. `line` is fixed text, such as `Needs you: permission` or `Finished in 4m 12s`, and never holds a command, a question, or an answer. `finished` carries `work_ms`, how long the work took since the person's last message, to the session or to an agent, or the last agent they started, and `agents`, how many agents ended during it. A headless run sends none |
@@ -131,7 +134,7 @@ reason, and command id, plus port and timestamps, with no paths, query strings,
 headers, or bodies. The same redacted record is appended to host-wide
 `<servo_home>/logs/network-denials.jsonl` as a `0600` file in a real `0700`
 directory. If that append fails, the sandbox emits a `session.warning` event with code
-`sandbox.audit` carrying a redacted message and hint.
+`sandbox.audit` carrying a redacted message and hint. `sandbox.listen` reports a listener still open to others after a job was ended, or that local ports could not be checked.
 
 ### Tool result annotations
 
@@ -277,6 +280,14 @@ A refused line has no `tool.started`. Its `tool.vetoed` has the `plugin`
 
 When `servo run --on-ask fail` ends the run, `turn.finished` has
 `stopped_by.plugin` `permissions` and `stopped_by.kind` `permission`.
+
+### Local port grants
+
+`grant.requested`, `grant.resolved`, and `grant.forgotten` record a question about a local
+port a job may listen on, the owner's answer, and a session grant taken back. A `session`
+answer is folded from its request and resolution and is left out of a fork's copied
+records; a `project` answer lives in `~/.servo/grants.json`. An unanswered request is closed
+`deny` by `policy` on resume or fork.
 
 ### Owner questions
 
@@ -510,6 +521,7 @@ The default `identity` view builds the next request in log order:
 | `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | Nothing; hook outcomes, refused steers, and MCP elicitation records are bookkeeping, not transcript messages |
 | `permission.requested`, `permission.resolved`, `permission.remembered`, `permission.forgotten`, `permission.mode_changed` | Nothing; a refused call's `tool.vetoed` carries what the model is told |
 | `question.requested`, `question.resolved` | Nothing; the answer and context reach the model only as the hosting command's output, and the question records are kept in the snapshot's `questions`, not messages |
+| `grant.requested`, `grant.resolved`, `grant.forgotten` | Nothing; a refusal is the job command's error, and a session grant changes what the next job may do |
 | `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
 | `context.edit` | Nothing; the messages stay whole and the edit is applied to the view, in log order, by the `core.edits` policy of the `context` plugin. A pinned message ignores a later `drop` or `summarize`, and a tool result follows the message that made its call. |
 

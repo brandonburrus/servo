@@ -278,6 +278,34 @@ impl Session {
             return None;
         }
         let guarded = refused.denied;
+        let listen = listen_refusal(&outcome.denials);
+        let listen_only = listen.is_some()
+            && outcome.denials.iter().all(|denial| {
+                matches!(
+                    denial.operation.as_str(),
+                    "network-bind" | "network-inbound"
+                )
+            });
+        let hint = listen.map(|port| {
+            let command = if call.command.contains(['\n', '\r', '\t'])
+                || call.command.chars().any(char::is_control)
+            {
+                "<command>".to_owned()
+            } else {
+                call.command.trim().to_owned()
+            };
+            format!("\nHint: job start --port {port} -- {command}")
+        });
+        if let Some(hint) = hint.as_deref().filter(|_| listen_only) {
+            let denied = named(&outcome.denials);
+            return Some(Escalated {
+                outcome: Ok(outcome),
+                note: format!(
+                    "[sandbox denied: {denied}. Not rerun: only a job can listen on this \
+                     computer.]{hint}"
+                ),
+            });
+        }
         // With a refused file among them, running without the sandbox is not a
         // choice, so with no narrow grant either there is nothing to ask.
         if guarded && watch.shell.grant_for(&refused.others).is_none() {
@@ -289,10 +317,13 @@ impl Session {
                 ),
             });
         }
-        Some(
-            self.escalate(call, outcome, &refused.others, guarded, watch)
-                .await,
-        )
+        let mut escalated = self
+            .escalate(call, outcome, &refused.others, guarded, watch)
+            .await;
+        if let Some(hint) = hint {
+            escalated.note.push_str(&hint);
+        }
+        Some(escalated)
     }
 
     /// Ask whether `call`, which `outcome` says was refused `denials`, should run
@@ -510,6 +541,19 @@ fn named(denials: &[Denial]) -> String {
         names.push(format!("and {} more", denials.len() - NAMED_DENIALS));
     }
     names.join(", ")
+}
+
+/// The port a refused listen tried to open, when the sandbox refused one.
+fn listen_refusal(denials: &[Denial]) -> Option<u16> {
+    denials
+        .iter()
+        .filter(|denial| {
+            matches!(
+                denial.operation.as_str(),
+                "network-bind" | "network-inbound"
+            )
+        })
+        .find_map(|denial| denial.target.rsplit(':').next()?.parse::<u16>().ok())
 }
 
 fn described(grant: &Grant) -> String {

@@ -188,6 +188,7 @@ struct FakeExecutor {
     prepare_wait: Mutex<PrepareWait>,
     reap_probe: Mutex<Option<(Duration, Arc<ReapProbe>)>>,
     sticky_unverified: Mutex<Option<String>>,
+    listener: Mutex<Option<servo_agent_sdk::Listener>>,
 }
 
 #[derive(Default)]
@@ -234,6 +235,11 @@ impl FakeExecutor {
         *self.sticky_unverified.lock().unwrap() = Some(reason.into());
         self
     }
+
+    fn with_listener(self, listener: servo_agent_sdk::Listener) -> Self {
+        *self.listener.lock().unwrap() = Some(listener);
+        self
+    }
 }
 
 impl Executor for FakeExecutor {
@@ -242,7 +248,34 @@ impl Executor for FakeExecutor {
     }
 
     fn info(&self) -> ExecutorInfo {
-        ExecutorInfo::new(false, "fake")
+        ExecutorInfo::new(true, "fake")
+    }
+
+    fn posture(&self) -> servo_agent_sdk::SandboxPosture {
+        servo_agent_sdk::SandboxPosture::new(
+            "fake".to_owned(),
+            true,
+            true,
+            "fake".to_owned(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            servo_agent_sdk::NetworkPolicy::default(),
+            None,
+            true,
+            0,
+        )
+    }
+
+    fn listening(&self, ports: &[u16]) -> Result<Vec<servo_agent_sdk::Listener>> {
+        Ok(self
+            .listener
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|listener| ports.contains(&listener.port))
+            .cloned()
+            .collect())
     }
 
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
@@ -1906,4 +1939,79 @@ async fn ids_go_on_from_the_logs_and_guards_that_are_there() {
     std::fs::write(background.jobs_dir().join(format!("{}.log", u64::MAX)), "").expect("a log");
     let refused = background.next_id(0).await.expect_err("none left");
     assert!(refused.to_string().contains("no job ids left"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_job_that_listens_on_every_address_is_killed_with_its_reason_and_the_owner_told() {
+    let root = dir();
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let signal = Arc::new(FakeSignal::default());
+    let executor = Arc::new(
+        FakeExecutor::pushing([SpawnPlan::pending(rx).with_signal(Arc::clone(&signal))])
+            .with_listener(servo_agent_sdk::Listener::new(
+                3000,
+                "*",
+                false,
+                Some(42),
+                Some("node".to_owned()),
+            )),
+    );
+    let bg = background(executor, root.path());
+    let warnings = Arc::new(Mutex::new(Vec::<servo_agent_sdk::Warning>::new()));
+    let sink = Arc::clone(&warnings);
+    bg.set_warning_sink(Arc::new(move |warning| {
+        sink.lock().unwrap().push(warning);
+    }));
+    let status = bg
+        .start_for(
+            &BackgroundStart::new("server", argv(&["/bin/server"]), &work).with_listen(vec![3000]),
+        )
+        .await
+        .unwrap();
+    assert!(status.state.is_running());
+    let killed = async {
+        loop {
+            if signal.signals.lock().unwrap().contains(&Signal::Kill) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(4), killed)
+        .await
+        .expect("the monitor kills it");
+    tx.send(ExitStatus::new(None, Some(9))).unwrap();
+    let final_status = bg
+        .wait("server", Some(Duration::from_secs(2)))
+        .await
+        .unwrap();
+    assert_eq!(
+        final_status.state,
+        BackgroundState::Killed(ExitStatus::new(None, Some(9)))
+    );
+    assert_eq!(
+        final_status.reason.as_deref(),
+        Some(
+            "It listened on every address, so others on your network could reach it. Start it on 127.0.0.1"
+        )
+    );
+    assert!(describe_status(&final_status).contains("It listened on every address"));
+    let warned = async {
+        loop {
+            if !warnings.lock().unwrap().is_empty() {
+                return warnings.lock().unwrap().clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let warned = tokio::time::timeout(Duration::from_secs(2), warned)
+        .await
+        .expect("the owner is told");
+    let text = format!("{} {}", warned[0].message, warned[0].hint);
+    assert!(
+        text.contains("3000") && text.contains("node") && text.contains("42"),
+        "{text}"
+    );
 }

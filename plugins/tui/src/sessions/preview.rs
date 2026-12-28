@@ -94,6 +94,7 @@ pub(crate) struct Sending {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Approval(ApprovalId, ApprovalDecision),
+    Grant(servo_agent_sdk::GrantId, servo_agent_sdk::GrantDecision),
     Permission(PermissionId, PermissionAnswer),
     Question(QuestionId, QuestionReply),
 }
@@ -361,6 +362,7 @@ impl Preview {
         }
         match self.app.key(*key) {
             Action::Resolve(id, decision) => Did::Answer(Answer::Approval(id, decision)),
+            Action::ResolveGrant(id, decision) => Did::Answer(Answer::Grant(id, decision)),
             Action::ResolvePermission(id, answer) => Did::Answer(Answer::Permission(id, answer)),
             Action::ResolveQuestion(id, reply) => Did::Answer(Answer::Question(id, reply)),
             _ => Did::Stay,

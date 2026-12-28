@@ -1814,3 +1814,218 @@ async fn a_hook_answers_an_agents_question_before_its_owner() {
         [(PermissionDecision::Once, ApprovalBy::Hook, None)]
     );
 }
+
+fn sandboxed_off() -> servo_agent_sdk::SandboxPosture {
+    servo_agent_sdk::SandboxPosture::new(
+        "macos".to_owned(),
+        true,
+        true,
+        "test sandbox".to_owned(),
+        None,
+        Vec::new(),
+        Vec::new(),
+        servo_agent_sdk::NetworkPolicy::default(),
+        None,
+        true,
+        0,
+    )
+}
+
+fn requested_grant(log: &Log, wanted: u16) -> Option<servo_agent_sdk::GrantId> {
+    log.payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::GrantRequested {
+                grant_id, request, ..
+            } => {
+                if let servo_agent_sdk::GrantRequest::Listen { ports, .. } = request
+                    && ports.contains(&wanted)
+                {
+                    Some(grant_id)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
+}
+
+async fn answer_grant(session: &Session, log: &Log, port: u16) -> servo_agent_sdk::GrantId {
+    loop {
+        if let Some(id) = requested_grant(log, port) {
+            return id;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let _ = session;
+    }
+}
+
+#[tokio::test]
+async fn a_grant_asked_once_is_not_asked_again_for_the_session() {
+    let log = Log::default();
+    let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+    let permissions = session.permissions();
+    let cancel = CancellationToken::new();
+    let posture = sandboxed_off();
+    let agent = servo_agent_sdk::AskingAgent::new("1", "worker");
+    let asking = permissions.grant_listen(
+        &[5173],
+        "npm run dev",
+        None,
+        Some(&agent),
+        Some(&posture),
+        &cancel,
+    );
+    let answering = async {
+        let id = answer_grant(&session, &log, 5173).await;
+        session
+            .approvals()
+            .resolve_grant(&id, servo_agent_sdk::GrantDecision::Session)
+            .expect("pending");
+    };
+    let (result, ()) = tokio::join!(asking, answering);
+    assert_eq!(result.expect("allowed"), vec![5173]);
+    assert_eq!(permissions.report(false).local_ports.session, vec![5173]);
+    assert!(log.payloads().iter().any(|payload| matches!(
+        payload,
+        EventPayload::GrantRequested { agent: Some(agent), .. } if agent.label == "worker"
+    )));
+    let again = permissions
+        .grant_listen(&[5173], "npm run dev", None, None, Some(&posture), &cancel)
+        .await
+        .expect("already allowed");
+    assert_eq!(again, vec![5173]);
+    assert_eq!(
+        log.payloads()
+            .iter()
+            .filter(|p| matches!(p, EventPayload::GrantRequested { .. }))
+            .count(),
+        1
+    );
+    let forgotten = permissions.forget(None).expect("forget all");
+    assert_eq!(forgotten, 1);
+    assert!(permissions.report(false).local_ports.session.is_empty());
+}
+
+async fn one_grant_answer(
+    decision: servo_agent_sdk::GrantDecision,
+    port: u16,
+) -> (servo_agent_sdk::Result<Vec<u16>>, Log) {
+    let log = Log::default();
+    let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+    let permissions = session.permissions();
+    let cancel = CancellationToken::new();
+    let posture = sandboxed_off();
+    let wanted = [port];
+    let asking =
+        permissions.grant_listen(&wanted, "npm run dev", None, None, Some(&posture), &cancel);
+    let answering = async {
+        let id = answer_grant(&session, &log, port).await;
+        session
+            .approvals()
+            .resolve_grant(&id, decision)
+            .expect("pending");
+    };
+    let (result, ()) = tokio::join!(asking, answering);
+    (result, log)
+}
+
+#[tokio::test]
+async fn a_once_grant_is_allowed_and_not_remembered() {
+    let (result, _log) = one_grant_answer(servo_agent_sdk::GrantDecision::Once, 5173).await;
+    assert_eq!(result.expect("allowed"), vec![5173]);
+}
+
+#[tokio::test]
+async fn a_denied_grant_is_refused() {
+    let (result, log) = one_grant_answer(servo_agent_sdk::GrantDecision::Deny, 5174).await;
+    assert!(result.is_err());
+    assert!(log.payloads().iter().any(|p| matches!(
+        p,
+        EventPayload::GrantResolved {
+            decision: servo_agent_sdk::GrantDecision::Deny,
+            by: ApprovalBy::User,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
+async fn a_project_grant_is_written_and_a_bad_port_is_refused_without_a_question() {
+    let home = tempfile::tempdir().expect("home");
+    let project = tempfile::tempdir().expect("project");
+    let log = Log::default();
+    let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+    let permissions = session.permissions();
+    permissions.configure_grants(Some(home.path()), Some(project.path()));
+    let cancel = CancellationToken::new();
+    let posture = sandboxed_off();
+    for bad in [80, servo_agent_sdk::DEFAULT_WEB_PORT] {
+        let error = permissions
+            .grant_listen(&[bad], "npm run dev", None, None, Some(&posture), &cancel)
+            .await
+            .expect_err("refused");
+        assert!(error.to_string().contains(&bad.to_string()));
+    }
+    assert!(
+        log.payloads()
+            .iter()
+            .all(|p| !matches!(p, EventPayload::GrantRequested { .. }))
+    );
+
+    let asking =
+        permissions.grant_listen(&[5175], "npm run dev", None, None, Some(&posture), &cancel);
+    let answering = async {
+        let id = answer_grant(&session, &log, 5175).await;
+        session
+            .approvals()
+            .resolve_grant(&id, servo_agent_sdk::GrantDecision::Project)
+            .expect("pending");
+    };
+    let (result, ()) = tokio::join!(asking, answering);
+    assert_eq!(result.expect("allowed"), vec![5175]);
+    let store = crate::grants::GrantsStore::at(home.path());
+    assert_eq!(store.listen(project.path()), vec![5175]);
+    assert!(
+        permissions
+            .report(false)
+            .local_ports
+            .project
+            .contains(&5175)
+    );
+}
+
+#[tokio::test]
+async fn a_port_in_use_is_refused_and_nobody_attending_refuses_without_waiting() {
+    let log = Log::default();
+    let session = session(&[], &config(PermissionMode::All, &[]), false, &log);
+    let permissions = session.permissions();
+    let cancel = CancellationToken::new();
+    let posture = sandboxed_off();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+    let port = listener.local_addr().expect("addr").port();
+    let error = permissions
+        .grant_listen(&[port], "npm run dev", None, None, Some(&posture), &cancel)
+        .await
+        .expect_err("in use");
+    assert!(error.to_string().contains("already in use"), "{error}");
+    let error = permissions
+        .grant_listen(&[5173], "npm run dev", None, None, Some(&posture), &cancel)
+        .await
+        .expect_err("nobody");
+    assert!(error.to_string().contains("nobody is there to answer"));
+    let payloads = log.payloads();
+    assert!(
+        payloads
+            .iter()
+            .any(|p| matches!(p, EventPayload::GrantRequested { .. }))
+    );
+    assert!(payloads.iter().any(|p| matches!(
+        p,
+        EventPayload::GrantResolved {
+            decision: servo_agent_sdk::GrantDecision::Deny,
+            by: ApprovalBy::Policy,
+            ..
+        }
+    )));
+}

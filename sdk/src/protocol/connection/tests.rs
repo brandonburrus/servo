@@ -358,6 +358,7 @@ fn a_state_says_what_decides_the_commands() {
         answers: vec![PermissionPattern::file("a.txt", PermissionAccess::Read)],
         read_only_commands: vec!["ls".to_owned()],
         files_enforced: true,
+        local_ports: Default::default(),
         reviewer: None,
     };
     shaped(

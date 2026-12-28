@@ -62,6 +62,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
         "servo-t-0",
         None,
         None,
+        &[],
     )
 }
 
@@ -138,7 +139,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
         broker_port: None,
     };
 
-    let rendered = layout.render(None, "servo-t-0", Some(&grant), None);
+    let rendered = layout.render(None, "servo-t-0", Some(&grant), None, &[]);
 
     let allow = rendered
         .find("(allow file-write* (subpath \"/home/me\"))")
@@ -151,7 +152,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
     assert!(rendered.contains("mDNSResponder"));
     assert!(
         !layout
-            .render(None, "servo-t-0", None, None)
+            .render(None, "servo-t-0", None, None, &[])
             .contains("mDNSResponder")
     );
 }
@@ -191,7 +192,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None, None);
+    .render(None, "servo-t-0", None, None, &[]);
     assert!(rendered.contains("(subpath \"/tmp/a \\\"b\\\" \\\\ c\")"));
 }
 
@@ -1422,8 +1423,8 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
         "(allow file-write* (subpath {}))",
         quote(store.to_str().expect("UTF-8"))
     );
-    assert!(!profile.render(None, "t", None, None).contains(&opened));
-    let rendered = profile.render(None, "t", None, Some(&store));
+    assert!(!profile.render(None, "t", None, None, &[]).contains(&opened));
+    let rendered = profile.render(None, "t", None, Some(&store), &[]);
     let at = |rule: &str| {
         rendered
             .rfind(rule)
@@ -1441,7 +1442,7 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
     assert!(!rendered.contains(&format!("(allow file-read* (subpath {sessions})")));
     assert!(
         !profile
-            .render(None, "t", None, None)
+            .render(None, "t", None, None, &[])
             .contains("file-read-metadata")
     );
 }
@@ -3587,7 +3588,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
         policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
         broker_port: Some(1234),
     }
-    .render(None, "servo-t-0", None, None);
+    .render(None, "servo-t-0", None, None, &[]);
     let lines: Vec<&str> = rendered.lines().collect();
     let index = |line: &str| {
         lines
@@ -3684,7 +3685,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
             policy: policy(NetworkMode::Off, &[], &[]),
             broker_port: None,
         }
-        .render(Some(socket), "servo-t-0", None, None)
+        .render(Some(socket), "servo-t-0", None, None, &[])
     };
     let socket = "/private/tmp/servo-501/dispatcher.sock";
     let parent = "/private/tmp/servo-501";
@@ -4933,7 +4934,7 @@ fn rendered(layout: Layout) -> String {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None, None)
+    .render(None, "servo-t-0", None, None, &[])
 }
 
 fn project_file_denies(layout: &Layout) -> Vec<PathBuf> {
@@ -5805,4 +5806,65 @@ fn a_read_only_session_has_no_scratch_inside_its_project() {
         Layout::from_context(&context).writable,
         Vec::<PathBuf>::new()
     );
+}
+
+#[test]
+fn a_job_listen_rule_is_only_for_the_ports_passed() {
+    let layout = Layout {
+        writable: vec![PathBuf::from("/work")],
+        protected: Vec::new(),
+        read_deny: Vec::new(),
+        own_session: None,
+        redirected: None,
+        own_worktree: None,
+        scratch: Vec::new(),
+        write_denied: Vec::new(),
+        write_denied_entries: Vec::new(),
+        write_denied_patterns: Vec::new(),
+        locks: Vec::new(),
+    };
+    let profile = Profile {
+        layout,
+        policy: NetworkPolicy::default(),
+        broker_port: None,
+    };
+    let rendered = profile.render(None, "t", None, None, &[5173, 3000]);
+    assert!(rendered.contains("(allow network-bind (local ip \"localhost:5173\"))"));
+    assert!(rendered.contains("(allow network-inbound (local ip \"localhost:5173\"))"));
+    assert!(rendered.contains("(allow network-bind (local ip \"localhost:3000\"))"));
+    assert!(!rendered.contains("localhost:4000"));
+    assert!(
+        !profile
+            .render(None, "t", None, None, &[])
+            .contains("network-bind")
+    );
+}
+
+#[test]
+fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
+    let layout = Layout {
+        writable: vec![PathBuf::from("/work")],
+        protected: Vec::new(),
+        read_deny: Vec::new(),
+        own_session: None,
+        redirected: None,
+        own_worktree: None,
+        scratch: Vec::new(),
+        write_denied: Vec::new(),
+        write_denied_entries: Vec::new(),
+        write_denied_patterns: Vec::new(),
+        locks: Vec::new(),
+    };
+    let policy = NetworkPolicy::default()
+        .with_connect(vec![3000, 5432, servo_agent_sdk::DEFAULT_WEB_PORT])
+        .with_deny(vec![HostPort::parse("localhost:5432").expect("rule")]);
+    let rendered = Profile {
+        layout,
+        policy,
+        broker_port: None,
+    }
+    .render(None, "t", None, None, &[]);
+    assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:3000\"))"));
+    assert!(!rendered.contains("localhost:5432"));
+    assert!(!rendered.contains("localhost:5470"));
 }

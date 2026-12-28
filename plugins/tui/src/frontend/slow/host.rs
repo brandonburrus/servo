@@ -14,14 +14,14 @@ use servo_agent_sdk::{
     BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
     ChildHandle, ChildSpec, CommittedPayload, Completion, Completions, ConfigAdmin, ConfigApply,
     ConfigChange, ConfigEntry, CreateOpts, Deleted, Deletion, Delivery, EndReason, Error, Event,
-    EventStream, ExportRequest, ForkOpts, Forked, HistoryPage, Input, ListFilter, Listing,
-    ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode, PermissionPattern,
-    PermissionReport, Placed, Presentation, Preview, QuestionId, QuestionReply, QueueId, Result,
-    ResumeOpts, Row, RowEntry, RowTemplate, RunningSession, RunningState, SearchStream,
-    SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary, SessionOps,
-    SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, SlashCommandEntry,
-    Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
-    TurnReason, UsageQuery, UsageStream, WatchFrom, Watched,
+    EventStream, ExportRequest, ForkOpts, Forked, GrantDecision, GrantId, HistoryPage, Input,
+    ListFilter, Listing, ModelInfo, Opened, PermissionAnswer, PermissionId, PermissionMode,
+    PermissionPattern, PermissionReport, Placed, Presentation, Preview, QuestionId, QuestionReply,
+    QueueId, Result, ResumeOpts, Row, RowEntry, RowTemplate, RunningSession, RunningState,
+    SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId, SessionLibrary,
+    SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces, Sessions,
+    SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin, ThemeList,
+    TurnId, TurnOutcome, TurnReason, UsageQuery, UsageStream, WatchFrom, Watched,
 };
 use tokio::sync::watch;
 
@@ -42,6 +42,7 @@ pub(super) enum Call {
     Approval,
     Question,
     Permission,
+    Grant,
     /// What decides the session's commands, which the surface reads for the mode it shows.
     Permissions,
     PermissionMode,
@@ -599,6 +600,12 @@ impl SessionDriver for SlowSession {
     async fn resolve_permission(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {
         self.gates.pass(Call::Permission).await?;
         self.does(format!("{id} {answer:?}"));
+        Ok(())
+    }
+
+    async fn resolve_grant(&self, id: &GrantId, decision: GrantDecision) -> Result<()> {
+        self.gates.pass(Call::Grant).await?;
+        self.does(format!("{id} {}", decision.as_str()));
         Ok(())
     }
 

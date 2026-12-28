@@ -20,8 +20,8 @@ use servo_agent_sdk::{
     AgentState, BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind,
     BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified,
     BackgroundWake, BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild,
-    Executor, ExitStatus, FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal,
-    SpawnSpec, WakeReason, WakeRequest, without_escapes,
+    Executor, ExitStatus, FileAccess, NetworkMode, ProcessSignal, Reaped, RedactionStream, Result,
+    Signal, SpawnSpec, WakeReason, WakeRequest, Warning, without_escapes,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -36,6 +36,9 @@ use crate::supervisor::Supervisor;
 
 /// How long a job that was sent KILL may take to be observed exiting.
 const KILL_SETTLE: Duration = Duration::from_secs(2);
+
+/// How the monitor tells the session a listener is still open.
+type WarningSink = Arc<dyn Fn(Warning) + Send + Sync>;
 
 /// The largest job id accepted from a caller, in bytes.
 const MAX_ID_LEN: usize = 64;
@@ -69,6 +72,8 @@ struct Job {
     /// The line of the `bash` call it was, when it was one.
     line: Option<String>,
     excluded: bool,
+    /// Local ports this job was allowed to listen on.
+    listen: Vec<u16>,
     status: watch::Sender<BackgroundStatus>,
     signal: Option<Arc<dyn ProcessSignal>>,
     kill: AsyncMutex<()>,
@@ -82,6 +87,7 @@ impl Job {
             label: None,
             line: None,
             excluded: false,
+            listen: Vec::new(),
             status: sender,
             signal,
             kill: AsyncMutex::new(()),
@@ -400,9 +406,41 @@ fn age(millis: u64) -> String {
     }
 }
 
+/// Refuse a listen list no job could be granted, whatever plugin asked for it.
+fn check_listen(ports: &[u16]) -> Result<()> {
+    if ports.len() > servo_agent_sdk::MAX_LISTEN_PORTS {
+        return Err(Error::Invalid(
+            "a job may listen on at most four ports".to_owned(),
+        ));
+    }
+    let mut seen = Vec::new();
+    for port in ports {
+        if *port < servo_agent_sdk::MIN_UNPRIVILEGED_PORT {
+            return Err(Error::Invalid(format!(
+                "port {port} is below 1024, which a job may not listen on"
+            )));
+        }
+        if *port == servo_agent_sdk::DEFAULT_WEB_PORT {
+            return Err(Error::Invalid(format!(
+                "port {port} is Servo's own, which a job may not listen on"
+            )));
+        }
+        if seen.contains(port) {
+            return Err(Error::Invalid(format!("port {port} was named twice")));
+        }
+        seen.push(*port);
+    }
+    Ok(())
+}
+
 pub(crate) fn describe_status(status: &BackgroundStatus) -> String {
     if let Some(reason) = &status.unverified {
         return format!("unverified: {reason}");
+    }
+    if let Some(reason) = &status.reason
+        && matches!(status.state, BackgroundState::Killed(_))
+    {
+        return format!("killed: {reason}");
     }
     match &status.state {
         BackgroundState::Running => "still running".to_owned(),
@@ -457,6 +495,9 @@ pub struct Background {
     wake: Arc<Mutex<WakeState>>,
     /// The session's agents, which share its ids and its wakes with its processes.
     agents: Mutex<AgentTable>,
+    /// Where the session is told of something only it can report, such as a
+    /// listener left behind by a job that listened on every address.
+    warnings: RwLock<Option<WarningSink>>,
 }
 
 impl std::fmt::Debug for Background {
@@ -495,12 +536,18 @@ impl Background {
             inflight: Mutex::new(BTreeSet::new()),
             wake: Arc::new(Mutex::new(WakeState::default())),
             agents: Mutex::default(),
+            warnings: RwLock::default(),
         })
     }
 
     /// Give every job started from here on a pass from `passes`.
     pub(crate) fn set_passes(&self, passes: Arc<dyn Passes>) {
         *self.passes.write().unwrap_or_else(|e| e.into_inner()) = Some(passes);
+    }
+
+    /// Have the monitor report a leftover listener through `sink`.
+    pub(crate) fn set_warning_sink(&self, sink: WarningSink) {
+        *self.warnings.write().unwrap_or_else(|e| e.into_inner()) = Some(sink);
     }
 
     /// Hold `agents` beside the processes.
@@ -917,6 +964,7 @@ impl Background {
             argv,
             cwd,
             origin,
+            listen,
             ..
         } = job;
         if !cwd.is_dir() {
@@ -980,7 +1028,8 @@ impl Background {
             SpawnSpec::new(argv[0].clone(), cwd.clone())
                 .with_args(argv[1..].to_vec())
                 .with_env(env)
-                .with_files(files),
+                .with_files(files)
+                .with_listen(listen.clone()),
         ) {
             Ok(child) => child,
             Err(error) => {
@@ -1038,6 +1087,7 @@ impl Background {
         let job = Job {
             label: label.clone(),
             excluded: *excluded,
+            listen: listen.clone(),
             ..Job::new(status.clone(), signal)
         };
         let log = self.log(&job, log_file);
@@ -1113,6 +1163,21 @@ impl Background {
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, Arc::clone(&job));
         let (executor, _, _) = self.config();
+        if !job.listen.is_empty()
+            && executor.posture().sandboxed
+            && executor.posture().network.mode != NetworkMode::Open
+        {
+            let sink = self
+                .warnings
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let job = Arc::clone(&job);
+            let monitor = Arc::clone(&executor);
+            tokio::spawn(async move {
+                monitor_listen(job, monitor, sink).await;
+            });
+        }
         let (signal, sender) = (job.signal.clone(), job.status.clone());
         tokio::spawn(async move {
             let _held = held;
@@ -1827,7 +1892,10 @@ impl BackgroundProcesses for Background {
     }
 
     async fn start_for(&self, job: &BackgroundStart) -> Result<BackgroundStatus> {
-        let BackgroundStart { id, argv, .. } = job;
+        let BackgroundStart {
+            id, argv, listen, ..
+        } = job;
+        check_listen(listen)?;
         if !safe_id(id) {
             return Err(Error::Invalid(format!(
                 "background job id {id} is not a safe single path component"
@@ -2382,6 +2450,99 @@ async fn settle_process_group(
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Watch a job's ports once a second, ending it when it listens anywhere other
+/// than loopback, and looking once more after it has ended.
+async fn monitor_listen(job: Arc<Job>, executor: Arc<dyn Executor>, sink: Option<WarningSink>) {
+    let ports = job.listen.clone();
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut rx = job.status.subscribe();
+    loop {
+        tick.tick().await;
+        if !job.status.borrow().state.is_running() {
+            break;
+        }
+        let found = listening_offloaded(Arc::clone(&executor), ports.clone()).await;
+        let reason = match found {
+            Ok(found) => match found.iter().find(|listener| !listener.loopback) {
+                Some(listener)
+                    if listener.address == "*"
+                        || listener.address == "0.0.0.0"
+                        || listener.address == "::" =>
+                {
+                    "It listened on every address, so others on your network could reach it. \
+                     Start it on 127.0.0.1"
+                        .to_owned()
+                }
+                Some(listener) => format!(
+                    "It listened on {}, so others on your network could reach it. Start it on \
+                     127.0.0.1",
+                    without_escapes(&listener.address)
+                ),
+                None => continue,
+            },
+            Err(error) => format!(
+                "Servo could not check which address the job listened on, so it was stopped: {error}"
+            ),
+        };
+        job.status.send_modify(|status| {
+            if status.reason.is_none() {
+                status.reason = Some(reason.clone());
+            }
+        });
+        if let Some(signal) = &job.signal {
+            let _ = signal.signal_group(Signal::Kill);
+        }
+        while rx.borrow_and_update().state.is_running() {
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
+        break;
+    }
+    match listening_offloaded(Arc::clone(&executor), ports).await {
+        Ok(found) => {
+            if let Some(listener) = found.iter().find(|listener| !listener.loopback)
+                && let Some(sink) = sink
+            {
+                let program = listener
+                    .program
+                    .as_deref()
+                    .map(|program| without_escapes(program).into_owned())
+                    .unwrap_or_else(|| "a program".to_owned());
+                let pid = listener
+                    .pid
+                    .map(|pid| format!(" (pid {pid})"))
+                    .unwrap_or_default();
+                sink(Warning::new(
+                    format!(
+                        "port {} is still open to others, held by {program}{pid}",
+                        listener.port
+                    ),
+                    "stop that program, or start it on 127.0.0.1",
+                ));
+            }
+        }
+        Err(error) => {
+            if let Some(sink) = sink {
+                sink(Warning::new(
+                    format!("Servo could not check the job's local ports: {error}"),
+                    "check which program holds the port, then start the job again",
+                ));
+            }
+        }
+    }
+}
+
+async fn listening_offloaded(
+    executor: Arc<dyn Executor>,
+    ports: Vec<u16>,
+) -> Result<Vec<servo_agent_sdk::Listener>> {
+    tokio::task::spawn_blocking(move || executor.listening(&ports))
+        .await
+        .map_err(|error| Error::Process(format!("listener check failed: {error}")))?
 }
 
 fn mark_truncated(status: &watch::Sender<BackgroundStatus>) {

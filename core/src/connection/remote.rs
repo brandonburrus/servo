@@ -26,13 +26,13 @@ use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, CommittedPayload,
     Completions, ConfigApplied, ContextUse, Delivery, Error, Event, EventPayload, EventStream,
-    FileDiff, ForkTake, HistoryPage, Input, ModelInfo, ModelOffers, PermissionAnswer,
-    PermissionCheck, PermissionId, PermissionMode, PermissionPattern, PermissionReport,
-    PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReloadReport,
-    Result, SandboxPosture, SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot,
-    SlashCommandEntry, Spawned, SpendingReport, SpendingTotals, Standing, StatusContribution,
-    StoredSession, StreamItem, SwitchTo, Switched, TransientPayload, TurnId, TurnOutcome,
-    TurnReason, WarnParams, WatchFrom, Watched,
+    FileDiff, ForkTake, GrantDecision, GrantId, HistoryPage, Input, ModelInfo, ModelOffers,
+    PermissionAnswer, PermissionCheck, PermissionId, PermissionMode, PermissionPattern,
+    PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply, QueueId,
+    ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId, SessionOps,
+    SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, SpendingReport, SpendingTotals,
+    Standing, StatusContribution, StoredSession, StreamItem, SwitchTo, Switched, TransientPayload,
+    TurnId, TurnOutcome, TurnReason, WarnParams, WatchFrom, Watched,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 use tokio::task::JoinHandle;
@@ -862,6 +862,14 @@ impl SessionDriver for RemoteSession {
 
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         self.call(Set::Mode(mode)).await.map(drop)
+    }
+
+    async fn resolve_grant(&self, id: &GrantId, decision: GrantDecision) -> Result<()> {
+        let answer = Answer::Grant {
+            grant_id: id.clone(),
+            decision,
+        };
+        self.call(answer).await.map(drop)
     }
 
     async fn resolve_permission(&self, id: &PermissionId, answer: PermissionAnswer) -> Result<()> {

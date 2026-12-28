@@ -475,6 +475,12 @@ fn a_sandboxed_command_cannot_read_the_environment_of_servo() {
     servo_agent_e2e::common::run("sandbox-process-env");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_job_listens_on_an_allowed_port_and_a_command_reaches_it() {
+    servo_agent_e2e::common::run("local-server");
+}
+
 #[test]
 fn neither_an_agent_nor_a_project_can_widen_approval() {
     servo_agent_e2e::common::run("escalation-guards");

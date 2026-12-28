@@ -539,6 +539,22 @@
             "answer"
           ],
           "type": "object"
+        },
+        {
+          "description": "The owner's answer to a grant request.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/GrantDecision"
+            },
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            }
+          },
+          "required": [
+            "grant_id",
+            "decision"
+          ],
+          "type": "object"
         }
       ],
       "description": "Answer the one request it names. A request that is not pending is refused."
@@ -2461,7 +2477,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 11,
+              "default": 12,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -4586,6 +4602,94 @@
         },
         {
           "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingAgent"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The agent that asks, when it comes from one below the session that\nrecords it."
+            },
+            "call_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CallId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The call that asked, when a live model call did."
+            },
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "request": {
+              "$ref": "#/$defs/GrantRequest"
+            },
+            "type": {
+              "const": "grant.requested",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "grant_id",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/ApprovalBy"
+            },
+            "decision": {
+              "$ref": "#/$defs/GrantDecision"
+            },
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "type": {
+              "const": "grant.resolved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "grant_id",
+            "decision",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "port": {
+              "description": "Absent when every session grant was taken back.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "grant.forgotten",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "allow_blank": {
               "description": "Whether a free-form answer may be empty or whitespace-only.",
               "type": "boolean"
@@ -5616,6 +5720,69 @@
       ],
       "type": "object"
     },
+    "GrantDecision": {
+      "description": "What the owner answered about a grant request.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "No.",
+          "type": "string"
+        },
+        {
+          "const": "once",
+          "description": "Yes, for this one use.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Yes, for this session.",
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "Yes, and kept for this project.",
+          "type": "string"
+        }
+      ]
+    },
+    "GrantId": {
+      "description": "Identifies one grant request, so an answer applies to that request and no\nother.",
+      "type": "string"
+    },
+    "GrantRequest": {
+      "description": "What the owner is asked to grant.",
+      "oneOf": [
+        {
+          "description": "This job may listen on these ports of this computer.",
+          "properties": {
+            "command": {
+              "description": "The job's command, as it is shown to the owner, already redacted.",
+              "type": "string"
+            },
+            "ports": {
+              "description": "The ports the job named, in order.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "listen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "ports",
+            "command"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "GuardState": {
       "description": "What confines the session's commands, and who approves an exception.",
       "properties": {
@@ -6066,6 +6233,32 @@
         }
       ]
     },
+    "LocalPortGrants": {
+      "description": "Local ports the owner allowed jobs to listen on.",
+      "properties": {
+        "project": {
+          "description": "Ports allowed for this project, from `grants.json`.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "Ports allowed for this session, in the order they were given.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ModelChangeReason": {
       "description": "Why a session asks another model than before.",
       "oneOf": [
@@ -6350,11 +6543,33 @@
           },
           "type": "array"
         },
+        "connect": {
+          "default": [],
+          "description": "Ports on this computer that commands may connect to. User configuration\nonly.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "deny": {
           "default": [],
           "description": "Hosts denied before the allowlist is consulted.",
           "items": {
             "$ref": "#/$defs/HostPort"
+          },
+          "type": "array"
+        },
+        "listen": {
+          "default": [],
+          "description": "Ports on this computer that jobs may listen on without asking. User\nconfiguration only.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
           },
           "type": "array"
         },
@@ -7800,6 +8015,10 @@
         "files_enforced": {
           "description": "Whether the sandbox also holds the file rules while a command runs.\nWithout it they are checked only where a command names a path.",
           "type": "boolean"
+        },
+        "local_ports": {
+          "$ref": "#/$defs/LocalPortGrants",
+          "description": "Local ports the owner allowed for this session or for this project."
         },
         "mode": {
           "$ref": "#/$defs/PermissionMode"

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_sdk::{CallId, FileRule};
+
+use crate::permissions::ModelOnlyPlace;
 use subtle::ConstantTimeEq as _;
 use tokio_util::sync::CancellationToken;
 
@@ -79,6 +81,8 @@ pub(crate) struct Caller {
     /// The commands whose permission is settled, with `None` for a word that was
     /// not known when it was.
     pub(crate) settled: Arc<Vec<Vec<Option<String>>>>,
+    /// Places on the line a command only its own model line may use was named.
+    pub(crate) model_only: Arc<Mutex<Vec<ModelOnlyPlace>>>,
     /// The guarded files it was allowed to touch.
     pub(crate) approved: Arc<Vec<FileRule>>,
     /// The process it was given to.
@@ -97,6 +101,7 @@ impl Caller {
             clock: None,
             live: Arc::new(AtomicBool::new(true)),
             settled: Arc::default(),
+            model_only: Arc::default(),
             approved: Arc::default(),
             root: Root::default(),
             refused: Arc::default(),
@@ -120,6 +125,7 @@ impl Caller {
         Self {
             live: Arc::default(),
             settled: Arc::default(),
+            model_only: Arc::default(),
             approved: Arc::default(),
             ..self.clone()
         }
@@ -141,6 +147,59 @@ impl Caller {
     /// Whether the line this came from was already allowed to run `argv`.
     pub(crate) fn has_settled(&self, argv: &[String]) -> bool {
         self.settled.iter().any(|words| spells(words, argv))
+    }
+
+    /// Claim the one place on the model's own line that names `name` with `args`.
+    pub(crate) fn take_model_only(&self, name: &str, args: &[String]) -> Result<(), String> {
+        if self.origin != Origin::Model || self.call_id.is_none() || !self.is_live() {
+            return Err(format!(
+                "`{name}` can only run from the model's own command line"
+            ));
+        }
+        let mut places = self
+            .model_only
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if places.iter().any(|place| {
+            place.name == name
+                && !place.used
+                && place.all_known
+                && place.argv.len() == args.len()
+                && place
+                    .argv
+                    .iter()
+                    .zip(args)
+                    .all(|(word, arg)| word.as_deref() == Some(arg.as_str()))
+        }) {
+            if let Some(place) = places.iter_mut().find(|place| {
+                place.name == name
+                    && !place.used
+                    && place.all_known
+                    && place.argv.len() == args.len()
+                    && place
+                        .argv
+                        .iter()
+                        .zip(args)
+                        .all(|(word, arg)| word.as_deref() == Some(arg.as_str()))
+            }) {
+                place.used = true;
+            }
+            return Ok(());
+        }
+        let named = places.iter().any(|place| place.name == name);
+        if named
+            && places
+                .iter()
+                .any(|place| place.name == name && !place.all_known)
+        {
+            return Err(format!(
+                "`{name}` has an argument known only when the line runs, so write it out on the line"
+            ));
+        }
+        if named && places.iter().any(|place| place.name == name && place.used) {
+            return Err("This was already used on this line".to_owned());
+        }
+        Err(format!("`{name}` was not on the model's own line"))
     }
 }
 

@@ -914,6 +914,11 @@ pub enum Answer {
         permission_id: PermissionId,
         answer: PermissionAnswer,
     },
+    /// The owner's answer to a grant request.
+    Grant {
+        grant_id: crate::protocol::GrantId,
+        decision: crate::protocol::GrantDecision,
+    },
 }
 
 /// Run a slash command for the person at this client. Its answer comes when the

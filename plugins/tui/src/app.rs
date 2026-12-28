@@ -15,9 +15,9 @@ use servo_agent_sdk::display_safe;
 use servo_agent_sdk::protocol::{MsgId, Routed};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
-    EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
-    QuestionId, QuestionReply, ReapOutcome, ReportedAgent, StartupQuestion, ToolCallDelta,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    EventPayload, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer,
+    PermissionId, QuestionId, QuestionReply, ReapOutcome, ReportedAgent, StartupQuestion,
+    ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
@@ -1092,6 +1092,8 @@ pub(crate) enum Action {
     ResolveQuestion(QuestionId, QuestionReply),
     /// Answer the permission question on screen.
     ResolvePermission(PermissionId, PermissionAnswer),
+    /// Answer the grant request on screen.
+    ResolveGrant(GrantId, GrantDecision),
     /// Move this session to the next permission mode.
     CyclePermissions,
     /// Stop every background job the session has running.
@@ -1132,6 +1134,7 @@ pub(crate) enum Front {
     Usage,
     Approval,
     Leaving,
+    Grant,
     Permission,
     Question,
     Agents,
@@ -2314,6 +2317,7 @@ impl App {
             if self.plugin_status.is_some()
                 || self.activity.is_some()
                 || !self.permissions.is_empty()
+                || !self.grants.is_empty()
             {
                 self.ticks = self.ticks.wrapping_add(1);
                 changed = true;
@@ -2411,6 +2415,7 @@ impl App {
             () if self.used.is_some() && self.leaving.is_none() => Front::Usage,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
+            () if !self.grants.is_empty() => Front::Grant,
             () if !self.permissions.is_empty() => Front::Permission,
             () if self.question.is_some() => Front::Question,
             () if self.agents.is_some() => Front::Agents,
@@ -2425,6 +2430,7 @@ impl App {
     fn standings(&mut self) -> impl Iterator<Item = (Front, &mut Standing)> {
         let Conversation {
             approval,
+            grants,
             permissions,
             question,
             ..
@@ -2444,6 +2450,10 @@ impl App {
             (
                 Front::Leaving,
                 self.leaving.as_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Grant,
+                grants.front_mut().map(|open| &mut open.standing),
             ),
             (
                 Front::Permission,
@@ -2477,6 +2487,7 @@ impl App {
             && self.used.is_none()
             && !self.force_stop
             && self.aside.is_none()
+            && self.grants.is_empty()
     }
 
     /// Nothing waits to be read, so what is read from now on was typed at what is on
@@ -2494,6 +2505,7 @@ impl App {
     /// Whether the session asks something, its agents included.
     pub(crate) fn asks(&self) -> bool {
         self.approval.is_some()
+            || !self.grants.is_empty()
             || !self.permissions.is_empty()
             || !self.agent_asks.is_empty()
             || self.question.is_some()
@@ -2637,7 +2649,7 @@ impl App {
     ///
     /// A box in the field's place takes it only over its own rows, since the
     /// transcript above is what a person reads to answer it. The wheel never moves
-    /// the choice of an approval or a permission question: a scroll nobody meant
+    /// the choice of an approval, a grant request or a permission question: a scroll nobody meant
     /// must not change what `Enter` grants. Nor does it move a box nobody has seen.
     fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
         let over_answer = self.answer_top.is_some_and(|top| row >= top);
@@ -2651,6 +2663,9 @@ impl App {
         }
         if let Some(leaving) = &mut self.leaving {
             return over_answer.then(|| leaving.wheel(down));
+        }
+        if !self.grants.is_empty() {
+            return over_answer.then_some(false);
         }
         if let Some(ask) = self.permissions.front() {
             let read = over_answer && ask.standing.seen();
@@ -2671,10 +2686,11 @@ impl App {
         let changed = self.conversation.apply(item);
         if covered && self.approval.is_none() {
             self.stand_leaving();
+            self.stand_grant();
         }
         // A job can ask while the pop-up that stops jobs is up. Left behind the box,
         // it would take the next `Enter` as its own.
-        if !self.permissions.is_empty() {
+        if !self.permissions.is_empty() || !self.grants.is_empty() {
             self.force_stop = false;
         }
         if let Some((work, ending)) = self.conversation.ended.take() {
@@ -2793,7 +2809,7 @@ impl App {
         if matches!(self.front(), Front::Cost | Front::Usage) {
             return;
         }
-        if self.approval.is_some() || self.leaving.is_some() {
+        if self.approval.is_some() || self.leaving.is_some() || !self.grants.is_empty() {
             return;
         }
         if !self.permissions.is_empty() {
@@ -2908,11 +2924,16 @@ impl App {
     }
 
     /// What the next line that was held asks for, once it can go. `idle` is whether the
-    /// session is at rest. Nothing goes while the person is leaving or a permission
-    /// question is up, which a job can raise on an idle session, and nothing at all once
-    /// the line ahead has ended without saying it went well: they all come back.
+    /// session is at rest. Nothing goes while the person is leaving, a grant request or
+    /// a permission question is up, which a job can raise on an idle session, and nothing
+    /// at all once the line ahead has ended without saying it went well: they all come
+    /// back.
     pub(crate) fn release(&mut self, idle: bool) -> Option<Action> {
-        if self.leave || self.leaving.is_some() || !self.permissions.is_empty() {
+        if self.leave
+            || self.leaving.is_some()
+            || !self.permissions.is_empty()
+            || !self.grants.is_empty()
+        {
             return None;
         }
         if self.waiting.stalled(idle) {
@@ -3351,6 +3372,7 @@ impl App {
         let covered = self.startup.is_some()
             || self.approval.is_some()
             || self.leaving.is_some()
+            || !self.grants.is_empty()
             || !self.permissions.is_empty()
             || self.question.is_some()
             || self.agents.is_some()
@@ -3552,6 +3574,7 @@ impl App {
         // A request nobody will answer, its resolution never having reached us.
         if self.approval.take().is_some() {
             self.stand_leaving();
+            self.stand_grant();
             self.stand_permission();
         }
         self.drop_call_permissions();
@@ -3718,10 +3741,14 @@ impl App {
                 Answer::Stop => self.quit = true,
                 Answer::Cancel => {
                     self.leaving = None;
+                    self.stand_grant();
                     self.stand_permission();
                 }
             }
             return Action::None;
+        }
+        if !self.grants.is_empty() {
+            return self.grant_key(&keymap, &key);
         }
         if !self.permissions.is_empty() {
             return self.permission_key(&keymap, &key);
@@ -4068,6 +4095,7 @@ impl App {
         let id = approval.id.clone();
         self.approval = None;
         self.stand_leaving();
+        self.stand_grant();
         self.show_next_question();
         Action::Resolve(id, decision)
     }
@@ -4910,6 +4938,7 @@ pub(crate) mod attaching;
 mod blocks;
 mod conversation;
 pub(crate) mod editing;
+pub(crate) mod grant;
 pub(crate) mod modal;
 mod older;
 pub(crate) use aim::Aimed;

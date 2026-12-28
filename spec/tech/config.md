@@ -962,8 +962,8 @@ Future domains, owned by existing roadmap slices, are:
   open, both maps from a site to `"allow"` or `"deny"`; and `canvas.panels.<name>`, `{ "sites": { "<site>": "allow" | "deny" },
   "sessions": "allow" | "deny" }`. Only the user's own config can allow, and a project can deny, through a new narrowing check,
   `DenyOnly` ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
-- **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and `sandbox.network.connect`, empty by
-  default ([executors](executors.md#listening-on-this-computer)).
+- **Local ports in the sandbox** (`F166`, experimental until released): the user-only lists `sandbox.network.listen` and
+  `sandbox.network.connect`, empty by default, each an array of ports from 1 to 65535 ([executors](executors.md#listening-on-this-computer)).
 - **TUI:** the user-only
   `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)) and the dedicated
   `~/.servo/keybinds.json` already ship (`F93`/`S299`, with the `/keybinds`

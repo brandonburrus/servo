@@ -68,6 +68,11 @@ pub(super) enum Item {
     },
     /// Something the owner allowed for this session.
     Answer(PermissionPattern),
+    /// A local port the owner allowed jobs to listen on.
+    Grant {
+        port: u16,
+        project: bool,
+    },
     ReadOnly,
     Review(ReviewedLine),
     /// A part of what the sandbox does.
@@ -238,6 +243,11 @@ impl Shown {
                 Item::Limit => {
                     let said = row.cells.first().map(|cell| cell.text.clone());
                     PagePart::field(row.text.clone(), said.unwrap_or_default())
+                }
+                Item::Grant { .. } => {
+                    let beside = row.cells.first().map_or("", |cell| cell.text.as_str());
+                    let gap = if beside.is_empty() { "" } else { "  " };
+                    PagePart::text(format!("{} {}{gap}{beside}", row.mark.text, row.text))
                 }
                 _ => {
                     let beside = row.cells.first().map_or("", |cell| cell.text.as_str());
@@ -511,6 +521,7 @@ impl Shown {
             self.files(posture);
             self.network(posture);
         }
+        self.grants(facts);
         let sandboxed = facts.posture.as_ref().is_some_and(|it| it.sandboxed);
         if let Some(reruns) = facts.reruns.as_ref().filter(|_| sandboxed) {
             let headless = match reruns.headless {
@@ -653,11 +664,54 @@ impl Shown {
         if !denied.is_empty() {
             sheet.extend(listed("Cannot reach", denied, "nothing"));
         }
+        if !network.listen.is_empty() {
+            let ports: Vec<String> = network.listen.iter().map(u16::to_string).collect();
+            sheet.extend(listed("Jobs may listen on", ports, "none"));
+        }
+        if !network.connect.is_empty() {
+            let ports: Vec<String> = network.connect.iter().map(u16::to_string).collect();
+            sheet.extend(listed("Commands may connect to", ports, "none"));
+        }
         if !sheet.is_empty() {
             sheet.push(PagePart::note(""));
         }
         sheet.push(PagePart::note(about));
         self.limit("Network", short, sheet);
+    }
+
+    fn grants(&mut self, facts: &Facts) {
+        let Some(report) = &facts.report else {
+            return;
+        };
+        let grants = &report.local_ports;
+        for (port, project) in grants
+            .session
+            .iter()
+            .map(|port| (*port, false))
+            .chain(grants.project.iter().map(|port| (*port, true)))
+        {
+            let scope = if project { "project" } else { "session" };
+            let row = BrowserRow::new(format!("port {port}"), BrowserCell::default(), vec![0])
+                .with_id(format!("grant {scope} {port}"))
+                .with_cells(vec![BrowserCell::new(
+                    format!("allowed for this {scope}"),
+                    Role::Dim,
+                )])
+                .with_actions(vec![PageAction::new(
+                    action::CHANGE,
+                    Some(PageKey::Enter),
+                    "Forget",
+                )])
+                .with_within(Some(Self::part(Part::Sandbox)));
+            let sheet = vec![
+                PagePart::text(format!("Jobs may listen on port {port}.")),
+                PagePart::note(format!(
+                    "You allowed this for the {scope}. Taking it back means the next job that \
+                     names the port is asked about."
+                )),
+            ];
+            self.add(row, Item::Grant { port, project }, sheet);
+        }
     }
 }
 

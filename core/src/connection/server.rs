@@ -1056,6 +1056,9 @@ impl Served {
                             permission_id,
                             answer,
                         } => permission::answer(shared, link, permission_id, answer).await?,
+                        Answer::Grant { grant_id, decision } => {
+                            session.resolve_grant(&grant_id, decision).await?
+                        }
                         _ => return Err(Error::Invalid("that answers nothing".to_owned())),
                     }
                     Ok(EmptyResult::new())
