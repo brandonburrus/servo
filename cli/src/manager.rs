@@ -424,8 +424,7 @@ impl Manager {
     /// search that is cut short has the next start make it.
     fn finish_search(&self) {
         if let Some(search) = self.search().take() {
-            let thread = thread::Builder::new().name("servo-trust-search".to_owned());
-            let _ = thread.spawn(move || search.finish());
+            finish_apart(search);
         }
     }
 
@@ -541,7 +540,7 @@ impl Manager {
     /// Decide what the project of `dir` may bring to a session there. It changes nothing for
     /// the surface, whose own project is settled by [`Manager::settle_project`].
     fn settle_elsewhere(&self, dir: &Path) -> std::result::Result<StartupStep, Fail> {
-        let Err(question) = self.projects().settle(dir)? else {
+        let Some(question) = self.projects().settle(dir)? else {
             self.asks(None);
             return Ok(StartupStep::ready(StartupAnswer::proceed()));
         };
