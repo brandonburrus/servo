@@ -96,6 +96,60 @@
       ],
       "type": "object"
     },
+    "AgentBlock": {
+      "description": "The answer of a [`BlockKind::Agent`].",
+      "properties": {
+        "agent": {
+          "description": "Its number, such as `2`.",
+          "type": "string"
+        },
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it ended."
+        },
+        "label": {
+          "description": "What it is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its session. Absent for one that failed before it had any."
+        },
+        "took_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "markdown"
+      ],
+      "type": "object"
+    },
     "AgentClosed": {
       "description": "The session of an agent this client has open closed, and no more of its events\nfollow. An agent that is put back to work is opened again.",
       "properties": {
@@ -865,6 +919,29 @@
       ],
       "type": "object"
     },
+    "AttachedFile": {
+      "description": "A file that was sent with a message.",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef",
+          "description": "Where its bytes are kept."
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "media_type",
+        "blob"
+      ],
+      "type": "object"
+    },
     "AttachmentId": {
       "description": "Names a file a client uploaded and has not sent yet.",
       "type": "string"
@@ -872,6 +949,366 @@
     "BlobRef": {
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
+    },
+    "Block": {
+      "description": "One thing in the conversation.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/UserBlock",
+          "description": "What the owner sent.",
+          "properties": {
+            "kind": {
+              "const": "user",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/OutsideBlock",
+          "description": "What came from somewhere else, such as an issue. It is not the owner speaking.",
+          "properties": {
+            "kind": {
+              "const": "outside",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SkillBlock",
+          "description": "A skill that the model loaded.",
+          "properties": {
+            "kind": {
+              "const": "skill",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/ReplyBlock",
+          "properties": {
+            "kind": {
+              "const": "reply",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/ThoughtBlock",
+          "properties": {
+            "kind": {
+              "const": "thought",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CommandBlock",
+          "description": "A command that the model ran.",
+          "properties": {
+            "kind": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CommandBlock",
+          "description": "A command that the owner ran with `!`.",
+          "properties": {
+            "kind": {
+              "const": "shell",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AgentBlock",
+          "description": "What an agent answered.",
+          "properties": {
+            "kind": {
+              "const": "agent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/HookBlock",
+          "description": "What a hook had the model read.",
+          "properties": {
+            "kind": {
+              "const": "hook",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/QuestionBlock",
+          "properties": {
+            "kind": {
+              "const": "question",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/PermissionBlock",
+          "properties": {
+            "kind": {
+              "const": "permission",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SandboxBlock",
+          "description": "A question about a command that the sandbox stopped.",
+          "properties": {
+            "kind": {
+              "const": "sandbox",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/NoteBlock",
+          "properties": {
+            "kind": {
+              "const": "note",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/WarningBlock",
+          "properties": {
+            "kind": {
+              "const": "warning",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/FailureBlock",
+          "properties": {
+            "kind": {
+              "const": "failure",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/TurnEndBlock",
+          "properties": {
+            "kind": {
+              "const": "turn_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind that this build does not know. [`Block::text`] says what it is.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "at": {
+          "description": "When it began, as the log has it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "counts": {
+          "$ref": "#/$defs/Counts",
+          "description": "What it adds to the line that stands for folded blocks."
+        },
+        "folds": {
+          "description": "Whether it may be folded together with its neighbors that say so too.",
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/BlockId"
+        },
+        "order": {
+          "description": "Where it stands. It never changes, and numbers can have gaps.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seqs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The events of the log that it was made from."
+        },
+        "state": {
+          "$ref": "#/$defs/BlockState"
+        },
+        "text": {
+          "description": "A plain line that says what it is, for a surface that does not know its kind.",
+          "type": "string"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The turn it is part of. Absent for what happened between turns."
+        }
+      },
+      "required": [
+        "id",
+        "order",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
+    "BlockId": {
+      "description": "Which block it is: the seq of the event that starts it and its place, as <seq>.<place>",
+      "type": "string"
+    },
+    "BlockPage": {
+      "description": "Blocks that follow each other, oldest first.",
+      "properties": {
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
+        },
+        "newer": {
+          "default": false,
+          "description": "Whether there are blocks after these.",
+          "type": "boolean"
+        },
+        "older": {
+          "default": false,
+          "description": "Whether there are blocks before these.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "BlockPart": {
+      "description": "The part of a block that something is added to.",
+      "oneOf": [
+        {
+          "const": "markdown",
+          "description": "`markdown` of a reply or a thought.",
+          "type": "string"
+        },
+        {
+          "const": "command",
+          "description": "`command` of a command.",
+          "type": "string"
+        },
+        {
+          "const": "output",
+          "description": "`output.end` of a command, which [`CommandOutput::bytes`] counts too.",
+          "type": "string"
+        }
+      ]
+    },
+    "BlockState": {
+      "oneOf": [
+        {
+          "enum": [
+            "done"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "live",
+          "description": "It is being written, runs, or waits for an answer.",
+          "type": "string"
+        }
+      ]
     },
     "Browser": {
       "description": "What a [`PageContent::Browser`](crate::PageContent::Browser) lists.\n\nRows are named by their place in `rows` everywhere: in [`BrowserRow::under`], in\n[`BrowserRow::within`], in a link, and to [`BrowserSource`].",
@@ -1678,6 +2115,114 @@
       ],
       "type": "object"
     },
+    "CommandBlock": {
+      "description": "A [`BlockKind::Command`] or a [`BlockKind::Shell`].",
+      "properties": {
+        "call_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its call, once the model has named it."
+        },
+        "command": {
+          "type": "string"
+        },
+        "description": {
+          "description": "What the model says that it is for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "description": "The folder it leaves its shell in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The background job that it goes on as.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandOutput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Problem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it did not run."
+        },
+        "ran": {
+          "$ref": "#/$defs/CommandState"
+        },
+        "servo": {
+          "description": "The first of the Servo commands that it ran, such as those of an MCP server.",
+          "items": {
+            "$ref": "#/$defs/ServoCommand"
+          },
+          "type": "array"
+        },
+        "shell": {
+          "description": "The named shell it runs in, when that is not the usual one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "took_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command",
+        "ran"
+      ],
+      "type": "object"
+    },
     "CommandDoc": {
       "description": "One command as `/help` reads it.\n\nIt is the command's own answers gathered once, because a listing is written\nfrom the list the loop routes against: a command that exists is a command that\nis described, in the one place both are read from.\n\nA frontend builds one with [`CommandDoc::new`] and the `with_*` methods, not as\na struct literal: the struct is `#[non_exhaustive]` so that a field added later,\nas `kind` was, does not stop a frontend from compiling.",
       "properties": {
@@ -1825,6 +2370,86 @@
         }
       ]
     },
+    "CommandOutput": {
+      "description": "What a command printed: all of it, or its first and last part.",
+      "properties": {
+        "binary": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end": {
+          "description": "The end of it, or all.",
+          "type": "string"
+        },
+        "lines": {
+          "description": "How many lines it has, once it is complete.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "more": {
+          "description": "Whether anything is missing between the two, or before `end`.",
+          "type": "boolean"
+        },
+        "start": {
+          "description": "How it began. Absent when `end` has all of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "end",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "CommandState": {
+      "description": "How far a command is, or how it ended.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "ok",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "writing",
+          "description": "The model is still writing it.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "It waits for a command before it, or for whoever decides whether it may run.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "It was interrupted.",
+          "type": "string"
+        },
+        {
+          "const": "refused",
+          "description": "A person, an entry of the config, or a plugin did not let it run.",
+          "type": "string"
+        },
+        {
+          "const": "job",
+          "description": "It goes on as a background job.",
+          "type": "string"
+        }
+      ]
+    },
     "Complete": {
       "description": "Ask for the ways to finish what the person at this client types. It changes nothing,\nso a client asks again as they go on typing, and reads only the last answer.\n\nWhat [`State`] says already is not asked for: the commands and the skills there are.",
       "oneOf": [
@@ -1837,6 +2462,24 @@
             },
             "typed": {
               "description": "What was typed after the `@`, without the quotes around it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "typed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What the project numbers: see\n[`SessionOps::complete_reference`](crate::SessionOps::complete_reference).",
+          "properties": {
+            "kind": {
+              "const": "reference",
+              "type": "string"
+            },
+            "typed": {
+              "description": "The digits typed after the `#`.",
               "type": "string"
             }
           },
@@ -1896,8 +2539,19 @@
             "null"
           ]
         },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the issue or the pull request it names stands, for the color of its number."
+        },
         "value": {
-          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file.",
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
           "type": "string"
         }
       },
@@ -1919,6 +2573,17 @@
     "Completions": {
       "description": "The ways to finish what a person types, best first.",
       "properties": {
+        "absent": {
+          "description": "Whether there is nothing here that could be named like that, so that no list opens.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why nobody can say what there is, for the list to show in place of rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reading": {
           "description": "Whether the files or a server are still being read, so that asking again can find more.",
           "type": "boolean"
@@ -2108,6 +2773,55 @@
             "integer",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "Counts": {
+      "description": "What a block adds to the line that stands for folded blocks. What is left out is 0.",
+      "properties": {
+        "agents_finished": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agents_started": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "commands": {
+          "description": "Commands that none of the others count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "jobs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mcp_calls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "questions": {
+          "description": "Questions that a command asked the owner.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skills": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thought_ms": {
+          "description": "Time spent thinking.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -5184,6 +5898,22 @@
       },
       "type": "object"
     },
+    "FailureBlock": {
+      "description": "What to do about the failure that [`Block::text`] has.",
+      "properties": {
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryable": {
+          "description": "Whether the same message can go through when it is sent again as it is.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "FileDiff": {
       "description": "How one file differs.",
       "oneOf": [
@@ -5698,6 +6428,38 @@
       ],
       "type": "object"
     },
+    "GithubState": {
+      "description": "How an issue or a pull request stands on GitHub.",
+      "oneOf": [
+        {
+          "enum": [
+            "open",
+            "merged"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "draft",
+          "description": "A pull request that is not ready for review.",
+          "type": "string"
+        },
+        {
+          "const": "closed",
+          "description": "A pull request that was closed and not merged.",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "An issue that was closed because it is done.",
+          "type": "string"
+        },
+        {
+          "const": "not_planned",
+          "description": "An issue that was closed for another reason.",
+          "type": "string"
+        }
+      ]
+    },
     "GuardState": {
       "description": "What confines the session's commands, and who approves an exception.",
       "properties": {
@@ -5915,6 +6677,28 @@
       "required": [
         "events",
         "more"
+      ],
+      "type": "object"
+    },
+    "HookBlock": {
+      "description": "The text of a [`BlockKind::Hook`].",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What a person knows it by, such as the name of its script.",
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/HookPoint",
+          "description": "The point it ran at. At `pre_turn_end`, it kept the turn going."
+        }
+      },
+      "required": [
+        "name",
+        "point",
+        "message"
       ],
       "type": "object"
     },
@@ -6375,6 +7159,30 @@
       "description": "Identifies a message in the transcript.",
       "type": "string"
     },
+    "NamedFile": {
+      "description": "A file that a message names.",
+      "properties": {
+        "lines": {
+          "description": "How many lines of it were sent. 0 when only its name was.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
     "NetworkGrant": {
       "description": "Network access added to one run.",
       "oneOf": [
@@ -6464,6 +7272,49 @@
           "description": "Whether it gets a worktree of its own."
         }
       },
+      "type": "object"
+    },
+    "NoteAbout": {
+      "oneOf": [
+        {
+          "enum": [
+            "model",
+            "effort",
+            "mode",
+            "name",
+            "compaction"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "wake",
+          "description": "The session started to work by itself, such as after a job ended.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Anything else, and what this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "NoteBlock": {
+      "description": "A line about the session itself, which [`Block::text`] has.",
+      "properties": {
+        "about": {
+          "$ref": "#/$defs/NoteAbout"
+        },
+        "models": {
+          "description": "The models that the line names, as `provider/model`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "about"
+      ],
       "type": "object"
     },
     "Notifications": {
@@ -6803,6 +7654,52 @@
         "plugin",
         "kind",
         "data"
+      ],
+      "type": "object"
+    },
+    "OutsideBlock": {
+      "description": "The text of a [`BlockKind::Outside`].",
+      "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachedFile"
+          },
+          "type": "array"
+        },
+        "from": {
+          "description": "Where it came from, as whoever sent it says.",
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "msg_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MsgId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queue_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "from",
+        "message"
       ],
       "type": "object"
     },
@@ -7481,6 +8378,96 @@
           "type": "object"
         }
       ]
+    },
+    "PermissionBlock": {
+      "description": "The line that a [`BlockKind::Permission`] asks about.",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionDecision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while it waits, and when it was dropped with its turn."
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/PermissionItem"
+          },
+          "type": "array"
+        },
+        "line": {
+          "type": "string"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/PermissionId"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rerun": {
+          "description": "Whether it asks to run the whole command again.",
+          "type": "boolean"
+        },
+        "shell": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingShell"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unreadable": {
+          "description": "Why the line could not be read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "permission_id",
+        "line"
+      ],
+      "type": "object"
     },
     "PermissionCause": {
       "description": "Why an item was decided the way it was.",
@@ -8215,6 +9202,24 @@
       ],
       "type": "object"
     },
+    "Problem": {
+      "description": "What went wrong, and what to do about it.",
+      "properties": {
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
     "Progress": {
       "description": "Show what the slash command that is running is busy with.\n\nThe line stands until a [`Print`] with the same `notice` or a warning takes its\nplace, and no longer than the command: the answer to [`RunSlash`] ends it.",
       "properties": {
@@ -8494,6 +9499,55 @@
     "ProviderOpaque": {
       "description": "Provider-owned metadata attached to one message block.\n\nThe harness never interprets it: a provider stores whatever its dialect\nneeds to carry a block back on a later request, such as a thinking\nsignature or an encrypted reasoning item, and returns it unchanged. It is\npart of the log because a resumed session must be able to replay the same\nbytes the live one sent."
     },
+    "QuestionBlock": {
+      "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
+      "properties": {
+        "allow_blank": {
+          "type": "boolean"
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while it waits."
+        },
+        "question": {
+          "type": "string"
+        },
+        "question_id": {
+          "$ref": "#/$defs/QuestionId"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "question_id",
+        "call_id",
+        "question"
+      ],
+      "type": "object"
+    },
     "QuestionId": {
       "description": "Identifies one question from the model, separate from an approval.",
       "type": "string"
@@ -8669,6 +9723,52 @@
         "start",
         "end"
       ],
+      "type": "object"
+    },
+    "ReadBlocks": {
+      "description": "Which blocks to read, as it is asked for: the newest, or those beside the one block that is\nnamed.",
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "around": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `seq` of an event will do here as well."
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "description": "About how many, or [`VIEW_LIMIT`].",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ReadChangeViews": {
@@ -8976,6 +10076,25 @@
       ],
       "type": "object"
     },
+    "ReplyBlock": {
+      "description": "The words of a [`BlockKind::Reply`].",
+      "properties": {
+        "cut": {
+          "description": "How it ended when that was not the ordinary way: `interrupted`, or what the provider\nsays, such as `length`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "markdown": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "markdown"
+      ],
+      "type": "object"
+    },
     "ReportedAgent": {
       "description": "One agent named by a message that carried its answer.",
       "properties": {
@@ -9253,6 +10372,21 @@
           "type": "string"
         },
         {
+          "const": "github_open",
+          "description": "What is open on GitHub: the number of an issue or a pull request.",
+          "type": "string"
+        },
+        {
+          "const": "github_merged",
+          "description": "What is merged on GitHub, or closed because it is done.",
+          "type": "string"
+        },
+        {
+          "const": "github_closed",
+          "description": "A pull request that was closed on GitHub and not merged.",
+          "type": "string"
+        },
+        {
           "const": "shell",
           "description": "The field in shell mode, and the control that runs a `!` command.",
           "type": "string"
@@ -9362,6 +10496,47 @@
         "turn",
         "queued",
         "jobs"
+      ],
+      "type": "object"
+    },
+    "SandboxBlock": {
+      "description": "What a [`BlockKind::Sandbox`] asks about.",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalDecision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while it waits, and when it was dropped with its turn."
+        },
+        "approval_id": {
+          "$ref": "#/$defs/ApprovalId"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call_id": {
+          "$ref": "#/$defs/CallId"
+        },
+        "detail": {
+          "$ref": "#/$defs/Escalation"
+        }
+      },
+      "required": [
+        "approval_id",
+        "call_id",
+        "detail"
       ],
       "type": "object"
     },
@@ -9526,6 +10701,26 @@
       ],
       "type": "object"
     },
+    "Seqs": {
+      "description": "The first and the last event that a block was made from.",
+      "properties": {
+        "first": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
     "ServedBy": {
       "description": "What the endpoint says served a reply, which can differ from what was asked\nfor: a gateway may route a request to another model, and a dated snapshot\nanswers to an alias.",
       "properties": {
@@ -9559,6 +10754,26 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ServoCommand": {
+      "description": "A command that Servo itself has, which a command of the model ran.",
+      "properties": {
+        "action": {
+          "description": "Its first word, such as `start`, or the tool of the MCP server.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name, such as `job`. That of an MCP server starts with `mcp-`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
       "type": "object"
     },
     "SessionId": {
@@ -9872,6 +11087,17 @@
       },
       "required": [
         "cells"
+      ],
+      "type": "object"
+    },
+    "SkillBlock": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -10939,6 +12165,34 @@
         }
       ]
     },
+    "ThoughtBlock": {
+      "properties": {
+        "markdown": {
+          "type": "string"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "took_ms": {
+          "description": "How long the model thought. Of several thoughts in one reply, the first has the time\nof all.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "markdown"
+      ],
+      "type": "object"
+    },
     "ToolCall": {
       "description": "A tool call the assistant made, with its arguments unparsed on purpose: a\nparse failure is reported back to the model instead of failing the turn.",
       "properties": {
@@ -11065,6 +12319,55 @@
       },
       "required": [
         "turn_id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "TurnEndBlock": {
+      "description": "How a turn ended.",
+      "properties": {
+        "input_tokens": {
+          "description": "The tokens of all its requests together.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "messages": {
+          "description": "The messages that it read. What they cost is in the session's spending.",
+          "items": {
+            "$ref": "#/$defs/MsgId"
+          },
+          "type": "array"
+        },
+        "output_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/TurnReason"
+        },
+        "stopped_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoppedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The plugin that ended it."
+        },
+        "took_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
         "reason"
       ],
       "type": "object"
@@ -11201,6 +12504,184 @@
       ],
       "type": "object"
     },
+    "UserBlock": {
+      "description": "The message of a [`BlockKind::User`].",
+      "properties": {
+        "agents": {
+          "description": "The agents that it names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachedFile"
+          },
+          "type": "array"
+        },
+        "files": {
+          "description": "The files that the message names, in the order it names them.",
+          "items": {
+            "$ref": "#/$defs/NamedFile"
+          },
+          "type": "array"
+        },
+        "message": {
+          "description": "What they wrote, without what the session added to it.",
+          "type": "string"
+        },
+        "msg_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MsgId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queue_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it was called while it waited."
+        },
+        "skills": {
+          "description": "The skills that it loaded, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "steered": {
+          "description": "Whether a turn that was running already read it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "ViewMoment": {
+      "description": "The conversation at one moment.",
+      "properties": {
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
+        },
+        "newer": {
+          "default": false,
+          "description": "Whether there are blocks after these.",
+          "type": "boolean"
+        },
+        "older": {
+          "default": false,
+          "description": "Whether there are blocks before these.",
+          "type": "boolean"
+        },
+        "position": {
+          "description": "The `seq` of the last event in the log.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "queue": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/QueuedInput"
+          },
+          "type": "array"
+        },
+        "unsent": {
+          "description": "Those that wait for a person to send them.",
+          "items": {
+            "$ref": "#/$defs/UnsentInput"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "blocks",
+        "position"
+      ],
+      "type": "object"
+    },
+    "ViewOpen": {
+      "description": "Give the conversation as [blocks](crate::view), and every change to it from there on. It is\napart from [`Open`], which gives the events that they are made from: a client asks for the\none or the other. [`ReadBlocks`] reads the blocks that are not in the answer.",
+      "properties": {
+        "limit": {
+          "description": "About how many of the newest blocks, or [`VIEW_LIMIT`](crate::view::VIEW_LIMIT).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ViewQueue": {
+      "description": "The messages that wait. None of them is a block until a turn reads it.",
+      "properties": {
+        "queue": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/QueuedInput"
+          },
+          "type": "array"
+        },
+        "unsent": {
+          "description": "Those that wait for a person to send them.",
+          "items": {
+            "$ref": "#/$defs/UnsentInput"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ViewRemoved": {
+      "description": "A block is not part of the conversation after all, such as a reply that is asked for\nagain.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/BlockId"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ViewText": {
+      "description": "More of a block that is still being written: `add` goes at the end of `part`.",
+      "properties": {
+        "add": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/BlockId"
+        },
+        "part": {
+          "$ref": "#/$defs/BlockPart"
+        }
+      },
+      "required": [
+        "id",
+        "part",
+        "add"
+      ],
+      "type": "object"
+    },
     "WakeTrigger": {
       "additionalProperties": true,
       "description": "What caused the harness to activate an agent turn by itself.\n\nA developer message carries the instruction the model receives; this names\nthe event for the transcript, which says why the harness spoke without\nrepeating the model-facing prompt.",
@@ -11243,6 +12724,24 @@
         "message",
         "hint"
       ],
+      "type": "object"
+    },
+    "WarningBlock": {
+      "description": "What to do about the warning that [`Block::text`] has.",
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "Welcome": {
@@ -11779,6 +13278,42 @@
     "ui.warn": {
       "params": {
         "$ref": "#/$defs/WarnParams"
+      }
+    },
+    "view.block": {
+      "params": {
+        "$ref": "#/$defs/Block"
+      }
+    },
+    "view.history": {
+      "params": {
+        "$ref": "#/$defs/ReadBlocks"
+      },
+      "reply": {
+        "$ref": "#/$defs/BlockPage"
+      }
+    },
+    "view.open": {
+      "params": {
+        "$ref": "#/$defs/ViewOpen"
+      },
+      "reply": {
+        "$ref": "#/$defs/ViewMoment"
+      }
+    },
+    "view.queue": {
+      "params": {
+        "$ref": "#/$defs/ViewQueue"
+      }
+    },
+    "view.removed": {
+      "params": {
+        "$ref": "#/$defs/ViewRemoved"
+      }
+    },
+    "view.text": {
+      "params": {
+        "$ref": "#/$defs/ViewText"
       }
     }
   },

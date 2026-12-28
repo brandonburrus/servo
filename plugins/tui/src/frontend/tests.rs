@@ -2862,6 +2862,8 @@ pub(super) fn attended_on<'a>(
         offers: Offers::default(),
         reading: super::Reading::default(),
         files: Asking::default(),
+        numbers: Asking::default(),
+        resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
         leaving: None,

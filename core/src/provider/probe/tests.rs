@@ -275,3 +275,28 @@ fn running_out_of_room_is_an_acceptance() {
     )));
     assert!(!ran_out_of_room(&error("max_tokens is not supported")));
 }
+
+/// Every request that the endpoint took is billed, and no session has them.
+#[tokio::test]
+async fn what_a_probe_used_is_kept_outside_of_any_session() {
+    let setup = Setup::new(
+        json!({}),
+        vec![("\"max\"", 400, "reasoning_effort must be low or high")],
+    );
+    let report = setup.probe().await.run().await.expect("runs");
+    assert_eq!(report.unkept, None);
+    let home = setup.sources.servo_home().expect("a home");
+    let [usage] = servo_agent_sdk::kept::read(&home)
+        .expect("it reads")
+        .usage
+        .try_into()
+        .expect("one line");
+    assert_eq!((&usage.session, &usage.folder), (&None, &None));
+    assert_eq!(usage.requests.len(), setup.asked().len() - 1);
+    for request in &usage.requests {
+        assert_eq!(request.purpose.as_deref(), Some("probe"));
+        assert!(request.estimated && request.turn.is_none());
+        let used = request.usage.expect("an estimate");
+        assert!(used.input_tokens > 0, "{used:?}");
+    }
+}

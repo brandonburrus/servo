@@ -236,6 +236,7 @@ fn a_misspelled_key_is_flagged_in_every_known_block() {
         "skills",
         "agents",
         "agents/limits",
+        "github",
         "mcp",
         "mcp/servers/local",
         "mcp/servers/local/env/TOKEN",

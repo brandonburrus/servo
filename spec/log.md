@@ -5,6 +5,14 @@
 - Interoperability with other tools' files, by owner decision: [context files](tech/extensions.md) read the Servo home's `AGENTS.md` and `CONTEXT.md` ([ADR-0125](adr/0125-user-level-context-files.md), `F195`), config reads `~/.agents/servo.json` below `~/.servo/config.json` ([ADR-0126](adr/0126-shared-user-config.md), `F199`), and the project root's `.mcp.json` feeds MCP servers below Servo config ([ADR-0127](adr/0127-project-mcp-json-interoperability.md), `F196`). Servo never writes `.mcp.json`, skips what it cannot run there, and needs an exact-definition approval for each server. The sandbox protects `~/.agents/servo.json` as it does the Servo home's config.
 - Terminal and CLI feedback: human-facing paths show `~` while `--json` and model-facing text stay absolute (`F200`), the title row's branch is reread after a `!` shell line and while idle (`F201`), macOS key caps use Apple symbols in `/keybinds`, its messages, and the status hints (`F202`), the Mac app draws shortcuts as `⌘K` rather than `Cmd+K` (`S948`), and the prompt field is designed to highlight Markdown after a mock (`F203`). The first agent-mention note in a conversation preloads the `agent start` help (`F197`).
 - `agent run` is removed by owner decision ([ADR-0128](adr/0128-no-agent-run.md), `F198`): `agent start` is the only way the model starts an agent, and answers arrive as messages. The earlier decision to keep it is reversed.
+- [The conversation as blocks](tech/rpc.md#the-conversation-as-blocks) (part of `S718`) is built for apps: live with `session.view.open`, page by page with
+  `session.view.history`, and from the log with `sessions.read`. The spec now has the kinds `outside`, `hook`, and `agent`, the messages
+  `view.removed` and `view.queue`, and how an ID is made. The terminal still makes its own.
+- The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
+  percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
+- What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
+  [ADR-0116](adr/0116-usage-outlives-its-session.md)), as does a `--no-session` run and a provider probe. `usage/kept.jsonl` has the counts and
+  nothing that was said. The owner approved the lines that say so.
 - A multi-select question marks its choices with the `✓` and `○` of a [task list](DESIGN.md) in place of `[x]` and `[ ]`, as the owner asked.
 - [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
   messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
@@ -12,6 +20,10 @@
 
 ## 2026-12-27
 
+- `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
+  into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
+  `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
+  A number has GitHub's color for how it stands, from three new theme roles, and `Enter` takes one that is typed to its end before it sends, both by owner decision.
 - [Auto-merge](tech/auto-merge.md) (`F59`) has a design ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)): `/auto-merge` fixes checks, conflicts, and comments as the owner
   set it, and merges never, after a question, or by itself. The owner chose the settings and the command, and that the model hears of what is left to them with their next message. `auto` still asks after Servo resolved a person's comment. It is built in
   three parts, the first of which only shows how the pull requests stand. The owner approved it with its mock. GitHub's sign-in also reads checks and logs.

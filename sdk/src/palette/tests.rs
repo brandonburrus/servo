@@ -50,6 +50,12 @@ fn every_role_holds_its_contrast_wherever_it_is_drawn() {
             (Role::Heading, band),
             (Role::Prose, selected),
             (Role::Dim, selected),
+            (Role::GithubOpen, band),
+            (Role::GithubMerged, band),
+            (Role::GithubClosed, band),
+            (Role::GithubOpen, selected),
+            (Role::GithubMerged, selected),
+            (Role::GithubClosed, selected),
             (Role::Steer, page),
             (Role::Alert, page),
             (Role::Warn, page),
@@ -57,7 +63,14 @@ fn every_role_holds_its_contrast_wherever_it_is_drawn() {
             (Role::Dim, page),
         ] {
             let ratio = contrast(exact(&theme, role), behind);
-            let floor = if role == Role::Faint { 3.0 } else { 4.4 };
+            let github = [Role::GithubOpen, Role::GithubMerged, Role::GithubClosed];
+            let floor = match role {
+                Role::Faint => 3.0,
+                // These are GitHub's own colors, to be known by, and what is at the right
+                // of the row says the same in words.
+                role if github.contains(&role) && behind == selected => 4.0,
+                _ => 4.4,
+            };
             assert!(
                 ratio >= floor,
                 "{name} {role:?} is {ratio:.2}:1 on {behind:?}"

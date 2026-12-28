@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: GitHub references
-description: "The planned github plugin: composer #<number> references resolved through gh, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it."
+description: "The github plugin: composer #<number> references resolved through gh, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it."
 tags: [spec, tech, plugins, security, github]
 status: draft
 generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 # GitHub references
 
-**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Everything but signing in and pull requests by branch (`S882`) is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F95`) · **Decisions**: [ADR-0099](../adr/0099-github-references-resolve-through-gh.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 A GitHub reference names a repository issue or pull request by its number: `#123` typed in
@@ -77,7 +77,7 @@ finding a repository is not an error and warns nothing.
    starting or ending with `.` or `-`, at most 253 characters. The owner and name follow the
    same grammar as `github.repo` (below).
 4. **A host is a GitHub host when it is `github.com`, or `gh auth status --hostname <host>
-   --json hosts --no-refresh` reports a signed-in account for it.** That check runs beside
+   --json hosts` reports a signed-in account for it.** That check runs beside
    the loop once for a session, on the first completion or send, and is never part of a
    prompt render. A host that fails it leaves the plugin inactive for the session: the list
    closes and a sent `#123` stays plain words with no warning.
@@ -107,6 +107,8 @@ finding a repository is not an error and warns nothing.
   host's.
 
 ## Signing in
+
+**Not built** (`S882`). Until it is, every request is `gh`'s.
 
 Not everybody has `gh`, so the owner can sign in to GitHub from the [Mac
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
@@ -170,21 +172,43 @@ reference in the middle of a line or a second one opens the list for its own wor
   updated first within each, at most 100 open and 100 closed. It reads them with two `gh api`
   requests, `repos/<owner>/<name>/issues` with `state=open` and `state=closed`,
   `sort=updated`, `direction=desc`, and `per_page=100`, keeping only each one's number,
-  title, state, and whether it is a pull request. The answer is cached 5 minutes in memory
-  for the session, however many surfaces ask, and never on disk.
-- **A row** reads `#123: Crash on startup` with the kind at the right edge: `issue` or `PR`,
-  with `closed` in front of a closed one (`closed issue`). The list's five rows show open
+  title, [state](#how-it-stands), and whether it is a pull request. The answer is cached 5 minutes in memory
+  for the session, however many surfaces ask, and never on disk. A read has 10 seconds. One that failed is tried again by
+  the first question after 15 seconds, so that a sign-in is soon noticed.
+- **A row** reads `#123: Crash on startup`, its number in the color of [how it stands](#how-it-stands), with the kind at the right edge: `issue` or `PR`,
+  with `draft`, `merged`, or `closed` in front (`closed issue`). The list's five rows show open
   rows before closed ones whatever their recency. The digits typed filter by number prefix;
-  a prefix with no match leaves the list's one row saying no issue or PR matches.
-- **Taking a row** replaces the token with `#123` and closes the list.
-- **While the first read runs** the list's one row reads `reading issues and PRs`, and the
+  a number that is typed whole comes first, and a prefix with no match leaves the list's one row saying no issue or PR matches.
+- **A number typed whole stays in the list**, so `Enter` takes it and the next `Enter` sends the line. Until it is known whether there is such a one,
+  it is a row as typed that says `Fetching from GitHub...` with a turning wedge.
+- **Taking a row** replaces the token with `#123` and a space, unless whitespace follows it already, and closes the list, as taking a file does.
+- **While the first read runs** the list's one row reads `Fetching from GitHub...` with a turning wedge, and the
   field keeps taking keys. A failed read puts its reason on that row — one of the fixed
   lines under [Resolving when the turn starts](#resolving-when-the-turn-starts) — and `Enter` still sends the line as
   typed.
-- **A number outside the cached pages** is not offered but still resolves: a
-  reference is looked up by its number, not by what the list holds.
+- **A number outside the cached pages** is looked up by itself, with the request that [resolves](#resolving-when-the-turn-starts) one but without its text, once it
+  has stood for 300 ms, so that the first digits of a longer number are not asked about. The answer is kept as the list is, for 5 minutes, and a
+  failed one for 15 seconds. One that does not exist is not offered. The surface asks for each number in the field that it does not know, one after the other, so one that was recalled
+  has its color too.
+
+### How it stands
+
+| State | When | Color |
+|---|---|---|
+| `open` | An open issue or pull request | Green |
+| `draft` | An open pull request that is a draft | Grey |
+| `merged` | A merged pull request | Purple |
+| `closed` | A pull request that was closed and not merged | Red |
+| `completed` | An issue that was closed as done, or without a reason | Purple |
+| `not_planned` | An issue that was closed for any other reason | Grey |
+
+The colors are GitHub's, by owner decision, and [the design](../DESIGN.md) has their roles. They are on the number alone: in the field, in the list, in the
+turn, and in the row under it. In the field a number has the color of a mention until its state is known. A turn keeps the state its message was sent
+with, also when it is opened again. Auto-merge uses the same roles.
 
 ### Pull requests by branch
+
+**Not built** (`S882`).
 
 For the [Mac app](mac-app.md#pull-requests). The plugin reads `repos/<owner>/<name>/pulls` with `state=all`,
 `sort=updated`, `direction=desc`, and `per_page=100`, under the rules of the completion list: from the host, for a trusted
@@ -243,18 +267,19 @@ count after the last block. On a line with an inline skill, the same tail follow
 ```
 fix the crash in #123 and the retry in #45
 
-<github-reference kind="issue" number="123" url="https://github.com/acme/api/issues/123" title="Crash on startup">
+<github-reference kind="issue" number="123" state="open" url="https://github.com/acme/api/issues/123" title="Crash on startup">
 The app exits at startup when ...
 </github-reference>
 
-<github-reference kind="pull_request" number="45" url="https://github.com/acme/api/pull/45" title="Add retry"/>
+<github-reference kind="pull_request" number="45" state="merged" url="https://github.com/acme/api/pull/45" title="Add retry"/>
 ```
 
-- **Attributes**: `kind` is `issue` or `pull_request`, `number` is the number, `url` is the
+- **Attributes**: `kind` is `issue` or `pull_request`, `number` is the number, `state` is
+  [how it stands](#how-it-stands), `url` is the
   issue or PR's `html_url`, and `title` is its title. A `&`, `<`, `>`, or `"` in an attribute
   is written `&amp;`, `&lt;`, `&gt;`, or `&quot;`.
 - **The body is raw**, except that its reserved block tags are written with a backslash
-  after the `<` as every block body will write them ([names in a message](sessions.md#names-in-a-message)), so a body
+  after the `<` as every block body writes them ([names in a message](sessions.md#names-in-a-message)), so a body
   cannot close its block or forge another.
 - **With `include_body: false`** the block is `<github-reference … />` with no body; a
   reference whose issue or PR has an empty body is self-closed the same way.
@@ -262,7 +287,7 @@ The app exits at startup when ...
   as a mention's is, and the session's title is still the typed line.
 - **Reading it back**: the surface reads the typed words, then the file blocks, then the
   reference blocks, with the redaction count after the last, and draws one dim row per
-  reference under the typed words — `Issue · #123 Crash on startup` or `PR · #45 Add retry`
+  reference, its number in the color of its state, under the typed words — `Issue · #123 Crash on startup` or `PR · #45 Add retry`
   — live and on resume. History, the docks, and the field show the typed words.
 - **Search and export** leave the block out by its marker, and search matches only the typed
   words. The typed text that `user.message.typed` records (with `F124`) is the line before
@@ -283,14 +308,13 @@ project, or change the instructions.
 - **`NameSource`** ([plugin-system](plugin-system.md#other-contribution-traits)): a
   plugin's answer to the composer's `#` list and to a message that names a reference. The
   session holds the sources and a reload replaces them, so no frontend installs any.
-  [Agent mentions](agent-mentions.md) and the resources of `mcp` use it for `@`. `#` is a sign it does
-  not have yet.
+  [Agent mentions](agent-mentions.md) and the resources of `mcp` use it for `@`, and `NameSign::Hash` is for `#`.
 - **`#<number>` as a name in `Input::expand`**, beside `@<path>` and `/<skill>`. A session with
   no active source takes it and leaves it as typed.
 - **`kind: "reference"` in the connection's `complete`** ([protocols](protocols.md#session-connection)),
   so a surface in another process has the list too.
 - **`NarrowCheck::ProjectOnly`** in `Manifest::narrow` ([configuration](config.md#configuration)),
-  so that `github.repo` can be refused in a user layer, and the existing `UserOnly` for
+  so that `github.repo` is refused in a user layer, and the existing `UserOnly` for
   `github.include_body`.
 
 ## Tests

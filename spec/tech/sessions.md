@@ -101,6 +101,7 @@ How later features map onto the API (validation of "zero loop changes"):
   programs/<version>-<key>/       # the copies of the program that hosts run from,
                                   # removed once nothing uses them
   deleted/<ulid>/                 # a session on its way out, which nothing lists
+  usage/kept.jsonl                # what deleted sessions used (usage-records.md)
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, forked_from, status, servo_version
@@ -320,9 +321,9 @@ reads both, so a surface in another process sends the same as one in the session
   session, however many surfaces ask. The first question starts reading, one that comes 5 seconds or more after the last
   reading starts it again, and no answer waits for it. A file the sandbox protects is not offered.
 
-- **Planned (`F95`): `#<number>` names an issue or PR** of the project's GitHub repository, marked and read as a
+- **`#<number>` names an issue or PR** of the project's GitHub repository, marked and read as a
   file is ([GitHub references](github.md)). Its `<github-reference>` block comes after the file blocks. Every block
-  body then writes every reserved block tag (`file`, `skill`, `shell`, `github-reference`, opening and closing, in any
+  body writes every reserved block tag (`file`, `skill`, `shell`, `github-reference`, opening and closing, in any
   letter case) with a backslash after the `<`, so no body can forge a block of another kind.
 
 ## Forks

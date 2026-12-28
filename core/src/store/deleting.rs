@@ -27,10 +27,15 @@ impl SessionStore {
     /// leaves the session whole. A failure after leaves files in the directory
     /// deleted sessions pass through, which [`SessionStore::empty_deleted`] removes
     /// later.
-    pub fn remove(&self, locked: LockedDir) -> Result<(), StoreError> {
+    ///
+    /// What it used stays countable: that is [written down](servo_agent_sdk::kept) before
+    /// the session goes. A session goes also when that fails, since a full disk may be why it
+    /// does, and the answer is then why.
+    pub fn remove(&self, locked: LockedDir) -> Result<Option<StoreError>, StoreError> {
+        let unkept = self.keep_usage(&locked).err();
         let removed = remove_session(&self.root, OsStr::new(locked.id.as_str()));
         drop(locked);
-        removed
+        removed.map(|()| unkept)
     }
 
     /// Finish the removals a crash or an error cut short.

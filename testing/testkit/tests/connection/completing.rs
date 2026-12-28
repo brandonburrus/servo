@@ -242,3 +242,75 @@ async fn a_command_of_the_host_offers_a_surface_what_the_host_offers() {
     left.abort();
     assert_eq!(offered("it").await, [], "the host is gone");
 }
+
+/// The number 7, which is an issue.
+struct Issues;
+
+#[async_trait]
+impl servo_agent_sdk::NameSource for Issues {
+    fn id(&self) -> &str {
+        "issues"
+    }
+
+    fn sign(&self) -> servo_agent_sdk::NameSign {
+        servo_agent_sdk::NameSign::Hash
+    }
+
+    fn holds(&self, _: &str, _: bool) -> bool {
+        true
+    }
+
+    async fn complete(&self, typed: &str) -> Completions {
+        match typed {
+            "9" => Completions::default().with_problem(Some("timed out".to_owned())),
+            _ => Completions::new(vec![Completion::new("7", "issue").with_label("#7: Crash")]),
+        }
+    }
+
+    async fn resolve(&self, name: &str) -> Result<Option<servo_agent_sdk::Reference>> {
+        if name != "7" {
+            return Err(Error::Invalid("no such issue".to_owned()));
+        }
+        let issue = servo_agent_sdk::Reference::new("github-reference")
+            .with_attribute("kind", "issue")
+            .with_attribute("number", name);
+        Ok(Some(issue.with_body(Some("It exits.".to_owned()))))
+    }
+}
+
+/// A client in another process has the list of issues, what one says goes with the message,
+/// and what could not be found is said to it.
+#[tokio::test]
+async fn a_client_names_the_issues_of_the_host() {
+    let host = Host::with(Contributed {
+        name_sources: vec![Arc::new(Issues)],
+        ..Contributed::default()
+    });
+    let mut surface = host.join().await;
+    surface.open().await;
+    let ask = async |typed: &str| {
+        let found = surface.client.call(Complete::reference(typed)).await;
+        found.expect("it is live")
+    };
+    let found = ask("").await;
+    assert_eq!((values(&found), found.absent), (vec!["7"], false));
+    assert_eq!(found.rows[0].label.as_deref(), Some("#7: Crash"));
+    assert_eq!(ask("9").await.problem.as_deref(), Some("timed out"));
+
+    let sent = SendInput::new("fix #7 and #8").with_expand([4..6, 11..13].to_vec());
+    surface.client.call(sent).await.expect("it is taken");
+    host.model.say(0, "done").await;
+    let read = "fix #7 and #8\n\n<github-reference kind=\"issue\" number=\"7\">\n\
+                It exits.\n</github-reference>";
+    let warned = "warned: #8 was sent as typed: no such issue";
+    assert_eq!(super::names::said(&surface.turn().await), [read, warned]);
+}
+
+/// With no plugin that knows issues there is no list, which is not the same as an empty one.
+#[tokio::test]
+async fn a_client_hears_that_there_are_no_issues() {
+    let host = Host::start();
+    let surface = host.join().await;
+    let found = surface.client.call(Complete::reference("")).await;
+    assert!(found.expect("it is live").absent);
+}

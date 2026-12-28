@@ -59,12 +59,12 @@ fn what_goes_and_what_stays_is_said_before_anything_goes() {
             assert_eq!(
                 said,
                 "\"fix 01A\" (01A)
-  1 message, 1 agent, N KiB, last used 2 days ago. Its cost leaves servo usage.
+  1 message, 1 agent, N KiB, last used 2 days ago. Its cost stays in servo usage.
   Stays: its worktree, with uncommitted work   ~/.servo/worktrees/project/agents/limiter
 \"fix 01C\" (01C)
   You are keeping this one.
   The only copy of some uncommitted work may go with it.
-  1 message, N KiB, last used 2 days ago. Its cost leaves servo usage.
+  1 message, N KiB, last used 2 days ago. Its cost stays in servo usage.
 Nothing was deleted.
 Delete these 2 sessions for good? [y/N] "
             );

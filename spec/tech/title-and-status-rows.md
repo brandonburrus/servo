@@ -98,13 +98,15 @@ prints the one line that is drawn.
 
 ## Narrow terminals
 
-Pieces are 2 cells apart, and so are the lists. A piece is drawn whole or not at all, and each key of
-`{hints}` is a piece. What does not fit goes in this order:
+Pieces are 2 cells apart, and so are the lists. Except where a cut is
+named below, a piece is drawn whole or not at all. Each key of `{hints}` is a piece. What does not fit goes in this order:
 
 1. The center, from its last entry. It is centered on the line, and gives way when it would touch a side.
-2. The right, from its first entry, so what stands at the edge goes last.
-3. The left, from its last entry, while more than one remains.
-4. The last piece on the left is cut to the cells there are.
+2. On the title line, the end of the last piece on the left, down to 40 cells. A worktree's folder and
+   branch are often longer than the line, and nothing else on the screen says how full the context is.
+3. The right, from its first entry, so what stands at the edge goes last.
+4. The left, from its last entry, while more than one remains.
+5. The last piece on the left is cut to the cells there are.
 
 ## Security
 

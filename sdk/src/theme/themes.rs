@@ -1,6 +1,6 @@
 //! The built-in themes, as the tables the palette reads.
 //!
-//! Each table is complete: sixteen role tones, fourteen code tones, and the page
+//! Each table is complete: nineteen role tones, fourteen code tones, and the page
 //! the theme paints, if it paints one. `dark` and `light` are the neonchalk
 //! scheme on the two backgrounds it was drawn for. The two high-contrast themes
 //! keep those hues and move each one until text holds 7:1 against the page, the
@@ -17,8 +17,8 @@ pub(super) struct Table {
     pub(super) slots_only: bool,
     pub(super) page: Option<Rgb>,
     /// Prose, Dim, Faint, Accent, User, Queued, Steer, Alert, Warn, Heading, Key,
-    /// Paste, Agent, Shell, Band, Selected, in that order.
-    pub(super) roles: [Rgb; 16],
+    /// Paste, Agent, GithubOpen, GithubMerged, GithubClosed, Shell, Band, Selected, in that order.
+    pub(super) roles: [Rgb; 19],
     /// Keyword, String, Function, Variable, Comment, Delimiter, Type, Constant,
     /// Regex, Special, PreProc, Error, Title, Normal, in that order.
     pub(super) code: [Rgb; 14],
@@ -48,6 +48,9 @@ pub(super) const DARK: Table = Table {
         rgb(0x7e_d9_57), // key
         rgb(0xc3_b8_dc), // paste
         rgb(0xb5_8b_ff), // agent
+        rgb(0x3f_b9_50), // github open
+        rgb(0xa3_71_f7), // github merged
+        rgb(0xf8_51_49), // github closed
         rgb(0xff_9d_2e), // shell
         // The band groups a turn; it is not a surface competing with the words on
         // it. Half a step off the page is all it takes to read as one region, and
@@ -100,6 +103,9 @@ pub(super) const LIGHT: Table = Table {
         rgb(0x33_70_1c), // key
         rgb(0x6d_62_87), // paste
         rgb(0x7d_3f_b5), // agent
+        rgb(0x1a_7f_37), // github open
+        rgb(0x82_50_df), // github merged
+        rgb(0xcf_22_2e), // github closed
         rgb(0x9e_47_00), // shell
         rgb(0xf7_f1_e1), // band
         rgb(0xef_e5_cd), // selected
@@ -143,6 +149,9 @@ pub(super) const DARK_HIGH_CONTRAST: Table = Table {
         rgb(0x8c_f0_9e), // key
         rgb(0xd0_c6_e6), // paste
         rgb(0xd0_ad_ff), // agent
+        rgb(0x2b_d8_53), // github open
+        rgb(0xd3_ab_ff), // github merged
+        rgb(0xff_a1_9f), // github closed
         rgb(0xff_b1_5c), // shell
         rgb(0x15_15_15), // band
         rgb(0x2a_2a_2a), // selected
@@ -186,6 +195,9 @@ pub(super) const LIGHT_HIGH_CONTRAST: Table = Table {
         rgb(0x0f_4d_24), // key
         rgb(0x3f_3a_52), // paste
         rgb(0x45_18_6f), // agent
+        rgb(0x02_4c_1a), // github open
+        rgb(0x51_25_98), // github merged
+        rgb(0x86_06_1d), // github closed
         rgb(0x6b_2d_00), // shell
         rgb(0xf0_f0_f0), // band
         rgb(0xd9_d9_d9), // selected

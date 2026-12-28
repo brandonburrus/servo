@@ -163,7 +163,7 @@ It stops at 90% of the limit, so it does not run again for the next few kilobyte
   of time goes on after the sessions it has passed over.
 - **`delete` spares the session that is being resumed**, since the pass runs beside the start that opens it.
 - **A session is deleted as [`servo session rm`](session-library.md#deleting) does it**, with its refs, its prompts in
-  the history, and an empty worktree that Servo made. Planned: [what it used is kept](usage-records.md#usage-that-outlives-its-session).
+  the history, and an empty worktree that Servo made. [What it used is kept](usage-records.md#usage-that-outlives-its-session).
 - **The owner is told** how much was freed, and from how many sessions, once the terminal is theirs again.
 
 **When the total stays over the limit**, because the rest is open, kept, or not allowed to go, Servo

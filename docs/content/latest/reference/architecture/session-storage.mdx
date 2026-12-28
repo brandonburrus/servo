@@ -120,6 +120,12 @@ goes on. It moves each directory to `$SERVO_HOME/deleted/`, that first session's
 last, and then removes the files. After a crash, the next start finds what is left
 by the `unsaved` files and by that folder.
 
+Before the directory of any deleted session moves, Servo reads its log and appends one line to
+`$SERVO_HOME/usage/kept.jsonl`, under `locks/usage.lock`. The line has the token counts of each
+request, for [`servo usage`](/reference/commands/usage/#deleted-sessions), and nothing that was
+said. While the session is still stored, reports read its log and ignore the line, so a crash
+between the two counts nothing twice.
+
 Trimming takes a session's lock too, so it never touches one that is open. A
 session and its agents are trimmed together, and only while nobody has any of them
 open.

@@ -1,8 +1,8 @@
 //! The names a person typed in a message, read for the model.
 //!
 //! What sends a message says where in its text the person typed a name
-//! ([`Input::expand`](servo_agent_sdk::Input::expand)): `@` and the path of a file, or
-//! `/` and a skill. The session reads those when the turn that carries the message
+//! ([`Input::expand`](servo_agent_sdk::Input::expand)): `@` and the path of a file, `#`
+//! and a number, or `/` and a skill. The session reads those when the turn that carries the message
 //! starts, and the text that is recorded is the message as typed with each file it named
 //! after it, or what its skills have for the model with the message as their arguments,
 //! so everything downstream (the log, the redaction pass, the title, a resume) sees one
@@ -11,7 +11,9 @@
 //! read.
 //!
 //! After an `@` a name can also be one that a plugin [reads](servo_agent_sdk::NameSource),
-//! such as a resource of an MCP server. It goes where a file's text does.
+//! such as a resource of an MCP server. It goes where a file's text does. A `#` and a
+//! number are always a plugin's, such as an issue, and what they stand for goes after the
+//! files. With no plugin that knows them they are only words.
 //!
 //! A file that cannot be read does not stop the message. It is sent as the words it was,
 //! and the reason is told beside it. A skill that cannot be loaded does stop it: the
@@ -22,8 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    Completions, Error, Reference, Result, SessionId, SlashCommandEntry, Warning, mention_block,
-    reference_block,
+    Completions, Error, NameSign, Reference, Result, SessionId, SlashCommandEntry, Warning,
+    mention_block, reference_block,
 };
 
 mod files;
@@ -39,6 +41,10 @@ use sources::{Referred, Sources};
 /// The most all the files of one message may be, in bytes, so that one naming many
 /// files cannot add up to what no single file is allowed to.
 const MESSAGE_LIMIT: usize = 1024 * 1024;
+
+/// The most the blocks of everything a message names with `#` may be, in bytes as they are
+/// sent.
+const REFERENCES_LIMIT: usize = 64 * 1024;
 
 /// The characters that end a sentence or close a bracket, which are not part of a
 /// path unless the path really ends in one.
@@ -223,9 +229,10 @@ pub(crate) fn skills<'a>(text: &'a str, expand: &[Range<usize>]) -> Vec<&'a str>
     written.filter_map(skill).collect()
 }
 
-/// A name of a file as it was typed, with the paths it may mean, most likely first: as
-/// written, and with the punctuation a sentence puts after a word taken off it.
+/// A name as it was typed after an `@` or a `#`, with what it may mean, most likely first:
+/// as written, and for a path with the punctuation a sentence puts after a word taken off it.
 struct Name<'a> {
+    sign: NameSign,
     written: &'a str,
     paths: Vec<&'a str>,
     quoted: bool,
@@ -235,6 +242,17 @@ impl<'a> Name<'a> {
     /// The name `range` holds in `text`, if it is in it and holds one.
     fn at(text: &'a str, range: &Range<usize>) -> Option<Self> {
         let written = text.get(range.clone())?;
+        if let Some(number) = written.strip_prefix('#') {
+            let goes_on = |ch: char| ch.is_alphanumeric() || ch == '_';
+            let whole = !text[range.end..].starts_with(goes_on);
+            NameSign::number(written).filter(|_| whole)?;
+            return Some(Self {
+                sign: NameSign::Hash,
+                written,
+                paths: vec![number],
+                quoted: false,
+            });
+        }
         let path = written.strip_prefix('@')?;
         // A quoted path holds whitespace, up to the quote that closes it.
         if let Some(quoted) = path
@@ -244,6 +262,7 @@ impl<'a> Name<'a> {
         {
             let paths = vec![quoted];
             return Some(Self {
+                sign: NameSign::At,
                 written,
                 paths,
                 quoted: true,
@@ -258,6 +277,7 @@ impl<'a> Name<'a> {
             paths.push(stripped);
         }
         Some(Self {
+            sign: NameSign::At,
             written,
             paths,
             quoted: false,
@@ -265,7 +285,7 @@ impl<'a> Name<'a> {
     }
 }
 
-/// Whether `range` holds a name in `text`, of a file or of a skill.
+/// Whether `range` holds a name in `text`, of a file, a number, or a skill.
 fn holds_name(text: &str, range: &Range<usize>) -> bool {
     Name::at(text, range).is_some() || text.get(range.clone()).and_then(skill).is_some()
 }
@@ -328,6 +348,7 @@ pub(crate) fn moved(text: &str, changed: &str, expand: &[Range<usize>]) -> Vec<R
             .find(|at| {
                 let before = changed[..*at].chars().next_back();
                 before.is_none_or(char::is_whitespace)
+                    && holds_name(changed, &(*at..*at + name.len()))
             })?;
         from = at + name.len();
         Some(at..from)
@@ -336,7 +357,7 @@ pub(crate) fn moved(text: &str, changed: &str, expand: &[Range<usize>]) -> Vec<R
 }
 
 /// `text` with what `skills` have for the model before it, the files `expand` names after
-/// it, and what to say about the ones that cannot be read. Those in `referred` were read
+/// it, then what its numbers stand for, and what to say about the ones that cannot be read. Those in `referred` were read
 /// already, each in its place in `expand`. This waits for the disk.
 pub(crate) fn read(
     text: String,
@@ -352,6 +373,9 @@ pub(crate) fn read(
         .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
         .collect();
     let mut blocks = String::new();
+    // After the files, wherever they are named.
+    let mut references = String::new();
+    let mut full = false;
     let mut read: Vec<PathBuf> = Vec::new();
     let mut unread = Unread::default();
     let mut total = 0;
@@ -361,6 +385,33 @@ pub(crate) fn read(
         let Some(name) = Name::at(&text, range) else {
             continue;
         };
+        if name.sign == NameSign::Hash {
+            match referred {
+                None | Some(Ok(None)) => {}
+                Some(Ok(Some(reference))) if named.contains(&reference) => {}
+                Some(Ok(Some(reference))) => {
+                    let block = reference_block(&reference);
+                    full |= references.len() + block.len() > REFERENCES_LIMIT;
+                    if full {
+                        let limit = REFERENCES_LIMIT / 1024;
+                        let why =
+                            format!("the references the line names are already over {limit} KiB");
+                        unread.say(&name, &why, FEWER);
+                    } else {
+                        references.push_str(&block);
+                        named.push(reference);
+                    }
+                }
+                Some(Err(why)) => {
+                    let hint = match why == sources::TOO_MANY {
+                        true => FEWER,
+                        false => UNREFERRED,
+                    };
+                    unread.say(&name, &why, hint);
+                }
+            }
+            continue;
+        }
         match referred {
             None => {}
             Some(Ok(None)) => continue,
@@ -403,6 +454,7 @@ pub(crate) fn read(
         skills => format!("{}\n\nARGUMENTS: {}", skills.join("\n\n"), text.trim()),
     };
     text.push_str(&blocks);
+    text.push_str(&references);
     Read {
         text,
         warning: unread.warning(),
@@ -434,6 +486,13 @@ fn file(
     Err(refused)
 }
 
+/// What to do about a number that nobody could look up.
+const UNREFERRED: &str =
+    "check the number, and your sign-in with gh auth status, then send it again";
+
+/// What to do about a number that a message has no room for.
+const FEWER: &str = "name it in another message";
+
 /// What to say about the names of one message that could not be read.
 #[derive(Default)]
 struct Unread {
@@ -447,8 +506,10 @@ impl Unread {
     }
 
     fn say(&mut self, name: &Name<'_>, why: &str, hint: &'static str) {
-        self.said
-            .push(format!("{} was sent as typed: {why}", name.written));
+        let said = format!("{} was sent as typed: {why}", name.written);
+        if !self.said.contains(&said) {
+            self.said.push(said);
+        }
         if !self.hints.contains(&hint) {
             self.hints.push(hint);
         }
