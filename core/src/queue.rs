@@ -66,6 +66,9 @@ struct Lists {
     /// Where each message that is not its owner's came from, also once it was read: what
     /// a message is does not change with where it waits.
     outside: BTreeMap<QueueId, String>,
+    /// The messages that their senders named, with the turn that each was to be read in and
+    /// whether that was running. A repeat is answered with it.
+    sent: BTreeMap<QueueId, (TurnId, bool)>,
 }
 
 impl fmt::Debug for Board {
@@ -101,6 +104,7 @@ impl Board {
     pub(crate) fn restore(&self, left: Left) {
         self.change(|lists| {
             lists.named = left.named;
+            lists.sent = left.sent;
             let outside = left.messages.iter();
             let outside = outside.filter_map(|left| Some((left.id.clone(), left.from.clone()?)));
             lists.outside = outside.collect();
@@ -112,6 +116,12 @@ impl Board {
     /// Where the message `id` came from, if that is not its owner.
     pub(crate) fn outside(&self, id: &QueueId) -> Option<String> {
         self.lists().outside.get(id).cloned()
+    }
+
+    /// The turn that the message its sender called `id` was to be read in, and whether it was
+    /// steered into it, if there was one.
+    pub(crate) fn sent(&self, id: &QueueId) -> Option<(TurnId, bool)> {
+        self.lists().sent.get(id).cloned()
     }
 
     /// The unsent message `id`, if nobody has decided about it.
@@ -140,7 +150,9 @@ impl Board {
     /// Describe `message` by the name it has, or give it one, before it is known where it
     /// will wait.
     pub(crate) fn describe(&self, message: &Accepted) -> Described {
-        let id = message.queue_id.clone().unwrap_or_else(|| {
+        let named = message.queue_id.as_ref();
+        let named = named.or(message.input.send_id.as_ref());
+        let id = named.cloned().unwrap_or_else(|| {
             let mut lists = self.lists();
             lists.named += 1;
             QueueId::from(format!("{NAMED}{}", lists.named))
@@ -172,9 +184,14 @@ impl Board {
         }
     }
 
-    /// Write to the log that `message` waits, `steering` the running turn or for a turn of
-    /// its own. An error when the log did not take it, and then it is not safe.
-    pub(crate) fn record(&self, message: &Described, steering: bool) -> Result<()> {
+    /// Write to the log that `message` waits for the turn `reader`, `steering` it because it
+    /// runs or opening it. An error when the log did not take it, and then it is not safe.
+    pub(crate) fn record(
+        &self,
+        message: &Described,
+        steering: bool,
+        reader: &TurnId,
+    ) -> Result<()> {
         let Some(told) = &self.told else {
             return Ok(());
         };
@@ -188,11 +205,16 @@ impl Board {
             front: message.front && !steering,
             from: message.from.clone(),
             typed: message.typed.clone(),
+            reader: (!is_own(&message.id)).then(|| reader.clone()),
         });
-        match told.emitter.failure() {
-            Some(failure) => Err(store_error(failure)),
-            None => Ok(()),
+        if let Some(failure) = told.emitter.failure() {
+            return Err(store_error(failure));
         }
+        if !is_own(&message.id) {
+            let first = (reader.clone(), steering);
+            self.lists().sent.insert(message.id.clone(), first);
+        }
+        Ok(())
     }
 
     /// The message waits as `turn`, behind every other or ahead of them.
@@ -310,6 +332,11 @@ impl Lists {
 /// What every message's name starts with, before its number.
 const NAMED: &str = "queue_";
 
+/// Whether the session named the message `id` itself.
+pub(crate) fn is_own(id: &QueueId) -> bool {
+    id.as_str().starts_with(NAMED)
+}
+
 /// The messages that waited at the end of a log.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Left {
@@ -317,6 +344,8 @@ pub(crate) struct Left {
     named: u64,
     /// In the order they would have been read.
     pub(crate) messages: Vec<Described>,
+    /// As in [`Lists::sent`], of all that were ever sent.
+    sent: BTreeMap<QueueId, (TurnId, bool)>,
 }
 
 impl Left {
@@ -337,7 +366,12 @@ impl Left {
                     front,
                     from,
                     typed,
+                    reader,
                 } => {
+                    if let Some(reader) = reader {
+                        let first = (reader.clone(), *steering);
+                        left.sent.insert(queue_id.clone(), first);
+                    }
                     // An unsent one that was sent behind a turn is queued again, at its
                     // new place.
                     left.remove(queue_id, &mut steered);

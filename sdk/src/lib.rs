@@ -23,6 +23,7 @@
 
 /// `with_<field>` builders for the fields a `#[non_exhaustive]` type's `new` or
 /// `Default` leaves unset. Declared first so every module below can use it.
+#[cfg(any(feature = "plugin", feature = "protocol"))]
 macro_rules! with_fields {
     ($($(#[$meta:meta])* $name:ident => $field:ident: $ty:ty),+ $(,)?) => {$(
         #[doc = concat!("The same value with `", stringify!($field), "` set.")]
@@ -297,9 +298,9 @@ pub use paths::{
     OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE,
     RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
     SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE,
-    THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKTREES_DIR,
-    attachment_read_denied, default_read_deny, follow_links, lock_beside, network_denials_path,
-    resolve_links, resolve_read_deny,
+    THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE,
+    WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links, lock_beside,
+    network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
@@ -389,8 +390,8 @@ pub use spending::{
 pub use status::StatusContribution;
 #[cfg(feature = "plugin")]
 pub use storage::{
-    StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredSize, TrimReport, TrimRequest,
-    TrimmedSession, parse_size, readable_size,
+    StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredProblem, StoredSize, TrimReport,
+    TrimRequest, TrimmedKind, TrimmedSession, parse_size, readable_size,
 };
 #[cfg(feature = "protocol")]
 pub use telling::{

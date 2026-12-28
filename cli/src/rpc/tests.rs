@@ -10,7 +10,11 @@ use super::*;
 use crate::host::tests::{STORED, at_home, files, hold, posing, program};
 use crate::tests::store_session;
 
+mod agents;
 mod passing;
+mod providing;
+mod settings;
+mod workspaces;
 
 /// How long anything here may take.
 const SOON: Duration = Duration::from_secs(30);

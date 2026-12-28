@@ -8,11 +8,41 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "schema")]
+use super::connection::Piece;
 use super::connection::{Call, Running, Tell};
+use crate::admin::ConfigChange;
+use crate::library::UsageReport;
 use crate::manager::WorktreeChoice;
+use crate::offers::ModelOffers;
 use crate::protocol::{EmptyResult, PermissionMode, ReasoningEffort, SessionId, SessionMeta};
+use crate::providers::{
+    ConfiguredProvider, ProviderAdded, ProviderChecked, ProviderChoices, ProviderRemoved,
+    ProviderSetup,
+};
+use crate::storage::{StorageReport, TrimReport, TrimRequest};
 use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
+
+mod agents;
+mod settings;
+mod workspaces;
+
+pub use agents::{
+    AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
+    WriteAgent,
+};
+pub use settings::{
+    AddPrompt, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts, ListSettings,
+    Prompts, ReadChangelog, ReadStorage, ReadUsage, ReleaseNote, ReleaseNotes, RunDoctor,
+    SetSetting, Settings, UnsetSetting,
+};
+pub use workspaces::{
+    ContentKind, CreateWorkspace, EntryKind, FileContent, FileEntry, FileList, FilesChanged,
+    FindFiles, FolderList, FolderRoot, FoundFiles, ListFiles, ListFolders, ListWorkspaces,
+    ListedFolder, OpenFolder, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
+    WorkspacesChanged,
+};
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
 /// by the same rule: only when two sides that disagree could not work together.
@@ -61,6 +91,10 @@ macro_rules! methods {
                 "from": "servo",
                 "params": generator.subschema_for::<$told>(),
             }));)+
+            methods.insert(Piece::METHOD.to_owned(), serde_json::json!({
+                "from": "both",
+                "params": generator.subschema_for::<Piece>(),
+            }));
             // The method and its parameters are those of the session connection.
             methods.insert(format!("{IN_SESSION}*"), serde_json::json!({
                 "from": "both",
@@ -85,6 +119,37 @@ methods! {
         OpenSession => "sessions.open" -> Opening,
         CloseSession => "sessions.close" -> EmptyResult,
         StopSession => "sessions.stop" -> EmptyResult,
+        ListProviders => "providers.list" -> ProviderList,
+        ListChoices => "providers.presets" -> ProviderChoices,
+        CheckProvider => "providers.check" -> ProviderChecked,
+        AddProvider => "providers.add" -> ProviderAdded,
+        RemoveProvider => "providers.remove" -> ProviderRemoved,
+        TestProvider => "providers.test" -> ProviderTested,
+        ListModels => "models.list" -> ModelOffers,
+        SetDefaultModel => "models.set_default" -> DefaultModelSet,
+        ListWorkspaces => "workspaces.list" -> Workspaces,
+        SetWorkspace => "workspaces.set" -> EmptyResult,
+        CreateWorkspace => "workspaces.create" -> FolderRoot,
+        ListFolders => "folders.list" -> FolderList,
+        OpenFolder => "folders.open" -> FolderRoot,
+        ListFiles => "files.list" -> FileList,
+        FindFiles => "files.find" -> FoundFiles,
+        ReadFile => "files.read" -> FileContent,
+        WatchFiles => "files.watch" -> EmptyResult,
+        ListSettings => "config.list" -> Settings,
+        SetSetting => "config.set" -> ConfigChange,
+        UnsetSetting => "config.unset" -> ConfigChange,
+        ListPrompts => "prompts.list" -> Prompts,
+        AddPrompt => "prompts.add" -> EmptyResult,
+        ReadUsage => "usage" -> UsageReport,
+        ReadStorage => "storage" -> StorageReport,
+        TrimRequest => "storage.trim" -> TrimReport,
+        RunDoctor => "doctor" -> DoctorReport,
+        ReadChangelog => "changelog" -> Changelog,
+        ListAgents => "agents.list" -> DefinedAgents,
+        ReadAgent => "agents.read" -> AgentText,
+        WriteAgent => "agents.write" -> AgentWritten,
+        DeleteAgent => "agents.delete" -> EmptyResult,
     }
     tells_servo {
         Bye => "bye",
@@ -93,6 +158,8 @@ methods! {
         SessionsChanged => "sessions.changed",
         SessionMoved => "sessions.moved",
         SessionEnded => "sessions.ended",
+        WorkspacesChanged => "workspaces.changed",
+        FilesChanged => "files.changed",
     }
 }
 
@@ -251,6 +318,9 @@ impl SessionList {
 pub struct SessionRow {
     #[serde(flatten)]
     pub meta: SessionMeta,
+    /// The project it is part of: the main checkout of its repository, or its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<PathBuf>,
     /// The branch that its folder is on now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -266,6 +336,7 @@ impl SessionRow {
     pub fn new(meta: SessionMeta) -> Self {
         Self {
             meta,
+            root: None,
             branch: None,
             running: None,
             archived: false,
@@ -273,6 +344,7 @@ impl SessionRow {
     }
 
     with_fields!(
+        with_root => root: Option<PathBuf>,
         with_branch => branch: Option<String>,
         with_running => running: Option<Now>,
         with_archived => archived: bool,
@@ -397,6 +469,9 @@ pub struct RunningRow {
     pub cwd: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// As [`SessionRow::root`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<PathBuf>,
     pub running: Now,
 }
 
@@ -407,9 +482,12 @@ impl RunningRow {
             id,
             cwd,
             title,
+            root: None,
             running,
         }
     }
+
+    with_fields!(with_root => root: Option<PathBuf>);
 }
 
 /// What changed among the sessions that run, after [`WatchSessions`].
@@ -469,14 +547,14 @@ impl OpenSession {
 pub enum Which {
     /// One that is stored.
     Id(SessionId),
-    New(NewSession),
+    New(StartSession),
 }
 
 /// A session that is to be made.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
-pub struct NewSession {
+pub struct StartSession {
     /// The folder it works in.
     pub cwd: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -489,7 +567,7 @@ pub struct NewSession {
     pub worktree: WorktreeChoice,
 }
 
-impl NewSession {
+impl StartSession {
     #[must_use]
     pub fn new(cwd: PathBuf) -> Self {
         Self {
@@ -808,4 +886,190 @@ pub enum Ending {
     Ended,
     /// Its host was lost.
     Crashed,
+}
+
+/// Which providers the config names. No key is read, and no provider is asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListProviders {
+    /// The folder whose project has a say too. Without it only the owner's own config counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+}
+
+impl ListProviders {
+    with_fields!(
+        with_cwd => cwd: Option<PathBuf>,
+    );
+}
+
+/// The configured providers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ProviderList {
+    pub providers: Vec<ConfiguredProvider>,
+    /// Whether no session can start before a provider is set up, because no model is
+    /// configured that a new one would ask.
+    pub needs_setup: bool,
+}
+
+impl ProviderList {
+    #[must_use]
+    pub fn new(providers: Vec<ConfiguredProvider>, needs_setup: bool) -> Self {
+        Self {
+            providers,
+            needs_setup,
+        }
+    }
+}
+
+/// What can be set up: the built-in providers first, then those of the public catalog. It
+/// looks for the servers that run on this machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListChoices {}
+
+/// Ask a provider for its models, which is also how its key is checked. It is free, and
+/// writes nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckProvider {
+    #[serde(flatten)]
+    pub setup: ProviderSetup,
+}
+
+impl CheckProvider {
+    #[must_use]
+    pub fn new(setup: ProviderSetup) -> Self {
+        Self { setup }
+    }
+}
+
+/// Write a provider to the owner's config in one step, and its key to the keychain. It is
+/// not checked again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AddProvider {
+    #[serde(flatten)]
+    pub setup: ProviderSetup,
+}
+
+impl AddProvider {
+    #[must_use]
+    pub fn new(setup: ProviderSetup) -> Self {
+        Self { setup }
+    }
+}
+
+/// Take a provider out of the owner's config, and its stored key with it. One that a model in
+/// the config needs is refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RemoveProvider {
+    pub name: String,
+}
+
+impl RemoveProvider {
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
+}
+
+/// Ask a configured provider for its models, for free.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TestProvider {
+    pub name: String,
+}
+
+impl TestProvider {
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
+}
+
+/// A provider that answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ProviderTested {
+    /// What it answered, and what is known of the models that the config names, in Markdown.
+    pub markdown: String,
+}
+
+impl ProviderTested {
+    #[must_use]
+    pub fn new(markdown: impl Into<String>) -> Self {
+        Self {
+            markdown: markdown.into(),
+        }
+    }
+}
+
+/// The models that a new session could ask. For a session that is open, its own
+/// `session.models` also says what a change would cost.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListModels {
+    /// The folder whose project has a say too. Without it only the owner's own config counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// Whether to ask every provider again. Otherwise a list that is kept is enough.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+impl ListModels {
+    with_fields!(
+        with_cwd => cwd: Option<PathBuf>,
+        with_refresh => refresh: bool,
+    );
+}
+
+/// Have new sessions start on a model, in the owner's config.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetDefaultModel {
+    /// As `provider/model`.
+    pub model: String,
+    /// The effort it is asked for. Without one that is left to the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+impl SetDefaultModel {
+    #[must_use]
+    pub fn new(model: impl Into<String>, effort: Option<String>) -> Self {
+        Self {
+            model: model.into(),
+            effort,
+        }
+    }
+}
+
+/// The default model was written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DefaultModelSet {
+    /// The config file that names it.
+    pub path: String,
+}
+
+impl DefaultModelSet {
+    #[must_use]
+    pub fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into() }
+    }
 }

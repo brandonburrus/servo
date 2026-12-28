@@ -921,6 +921,27 @@ pub trait SessionDriver: SessionOps {
         Ok(self.context().await?.in_use())
     }
 
+    /// What the command that ended with the event `seq` printed, from byte `offset` on and
+    /// at most `limit` bytes, from the file that all of it was saved in. It answers while a
+    /// turn runs. An error when none was saved, or storage limits have removed it.
+    async fn read_output(
+        &self,
+        _seq: u64,
+        _offset: u64,
+        _limit: Option<usize>,
+    ) -> Result<crate::protocol::connection::OutputPart> {
+        Err(crate::Error::Other(
+            "this session handle cannot read a saved output".to_owned(),
+        ))
+    }
+
+    /// The bytes of a file that was sent with a message. It answers while a turn runs.
+    async fn read_blob(&self, _blob: &crate::BlobRef) -> Result<Vec<u8>> {
+        Err(crate::Error::Other(
+            "this session handle cannot read a stored file".to_owned(),
+        ))
+    }
+
     /// How the file at index `file` of `set` differs, as it was when the set was made.
     async fn file_changes(&self, _set: &ChangeSet, _file: usize) -> Result<FileDiff> {
         Err(crate::Error::Other(

@@ -2145,7 +2145,7 @@ impl PluginAdmin for Manager {
 }
 
 /// Refuse what only a person may do when a command that the model ran started this process.
-fn for_a_person(what: &str) -> Result<()> {
+pub(crate) fn for_a_person(what: &str) -> Result<()> {
     match Access::from_env() {
         Access::Human => Ok(()),
         Access::AgentBash => Err(Error::Invalid(format!(

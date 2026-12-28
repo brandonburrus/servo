@@ -571,6 +571,13 @@ struct With<'a> {
     stdin: &'a [u8],
 }
 
+/// Make the folder at `dir` a repository, without a commit.
+pub fn init(dir: &Path) -> Result<(), Refusal> {
+    run_git(dir, &["init", "--quiet"])?
+        .map(drop)
+        .map_err(Refusal::new)
+}
+
 /// Run `git -C <dir> <args>`: the outer error is git not running at all, the
 /// inner one is git's own refusal, by the line that says why. The flag is whether
 /// the output was cut off.

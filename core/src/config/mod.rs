@@ -116,7 +116,9 @@ pub(crate) const NEW_CONFIG_FILE: &str =
     "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
 
 pub use edit::*;
-pub use entries::{NewProvider, add_provider, check_provider_name, remove_provider};
+pub use entries::{
+    NewProvider, add_provider, check_provider_name, remove_provider, set_default_model,
+};
 pub use load::*;
 use narrow::*;
 use rows::narrow_project_rows;
