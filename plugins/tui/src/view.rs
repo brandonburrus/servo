@@ -344,6 +344,10 @@ impl View<'_> {
             || self.permission.is_some()
             || self.force_stop
             || self.question.is_some_and(Question::consents)
+            || self
+                .page
+                .and_then(Pager::question)
+                .is_some_and(crate::browser::Question::consents)
             || self.sessions.is_some_and(|screen| {
                 screen.mode() == crate::sessions::Mode::Confirm
                     || screen.preview().is_some_and(asks)

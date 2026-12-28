@@ -1551,7 +1551,7 @@ fn spell_action(action: &mut PageAction) {
 
 /// `key` as the keys of the page are taught.
 /// Whether `action` is done by its key alone.
-fn by_key(action: &PageAction) -> bool {
+pub(crate) fn by_key(action: &PageAction) -> bool {
     action.key_only || action.read_first
 }
 

@@ -35,7 +35,7 @@ use servo_agent_sdk::{
 use tokio::sync::oneshot;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::browser::{Ask, Browser, Got, Question, Said, draw_question, key_name};
+use crate::browser::{Ask, Browser, Got, Question, Said, draw_question};
 use crate::clicks::Clicks;
 use crate::keymap::{By, Context, Keymap};
 use crate::list;
@@ -465,10 +465,7 @@ impl Pager {
         };
         let actions = browser.actions().into_iter();
         let actions = actions.filter(|action| !browser.is_unread(action));
-        let actions = actions.map(|action| {
-            let key = action.key.map(key_name).unwrap_or_default();
-            (action.label.clone(), key, browser.act_on(action))
-        });
+        let actions = actions.map(|action| (action, browser.act_on(action)));
         let actions: Vec<_> = actions.collect();
         if !actions.is_empty() {
             self.question = Some(Question::menu(actions));
