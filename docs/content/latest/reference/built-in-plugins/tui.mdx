@@ -321,7 +321,7 @@ validation rules.
 | `thinking_verbosity` | `"line"` | How a thought is shown while the model writes it: `line` shows the start of its newest line, `block` shows its last rows. |
 | `max_width` | `120` | The most columns of the conversation, 60 or more, or `"full"`. In a wider terminal it is in the middle. Pages and other full screens use the whole terminal. User-only. |
 | `max_completions` | `8` | The most rows of the completion list, 1 to 32. `0` turns the list off. User-only. |
-| `key_names` | `"auto"` | How keys are named: `symbols`, such as `⌃⇧Up`, or `words`, such as `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` elsewhere. User-only. |
+| `key_names` | `"auto"` | How keys are named: `symbols`, such as `⌃O`, or `words`, such as `Ctrl+O`. A key held with Shift is always in words. `auto` is `symbols` on a Mac and `words` elsewhere. User-only. |
 | `tips` | `true` | Whether an empty conversation shows a tip. User-only. |
 | `components` | | What the [title line and the status line](/reference/configuration/terminal/#title-line-and-status-line) show. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |

@@ -7702,7 +7702,7 @@
         },
         {
           "const": "symbols",
-          "description": "Modifiers as Apple's symbols, such as `⌃⇧Up`.",
+          "description": "Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words.",
           "type": "string"
         },
         {

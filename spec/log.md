@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- A key held with Shift is in words on a Mac too, as `Shift+Enter`, by owner decision: terminal fonts draw `⇧` as a [thin outline](DESIGN.md).
 - Mermaid diagrams have a [tone for each kind of node](DESIGN.md) and round corners in place of slants (`S982`), which the owner asked for.
   Twelve more kinds are drawn, by Servo itself (`S983`, [ADR-0137](adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)).
 - The [system prompt](tech/agent-loop.md#system-prompt) closes by asking for plain language in Markdown with `mermaid` diagrams, in words that the owner approved.
