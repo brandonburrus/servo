@@ -103,7 +103,7 @@ of a new session whose scripted provider streams 1,000 deltas; and `stream/turn_
 (46ms), one turn over that 10,000-message session. These are local measurements, not CI
 records.
 
-The CLI reports the model-facing prompt budget (base prompt ≤125 tokens) through
+The CLI reports the model-facing prompt budget (base prompt ≤150 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds
 `budgets.system_prompt_warn_limit` (default `10000`) without trimming context.
 `task verify` holds the base prompt to its budget twice: in core, and in
@@ -123,7 +123,8 @@ Gemini, and Claude 2, the only one Anthropic has published:
 | 60 kB of Rust | 15,002 | 13,445 to 15,700 |
 | 60 kB of a lock file | 15,000 | 22,605 to 30,906 |
 
-So the base prompt is within 125 tokens for real except in a folder named by long hashes. The estimate is
+The base prompt was counted before it said how to work and how to write. Its estimate is now 107 tokens in
+a short folder and 132 in one of 120 bytes. The estimate is
 low for text full of hashes. The budgeting plugin scales it by what the provider reported for the session's
 last request, and compaction reads the reported usage. Newer Claude models count more tokens than Claude 2
 for the same text, and their tokenizer is not published, so they were not measured.

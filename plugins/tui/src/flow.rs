@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
+use crate::diagram::{Part, Piece};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -61,7 +62,8 @@ struct Place {
 struct Laid {
     /// What it was made from.
     source: String,
-    rows: Vec<Vec<char>>,
+    /// Each cell, and how it looks unless it is a stand-in for a text.
+    rows: Vec<Vec<(char, Role)>>,
     boxes: Vec<Place>,
 }
 
@@ -135,10 +137,21 @@ fn stand_in(diagram: &Diagram) -> Diagram {
 /// Where everything goes, or `None` when the renderer cannot place it all.
 fn lay(source: String, boxes: usize) -> Option<Laid> {
     let rows = crate::diagram::draw(&source, WIDEST)?;
-    let rows: Vec<Vec<char>> = rows.iter().map(|row| row.chars().collect()).collect();
+    let cells = |piece: &Piece| {
+        let role = match piece.part {
+            Part::Group => Role::Faint,
+            _ => Role::Dim,
+        };
+        let letters: Vec<_> = piece.text.chars().map(|letter| (letter, role)).collect();
+        letters
+    };
+    let rows: Vec<Vec<(char, Role)>> = rows
+        .iter()
+        .map(|row| row.iter().flat_map(cells).collect())
+        .collect();
     let mut found: HashMap<u32, Place> = HashMap::new();
     for (y, row) in rows.iter().enumerate() {
-        for (x, letter) in row.iter().enumerate() {
+        for (x, (letter, _)) in row.iter().enumerate() {
             let Some(slot) = slot(*letter) else {
                 continue;
             };
@@ -459,17 +472,13 @@ impl Flow {
             return Vec::new();
         };
         let mut drawn: Vec<Drawn> = Vec::with_capacity(row.len());
-        while let Some(letter) = row.get(drawn.len()).copied() {
+        while let Some((letter, role)) = row.get(drawn.len()).copied() {
             let Some(slot) = slot(letter) else {
-                let role = match letter {
-                    '▸' | '◂' | '▾' | '▴' => Role::Dim,
-                    _ => Role::Faint,
-                };
                 drawn.push((letter.to_string(), role, false));
                 continue;
             };
             let rest = &row[drawn.len()..];
-            let width = rest.iter().take_while(|other| **other == letter).count();
+            let width = rest.iter().take_while(|other| other.0 == letter).count();
             self.text(slot as usize, width, &mut drawn);
         }
         if let Some(place) = laid.boxes.get(self.at)
@@ -494,7 +503,9 @@ impl Flow {
             .checked_sub(2 * boxes.len())
             .and_then(|at| self.diagram.groups.get(at))
         {
+            let from = drawn.len();
             put(&fit(&group.title, width), Role::Dim, drawn);
+            drawn[from..].iter_mut().for_each(|cell| cell.2 = true);
             // It stands in the edge of the group, which goes on after it.
             if drawn.len() < end {
                 put(" ", Role::Dim, drawn);
@@ -505,7 +516,7 @@ impl Flow {
         let blank = (" ".to_owned(), Role::Prose, false);
         let each = &boxes[(slot / 2).min(boxes.len().saturating_sub(1))];
         let of = match slot % 2 {
-            0 => vec![(each.name.clone(), Role::Prose)],
+            0 => vec![(each.name.clone(), Role::Steer)],
             _ => each
                 .state
                 .iter()
@@ -641,7 +652,7 @@ impl Flow {
             return Vec::new();
         };
         let mut row = Vec::new();
-        put(&each.name, Role::Prose, &mut row);
+        put(&each.name, Role::Steer, &mut row);
         put("  ", Role::Prose, &mut row);
         for cell in &each.state {
             put(&cell.text, cell.tone, &mut row);

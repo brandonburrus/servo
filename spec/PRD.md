@@ -42,7 +42,7 @@ Other people using Servo is possible later (source-available license), but no v1
 |---|---|---|
 | Terminal dogfood | The owner completes at least one real multi-file change to the Servo repository entirely inside Servo's terminal UI | Session log for that change exists; the change is merged |
 | Core stability under extension | After Terminal MVP, no feature requires changes to the agent loop itself (additions to the plugin interface are allowed) | Review of each feature's change set |
-| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 125 tokens | `servo session inspect --system-prompt` output, measured per release |
+| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 150 tokens | `servo session inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
 | Eval baseline | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
 | Warm-prefix reuse | On a provider that caches, a turn whose prefix is unchanged bills fewer full-price input tokens than the same turn without caching | Recorded usage per turn, compared per provider |

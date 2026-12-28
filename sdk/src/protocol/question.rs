@@ -58,6 +58,9 @@ pub enum QuestionReply {
     },
     /// The owner declined to answer.
     Declined,
+    /// This surface has no way to put the question to a person. It is not a no: the model is
+    /// told that it can ask in its reply instead.
+    Unavailable,
 }
 
 /// What the model asked: its question, an optional title, and optional

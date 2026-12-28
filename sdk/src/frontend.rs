@@ -21,13 +21,14 @@ use crate::browser::{Browser, BrowserCell, BrowserSheets, BrowserSource, Sheet};
 use crate::changes::{ChangeStatus, FileDiff, LineCounts};
 use crate::diagram::Diagram;
 use crate::dictation::Dictation;
+use crate::given::GivenServers;
 use crate::library::SessionLibrary;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
-use crate::mention::GithubState;
 use crate::page_actions::OpenPage;
+use crate::protocol::GithubState;
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
@@ -168,6 +169,9 @@ pub struct FrontendStart {
     /// and leaving opens none. A host sets it only when it has a library, and with nothing
     /// that is about one session.
     pub sessions: bool,
+    /// Whether to set up a provider when there is none, and to end after that without a
+    /// session.
+    pub setup: bool,
 }
 
 impl FrontendStart {
@@ -184,6 +188,7 @@ impl FrontendStart {
         with_notice => notice: Option<String>,
         with_news => news: Vec<BrowserCell>,
         with_sessions => sessions: bool,
+        with_setup => setup: bool,
     );
 }
 
@@ -645,6 +650,7 @@ pub struct FrontendHost {
     library: Option<Arc<dyn SessionLibrary>>,
     storage: Option<Arc<dyn StorageAdmin>>,
     providers: Option<Arc<dyn ProviderAdmin>>,
+    given_servers: Option<GivenServers>,
     updates: Option<Arc<dyn UpdateAdmin>>,
 }
 
@@ -659,6 +665,7 @@ impl fmt::Debug for FrontendHost {
             .field("library", &self.library.is_some())
             .field("storage", &self.storage.is_some())
             .field("providers", &self.providers.is_some())
+            .field("given_servers", &self.given_servers.is_some())
             .field("updates", &self.updates.is_some())
             .finish_non_exhaustive()
     }
@@ -678,6 +685,7 @@ impl FrontendHost {
             library: None,
             storage: None,
             providers: None,
+            given_servers: None,
             updates: None,
         }
     }
@@ -703,6 +711,13 @@ impl FrontendHost {
         self
     }
 
+    /// Add the MCP servers that clients give the sessions, which their plugins are built with.
+    #[must_use]
+    pub fn with_given_servers(mut self, given: GivenServers) -> Self {
+        self.given_servers = Some(given);
+        self
+    }
+
     /// Add what sets providers up.
     #[must_use]
     pub fn with_providers(mut self, providers: Arc<dyn ProviderAdmin>) -> Self {
@@ -714,6 +729,12 @@ impl FrontendHost {
     #[must_use]
     pub fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
         self.providers.clone()
+    }
+
+    /// The servers that clients give the sessions, when the host takes any.
+    #[must_use]
+    pub fn given_servers(&self) -> Option<&GivenServers> {
+        self.given_servers.as_ref()
     }
 
     /// Add plugin administration.
@@ -1462,6 +1483,14 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// [`warn`](FrontendServices::warn), so it must not warn when it did what was asked:
     /// a frontend that holds lines sent behind the command gives them back unsent.
     fn cancellable(&self) -> bool {
+        false
+    }
+
+    /// Whether the command needs a terminal or an app of Servo's: it opens a page or a list,
+    /// starts an aside, changes to another session, or acts on the surface itself, as one that
+    /// quits does. A surface that has none of these, such as an editor, does not offer it.
+    /// Defaults to `false`: it prints, or sends a message, at least with something after it.
+    fn opens(&self) -> bool {
         false
     }
 

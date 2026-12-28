@@ -35,6 +35,10 @@ impl SlashCommand for Storage {
         "Show the disk space stored sessions take, or trim or keep one"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Shows the disk space stored sessions take, by kind, against the limit.\n\n\
          - With no argument, what is stored and what the next cleanup removes\n\

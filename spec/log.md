@@ -5,8 +5,23 @@
 - [Workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)) have their final format and screens, approved by the owner: shorter settings (`repeat`,
   `if`, `retry`, `steps: in parallel`), votes, filters, early stops, lists with fields, a form for missing inputs, a diagram, and the run's state with each
   message of the owner. A project's workflows are trusted by name.
-- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S984` to `S986`): the check, agent and command steps, groups and loops, `/workflows`
+- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S985` to `S987`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
+- Mermaid diagrams have a [tone for each kind of node](DESIGN.md) and round corners in place of slants (`S982`), which the owner asked for.
+  Twelve more kinds are drawn, by Servo itself (`S983`, [ADR-0137](adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)).
+- The [system prompt](tech/agent-loop.md#system-prompt) closes by asking for plain language in Markdown with `mermaid` diagrams, in words that the owner approved.
+  `session.output_instructions` replaces that line or leaves it out (`S984`).
+- An app can start [a chat](tech/rpc.md#about-sessions), a session in no project, and make one a project later under the same ID
+  ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)). Whether a session is a chat follows from its folder, so one that is started in a
+  chat's folder is a chat too.
+- An app can set [the budget of one session](tech/rpc.md#what-the-session-connection-gains) while it runs, send
+  [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and read what startup warned about. A row of the listing says what
+  started the session. With this, what `F157` lacks is blocks in the terminal (`S718`). `servo --help` and shell completions leave `servo rpc` out, by owner decision.
+- [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
+  `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
+  The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models. Trying it in a JetBrains IDE is left (`S197`).
+- A [decision model](tech/auto-permissions.md#systemone) can't be chosen for a conversation anywhere, by owner decision. OpenCode's model list marks them, and
+  Servo goes by that mark, not only by Jev's name. The marked ones can review commands.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

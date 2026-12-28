@@ -83,6 +83,9 @@ impl Plugin for Checkpoints {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
+        if config.host().is_chat() {
+            return Ok(());
+        }
         let shared = Arc::new(Shared::new(settings));
         for hook in hooks::all(&shared) {
             registry.register(hook);

@@ -2976,6 +2976,32 @@ fn a_session_is_titled_unless_the_config_says_not_to() {
 }
 
 #[test]
+fn the_output_instructions_are_replaced_only_under_experimental() {
+    let (dir, sources) = with_session(json!({}));
+    let session = |sources: &Sources| load(sources, None).expect("loads").session;
+    assert_eq!(session(&sources).output_instructions, None);
+
+    let path = dir.path().join("home/config.json");
+    let text = std::fs::read_to_string(&path).expect("the config");
+    let mut config: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    config["experimental"] = json!({ "session": { "output_instructions": "Be brief." } });
+    std::fs::write(&path, config.to_string()).expect("written");
+    let own = Some("Be brief.".to_owned());
+    assert_eq!(session(&sources).output_instructions, own);
+    let loaded = LoadedConfig::read(&sources).expect("reads");
+    assert_eq!(loaded.prompt_setup().output_instructions, own);
+
+    let (_dir, sources) = with_session(json!({ "output_instructions": "" }));
+    let refused = load(&sources, None).expect_err("the feature is not released");
+    assert!(
+        refused
+            .hint()
+            .contains("experimental.session.output_instructions"),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
     assert_eq!(SessionConfig::default().on_disconnect, OnDisconnect::Detach);
     for (word, wanted) in [

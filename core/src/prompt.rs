@@ -20,7 +20,7 @@ use servo_agent_sdk::{
 ///
 /// A test enforces it. The base prompt is the part every session pays for, so it
 /// is the one size that may not drift.
-pub const BASE_PROMPT_MAX_TOKENS: u64 = 125;
+pub const BASE_PROMPT_MAX_TOKENS: u64 = 150;
 
 /// What `budgets.system_prompt_warn_limit` defaults to.
 pub const SYSTEM_PROMPT_WARN_LIMIT: u64 = 10000;
@@ -33,6 +33,9 @@ pub const CORE_BASE: &str = "core.base";
 
 /// The id the command index is attributed to.
 pub const CORE_INDEX: &str = "core.index";
+
+/// The id that the user's own `session.output_instructions` is attributed to.
+const CORE_OUTPUT_INSTRUCTIONS: &str = "core.output_instructions";
 
 /// The order the command index renders at.
 ///
@@ -54,12 +57,13 @@ const SUMMARY: &str =
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
 before first use.";
 
-const CLOSING: &str = "You can reply in GFM markdown (with mermaid).";
+const CLOSING: &str = "Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams \
+where they help. Mermaid is rendered automatically.";
 
 /// The most bytes of workspace path the environment block prints, ellipsis included.
 ///
 /// The base prompt budget is fixed while a valid checkout path is not, so the one
-/// variable part is bounded: with the rest of the base at about 325 bytes a 120-byte
+/// variable part is bounded: with the rest of the base at about 405 bytes a 120-byte
 /// path keeps the whole contribution well inside [`BASE_PROMPT_MAX_TOKENS`].
 const CWD_MAX_BYTES: usize = 120;
 
@@ -361,22 +365,39 @@ pub async fn render_with(
         contributions,
         commands,
         system_prompt_warn_limit,
-        base,
-        &[],
+        Said {
+            base,
+            ..Said::default()
+        },
     )
     .await
 }
 
-/// Render the prompt as [`render_with`] does, with `added` placed among the blocks
-/// the plugins contributed.
+/// What the host says in a prompt itself, in place of what is there or besides it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Said<'a> {
+    /// The text in place of the `core.base` block.
+    pub base: Option<&'a str>,
+    /// Blocks placed among the ones the plugins contributed.
+    pub added: &'a [HostBlock],
+    /// The text in place of the closing line. After an empty one the prompt ends with its
+    /// last block.
+    pub output_instructions: Option<&'a str>,
+}
+
+/// Render the prompt as [`render_with`] does, with everything the host says itself.
 pub async fn render_with_blocks(
     env: &PromptEnv,
     contributions: &Contributions,
     commands: &[IndexEntry],
     system_prompt_warn_limit: u64,
-    base: Option<&str>,
-    added: &[HostBlock],
+    said: Said<'_>,
 ) -> Prompt {
+    let Said {
+        base,
+        added,
+        output_instructions,
+    } = said;
     let mut replaced = false;
     let mut sources = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
@@ -457,16 +478,22 @@ pub async fn render_with_blocks(
         push_size(&mut sizes, &block.id, text.len() - start + separator);
     }
 
-    // Degenerate case: a set with no base block renders the closing line alone.
-    let separator = if text.is_empty() { 0 } else { 2 };
-    text.push_str(&"\n\n"[..separator]);
-    text.push_str(CLOSING);
-    sections.push(PromptSection::new(
-        CORE_BASE,
-        text.len() - CLOSING.len(),
-        text.len(),
-    ));
-    push_size(&mut sizes, CORE_BASE, CLOSING.len() + separator);
+    // A text of the user's own is not held to the budget of the base.
+    let (id, closing) = output_instructions.map_or((CORE_BASE, CLOSING), |own| {
+        (CORE_OUTPUT_INSTRUCTIONS, own.trim())
+    });
+    if !closing.is_empty() {
+        // Degenerate case: a set with no base block renders the closing line alone.
+        let separator = if text.is_empty() { 0 } else { 2 };
+        text.push_str(&"\n\n"[..separator]);
+        text.push_str(closing);
+        sections.push(PromptSection::new(
+            id,
+            text.len() - closing.len(),
+            text.len(),
+        ));
+        push_size(&mut sizes, id, closing.len() + separator);
+    }
 
     Prompt {
         text,

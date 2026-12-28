@@ -241,6 +241,10 @@ impl SlashCommand for StandIn {
         self.slash.cancellable
     }
 
+    fn opens(&self) -> bool {
+        self.slash.opens
+    }
+
     fn echoed(&self) -> bool {
         self.slash.echoed
     }

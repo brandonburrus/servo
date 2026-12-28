@@ -41,6 +41,10 @@ impl SlashCommand for JobsSlash {
         SUMMARY
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn usage(&self) -> &str {
         USAGE
     }

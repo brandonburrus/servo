@@ -915,6 +915,17 @@
             "null"
           ]
         },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Role"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tone of `text`, here and wherever it is a title, for a name that is known by its\ncolor."
+        },
         "under": {
           "description": "The [`Head`](BrowserRowKind::Head) or [`Label`](BrowserRowKind::Label) row it\nbelongs to.",
           "format": "uint",
@@ -1347,6 +1358,10 @@
     "CloseSession": {
       "description": "Let go of a session, which goes on without this app. Its handle is good for nothing after.",
       "properties": {
+        "end": {
+          "description": "End the session too when nobody else has it open, and otherwise only interrupt its\nturn.",
+          "type": "boolean"
+        },
         "handle": {
           "type": "string"
         }
@@ -3264,6 +3279,94 @@
         }
       ]
     },
+    "GivenServer": {
+      "description": "An MCP server that a client knows and the session has for as long as its host runs. It is\nthe owner's, and in no config.",
+      "oneOf": [
+        {
+          "description": "A program that speaks on its standard input and output.",
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "stdio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "http",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "sse",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "name": {
+          "description": "What the client calls it. The session makes a name for its command from that.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "GrantBlock": {
       "description": "What a [`BlockKind::Grant`] asks for.",
       "properties": {
@@ -3695,6 +3798,35 @@
       ],
       "type": "object"
     },
+    "LineRange": {
+      "description": "Which lines of a file a message carried, when a person selected them.",
+      "properties": {
+        "changed": {
+          "description": "Whether the file no longer had them there when the message was sent.",
+          "type": "boolean"
+        },
+        "first": {
+          "description": "The number of the first line, from 1.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old": {
+          "description": "Whether a change removed them.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
     "LineSide": {
       "description": "Which side of a comparison a line is on.",
       "oneOf": [
@@ -3874,6 +4006,35 @@
       ],
       "type": "object"
     },
+    "MakeProject": {
+      "description": "Make a chat a project: a new folder with a copy of its files, where the session goes on.\n\nA failure leaves the chat as it was. The owner is asked about trust at the next start only\nwhen the chat has files that trust is about.",
+      "properties": {
+        "git": {
+          "default": false,
+          "description": "Whether to make it a git repository, which has no commit yet.",
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "name": {
+          "description": "What the owner calls the project, when that is not the name of the folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The folder to make, which is not there yet.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "path"
+      ],
+      "type": "object"
+    },
     "MemoryCounts": {
       "description": "How many memories were loaded, saved, changed, and removed. What is left out is 0.",
       "properties": {
@@ -3964,7 +4125,7 @@
       "type": "object"
     },
     "MentionKind": {
-      "description": "What a [`MentionedFile`] is.",
+      "description": "What a [`NamedFile`] is.",
       "enum": [
         "file",
         "resource",
@@ -4033,6 +4194,17 @@
         "path": {
           "description": "Where it is, or the server and address of a resource, or the `#` and number of an\nissue or a pull request.",
           "type": "string"
+        },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which lines of a file they are, when a person selected them."
         },
         "state": {
           "anyOf": [
@@ -4196,6 +4368,11 @@
             "name",
             "compaction"
           ],
+          "type": "string"
+        },
+        {
+          "const": "budget",
+          "description": "What the session may cost.",
           "type": "string"
         },
         {
@@ -4596,6 +4773,16 @@
           "$ref": "#/$defs/Shown",
           "default": "surface",
           "description": "How much it counts that this app has it open."
+        },
+        "mcp_servers": {
+          "description": "MCP servers of the app, for a host that starts for this. To replace those of one that\nruns, and to hear what came of them, the app gives them again with\n[`GiveServers`](super::connection::GiveServers).",
+          "items": {
+            "$ref": "#/$defs/GivenServer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "on_lost": {
           "anyOf": [
@@ -5938,6 +6125,13 @@
     "QuestionBlock": {
       "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
       "properties": {
+        "about": {
+          "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "allow_blank": {
           "type": "boolean"
         },
@@ -5949,6 +6143,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "first": {
+          "description": "The choice that is selected first, counted from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         },
         "multiple": {
           "type": "boolean"
@@ -5997,6 +6197,13 @@
         },
         "warning": {
           "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "The workflow that the title begins with, as it is written there.",
           "type": [
             "string",
             "null"
@@ -6732,6 +6939,10 @@
     "RunningRow": {
       "description": "A session that runs.",
       "properties": {
+        "chat": {
+          "description": "Whether it is a chat, which belongs to no project.",
+          "type": "boolean"
+        },
         "cwd": {
           "description": "The folder it works in.",
           "type": "string"
@@ -7054,7 +7265,7 @@
       "type": "object"
     },
     "SessionMoved": {
-      "description": "An open session goes on as another, in another folder: a new one that got a worktree for\nits first message. The handle is now the other's, and the app joins it anew.",
+      "description": "An open session goes on in another folder: a new one that got a worktree for its first\nmessage, as another session, or a chat that was made a project, under the same `id`. The\nhandle is now that one's, and the app joins it anew.",
       "properties": {
         "cwd": {
           "description": "Nothing for a folder whose name is not UTF-8.",
@@ -7104,6 +7315,10 @@
             "string",
             "null"
           ]
+        },
+        "chat": {
+          "description": "Whether it is a chat, which belongs to no project. One that was moved is none.",
+          "type": "boolean"
         },
         "created_at": {
           "description": "RFC 3339 UTC with millisecond precision, like every timestamp servo writes.",
@@ -7192,6 +7407,17 @@
         "servo_version": {
           "type": "string"
         },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it was started. Absent for a session from before this was recorded, and for an\nagent's."
+        },
         "status": {
           "$ref": "#/$defs/SessionStatus"
         },
@@ -7218,6 +7444,33 @@
         "servo_version"
       ],
       "type": "object"
+    },
+    "SessionSource": {
+      "description": "Where a session was started.",
+      "oneOf": [
+        {
+          "enum": [
+            "terminal",
+            "automation"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "app",
+          "description": "An app, over `servo rpc`.",
+          "type": "string"
+        },
+        {
+          "const": "run",
+          "description": "`servo run`.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this version does not know.",
+          "type": "string"
+        }
+      ]
     },
     "SessionStatus": {
       "description": "Where a session stands, as far as its last turn says.\n\nThis is a convenience for a listing, not a lock: a process that dies mid-turn\nleaves `active` behind, and opening the session is what corrects it.",
@@ -7534,9 +7787,16 @@
     "StartSession": {
       "description": "A session that is to be made.",
       "properties": {
+        "chat": {
+          "description": "Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree.",
+          "type": "boolean"
+        },
         "cwd": {
-          "description": "The folder it works in.",
-          "type": "string"
+          "description": "The folder it works in. A chat has one of its own.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "effort": {
           "anyOf": [
@@ -7569,9 +7829,6 @@
           "default": "auto"
         }
       },
-      "required": [
-        "cwd"
-      ],
       "type": "object"
     },
     "StartVoice": {
@@ -9258,6 +9515,15 @@
       },
       "reply": {
         "$ref": "#/$defs/SessionList"
+      }
+    },
+    "sessions.make_project": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/MakeProject"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "sessions.moved": {

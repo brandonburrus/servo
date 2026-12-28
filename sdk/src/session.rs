@@ -917,6 +917,17 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot change the permission mode".to_owned(),
         ))
     }
+    /// Set what this session and its agents may cost in all, in millionths of a US dollar
+    /// and `None` for no limit, in place of the limit in the config. It holds from the next
+    /// request, and it is recorded, so a resume keeps it.
+    ///
+    /// Refused as [`Error::NotAvailable`](crate::Error::NotAvailable) when no plugin keeps
+    /// the session to a limit.
+    async fn set_budget(&self, _cost_micros: Option<u64>) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot set a budget".to_owned(),
+        ))
+    }
     /// Take back what the owner allowed for this session: the answers spelled
     /// `pattern`, or all of them. Says how many there were.
     async fn forget_permission(&self, _pattern: Option<&str>) -> Result<usize> {
@@ -1619,6 +1630,9 @@ pub struct Moment {
     pub unsent: Vec<UnsentInput>,
     /// The `seq` of the last committed event, which is where to ask from again.
     pub position: u64,
+    /// What there was to say of how the session started, for a client that did not see it start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
 }
 
 impl Moment {
@@ -1637,6 +1651,7 @@ impl Moment {
         with_waiting => waiting: Vec<Event>,
         with_queue => queue: Vec<QueuedInput>,
         with_unsent => unsent: Vec<UnsentInput>,
+        with_warnings => warnings: Vec<Warning>,
     );
 }
 

@@ -78,6 +78,14 @@ impl ChangeSource for Turns {
         "turns"
     }
 
+    async fn has(&self, session: &dyn SessionOps, view: &ChangeView) -> bool {
+        let of_turns = matches!(
+            view,
+            ChangeView::Turn | ChangeView::OneTurn { .. } | ChangeView::Session
+        );
+        of_turns && place(session).is_some()
+    }
+
     async fn views(&self, session: &dyn SessionOps) -> Vec<ChangeView> {
         match place(session) {
             Some(_) => vec![ChangeView::Turn, ChangeView::Session],
@@ -88,6 +96,7 @@ impl ChangeSource for Turns {
     async fn files(&self, session: &dyn SessionOps, view: &ChangeView) -> Result<ChangeSet> {
         let since = match view {
             ChangeView::Turn => Since::Turn,
+            ChangeView::OneTurn { turn_id } => Since::OneTurn(turn_id.clone()),
             ChangeView::Session => Since::Session,
             _ => return Err(Error::Invalid("checkpoints has no such view".to_owned())),
         };
@@ -95,14 +104,17 @@ impl ChangeSource for Turns {
             .plugin_dir(ID)
             .is_some_and(|dir| history_was_removed(&dir));
         let busy = session.activity().busy;
+        let asked_since = since.clone();
         let found = on_shadow(session, move |shadow| {
             let kept = shadow.kept_a_turn()?;
-            Ok((shadow.compare(since)?, shadow.prompt(), kept))
+            Ok((shadow.compare(asked_since)?, shadow.prompt(), kept))
         })
         .await?;
         let kept = matches!(found, Some((_, _, true)));
         let Some((Some(Compared { files, ended }), prompt, _)) = found else {
-            let why = if kept {
+            let why = if kept && matches!(since, Since::OneTurn(_)) {
+                "What this turn changed is not kept any more."
+            } else if kept {
                 "The files were not kept when the last turn started, because there was no room."
             } else if removed {
                 "The checkpoints this compares with were removed to save space."
@@ -113,12 +125,13 @@ impl ChangeSource for Turns {
         };
         let start = match since {
             Since::Turn => asked(prompt.as_deref()),
+            Since::OneTurn(_) => "Since this turn started.".to_owned(),
             Since::Session => "Since before this session's first turn.".to_owned(),
         };
         let set = ChangeSet::new(view.clone(), format!("{start} {EVERYONE}"), files)
             .with_root(place(session).map(|(_, root)| root));
         // Only a crash leaves a turn without its end.
-        Ok(if since == Since::Turn && !ended && !busy {
+        Ok(if since != Since::Session && !ended && !busy {
             set.with_note("Servo did not see this turn end, so this compares with the files now")
         } else {
             set

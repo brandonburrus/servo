@@ -5742,6 +5742,8 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         reasoning_effort: None,
         forked_from: None,
         automation: None,
+        source: None,
+        chat: false,
     }));
     assert!(
         app.committed(),

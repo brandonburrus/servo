@@ -21,7 +21,7 @@ use servo_agent_sdk::protocol::connection::{
     Data, DeliveryKind, DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase,
     Place, Present, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData,
     ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn,
-    RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
+    RunShell, SendInput, SendUnsent, Set, SetBudget, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
@@ -821,6 +821,7 @@ impl SessionDriver for RemoteSession {
         let sent = SendInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
+            .with_excerpts(input.excerpts)
             .with_front(input.front)
             .with_from(input.from)
             .with_typed(input.typed)
@@ -837,6 +838,7 @@ impl SessionDriver for RemoteSession {
         let steered = SteerInput::new(input.text)
             .with_attachments(files)
             .with_expand(input.expand)
+            .with_excerpts(input.excerpts)
             .with_from(input.from)
             .with_typed(input.typed)
             .with_send_id(input.send_id);
@@ -883,6 +885,10 @@ impl SessionDriver for RemoteSession {
 
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         self.call(Set::Mode(mode)).await.map(drop)
+    }
+
+    async fn set_budget(&self, cost_micros: Option<u64>) -> Result<()> {
+        self.call(SetBudget::new(cost_micros)).await.map(drop)
     }
 
     async fn resolve_grant(&self, id: &GrantId, decision: GrantDecision) -> Result<()> {
@@ -957,7 +963,8 @@ impl SessionDriver for RemoteSession {
         }
         Ok(Input::new(taken.text)
             .with_attachments(files)
-            .with_expand(taken.expand))
+            .with_expand(taken.expand)
+            .with_excerpts(taken.excerpts))
     }
 
     async fn drop_queued(&self, id: &QueueId) -> Result<()> {

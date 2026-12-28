@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 
 use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{ChangeCause, ChangedFile, FileDiff};
+use servo_agent_sdk::{ChangeCause, ChangedFile, FileDiff, TurnId};
 
 use super::{Kind, Row, Shadow, io_refusal, unix_now};
 use crate::git::Refusal;
@@ -19,14 +19,20 @@ const SESSION_REF: &str = "refs/servo/session";
 const TURN_START_REF: &str = "refs/servo/turn-start";
 const TURN_END_REF: &str = "refs/servo/turn-end";
 
+/// The same of the turn before that one, for whoever asks once the next one has started.
+const EARLIER_START_REF: &str = "refs/servo/earlier-turn-start";
+const EARLIER_END_REF: &str = "refs/servo/earlier-turn-end";
+
 /// The file in the plugin's directory that has the first line of what the last turn was
 /// asked.
 const PROMPT: &str = "turn-prompt";
 
 /// From when until now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Since {
     Turn,
+    /// This turn, while it is one of the last two.
+    OneTurn(TurnId),
     Session,
 }
 
@@ -59,16 +65,32 @@ fn refused(problem: Problem<Refusal>) -> Refusal {
 impl Shadow {
     /// Keep the files as they are at the start of a turn, with what it was asked. `None`
     /// when nobody here asked it anything. The files that are too large to be kept.
-    pub(crate) fn turn_started(&self, prompt: Option<&str>) -> Result<Vec<String>, Refusal> {
+    pub(crate) fn turn_started(
+        &self,
+        turn: &TurnId,
+        prompt: Option<&str>,
+    ) -> Result<Vec<String>, Refusal> {
         let _guard = self.guard();
         // One line about a comparison, which reads without it.
         let _ = self.asked(prompt);
         let too_large = self.sync()?;
         let tree = self.capture()?;
-        let commit = self.commit(&tree, None, "turn\n", unix_now())?;
+        let commit = self.commit(&tree, None, &format!("turn {turn}\n"), unix_now())?;
         let mut commands = format!("update {TURN_START_REF} {commit}\n");
-        if self.state(TURN_END_REF)?.is_some() {
-            commands.push_str(&format!("delete {TURN_END_REF}\n"));
+        let kept = [TURN_START_REF, TURN_END_REF].map(|name| self.kept(name));
+        if let [Some((start, _)), Some((end, _))] =
+            &kept.into_iter().collect::<Result<Vec<_>, _>>()?[..]
+        {
+            commands.push_str(&format!(
+                "update {EARLIER_START_REF} {start}\nupdate {EARLIER_END_REF} {end}\n\
+                 delete {TURN_END_REF}\n"
+            ));
+        } else {
+            commands.push_str(&self.without(&[
+                TURN_END_REF,
+                EARLIER_START_REF,
+                EARLIER_END_REF,
+            ])?);
         }
         if self.state(SESSION_REF)?.is_none() {
             commands.push_str(&format!("create {SESSION_REF} {commit}\n"));
@@ -85,13 +107,32 @@ impl Shadow {
     /// would otherwise be compared with it.
     pub(crate) fn turn_not_kept(&self) -> Result<(), Refusal> {
         let _guard = self.guard();
+        let commands = self.without(&[
+            TURN_START_REF,
+            TURN_END_REF,
+            EARLIER_START_REF,
+            EARLIER_END_REF,
+        ])?;
+        self.update_refs(&commands)
+    }
+
+    /// What deletes those of `names` that there are.
+    fn without(&self, names: &[&str]) -> Result<String, Refusal> {
         let mut commands = String::new();
-        for name in [TURN_START_REF, TURN_END_REF] {
+        for name in names {
             if self.state(name)?.is_some() {
                 commands.push_str(&format!("delete {name}\n"));
             }
         }
-        self.update_refs(&commands)
+        Ok(commands)
+    }
+
+    /// The commit that `name` points to, with the first line of its message.
+    fn kept(&self, name: &str) -> Result<Option<(String, String)>, Refusal> {
+        let format = "--format=%(objectname) %(contents:subject)";
+        let found = self.repo.run(&["for-each-ref", format, name])?;
+        let found = found.trim().split_once(' ');
+        Ok(found.map(|(commit, subject)| (commit.to_owned(), subject.to_owned())))
     }
 
     /// Whether a turn was kept at all, so that one that is missing had no room.
@@ -135,16 +176,27 @@ impl Shadow {
     pub(crate) fn compare(&self, since: Since) -> Result<Option<Compared>, Refusal> {
         let _guard = self.guard();
         self.sync()?;
-        let start = match since {
-            Since::Turn => TURN_START_REF,
-            Since::Session => SESSION_REF,
+        let (start, end) = match since {
+            Since::Turn => (TURN_START_REF, Some(TURN_END_REF)),
+            Since::OneTurn(turn) => {
+                let subject = format!("turn {turn}");
+                let is = |name| Ok(self.kept(name)?.is_some_and(|(_, of)| of == subject));
+                if is(TURN_START_REF)? {
+                    (TURN_START_REF, Some(TURN_END_REF))
+                } else if is(EARLIER_START_REF)? {
+                    (EARLIER_START_REF, Some(EARLIER_END_REF))
+                } else {
+                    return Ok(None);
+                }
+            }
+            Since::Session => (SESSION_REF, None),
         };
         let Some(start) = self.state(start)? else {
             return Ok(None);
         };
-        let end = match since {
-            Since::Turn => self.state(TURN_END_REF)?,
-            Since::Session => None,
+        let end = match end {
+            Some(end) => self.state(end)?,
+            None => None,
         };
         let ended = end.is_some();
         // A rule that ignores a file since then did not change the file.

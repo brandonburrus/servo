@@ -18,7 +18,9 @@ use servo_agent_sdk::protocol::rpc::{
     CreateWorkspace, EntryKind, FolderList, FolderRoot, ListFolders, ListWorkspaces, ListedFolder,
     OpenFolder, SetWorkspace, Workspace, Workspaces, WorkspacesChanged,
 };
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, SessionMeta, Warning};
+use servo_agent_sdk::{
+    EmptyResult, Error, ErrorCode, PROJECT_MCP_FILE, RpcError, SessionMeta, Warning,
+};
 
 use super::{App, failure, refusal};
 use crate::app;
@@ -47,6 +49,44 @@ pub(super) struct Places {
     watched: AtomicBool,
 }
 
+/// A project that is about to be made.
+pub(super) struct NewProject {
+    pub(super) path: PathBuf,
+    /// The same as text.
+    pub(super) said: String,
+    name: Option<String>,
+    git: bool,
+}
+
+impl NewProject {
+    /// Make its folder, with what `fill` puts in it. Nothing is left of it after a failure.
+    pub(super) fn make(&self, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+        let said = &self.said;
+        fs::create_dir(&self.path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => exists(said),
+            _ => refusal(Error::Other(format!("{said} could not be made: {error}"))),
+        })?;
+        let filled = fill(&self.path).and_then(|()| match self.git {
+            // One that came with the files stays as it is: it may be a link to another.
+            true if fs::symlink_metadata(self.path.join(".git")).is_ok() => Ok(()),
+            true => git::init(&self.path).map_err(|refused| {
+                let hint = refused.hint.unwrap_or_default();
+                RpcError::of(ErrorCode::Other, refused.problem, hint)
+            }),
+            false => Ok(()),
+        });
+        if filled.is_err() {
+            self.unmake();
+        }
+        filled
+    }
+
+    /// Remove the folder, which only has what was put there just now.
+    pub(super) fn unmake(&self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
 /// A folder that is read, for as long as the config says the same of it.
 struct Read {
     config: Vec<Stamp>,
@@ -68,6 +108,10 @@ impl Places {
         }
     }
 
+    pub(super) fn home(&self) -> &Path {
+        &self.home
+    }
+
     /// Each project that a session worked in or that the owner named, the one that was last
     /// worked in first, and whether it is hidden.
     fn all(&self) -> Result<Vec<(Workspace, bool)>> {
@@ -86,7 +130,7 @@ impl Places {
         for meta in listed
             .entries
             .iter()
-            .filter(|meta| meta.parent_id.is_none())
+            .filter(|meta| meta.parent_id.is_none() && !meta.chat)
         {
             let times = found.entry(roots.of(Path::new(&meta.cwd))).or_default();
             times.take(meta);
@@ -153,8 +197,17 @@ impl Places {
 
     /// Make a folder that nothing is in, and trust it.
     fn create(&self, asked: CreateWorkspace) -> Result<PathBuf> {
-        let name = asked.name.map(named).transpose()?;
-        let path = whole(&asked.path)?;
+        let project = self.plan(&asked.path, asked.name, asked.git)?;
+        project.make(|_| Ok(()))?;
+        self.trust(&project)?;
+        self.mark(&project)?;
+        Ok(project.path)
+    }
+
+    /// The new project at `path`, once nothing speaks against it.
+    pub(super) fn plan(&self, path: &Path, name: Option<String>, git: bool) -> Result<NewProject> {
+        let name = name.map(named).transpose()?;
+        let path = whole(path)?;
         let folder = path.file_name().zip(path.parent());
         let (folder, parent) = folder.ok_or_else(|| invalid("the disk itself is no project"))?;
         let parent = parent.canonicalize().map_err(|error| {
@@ -181,39 +234,43 @@ impl Places {
             ));
         }
         // Trust is given to a repository as a whole, and nobody asked for that of this one.
-        if !asked.git && servo_agent_core::in_repository(&parent) {
+        if !git && servo_agent_core::in_repository(&parent) {
             return Err(invalid(format!(
                 "{} is in a git repository, so a project in it has to be one of its own",
                 parent.display()
             )));
         }
-        fs::create_dir(&path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => exists(&said),
-            _ => refusal(Error::Other(format!("{said} could not be made: {error}"))),
-        })?;
-        if asked.git
-            && let Err(refused) = git::init(&path)
-        {
-            // Only what was made here just now is in it.
-            let _ = fs::remove_dir_all(&path);
-            let hint = refused.hint.unwrap_or_default();
-            return Err(RpcError::of(ErrorCode::Other, refused.problem, hint));
-        }
-        let made = ProjectContent::resolve(&path);
+        Ok(NewProject {
+            path,
+            said,
+            name: name.filter(|name| !name.is_empty()),
+            git,
+        })
+    }
+
+    /// Trust `project`, unless something in it is what an owner is asked about.
+    pub(super) fn trust(&self, project: &NewProject) -> Result<bool> {
+        let made = ProjectContent::resolve(&project.path);
         let made = made.map_err(|error| refusal(Error::Other(error.to_string())))?;
-        // Something else that wrote there since is asked about as anywhere.
-        if made.root().as_path() == path && made.files().is_empty() {
-            let trust = TrustStore::at(self.home.join(servo_agent_core::TRUST_FILE));
-            let granted = trust.grant(&made);
-            granted.map_err(|error| refusal(Error::Other(error.to_string())))?;
+        // Its servers are approved one by one, and yet a folder with one is asked about.
+        let has_servers = project.path.join(PROJECT_MCP_FILE).exists();
+        if made.root().as_path() != project.path || !made.files().is_empty() || has_servers {
+            return Ok(false);
         }
-        let marked = self.marks.change(&said, |mark| {
+        let trust = TrustStore::at(self.home.join(servo_agent_core::TRUST_FILE));
+        let granted = trust.grant(&made);
+        granted.map_err(|error| refusal(Error::Other(error.to_string())))?;
+        Ok(true)
+    }
+
+    /// Say what the owner calls `project`, and that it was made now.
+    pub(super) fn mark(&self, project: &NewProject) -> Result<()> {
+        let marked = self.marks.change(&project.said, |mark| {
             *mark = WorkspaceMark::default();
-            mark.name = name.filter(|name| !name.is_empty());
+            mark.name.clone_from(&project.name);
             mark.created_at = Some(now());
         });
-        marked.map_err(|error| unsaid(&error))?;
-        Ok(path)
+        marked.map(drop).map_err(|error| unsaid(&error))
     }
 
     /// The folders at `path`, or where to begin.

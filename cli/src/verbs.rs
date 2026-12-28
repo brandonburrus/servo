@@ -63,6 +63,7 @@ pub(crate) enum Denial {
     Memory,
     Completions,
     Rpc,
+    Acp,
     Update,
     Uninstall,
     Undocumented,
@@ -209,6 +210,10 @@ impl Denial {
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
                 "ask a person to set up completions in their shell",
+            ),
+            Self::Acp => Fail::new(
+                "servo acp is not available from a bash tool call",
+                "use servo run <task> for a headless task",
             ),
             Self::Rpc => Fail::new(
                 "servo rpc is not available from a bash tool call",
@@ -1107,6 +1112,18 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Root,
+        name: "acp",
+        aliases: &[],
+        topic: HelpTopic::Acp,
+        access: denied(Denial::Acp),
+        parse: args::acp_args,
+        help: args::ACP_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[switch(&["--setup"])]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
         name: "update",
         aliases: &[],
         topic: HelpTopic::Update,
@@ -1937,6 +1954,15 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
     VERBS
         .iter()
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
+}
+
+/// The commands that Servo's own apps start and no person types. Neither the index nor
+/// a shell completion offers them, though they run and `--help` after one opens its page.
+const FOR_APPS: &[HelpTopic] = &[HelpTopic::Rpc];
+
+/// Whether `verb` belongs on the page of its parent.
+pub(crate) fn is_listed(verb: &Verb) -> bool {
+    !FOR_APPS.contains(&verb.topic)
 }
 
 /// The verb whose page is `topic`.

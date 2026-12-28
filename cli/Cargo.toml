@@ -35,6 +35,7 @@ voice = ["dep:servo-agent-plugin-voice"]
 
 [dependencies]
 servo-agent-core.workspace = true
+servo-agent-plugin-acp.workspace = true
 servo-agent-plugin-agents.workspace = true
 servo-agent-plugin-auto-merge.workspace = true
 servo-agent-plugin-automations.workspace = true
