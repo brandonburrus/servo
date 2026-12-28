@@ -4,7 +4,8 @@
 //! Root files and always-on rules ride in the system prompt. Files that only
 //! matter in one place (a subdirectory's `AGENTS.md`, a rule scoped by `globs:`)
 //! are attached to the output of the bash command that touched that place, the
-//! first time it does. Nothing here reads outside the workspace root.
+//! first time it does. The only files read from outside the workspace root are the
+//! user's own `AGENTS.md` and `CONTEXT.md` in the Servo home.
 
 mod files;
 #[cfg(feature = "fuzz")]
@@ -35,6 +36,9 @@ const DEFAULT_FILES: [&str; 5] = [
     "CONTEXT.md",
     ".github/copilot-instructions.md",
 ];
+/// The user's own files in the Servo home, for every project. They are the user's
+/// writing, so `files`, which a trusted project may set, does not name them.
+pub(crate) const USER_FILES: [&str; 2] = ["AGENTS.md", "CONTEXT.md"];
 /// One file's share of the prompt, in the spec's `bytes / 4` tokens.
 pub(crate) const DEFAULT_MAX_TOKENS: usize = 3500;
 /// The line bound: `AGENTS.md` sized files are cut by lines, not by tokens.
@@ -73,7 +77,10 @@ impl Plugin for ContextFiles {
         }
         let host = config.host();
         let config = Arc::new(Config::resolve(config.parse::<Settings>()?)?);
-        registry.prompt(Arc::new(prompt::RootFiles(Arc::clone(&config))));
+        registry.prompt(Arc::new(prompt::RootFiles {
+            config: Arc::clone(&config),
+            servo_home: host.servo_home().map(Path::to_path_buf),
+        }));
         if config.has_rules() {
             registry.prompt(Arc::new(prompt::Rules(Arc::clone(&config))));
         }

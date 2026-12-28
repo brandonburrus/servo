@@ -1,10 +1,10 @@
-# Repository context reaches the model through the real binary: root files and an
+# Context files reach the model through the real binary: the user's own, root files, and an
 # always-on rule ride in the system prompt, and a nested context file plus a
 # glob-scoped rule are attached to the output of the first command that touches
 # their directory, once.
 reply:
   - assert:
-      body: "Repository context files.*ROOT-MARKER.*Context files in subdirectories are auto-attached to a bash command's output.*Repository rules.*ALWAYS-RULE-MARKER"
+      body: "User context files.*/\\.servo/AGENTS\\.md.*OWN-MARKER.*Repository context files.*ROOT-MARKER.*Context files in subdirectories are auto-attached to a bash command's output.*Repository rules.*ALWAYS-RULE-MARKER"
       body_not: "SUB-MARKER|RUST-RULE-MARKER"
     tool_calls:
       - name: bash
@@ -24,6 +24,7 @@ reply:
 actions:
   - run: ["run", "--bash-verbosity", "output", "read the file"]
     write:
+      .servo/AGENTS.md: "OWN-MARKER answer briefly\n"
       AGENTS.md: "ROOT-MARKER use tabs\n"
       sub/AGENTS.md: "SUB-MARKER sub rules\n"
       sub/x.rs: "fn main() {}\n"

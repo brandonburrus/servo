@@ -2,7 +2,7 @@
 
 `servo-agent-plugin-context-files` (plugin id `context_files`) puts a
 repository's own instructions in front of the model: `AGENTS.md` and relatives,
-Cursor `*.mdc` rules, and Copilot `*.instructions.md` files. User-facing
+the user's own `AGENTS.md` and `CONTEXT.md` in the Servo home, Cursor `*.mdc` rules, and Copilot `*.instructions.md` files. User-facing
 behavior is documented in `docs/content/latest/reference/built-in-plugins/context-files.mdx`;
 the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
 
@@ -31,7 +31,8 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
 - `Track` stores per `call_id` because `Attach` runs in a different hook call;
   an output with no pending entry is ignored. `Attach` removes the entry, so
   nothing accumulates.
-- Nothing may read outside the workspace root (`ctx.cwd()`). `paths::touched`
+- Nothing may read outside the workspace root (`ctx.cwd()`), except `user_files`, which
+  reads the two fixed names in the Servo home. `paths::touched`
   drops paths that resolve outside it, `nearest_dir` and `nested_for` never climb
   above it, and config entries are validated as relative with no `..`
   (`check_relative`). A context file is text the model is told to trust.
@@ -53,10 +54,12 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
   logs, so change it compatibly. Bodies still have the block's tags escaped so
   the model reads a whole file as one. `Attach` caps one command's attachments at
   four per-file limits and names the rest.
-- Nothing from outside the workspace is read: root files, nested files, rule
+- Nothing a repository names is read from outside the workspace: root files, nested files, rule
   directories and rule files are checked with `files::contained` (canonical path
   inside the canonical root) before they are read, because a repository can hold
-  a symlink to any file the user can read. Rule files are read only up to
+  a symlink to any file the user can read. The user's own files follow links
+  anywhere, because only the user writes the Servo home. `files` never names them:
+  a trusted project may set it. Rule files are read only up to
   `RULE_READ_LIMIT`, and the rule cache is keyed by the registered `Config`, so a
   reload invalidates it.
 - Path detection (`paths.rs`) is a guess from the command string: its own small
