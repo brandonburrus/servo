@@ -412,7 +412,8 @@ fn a_pull_that_changes_a_skill_asks_unless_the_person_chose_otherwise() {
             (".servo.json", r#"{"tui": {"bash_verbosity": "command"}}"#),
             (skill, "one"),
         ]);
-        let sources = sources_in(&dir);
+        let file = dir.path().join("home/config.json");
+        let sources = sources_in(&dir).with_env("SERVO_CONFIG", file.to_str().expect("utf8"));
         let question = |why: &str| inspect_with(&sources).expect(why);
         let first = question("a first look").expect("untrusted project asks");
         first.answer(true).expect("accepted");

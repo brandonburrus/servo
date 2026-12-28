@@ -9,6 +9,8 @@
 - `servo session ls` covers [every worktree of the repository](tech/starting-sessions.md#which-session-is-taken-without-an-id), and `servo -r` without an ID also
   opens a session that runs in another one ([ADR-0130](adr/0130-a-session-is-found-from-its-repository.md), proposed). A session detached in a worktree of Servo's was not found from the main checkout. `servo run -r` keeps to its checkout.
 - `servo session ls` marks an agent's row with `(agent)`. The owner had resumed one by its ID in place of the session that ran it.
+- The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
+  percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
   [ADR-0116](adr/0116-usage-outlives-its-session.md)), as does a `--no-session` run and a provider probe. `usage/kept.jsonl` has the counts and
   nothing that was said. The owner approved the lines that say so.

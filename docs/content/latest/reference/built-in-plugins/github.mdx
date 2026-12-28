@@ -122,13 +122,13 @@ A remote is read when its address is `https://<host>/<owner>/<name>`, `git@<host
 | Key | Type | Default | Set in | Meaning |
 |---|---|---|---|---|
 | `github.repo` | string | from the remotes | The project's `.servo.json` only | The repository on `github.com`, as `owner/name`. |
-| `github.include_body` | boolean | `true` | Your config only, under [`experimental`](/reference/configuration/config-json/#experimental) | Whether the text of an issue goes with its title. |
+| `github.include_body` | boolean | `true` | Your config only | Whether the text of an issue goes with its title. |
 
 To send titles without text:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": { "github": { "include_body": false } }
+  "github": { "include_body": false }
 }
 ```
 
