@@ -172,11 +172,11 @@ in its name. [`servo doctor`](/reference/commands/doctor/) says whether the serv
 
 | Key | Type | Default | Set in | Meaning |
 |---|---|---|---|---|
-| `automations.day_cost` | number | `25` | Your config only, under [`experimental`](/reference/configuration/config-json/#experimental) | What all automations together may cost in a day, in US dollars. |
+| `automations.day_cost` | number | `25` | Your config only | What all automations together may cost in a day, in US dollars. |
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": { "automations": { "day_cost": 40 } }
+  "automations": { "day_cost": 40 }
 }
 ```
 
