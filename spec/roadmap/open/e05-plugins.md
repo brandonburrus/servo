@@ -60,8 +60,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S914** — Fix review comments from people who can write to the repository and from installed apps, and resolve or answer them as the owner set it.
   - [x] **S917** — Merge by itself with `auto`, and ask after all where Servo resolved a person's comment.
   - [ ] **S915** — Offer the same to an app over `servo rpc`, once `F157` is there.
-  - [x] **S992** — Open, answer, update, merge, and push with Servo's sign-in where it reaches the repository, without `gh` or a Git login ([ADR-0144](../../adr/0144-servos-sign-in-can-write.md)).
-  - [ ] **S993** — Sign in and out of GitHub from the terminal and a shell, and offer it where auto-merge needs a login. Its screens need the owner's review first ([ADR-0144](../../adr/0144-servos-sign-in-can-write.md)).
+  - [x] **S993** — Open, answer, update, merge, and push with Servo's sign-in where it reaches the repository, without `gh` or a Git login ([ADR-0144](../../adr/0144-servos-sign-in-can-write.md)).
+  - [ ] **S994** — Sign in and out of GitHub from the terminal and a shell, and offer it where auto-merge needs a login. Its screens need the owner's review first ([ADR-0144](../../adr/0144-servos-sign-in-can-write.md)).
 - [ ] **F95 — GitHub issue and PR mentions** (M14) (P3) (after `F45`, `F23`, `F124`) ([ADR-0099](../../adr/0099-github-references-resolve-through-gh.md), [spec](../../tech/github.md))
   - [x] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
   - [x] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing, through `gh`, sending one that cannot be reached as typed with a warning.
