@@ -144,8 +144,7 @@ Every open feature, by priority, with deferred ones last:
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
-| [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
-| [F176](roadmap/open/e05-plugins.md) | Loops (proposed) | P4 | M20 |  |
+| [F176](roadmap/open/e05-plugins.md) | Loops (deferred) | P4 | M20 |  |
 | [F194](roadmap/open/e05-plugins.md) | Reflection | P4 | M20 | `F58`, `F131` |
 | [F39](roadmap/open/e04-execution.md) | Linux containment | P5 | M21 | `F31`, `S129` |
 | [F40](roadmap/open/e04-execution.md) | Container execution | P5 | M21 | `F31`, `S129` |
@@ -172,8 +171,8 @@ Each count links to the file that holds those features:
 | E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [33](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [4](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [5](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [12](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [15](roadmap/open/e05-plugins.md) | [21](roadmap/delivered/e05-plugins.md) |
+| E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [13](roadmap/delivered/e04-execution.md) |
+| E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [22](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |

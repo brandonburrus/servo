@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Wakes
-description: "The wake command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once."
+description: "The wake command: how the model waits for background commands and agents or for a time, which jobs a wake covers, waking on output, and how a job's end is told once."
 tags: [spec, tech, jobs, agents]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 # Wakes
 
 **Status**: Delivered · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F187`) · **Decisions**: [ADR-0111](../adr/0111-waiting-is-a-command-of-its-own.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F187`, `F206`) · **Decisions**: [ADR-0111](../adr/0111-waiting-is-a-command-of-its-own.md)
 
 A wake starts a new turn when something the session waits for has happened. The model arms one and ends its turn, in place of
 sleeping or polling.
@@ -22,9 +22,10 @@ This is its `--help`:
 ```text
 usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]
        wake <id> --on-output TEXT [--within TIME]
+       wake --in TIME
 
-Have this session woken when background jobs or agents end. Prefer it over `sleep`
-whenever you have to wait.
+Have this session woken when background jobs or agents end, or after a time. Prefer it
+over `sleep` whenever you have to wait.
 
 wake does not block. Once it prints `wake armed`, you can safely end your turn: a new
 turn starts when the wake fires. A wake stays armed until it fires, also when other
@@ -44,6 +45,12 @@ Options:
                            has not fired by then; nothing is stopped
   --on-output TEXT         wake when a line of the job's log contains TEXT, or when the
                            job ends first; takes the id of one command
+  --in TIME                wake after TIME, from 1m to 24h, with nothing to wait for; to
+                           look again at something outside this computer
+
+Each look after `--in` costs a turn. When a command can do the waiting, such as one that
+polls until a deploy is done, start it with `job start --wake` instead. A session has one
+`--in` wake at a time: a new one takes the place of the one before.
 
 TEXT is matched exactly and is case-sensitive. A line that is already in the log
 counts: it is printed, and no wake is armed.
@@ -67,6 +74,7 @@ What it prints:
 | Case | Output |
 |---|---|
 | Armed | `wake armed for 2, agent 3` |
+| Armed for a time | `wake armed in 10m`, or `wake armed in 10m, in place of the one for 5m` |
 | A job that has ended | `1 already ended (exited 0); no wake armed`. When others are armed, it has a line of its own below theirs |
 | Nothing runs | `no background jobs are running`, or `no agents are running` and `no background commands are running` with `--only` |
 | Only excluded jobs run | `nothing to wait for: job 3 (dev-server) is excluded; wake 3 waits for it`, or `jobs 3, 5 are excluded; wake 3 5 waits for them` |
@@ -83,7 +91,7 @@ What it prints:
   say so, and are refused when nothing else runs. An agent of an agent, such as `3.1`, is refused, because it answers the agent
   that started it.
 - **Refused with exit `2`:** `all` or `any` beside an ID, `--only` beside an ID, an empty TEXT, and `--on-output` with several IDs,
-  with an agent, or without an ID. An ID given twice counts once.
+  with an agent, or without an ID, a time for `--in` below `1m` or above `24h`, and anything else beside `--in`. An ID given twice counts once.
 - **It touches only the session**, so it runs without a question in the permission mode `manual`.
 
 ## Which jobs a wake covers
@@ -116,6 +124,12 @@ What it prints:
   waits for more, up to where core says that finished lines have reached the file, so no line falls between reading and
   watching. A line that redaction holds back is seen when it is let go, at the latest when the job ends, and so is a last line with
   no newline.
+- **`--in`** waits for a time and for nothing else. It is for something outside the computer that no command can wait for, so it
+  works with no job at all, and fires whatever jobs do. A session has one at a time, and a new one takes the place of the one
+  before. Like any wake it keeps a [detached session](detached-sessions.md#what-counts-as-running) and a headless run from ending.
+- **50 of those in a row are the most.** Each look is a turn, and nothing else would end a session that keeps looking. After 50 with
+  no message from the owner in between, `wake --in` is refused with exit `1` and the owner gets a warning. Their next message
+  starts the count anew.
 - **A wake waits behind a turn that runs.** So a job that ends during a turn starts another one after it, also when the model has read its
   log by then.
 
@@ -163,6 +177,11 @@ Background job 3 (dev-server) printed the text you waited for. It is still runni
 Use job logs 3 for the output, then continue.
 ```
 
+```text
+10m is up, which you asked to wait.
+This wake is used up: run wake again to keep waiting, or continue with what you waited for.
+```
+
 The lines of the three commands in the prompt's [command index](agent-loop.md):
 
 | Command | Line |
@@ -202,6 +221,13 @@ job start [--name NAME] [--wake | --exclude] -- <command...>
   `--only agents`. Never wait with `sleep`.
   ```
 
+## In `/jobs`
+
+A wake for a time has a row of its own among the running jobs, since the owner may want to know why a quiet session is about to go
+on: `Timed wake` with the time that is left. `x` there takes the wake back without a question, because nothing is lost with it,
+and so does `/jobs kill wake`. `/jobs list` says `Timed wake in 10m`. While one is armed, `Wake: 10m` stands
+[above the prompt field](title-and-status-rows.md) beside the number of jobs.
+
 ## What surfaces and plugins see
 
 | Addition | Purpose |
@@ -213,14 +239,18 @@ job start [--name NAME] [--wake | --exclude] -- <command...>
 | `BackgroundWakeEvent::why`, `::still_running`, `::also_ended`, and the jobs' names | A headless run gets only the event and hands it back, so the message and the trigger are made from it |
 | `BackgroundProcesses::kill_for(&BackgroundKill)`, with the job's ID and the call that asked | Core looks up whose call it is. The default is `kill`, which is nobody's |
 
+| `BackgroundWake::Timer`, `WakeRequest::after(Duration)`, `WakeReason::Timer` | A wake for a time alone |
+| `BackgroundProcesses::timer()`, `::stop_timer()` | What the wake for a time still waits, and a way to take it back |
+
 Each is additive. The existing `wake` methods stay.
 
-[`WakeTrigger`](protocols.md) gets two kinds, which an older build reads as unknown ones:
+[`WakeTrigger`](protocols.md) gets three kinds, which an older build reads as unknown ones:
 
 | Kind | When | Terminal note |
 |---|---|---|
 | `{kind:"wake_time", count}` | `--within` was up with `count` jobs still running | `Servo activated with N background job(s) still running` |
 | `{kind:"job_output", job}` | `--on-output` matched | `Servo activated from the output of background job N` |
+| `{kind:"timer", seconds}` | The time of `--in` was up | `Servo activated from a wake: 10m is up` |
 
 ## Testing
 
@@ -232,6 +262,7 @@ Each is additive. The existing `wake` methods stay.
 | Who has it | A definition with `commands: [job]`; an agent that was started before `wake` existed; a read-only session; neither `job` nor `agent` |
 | Starting | `job start --wake` on a command that ends at once, and on one that cannot start; `--wake` with `--exclude` |
 | Time | Up before and after the end; with one of two ended; on agents with and without an answer; with `--on-output` |
+| A time alone | With no job; the shortest and the longest; a second one in place of the first; taken back by the owner; the end of the session; the 51st, and after a message; an excluded job that ended meanwhile |
 | Output | A line in the log already, one that is written as the wake is armed, one in two pieces, with colors, held back by redaction, without a newline, past the cap, and with a secret in it; the job ends first |
 | Agents and commands | Two answers and a command that never ends; without either plugin; an agent that ends its turn with a wake armed; the owner stops the last agent of a wake |
 | Old forms | `job wake 2` and `agent wake any` name the new line and exit `2` |

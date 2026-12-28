@@ -56,6 +56,15 @@ fn submitted_turns_come_back_in_the_order_they_were_asked_for_and_only_once() {
 }
 
 #[test]
+fn the_line_for_a_submitted_turn_comes_back_once() {
+    let submitted = Submitted::default();
+    assert_eq!(submitted.take_line(), None);
+    submitted.show("/goal x".to_owned());
+    assert_eq!(submitted.take_line().as_deref(), Some("/goal x"));
+    assert_eq!(submitted.take_line(), None);
+}
+
+#[test]
 fn nothing_submitted_is_nothing_to_send() {
     assert!(Submitted::default().take().is_empty());
 }

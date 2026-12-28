@@ -2178,6 +2178,11 @@ export interface EventHookContext {
   msg_id: MsgId;
   /** What a person knows the hook by, such as the name of its script. */
   name: string;
+  /**
+   * Whether only the model needs it, because the owner sees what it is about in
+   * another way. A surface shows no line for it.
+   */
+  quiet?: boolean;
 }
 
 export interface EventAgentDirected {
@@ -3353,6 +3358,19 @@ export interface ForkedFrom {
   workspace?: ForkWorkspace | null;
 }
 
+/** One of several lines to type in. */
+export interface FormField {
+  /** What could be typed, shown while it is empty. */
+  example?: string;
+  /** What there is to know of it, while the person is on it. */
+  hint?: string;
+  name: string;
+  /** Whether something has to be typed, which it says while it is empty. */
+  needed?: boolean;
+  /** What it holds to begin with. */
+  text?: string;
+}
+
 /** One thing to pick. */
 export interface FormItem {
   /** What it is called for short, such as `#312`. */
@@ -4481,14 +4499,24 @@ export interface PageFilled {
   on?: boolean[];
   /** The items that are picked, by their places. */
   picked?: number[];
+  /** What each line holds. */
+  typed?: string[];
 }
 
 /**
- * Things to pick, and settings: some to turn on or off, and one with several values.
+ * Things to pick, and settings: lines to type in, some to turn on or off, and one with
+ * several values.
  *
  * With both, the settings stand beside what is picked, or behind it where there is no room.
  */
 export interface PageForm {
+  /**
+   * The line it opens on, by its place in `fields`. An `error` of
+   * the question is said under it.
+   */
+  field?: number;
+  /** Lines to type in, which stand before the other settings. */
+  fields?: FormField[];
   /** What can be picked, any number of them but one at least. Empty for settings alone. */
   items?: FormItem[];
   /** The value it opens on, by its place in `levels`. */
@@ -7154,6 +7182,8 @@ export type StreamItem =
 
 /** The parameters of `METHOD_UI_SUBMIT`. */
 export interface SubmitParams {
+  /** The line that the conversation shows for it, in place of the command's own. */
+  line?: string | null;
   session_id: SessionId;
   text: string;
 }

@@ -4030,6 +4030,11 @@ impl Session {
         {
             self.place.tree.attention().owner_spoke(sent);
         }
+        if from.is_none()
+            && let Some(background) = self.shell.background()
+        {
+            background.heard_owner();
+        }
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
             if let Some(from) = &mut from {
@@ -4954,6 +4959,7 @@ impl Session {
             handler: said.handler.clone(),
             name: said.name.clone(),
             content: said.framed(),
+            quiet: said.quiet,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));

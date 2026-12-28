@@ -6031,19 +6031,24 @@ extension Servo {
                 public var msgId: Servo.MsgId
                 /// What a person knows the hook by, such as the name of its script.
                 public var name: Swift.String
+                /// Whether only the model needs it, because the owner sees what it is about in
+                /// another way. A surface shows no line for it.
+                public var quiet: Swift.Bool
 
                 public init(
                     content: Swift.String,
                     event: Servo.HookPoint,
                     handler: Swift.String,
                     msgId: Servo.MsgId,
-                    name: Swift.String
+                    name: Swift.String,
+                    quiet: Swift.Bool = false
                 ) {
                     self.content = content
                     self.event = event
                     self.handler = handler
                     self.msgId = msgId
                     self.name = name
+                    self.quiet = quiet
                 }
 
                 private enum CodingKeys: Swift.String, CodingKey {
@@ -6052,6 +6057,27 @@ extension Servo {
                     case handler
                     case msgId = "msg_id"
                     case name
+                    case quiet
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    content = try box.decode(Swift.String.self, forKey: .content)
+                    event = try box.decode(Servo.HookPoint.self, forKey: .event)
+                    handler = try box.decode(Swift.String.self, forKey: .handler)
+                    msgId = try box.decode(Servo.MsgId.self, forKey: .msgId)
+                    name = try box.decode(Swift.String.self, forKey: .name)
+                    quiet = try box.decodeIfPresent(Swift.Bool.self, forKey: .quiet) ?? false
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode(content, forKey: .content)
+                    try box.encode(event, forKey: .event)
+                    try box.encode(handler, forKey: .handler)
+                    try box.encode(msgId, forKey: .msgId)
+                    try box.encode(name, forKey: .name)
+                    if quiet != false { try box.encode(quiet, forKey: .quiet) }
                 }
             }
 
@@ -9375,6 +9401,59 @@ extension Servo {
         }
     }
 
+    /// One of several lines to type in.
+    public struct FormField: Codable, Hashable, Sendable {
+        /// What could be typed, shown while it is empty.
+        public var example: Swift.String
+        /// What there is to know of it, while the person is on it.
+        public var hint: Swift.String
+        public var name: Swift.String
+        /// Whether something has to be typed, which it says while it is empty.
+        public var needed: Swift.Bool
+        /// What it holds to begin with.
+        public var text: Swift.String
+
+        public init(
+            example: Swift.String = "",
+            hint: Swift.String = "",
+            name: Swift.String,
+            needed: Swift.Bool = false,
+            text: Swift.String = ""
+        ) {
+            self.example = example
+            self.hint = hint
+            self.name = name
+            self.needed = needed
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case example
+            case hint
+            case name
+            case needed
+            case text
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            example = try box.decodeIfPresent(Swift.String.self, forKey: .example) ?? ""
+            hint = try box.decodeIfPresent(Swift.String.self, forKey: .hint) ?? ""
+            name = try box.decode(Swift.String.self, forKey: .name)
+            needed = try box.decodeIfPresent(Swift.Bool.self, forKey: .needed) ?? false
+            text = try box.decodeIfPresent(Swift.String.self, forKey: .text) ?? ""
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if example != "" { try box.encode(example, forKey: .example) }
+            if hint != "" { try box.encode(hint, forKey: .hint) }
+            try box.encode(name, forKey: .name)
+            if needed != false { try box.encode(needed, forKey: .needed) }
+            if text != "" { try box.encode(text, forKey: .text) }
+        }
+    }
+
     /// One thing to pick.
     public struct FormItem: Codable, Hashable, Sendable {
         /// What it is called for short, such as `#312`.
@@ -12680,21 +12759,26 @@ extension Servo {
         public var on: [Swift.Bool]
         /// The items that are picked, by their places.
         public var picked: [Swift.Int]
+        /// What each line holds.
+        public var typed: [Swift.String]
 
         public init(
             level: Swift.Int = 0,
             on: [Swift.Bool] = [],
-            picked: [Swift.Int] = []
+            picked: [Swift.Int] = [],
+            typed: [Swift.String] = []
         ) {
             self.level = level
             self.on = on
             self.picked = picked
+            self.typed = typed
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case level
             case on
             case picked
+            case typed
         }
 
         public init(from decoder: any Decoder) throws {
@@ -12702,6 +12786,7 @@ extension Servo {
             level = try box.decodeIfPresent(Swift.Int.self, forKey: .level) ?? 0
             on = try box.decodeIfPresent([Swift.Bool].self, forKey: .on) ?? []
             picked = try box.decodeIfPresent([Swift.Int].self, forKey: .picked) ?? []
+            typed = try box.decodeIfPresent([Swift.String].self, forKey: .typed) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -12709,13 +12794,20 @@ extension Servo {
             if level != 0 { try box.encode(level, forKey: .level) }
             if on != [] { try box.encode(on, forKey: .on) }
             if picked != [] { try box.encode(picked, forKey: .picked) }
+            if typed != [] { try box.encode(typed, forKey: .typed) }
         }
     }
 
-    /// Things to pick, and settings: some to turn on or off, and one with several values.
+    /// Things to pick, and settings: lines to type in, some to turn on or off, and one with
+    /// several values.
     ///
     /// With both, the settings stand beside what is picked, or behind it where there is no room.
     public struct PageForm: Codable, Hashable, Sendable {
+        /// The line it opens on, by its place in `fields`. An `error` of
+        /// the question is said under it.
+        public var field: Swift.Int
+        /// Lines to type in, which stand before the other settings.
+        public var fields: [Servo.FormField]
         /// What can be picked, any number of them but one at least. Empty for settings alone.
         public var items: [Servo.FormItem]
         /// The value it opens on, by its place in `levels`.
@@ -12728,6 +12820,8 @@ extension Servo {
         public var switches: [Servo.FormSwitch]
 
         public init(
+            field: Swift.Int = 0,
+            fields: [Servo.FormField] = [],
             items: [Servo.FormItem] = [],
             level: Swift.Int = 0,
             levelName: Swift.String = "",
@@ -12735,6 +12829,8 @@ extension Servo {
             note: Swift.String = "",
             switches: [Servo.FormSwitch] = []
         ) {
+            self.field = field
+            self.fields = fields
             self.items = items
             self.level = level
             self.levelName = levelName
@@ -12744,6 +12840,8 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case field
+            case fields
             case items
             case level
             case levelName = "level_name"
@@ -12754,6 +12852,8 @@ extension Servo {
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
+            field = try box.decodeIfPresent(Swift.Int.self, forKey: .field) ?? 0
+            fields = try box.decodeIfPresent([Servo.FormField].self, forKey: .fields) ?? []
             items = try box.decodeIfPresent([Servo.FormItem].self, forKey: .items) ?? []
             level = try box.decodeIfPresent(Swift.Int.self, forKey: .level) ?? 0
             levelName = try box.decodeIfPresent(Swift.String.self, forKey: .levelName) ?? ""
@@ -12764,6 +12864,8 @@ extension Servo {
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
+            if field != 0 { try box.encode(field, forKey: .field) }
+            if fields != [] { try box.encode(fields, forKey: .fields) }
             if items != [] { try box.encode(items, forKey: .items) }
             if level != 0 { try box.encode(level, forKey: .level) }
             if levelName != "" { try box.encode(levelName, forKey: .levelName) }
@@ -20075,18 +20177,23 @@ extension Servo {
 
     /// The parameters of `METHOD_UI_SUBMIT`.
     public struct SubmitParams: Codable, Hashable, Sendable {
+        /// The line that the conversation shows for it, in place of the command's own.
+        public var line: Swift.String?
         public var sessionId: Servo.SessionId
         public var text: Swift.String
 
         public init(
+            line: Swift.String? = nil,
             sessionId: Servo.SessionId,
             text: Swift.String
         ) {
+            self.line = line
             self.sessionId = sessionId
             self.text = text
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case line
             case sessionId = "session_id"
             case text
         }

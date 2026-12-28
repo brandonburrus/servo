@@ -53,7 +53,7 @@ impl Session {
             };
             let words = words.map(|words| self.redaction.redact_text(&words));
             let said = words.and_then(|words| {
-                HookText::of_plugin(HookPoint::SessionStart, text.name(), &words)
+                HookText::of_plugin(HookPoint::SessionStart, text.name(), &words, false)
             });
             if let Some(said) = said {
                 self.record_hook_text(&said);

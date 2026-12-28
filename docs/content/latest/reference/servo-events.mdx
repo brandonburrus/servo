@@ -218,6 +218,7 @@ The terminal draws a message with a `trigger` as an activation note:
 | `{"kind":"background_jobs","count":N}` | A `wake` fired for ended jobs. |
 | `{"kind":"wake_time","count":N}` | The `--within` time of a `wake` was up, with `N` jobs still running. |
 | `{"kind":"job_output","job":"ID"}` | `--on-output` matched. |
+| `{"kind":"timer","seconds":N}` | The time of `wake --in` was up. |
 | `{"kind":"agents","count":N}` | Agents ended. |
 | `{"kind":"plugin","plugin":"ID","cause":"TEXT"}` | A plugin has work for the model, such as a fix of [Auto-Merge](/docs/use/auto-merge/). |
 
@@ -1111,6 +1112,7 @@ gave the model, or its reason to keep the turn going. A plugin's text for the
 | `event` | `session_start`, `user_message`, `tool_after`, or `pre_turn_end`. |
 | `handler`, `name` | The hook, and its script or host. For the text of a plugin, both are its name, such as `memory`, without the `#` that a configured hook has. |
 | `content` | What the model reads: who the text is from, then the text between two lines with a token that the hook could not know. |
+| `quiet?` | `true` when only the model needs it, so a surface shows no line for it. |
 
 #### `hook.completed`
 
@@ -1210,7 +1212,7 @@ A neutral outcome that needs no action.
 
 | Field | Meaning |
 |---|---|
-| `kind` | `compaction` when automatic compaction replaced messages with summaries, or `feedback` for a short status. |
+| `kind` | `compaction` when automatic compaction replaced messages with summaries, `feedback` for a short status, or one about the session's [goal](/reference/built-in-plugins/goals/): `goal_set`, `goal_goes_on`, `goal_changed`, `goal_not_met`, `goal_needs_input`, `goal_paused`, `goal_met`, `goal_ended`, or `goal_replaced`. |
 | `message` | What happened. |
 | `models?` | The IDs of the models that `message` names. |
 

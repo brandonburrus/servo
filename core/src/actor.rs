@@ -588,6 +588,10 @@ pub(crate) fn launch(
         Arc::clone(&idle),
         ids.clone(),
         Arc::downgrade(&approvals),
+        session
+            .background()
+            .map(|background| Arc::downgrade(&background))
+            .unwrap_or_default(),
     );
     let watch = Watch {
         own,

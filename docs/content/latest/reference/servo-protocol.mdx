@@ -292,7 +292,7 @@ notifications.
 | `ui.print` | `text`, `notice?` |
 | `ui.progress` | `notice`, `text`: what a slash command is busy with. The line stands until a `ui.print` with the same `notice` or a warning, or until the command ends. |
 | `ui.warn` | `message`, `hint`. One right before the `state` that says `ended` is what was wrong with how the session ended. |
-| `ui.submit` | `text` |
+| `ui.submit` | `text`, and in `line?` what the conversation shows for it in place of the command that sent it. |
 | `ui.aside` | `aside_id`, `title`, and later `text` or `error` |
 | `ui.ask`, `ui.pick` | A slash command's question, for a line of text or a choice. |
 | `ui.model` | `offers`: the models a slash command offers, in the shape `session.models` answers. With `role` in it, the model is for that and not for the conversation. Answered with `pick?` `{model, effort?, save_default?}`, or without it when the person backed out. |

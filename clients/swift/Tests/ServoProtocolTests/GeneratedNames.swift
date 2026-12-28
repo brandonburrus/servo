@@ -163,6 +163,7 @@ let everyType: [String: any Codable.Type] = [
     "ForkWorkspace": Servo.ForkWorkspace.self,
     "ForkedFiles": Servo.ForkedFiles.self,
     "ForkedFrom": Servo.ForkedFrom.self,
+    "FormField": Servo.FormField.self,
     "FormItem": Servo.FormItem.self,
     "FormLevel": Servo.FormLevel.self,
     "FormSwitch": Servo.FormSwitch.self,

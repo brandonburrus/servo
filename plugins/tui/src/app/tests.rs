@@ -1660,6 +1660,7 @@ fn a_text_that_a_conversation_starts_with_shows_nothing() {
         handler: "memory".to_owned(),
         name: "memory".to_owned(),
         content: "[k3 hook memory begins]\nnotes\n[k3 hook memory ends]".to_owned(),
+        quiet: false,
     }));
     assert!(app.blocks.is_empty());
 }
@@ -7635,6 +7636,29 @@ fn owner_question_full(
     })
 }
 
+/// The session says how a turn went a moment after the turn has ended, and a plugin can have
+/// asked something in between.
+#[test]
+fn a_question_that_follows_a_turn_outlives_its_outcome() {
+    for ends in [true, false] {
+        let mut app = app();
+        started_turn(&mut app, "t1");
+        if ends {
+            finished_turn(&mut app, "t1", TurnReason::Completed);
+        }
+        app.apply(owner_question_full(
+            "q",
+            "Go on?",
+            None,
+            &["Yes", "No"],
+            false,
+            false,
+        ));
+        app.finished(&over());
+        assert_eq!(app.question.is_some(), ends, "the turn's own goes with it");
+    }
+}
+
 fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> StreamItem {
     event(CommittedPayload::QuestionResolved {
         question_id: QuestionId::from(id.to_owned()),
@@ -10528,6 +10552,34 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
     assert_eq!(named, ["@reviewer", "@reviewer", "@explorer,"]);
 }
 
+/// A command whose words are the message is one line, with the name in its color, when it was
+/// typed and when it was filled in.
+#[test]
+fn a_command_and_the_message_that_it_is_are_one_line() {
+    for typed in ["/goal be good", "/goal"] {
+        let mut app = app();
+        app.begin_command(Some(typed.to_owned()));
+        app.sent_by_command("/goal be good", &"be good".into());
+        assert!(app.blocks.is_empty(), "the message is on its way");
+        app.apply(event(CommittedPayload::UserMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![ContentPart::Text {
+                text: "be good".to_owned(),
+            }],
+            typed: Some("/goal be good".to_owned()),
+            steered: false,
+            queue_id: None,
+        }));
+        let blocks: Vec<&Block> = app.blocks.iter().collect();
+        let [Block::User { text, marks, .. }] = blocks.as_slice() else {
+            panic!("one line: {}", blocks.len());
+        };
+        assert_eq!(text, "/goal be good");
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0], 0..5, "the name of the command");
+    }
+}
+
 /// The command that told an agent something says so itself.
 #[test]
 fn what_agents_are_told_is_not_drawn_twice() {
@@ -10546,7 +10598,7 @@ fn what_agents_are_told_is_not_drawn_twice() {
 fn a_hooks_text_is_one_dim_line_that_names_it() {
     use servo_agent_sdk::HookPoint;
 
-    let told = |point: HookPoint, words: &str| {
+    let says = |point: HookPoint, words: &str, quiet: bool| {
         event(CommittedPayload::HookContext {
             msg_id: MsgId::from("msg_2"),
             event: point,
@@ -10555,9 +10607,12 @@ fn a_hooks_text_is_one_dim_line_that_names_it() {
             content: format!(
                 "The hook check.sh, which ran.\n\n[k3 hook check.sh begins]\n{words}\n[k3 hook check.sh ends]"
             ),
+            quiet,
         })
     };
+    let told = |point, words: &str| says(point, words, false);
     let mut app = app();
+    app.apply(says(HookPoint::UserMessage, "Only for the model.", true));
     app.apply(told(HookPoint::PreTurnEnd, "The tests have not run."));
     app.apply(told(HookPoint::SessionStart, "\nUse staging.\nAlways."));
     app.apply(told(HookPoint::ToolAfter, &"é".repeat(200)));

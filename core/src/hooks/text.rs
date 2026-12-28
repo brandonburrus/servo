@@ -23,6 +23,8 @@ pub(crate) struct HookText {
     pub(crate) name: String,
     /// Scrubbed of secrets, and cut to [`MAX_TEXT_BYTES`].
     pub(crate) text: String,
+    /// Whether a surface shows nothing of it.
+    pub(crate) quiet: bool,
 }
 
 impl HookText {
@@ -34,17 +36,24 @@ impl HookText {
             handler: hook.handler_id(),
             name: plain_name(&hook.name()),
             text: cut(text),
+            quiet: false,
         })
     }
 
     /// What the plugin `plugin` says at `event`.
-    pub(crate) fn of_plugin(event: HookPoint, plugin: &str, text: &str) -> Option<Self> {
+    pub(crate) fn of_plugin(
+        event: HookPoint,
+        plugin: &str,
+        text: &str,
+        quiet: bool,
+    ) -> Option<Self> {
         let text = text.trim();
         (!text.is_empty()).then(|| Self {
             event,
             handler: plugin.to_owned(),
             name: plain_name(plugin),
             text: cut(text),
+            quiet,
         })
     }
 

@@ -1242,6 +1242,15 @@ fn what_the_sandbox_stopped_is_asked_about_and_answered() {
 }
 
 #[test]
+fn what_became_of_the_goal_is_a_note() {
+    let mut script = Script::new();
+    script.log(
+        json!({"type": "session.notice", "kind": "goal_met", "message": "Goal met in 1 turn"}),
+    );
+    assert_eq!(script.lines(), ["note: Goal met in 1 turn"]);
+}
+
+#[test]
 fn a_port_a_job_wants_is_asked_about_and_answered() {
     let mut script = Script::new();
     script.turn("t");

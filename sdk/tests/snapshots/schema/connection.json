@@ -3919,6 +3919,10 @@
               "description": "What a person knows the hook by, such as the name of its script.",
               "type": "string"
             },
+            "quiet": {
+              "description": "Whether only the model needs it, because the owner sees what it is about in\nanother way. A surface shows no line for it.",
+              "type": "boolean"
+            },
             "type": {
               "const": "hook.context",
               "type": "string"
@@ -6731,6 +6735,34 @@
       ],
       "type": "object"
     },
+    "FormField": {
+      "description": "One of several lines to type in.",
+      "properties": {
+        "example": {
+          "description": "What could be typed, shown while it is empty.",
+          "type": "string"
+        },
+        "hint": {
+          "description": "What there is to know of it, while the person is on it.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "needed": {
+          "description": "Whether something has to be typed, which it says while it is empty.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What it holds to begin with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "FormItem": {
       "description": "One thing to pick.",
       "properties": {
@@ -8625,13 +8657,34 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "typed": {
+          "description": "What each line holds.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
     },
     "PageForm": {
-      "description": "Things to pick, and settings: some to turn on or off, and one with several values.\n\nWith both, the settings stand beside what is picked, or behind it where there is no room.",
+      "description": "Things to pick, and settings: lines to type in, some to turn on or off, and one with\nseveral values.\n\nWith both, the settings stand beside what is picked, or behind it where there is no room.",
       "properties": {
+        "field": {
+          "default": 0,
+          "description": "The line it opens on, by its place in `fields`. An [`error`](PageQuestion::error) of\nthe question is said under it.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fields": {
+          "description": "Lines to type in, which stand before the other settings.",
+          "items": {
+            "$ref": "#/$defs/FormField"
+          },
+          "type": "array"
+        },
         "items": {
           "description": "What can be picked, any number of them but one at least. Empty for settings alone.",
           "items": {
@@ -13195,6 +13248,13 @@
     "SubmitParams": {
       "description": "The parameters of [`METHOD_UI_SUBMIT`].",
       "properties": {
+        "line": {
+          "description": "The line that the conversation shows for it, in place of the command's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session_id": {
           "$ref": "#/$defs/SessionId"
         },

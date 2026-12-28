@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+- [Goals](tech/goals.md) (`F175`) are built: `/goal` keeps a session working until what the owner asked for is true, which their check and a second model
+  decide ([ADR-0135](adr/0135-a-goal-is-judged-by-a-second-model.md)). Loops (`F176`) are parked by owner decision, since `wake --in`, automations, and goals cover what they were for.
+- The model can wait for [a time and nothing else](tech/wakes.md) with `wake --in 10m` (`F206`), for what no command can watch, such as a
+  deployment. The terminal shows the time that is left.
 - For an app, [a failure says its cause, `turn.retry` goes on with a turn that failed, and `permission.covers` checks an edited glob](tech/rpc.md#what-the-session-connection-gains)
   (`S965`). The owner can answer a choice question of `ask-user` in their own words. `no_model` is a new `error_kind`.
 - [`sessions.card` and `sessions.pin`](tech/rpc.md#about-sessions) are built. A card has no changes of a session that does not run, since only its host

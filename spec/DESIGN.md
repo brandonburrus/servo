@@ -118,6 +118,8 @@ components:
     marker: "? in {colors.accent-cyan}"
   note-compaction:
     marker: "▰ in {colors.dim}"
+  note-goal:
+    marker: "◎ in {colors.accent-cyan}"
   outcome-ok:
     textColor: "{colors.prose}"
   outcome-failed:
@@ -450,6 +452,7 @@ is a glyph.
 | `▲` | a warning or an error, on its first row: `Warning:` in `WARN` when the surface carried on past a problem, `Error:` in `ALERT` when what was asked did not run |
 | `✦` | in `DIM`: the hint under a warning or error, labelled `Hint:` in the same column as `▲`, or a feedback message, with no label |
 | `▰` | a compaction note: a neutral outcome in `DIM`, without a label or hint |
+| `◎` | what became of the [goal](tech/goals.md) of the session |
 | `🝔` | reserved for future agent/subagent messages, in a purple tone; not emitted yet |
 | `↵` | an activation note: the harness woke itself from a background event |
 | `?` | the surface waiting on an answer |
@@ -874,6 +877,7 @@ inferred from the words, and the kinds never trade places.
 | `↵` | activation note | `ACCENT` mark, `DIM` italic text | The harness woke itself from a background event, as `Servo activated from N background job(s) completing`, `Servo activated from N agent(s) ending`, when the time of a wake is up, `Servo activated with N background job(s) still running`, or, when a job printed what a wake waited for, `Servo activated from the output of background job N`. It is a developer message, not a user turn; the mark takes the primary cyan `ACCENT` tone and the caption stays `DIM` italic. |
 | `?` | question | `ACCENT` | The surface is asking — a picker or a trust prompt — and will not go on without an answer. |
 | `▰` | compaction note | `DIM` | A compaction that is running, or an outcome that needs no action: what was compacted, that it was cancelled, or that there was nothing to do. No label and no hint. |
+| `◎` | goal note | the mark and the words up to what follows them (`Goal met`), in `ACCENT` for set, changed, and goes on, `WARN` for not met, needs input, and paused, `USER` for met, `DIM` for ended and replaced; the rest `PROSE` for changed, not met, and needs input, and `DIM` for the others | What became of the [goal](tech/goals.md). Every one starts with `Goal`, by owner decision, so that it reads without the mark. |
 | `▲` | warning | `▲ Warning:` in `WARN`; `✦ Hint:` in `DIM` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close, a compaction that failed. |
 
 - **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
@@ -1845,7 +1849,9 @@ What the person has to act on comes first. It stands under a screen too, without
   `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
   `Background Jobs: N`, the words in `DIM` and the count in `ACCENT`, in the above-right slot before the turn clock. `Agents: N`
   comes before it for the agents queued or working, with a `FAINT` slash between the
-  two (`Agents: 2 / Background Jobs: 1`). The total session work clock stays visually
+  two (`Agents: 2 / Background Jobs: 1`). A wake for a time adds `Wake: 10m`. A [goal](tech/goals.md) that is open stands before all of them, as
+  `Goal: Working` in `ACCENT`, `Goal: Waiting` in `DIM`, or `Goal: Needs input` and `Goal: Paused` in `WARN`, with the word `Goal:` in `DIM`. What
+  turns for the jobs then stands before the goal. The total session work clock stays visually
   last at the right edge, and the row
   stays visible with its spinner turning even while the session is idle. On a
   narrow terminal the turn clock sheds first, then whole right-edge adornments
