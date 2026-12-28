@@ -128,12 +128,16 @@ fn deleted(
         let id = session.id().clone();
         // What was found so far is said either way: once a log is gone, nothing else
         // knows of a worktree or a ref that stayed.
-        if let Err(error) = store.remove(session) {
-            said.push(undeleted(&error));
-            // One that left the store is over, whatever of it is still being deleted.
-            // One that did not keeps the sessions after it, by which it is judged.
-            if !matches!(store.holder(&id), Err(StoreError::NotFound(_))) {
-                break;
+        match store.remove(session) {
+            Ok(None) => {}
+            Ok(Some(why)) => said.push(deleting::unkept(&id, &why)),
+            Err(error) => {
+                said.push(undeleted(&error));
+                // One that left the store is over, whatever of it is still being deleted.
+                // One that did not keeps the sessions after it, by which it is judged.
+                if !matches!(store.holder(&id), Err(StoreError::NotFound(_))) {
+                    break;
+                }
             }
         }
     }
