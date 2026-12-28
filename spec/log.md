@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- What grows with a session is [faster](tech/quality.md#what-grows-with-a-session): the redaction before each request, `servo usage`, opening a long session,
+  and commands that print a lot. What is redacted and what is shown did not change.
 - The owner's feedback is built (`F195` to `F203`): their own [context files](tech/extensions.md), a project's [`.mcp.json`](tech/mcp.md), the help of
   `agent start` with the [first mention](tech/agent-mentions.md), no `agent run`, [`~/.agents/servo.json`](tech/config.md), `~` in [paths](tech/surfaces.md),
   a branch that stays current, Mac key symbols, and [Markdown in the prompt field](DESIGN.md), whose mock the owner approved. They also asked for a way
