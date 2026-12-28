@@ -553,7 +553,7 @@ fn list_is_an_alias_of_ls_wherever_a_command_lists() {
 fn a_spelling_the_table_does_not_name_is_still_refused() {
     for argv in [
         &["session", "lst"][..],
-        &["plugin", "remove", "secrets"][..],
+        &["plugin", "uninstall", "secrets"][..],
         &["skill", "delete"][..],
         &["config", "rm", "tui.theme"][..],
         &["trust", "lst"][..],
@@ -1331,7 +1331,10 @@ fn a_bare_plugin_lists_and_ls_says_the_same() {
 fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
     let error = parse_args(&["plugin", "install"]).unwrap_err();
     assert_eq!(error.problem, "plugin install is not a sub-command");
-    assert_eq!(error.hint, "the sub-commands are ls, enable, and disable");
+    assert_eq!(
+        error.hint,
+        "the sub-commands are ls, enable, disable, add, and rm"
+    );
     assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
 }
 
@@ -3672,8 +3675,8 @@ fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
             failure.contains(&format!("{flag} is not available from a bash tool call")),
             "{failure}"
         );
-        assert!(!help(HelpTopic::Run, Access::AgentBash).contains(&format!("      {flag}")));
-        assert!(help(HelpTopic::Run, Access::Human).contains(&format!("      {flag}")));
+        assert!(!help(HelpTopic::Run, Access::AgentBash).contains(&format!(" {flag}")));
+        assert!(help(HelpTopic::Run, Access::Human).contains(&format!(" {flag}")));
     }
     for argv in [
         &["run", "--deny", "git push", "go"][..],

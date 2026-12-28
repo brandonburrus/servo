@@ -117,6 +117,12 @@ pub(crate) fn shipped() -> Vec<Arc<SlashCommandEntry>> {
             ],
         ),
         stands_in("reload", None, "", vec![]),
+        stands_in(
+            "update",
+            None,
+            "[auto [on | off]]",
+            vec![sub("auto", "[on | off]", &[])],
+        ),
     ]);
     commands
 }

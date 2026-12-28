@@ -1,0 +1,64 @@
+---
+title: /update
+description: "Install the newest version of Servo from the terminal interface, or have new versions installed without being asked."
+order: 53
+---
+
+`/update` installs the newest release of Servo in place of the one you run, with
+the same checks as [`servo update`](/reference/commands/update/#what-an-update-does).
+It never installs a release candidate.
+
+```text
+/update
+/update auto [on | off]
+```
+
+```text
+Updated Servo 0.21.0 to 0.22.0. Start servo again to use it
+```
+
+Every open session goes on with the version it started with, and so does the
+terminal you typed it in. `Esc` cancels an update. One that is canceled or fails
+leaves the installed version as it was.
+
+## Automatic updates
+
+Automatic updates are off by default.
+
+| Form | What it does |
+|---|---|
+| `/update auto` | Says whether they are on |
+| `/update auto on` | Turns them on |
+| `/update auto off` | Turns them off |
+
+When they are on, Servo looks for a new version when a terminal starts, at most
+once a day, and installs it in the background. One line tells you:
+
+```text
+Servo was updated to 0.22.0. Start servo again to use it
+```
+
+It looks even when [`update.check`](/reference/configuration/config-json/#update)
+is `false`. If an update fails, the line gives the reason, and Servo tries again
+a day later. `servo run` never updates Servo.
+
+To stay on an older version that you installed with `servo update --version`, turn
+automatic updates off.
+
+`/update auto` keeps the setting as `update.auto` in your user config. A project cannot set it.
+
+## What it does not replace
+
+Servo replaces only a `servo` that came from a release. For one that Cargo
+installed, `/update` names the `cargo install` command to run, and
+`/update auto on` is refused. The same goes for one built from source.
+[What it does not replace](/reference/commands/update/#what-it-does-not-replace)
+lists each case.
+
+`/update` does not work in a Servo that you started from inside another session.
+
+## Related
+
+- [`servo update`](/reference/commands/update/)
+- [`/changelog`](/reference/slash-commands/changelog/)
+- [`update` settings](/reference/configuration/config-json/#update)

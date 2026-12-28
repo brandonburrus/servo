@@ -910,7 +910,7 @@ fn approving_a_server_of_a_project_that_has_changed_is_refused() {
     let checkouts = crate::checkouts::Checkouts::trusted();
     let loaded = load(listing_verb(), &checkouts.sources(&checkouts.main())).expect("loads");
 
-    checkouts.edit_skill();
+    checkouts.add_skill();
     let refused = approve(&loaded, "demo", &mut Vec::new()).expect_err("changed");
 
     assert!(

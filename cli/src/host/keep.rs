@@ -259,6 +259,7 @@ fn asks(question: &Event) -> Option<String> {
         EventPayload::ApprovalRequested { .. } => {
             Some("Run a command again with more access?".to_owned())
         }
+        EventPayload::GrantRequested { request, .. } => Some(request.question()),
         EventPayload::QuestionRequested { question, .. } => Some(question.clone()),
         _ => None,
     }

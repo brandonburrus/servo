@@ -54,7 +54,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0040 | [User hooks run command and HTTP handlers across the session lifecycle, and MCP elicitation reaches the owner](0040-user-hooks-and-mcp-elicitation.md) | Accepted, amends 0013, 0017, 0038, amended by 0090, 0102, 0113 | 2026-12-21 |
 | 0041 | [Capabilities are declared in config or read from the catalog, never probed](0041-capabilities-are-declared-or-read-from-the-catalog.md) | Accepted, amends 0011, amended by 0053 | 2026-12-18 |
 | 0042 | [The workspace manifests define the published crate set](0042-published-set-from-manifests.md) | Accepted | 2026-12-20 |
-| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072, 0097, 0098, 0099, 0100, 0109, 0124 | 2026-12-21 |
+| 0043 | [Project trust is bound to project content, and hosts enforce manifest-declared narrowing](0043-content-bound-trust-and-host-enforced-narrowing.md) | Accepted, amends 0011, 0017, 0028, 0029, amended by 0056, 0065, 0072, 0097, 0098, 0099, 0100, 0109, 0124, 0131 | 2026-12-21 |
 | 0044 | [Hooks stage changes on a scratch copy, and gating points fail closed](0044-hook-fault-policy-and-staged-events.md) | Accepted, amends 0003, 0029, 0034, amended by 0046 | 2026-12-21 |
 | 0045 | [Triage of the unverified review leads](0045-unverified-review-leads-triage.md) | Accepted, amended by 0049 | 2026-12-21 |
 | 0046 | [Typed per-point hooks, a host-only SDK surface, explicit composition, and structured errors](0046-typed-plugin-contract-and-host-only-sdk-surface.md) | Accepted, amends 0003, 0019, 0024, 0031, 0044, amended by 0051, 0052 | 2026-12-21 |
@@ -79,7 +79,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |
 | 0066 | [Compaction keeps the conversation and asks the summarizer directly](0066-compaction-keeps-the-conversation.md) | Accepted, amends 0019, 0029 | 2026-12-23 |
 | 0070 | [A mermaid diagram is drawn only when every label survives](0070-mermaid-drawn-or-shown-as-source.md) | Accepted | 2026-12-23 |
-| 0072 | [A linked worktree inherits its trusted checkout's trust](0072-linked-worktrees-inherit-trust.md) | Accepted, amends 0017, 0028, 0043, amended by 0097 | 2026-12-23 |
+| 0072 | [A linked worktree inherits its trusted checkout's trust](0072-linked-worktrees-inherit-trust.md) | Accepted, amends 0017, 0028, 0043, amended by 0097, 0131 | 2026-12-23 |
 | 0073 | [A confirmed worktree removal may discard uncommitted work, including the session's own worktree](0073-confirmed-forced-worktree-removal.md) | Accepted, amends 0028, amended by 0094 | 2026-12-23 |
 | 0074 | [A person's command carries no agent marker, and the session learns by name a secret the CLI prints](0074-person-commands-and-learned-secrets.md) | Accepted, amends 0030, amended by 0054, 0078 | 2026-12-23 |
 | 0075 | [The manual is built into the binary from the site's own pages](0075-the-manual-is-built-in.md) | Accepted | 2026-12-23 |
@@ -99,7 +99,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0089 | [Provider APIs are built into core](0089-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064, amended by 0106 | 2026-12-23 |
 | 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |
 | 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050 | 2026-12-24 |
-| 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027, amended by 0062 | 2026-12-24 |
+| 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027, amended by 0062, 0130 | 2026-12-24 |
 | 0093 | [A headless run can be trusted without saving it](0093-a-run-can-be-trusted-without-saving-it.md) | Accepted, amends 0017 | 2026-12-24 |
 | 0094 | [A closed session can be given another folder](0094-a-closed-session-can-be-moved.md) | Accepted, amends 0028, 0073 | 2026-12-24 |
 | 0095 | [A link in an endpoint's error keeps only its site](0095-a-link-in-an-endpoints-error-keeps-its-site.md) | Accepted | 2026-12-24 |
@@ -112,11 +112,11 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Accepted, amends 0003, 0040 | 2026-12-26 |
 | 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Proposed, amends 0002 | 2026-12-26 |
 | 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |
-| 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Accepted, amends 0043 | 2026-12-26 |
+| 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Accepted, amends 0043, amended by 0131 | 2026-12-26 |
 | 0106 | [GitHub Copilot is asked through GitHub's own runtime](0106-github-copilot-through-its-own-runtime.md) | Accepted, amends 0089, amended by 0118 | 2026-12-26 |
 | 0107 | [The title line and the status line are made of templates](0107-lines-are-templates.md) | Accepted | 2026-12-26 |
 | 0108 | [A chat is a session in a folder of its own](0108-a-chat-is-a-session-in-a-folder-of-its-own.md) | Proposed, amends 0079 | 2026-12-26 |
-| 0109 | [An edit that the owner makes in an app keeps the project's trust](0109-an-edit-in-an-app-keeps-trust.md) | Proposed, amends 0043, amended by 0124 | 2026-12-27 |
+| 0109 | [An edit that the owner makes in an app keeps the project's trust](0109-an-edit-in-an-app-keeps-trust.md) | Accepted, amends 0043, amended by 0124 | 2026-12-27 |
 | 0110 | [Servo can sign in to GitHub itself, and only to read](0110-servo-signs-in-to-github.md) | Proposed, amends 0099, amended by 0122 | 2026-12-27 |
 | 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Accepted, amends 0036, 0056 | 2026-12-26 |
 | 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |
@@ -137,3 +137,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0127 | [Read a project root .mcp.json for MCP interoperability](0127-project-mcp-json-interoperability.md) | Accepted, amends 0025 | 2026-12-28 |
 | 0128 | [Subagent answers arrive by message; agent run is removed](0128-no-agent-run.md) | Accepted | 2026-12-28 |
 | 0129 | [Web search starts as a keyless trial, and halts the session when the trial ends](0129-search-starts-as-a-trial-and-halts-at-its-limit.md) | Proposed, amends 0035 | 2026-12-27 |
+| 0130 | [A session is found from anywhere in its repository](0130-a-session-is-found-from-its-repository.md) | Accepted, amends 0092 | 2026-12-27 |
+| 0131 | [A trusted project's skills are trusted by name](0131-skills-are-trusted-by-name.md) | Accepted, amends 0043, 0072, 0105 | 2026-12-28 |
+| 0132 | [Editors reach Servo through a translator that holds no session](0132-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |
+| 0133 | [The owner can have updates installed without being asked](0133-the-owner-can-have-updates-installed.md) | Accepted | 2026-12-28 |

@@ -818,7 +818,9 @@ impl Installed {
     /// that come and go.
     pub(crate) fn slash_commands(&self) -> Vec<Arc<SlashCommandEntry>> {
         let mut commands = self.slash_commands.clone();
-        let mut named = BTreeSet::new();
+        // A command of an Agent Plugin and a prompt of a server can be spelled alike.
+        let registered = commands.iter().map(|command| command.name().to_owned());
+        let mut named: BTreeSet<String> = registered.collect();
         for source in &self.slash_sources {
             commands.extend(source.commands().into_iter().filter(|command| {
                 CommandSpec::is_valid_sourced_spelling(command.name())
@@ -1035,6 +1037,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         &mut prepared.config.permissions,
     )?;
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
+    let project_root = servo_agent_core::ProjectRoot::resolve(Path::new(&workspace))
+        .ok()
+        .map(|root| root.as_path().to_path_buf());
+    permissions.configure_grants(prepared.home.as_deref(), project_root.as_deref());
     if let Some(resumed) = &resumed {
         permissions
             .hold_to(&resumed.lineage, Path::new(&workspace))

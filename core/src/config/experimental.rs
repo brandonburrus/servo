@@ -229,6 +229,20 @@ impl Offer<'_> {
     }
 }
 
+/// Where Servo itself writes the setting `key` in the user config: at the root, or under
+/// `experimental` while its feature is not released.
+#[must_use]
+pub fn written_key(key: &str) -> String {
+    placed_key(key, UNRELEASED)
+}
+
+fn placed_key(key: &str, unreleased: &[&[&str]]) -> String {
+    match unreleased.iter().any(|path| path.join(".") == key) {
+        true => format!("{ROOT}.{key}"),
+        false => key.to_owned(),
+    }
+}
+
 /// Refuse a setting of a feature that is not released at the root of `value`.
 pub(super) fn refuse_unreleased(value: &Value, source: &Path) -> Result<(), ConfigError> {
     refuse(value, source, UNRELEASED)

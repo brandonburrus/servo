@@ -228,7 +228,7 @@ fn the_command_for_a_person_exists_even_when_there_is_nothing_to_load() {
         .with_project(tmp.path(), true)
         .with_home(tmp.path());
     let config = PluginConfig::default().with_host(host);
-    let command = skill_command(&config, Audience::Person).unwrap();
+    let command = skill_command(&config, Audience::Person, crate::command::plain_table).unwrap();
     assert_eq!(command.spec().name, "skill");
 }
 fn slash_names(contributions: &servo_agent_sdk::Contributions) -> Vec<String> {

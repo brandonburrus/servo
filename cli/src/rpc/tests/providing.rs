@@ -1,0 +1,90 @@
+use super::*;
+use crate::host::tests::at_home_with;
+use crate::providers::admin::tests::provider;
+
+#[test]
+fn an_app_sets_a_provider_up_and_chooses_a_model() {
+    at_home_with(
+        "rpc::tests::providing::an_app_sets_a_provider_up_and_chooses_a_model",
+        &[("GOOD", "good")],
+        |root| async move {
+            let config = root.join("home/.servo/config.json");
+            std::fs::write(&config, "{}").expect("written");
+            let mut other = Other::greeting(&app(&root)).await;
+            let listed = other.call("providers.list", json!({})).await;
+            assert_eq!(
+                listed["result"],
+                json!({"providers": [], "needs_setup": true})
+            );
+            let models = other.call("models.list", json!({})).await;
+            assert_eq!(models["result"]["providers"], json!([]), "{models}");
+            let choices = other.call("providers.presets", json!({})).await;
+            let first = &choices["result"]["providers"][0];
+            assert_eq!(first["preset"], "anthropic", "{choices}");
+
+            let mut setup = json!({
+                "name": "work", "api": "chat_completions", "base_url": provider(),
+                "key": {"env": "BAD"},
+            });
+            let refused = other.call("providers.check", setup.clone()).await;
+            assert!(refused.get("error").is_some(), "{refused}");
+            setup["key"] = json!({"env": "GOOD"});
+            let checked = other.call("providers.check", setup.clone()).await;
+            assert_eq!(checked["result"]["models"][1]["id"], "small", "{checked}");
+            setup["default_model"] = json!("small");
+            let added = other.call("providers.add", setup.clone()).await;
+            assert_eq!(added["result"]["name"], "work", "{added}");
+            let again = other.call("providers.add", setup).await;
+            assert!(again.get("error").is_some(), "{again}");
+
+            let listed = other.call("providers.list", json!({"cwd": root})).await;
+            assert_eq!(listed["result"]["needs_setup"], false, "{listed}");
+            let work = &listed["result"]["providers"][0];
+            assert_eq!(work["default_model"], "small", "{listed}");
+            let chosen = json!({"model": "work/large"});
+            let chosen = other.call("models.set_default", chosen).await;
+            assert_eq!(chosen["result"]["path"], json!(config), "{chosen}");
+            let models = other.call("models.list", json!({"refresh": true})).await;
+            assert_eq!(models["result"]["default"], "work/large", "{models}");
+            let said = other.call("providers.test", json!({"name": "work"})).await;
+            let said = said["result"]["markdown"]
+                .as_str()
+                .expect("text")
+                .to_owned();
+            assert!(said.starts_with("work lists 2 models"), "{said}");
+            let used = other
+                .call("providers.remove", json!({"name": "work"}))
+                .await;
+            assert!(used.get("error").is_some(), "{used}");
+            let half = other.call("models.list", json!({"cwd": "here"})).await;
+            assert!(half.get("error").is_some(), "{half}");
+        },
+    );
+}
+
+#[test]
+fn an_answer_never_repeats_a_key() {
+    at_home(
+        "rpc::tests::providing::an_answer_never_repeats_a_key",
+        |root| async move {
+            let mut other = Other::greeting(&app(&root)).await;
+            for method in ["providers.check", "providers.add"] {
+                for key in [
+                    json!("sk-1234"),
+                    json!({"sk-1234": 1}),
+                    json!({"given": ["sk-1234"]}),
+                ] {
+                    let setup = json!({"name": "a", "preset": "openai", "key": key});
+                    let refused = other.call(method, setup).await;
+                    assert!(refused.get("error").is_some(), "{refused}");
+                    assert!(!refused.to_string().contains("sk-1234"), "{refused}");
+                }
+                // One that could be read, for a provider that there is none of.
+                let setup = json!({"name": "a", "preset": "nobody", "key": {"given": "sk-1234"}});
+                let refused = other.call(method, setup).await;
+                assert!(refused.to_string().contains("nobody"), "{refused}");
+                assert!(!refused.to_string().contains("sk-1234"), "{refused}");
+            }
+        },
+    );
+}

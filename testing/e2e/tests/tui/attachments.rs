@@ -1105,3 +1105,38 @@ fn a_large_file_is_on_the_line_soon() {
     measure("a pasted path", 3_000, &|surface| paste(surface, &large));
     leave(surface);
 }
+
+#[test]
+fn the_spinner_is_an_image_in_a_terminal_that_shows_them() {
+    let desk = Desk::new(vec![slow_reply()]);
+    let set = |command: &mut CommandBuilder| {
+        command.env("TERM", "xterm-kitty");
+        command.env("COLORTERM", "truecolor");
+    };
+    let (work, home) = (desk.at("work"), desk.at("home"));
+    let mut surface = Surface::launch("servo", &work, &home, &[], &desk.mock, set, Terminal::Kitty);
+    let size = PtySize {
+        rows: 24,
+        cols: 80,
+        pixel_width: 800,
+        pixel_height: 480,
+    };
+    surface.master.resize(size).expect("the window has a size");
+    surface.wait_until_ready();
+    surface.type_at("ask something slow\r");
+    surface.wait_for("\u{25c6} ask something slow");
+    surface.settle(Duration::from_secs(1));
+
+    let sent = surface.raw.clone();
+    // Two cells, the first frame's number, and every frame once.
+    assert!(
+        sent.contains("\u{1b}_Gq=2,a=T,U=1,f=100,i=6160384,c=2,r=1,"),
+        "no frame"
+    );
+    assert_eq!(sent.matches(",c=2,r=1,").count(), 21);
+    assert!(sent.contains("\u{10eeee}\u{305}\u{30d}"), "its second cell");
+    assert!(
+        !sent.contains('\u{f5ee0}'),
+        "the stand-in never reaches the terminal"
+    );
+}

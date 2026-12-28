@@ -116,6 +116,7 @@ impl Screen {
                 self.change(&entry.pattern, entry.verdict).await;
             }
             (action::CHANGE, Some(Item::Answer(pattern))) => self.settle(&pattern).await,
+            (action::CHANGE, Some(Item::Grant { port, .. })) => self.forget_grant(port).await,
             (action::MAKE, Some(Item::Review(review))) => {
                 if let Some(glob) = review.suggested {
                     self.make(PermissionPattern::command(glob)).await;
@@ -195,6 +196,16 @@ impl Screen {
             return;
         };
         self.write(pattern, VERDICTS.get(chosen).copied()).await;
+    }
+
+    /// Take back a local port grant for this session or this project.
+    async fn forget_grant(&mut self, port: u16) {
+        let gone = forget(&*self.session, Some(&port.to_string())).await;
+        self.refresh(None).await;
+        self.page.say(&match gone {
+            Ok(_) => format!("Taken back the grant for port {port}"),
+            Err(warning) => capital(&warning.message),
+        });
     }
 
     /// Keep or take back what was allowed for this session.

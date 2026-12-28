@@ -6,9 +6,11 @@
 //! Skills come from the user's own directories and from the project's, and the
 //! project's are read only when the project is trusted.
 
+mod arguments;
 mod catalog;
 mod command;
 mod load;
+mod packaged;
 mod preload;
 mod prompt;
 mod settings;
@@ -22,7 +24,7 @@ use servo_agent_sdk::{
 };
 
 use crate::catalog::{Catalog, Skill, discover};
-pub use crate::command::Audience;
+pub use crate::command::{Audience, DrawTable};
 use crate::command::{Form, SkillCommand};
 pub use crate::preload::preload;
 use crate::prompt::SkillsIndex;
@@ -46,10 +48,17 @@ pub fn plugin() -> Arc<dyn Plugin> {
 /// session pays. A person running `servo skill ls` still wants the answer "none,
 /// and here is where I looked", which is what this serves. The same command run
 /// from the model's own shell is the model's audience, so it cannot be used to load
-/// a skill that is held back from it.
-pub fn skill_command(config: &PluginConfig, audience: Audience) -> Result<Arc<dyn Command>> {
+/// a skill that is held back from it. `draw` lays out the listing, so that it looks like
+/// the caller's other ones.
+pub fn skill_command(
+    config: &PluginConfig,
+    audience: Audience,
+    draw: DrawTable,
+) -> Result<Arc<dyn Command>> {
     let catalog = Arc::new(discover(&Dirs::resolve(config)?));
-    Ok(Arc::new(SkillCommand::new(catalog, audience, Form::Cli)))
+    Ok(Arc::new(
+        SkillCommand::new(catalog, audience, Form::Cli).drawn_by(draw),
+    ))
 }
 
 /// The name and description of every skill a person can load, in the order of a listing.
@@ -84,7 +93,7 @@ impl Plugin for Skills {
         // either, or neither.
         let mut untypeable = Vec::new();
         for skill in catalog.skills.iter().filter(|skill| skill.user_invocable) {
-            if CommandSpec::is_valid_spelling(&skill.name) {
+            if CommandSpec::is_valid_spelling(&skill.name) || skill.package.is_some() {
                 registry.slash_command_with(
                     Arc::new(SkillSlash::new(skill.clone())),
                     SlashCommandOptions::default().yielding().with_kind("Skill"),
@@ -94,6 +103,7 @@ impl Plugin for Skills {
             }
         }
         warn_untypeable(registry, &untypeable);
+        packaged::register(registry, &dirs.packages, &catalog);
 
         // Nothing for the model to load means nothing to tell it and no command to
         // spend an index line on.

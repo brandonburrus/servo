@@ -259,19 +259,28 @@ pub(super) struct ProjectLayer {
 /// Parse and security-check a project layer, recording which plugin/built-in
 /// keys wait for the project-trust decision.
 pub(super) fn read_project_layer(path: &Path) -> Result<Option<ProjectLayer>, ConfigError> {
-    let Some(value) = parse_file(path)? else {
-        return Ok(None);
-    };
+    match parse_file(path)? {
+        Some(value) => checked_layer(path, value).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// [`read_project_layer`] of a file at `path` that holds `text`.
+pub(super) fn project_layer(path: &Path, text: &str) -> Result<Option<ProjectLayer>, ConfigError> {
+    checked_layer(path, parse_settings(path, text)?).map(Some)
+}
+
+fn checked_layer(path: &Path, value: Value) -> Result<ProjectLayer, ConfigError> {
     super::experimental::refuse_unreleased(&value, path)?;
     let gated = schema::scan_project(&value, path)?;
     let mut origins = Origins::new();
     collect_origins(&value, &mut Vec::new(), path, &mut origins);
-    Ok(Some(ProjectLayer {
+    Ok(ProjectLayer {
         path: path.to_path_buf(),
         value,
         origins,
         gated,
-    }))
+    })
 }
 
 /// Drop every gated key from a project layer: whole plugin/built-in blocks,
@@ -336,7 +345,12 @@ pub(super) fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
             ));
         }
     };
-    let parsed = parse_jsonc(&text).map_err(|error| {
+    parse_settings(path, &text).map(Some)
+}
+
+/// The settings that `text`, which is in the file at `path`, holds.
+fn parse_settings(path: &Path, text: &str) -> Result<Value, ConfigError> {
+    let parsed = parse_jsonc(text).map_err(|error| {
         ConfigError::file(
             path,
             format!("is not valid JSONC: {error}"),
@@ -351,7 +365,7 @@ pub(super) fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
             "wrap the settings in { }",
         ));
     }
-    Ok(Some(value))
+    Ok(value)
 }
 
 /// Result of editing one plugin's `disabled` key in the user config.
@@ -450,7 +464,7 @@ pub(super) fn edit_setting(
     keys: &[String],
     change: &Change,
 ) -> Result<ConfigEdit, ConfigError> {
-    edit_setting_if(path, lock_dir, keys, change, || Ok(())).map(|(edit, _)| edit)
+    edit_setting_if(path, lock_dir, keys, change, || Ok(()), |_| Ok(())).map(|(edit, _)| edit)
 }
 
 /// What an edit replaced in a file.
@@ -461,26 +475,32 @@ pub(super) struct Replaced {
 }
 
 /// [`edit_setting`], refusing when `check` does, which runs under the lock the edit is made
-/// under. It also returns what a change replaced.
+/// under, or when `accept` refuses what the file would hold. It also returns what a change
+/// replaced.
 pub(super) fn edit_setting_if(
     path: &Path,
     lock_dir: Option<&Path>,
     keys: &[String],
     change: &Change,
     check: impl FnOnce() -> Result<(), ConfigError>,
+    accept: impl Fn(&str) -> Result<(), ConfigError>,
 ) -> Result<(ConfigEdit, Option<Replaced>), ConfigError> {
     let creates = matches!(change, Change::Set(_));
     let replaced = std::cell::RefCell::new(None);
     let edit = locked_edit(path, lock_dir, check, || {
         let existed = path.exists();
-        file_edit(path, creates, |text| {
+        let edited = file_edit(path, creates, |text| {
             let new = edit_keys(text, keys, change)?;
             replaced.replace(Some(Replaced {
                 old: existed.then(|| text.to_owned()),
                 new: new.clone(),
             }));
             Ok(new)
-        })
+        })?;
+        if let Some(new) = &edited {
+            accept(new)?;
+        }
+        Ok(edited)
     })?;
     let replaced = replaced.into_inner().filter(|_| edit.changed);
     Ok((edit, replaced))

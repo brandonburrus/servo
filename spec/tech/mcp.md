@@ -163,6 +163,9 @@ A `-c` override on the command line is the nearest layer of all, in user scope w
 the source `-c`: it wins whole for a name it defines, so it must give a complete
 server entry rather than one field of an existing one.
 
+Planned (`F73`): [servers that an editor sends](editors.md#mcp-servers-from-the-editor) for one session, in user scope and with no file. A server
+in any config file, `.mcp.json` included, or from `-c` wins over one of the same name. Loopback `http` needs no `insecure` there.
+
 The plugin reads each layer through `PluginConfig::extension::<Vec<SettingsLayer>>()`
 rather than the merged settings, because core merges objects key by key and a merge would build a
 server neither file wrote.
@@ -597,7 +600,7 @@ Servers run outside the executor ([ADR-0025](../adr/0025-mcp-client.md)): a
 stdio server can do anything its user can, and remote traffic leaves from the
 host rather than through the egress broker, so `sandbox.network` does not
 apply to it. A stdio server also inherits Servo's environment, as any program a
-person starts from a shell does. The boundary is configuration:
+person starts from a shell does. A server of an [Agent Plugin](agent-plugins.md#environment-and-secrets) gets a cleared one. The boundary is configuration:
 
 - Read-only is decided by the tags a server puts on its own tools, so it stops an honest
   server's write tools and does not contain a dishonest one. It does not limit what a

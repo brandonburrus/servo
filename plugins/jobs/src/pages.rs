@@ -1,6 +1,7 @@
 //! What `job <subcommand> --help` prints.
 
-const START: &str = "usage: job start [--name NAME] [--wake | --exclude] -- <command...>
+const START: &str =
+    "usage: job start [--name NAME] [--wake | --exclude] [--port N]... -- <command...>
 
 Start a command as a background job of this session and print the job's id as soon as the
 process is started. It takes an exact argv after `--`; nothing is run through a shell
@@ -12,6 +13,8 @@ Options:
                  end your turn
   --exclude      leave this job out of `wake all` and `wake any`; for one that runs until
                  it is stopped, such as a development server; not with --wake
+  --port N       let this job listen on port N of this computer; up to 4 times. The
+                 owner is asked the first time, unless sandbox.network.listen has it
 
 Without --wake, a job that ends does not wake you. To wait until a server is ready, use
 `wake <id> --on-output TEXT`.

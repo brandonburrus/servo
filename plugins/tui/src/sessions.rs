@@ -420,8 +420,7 @@ impl Screen {
         let said = row.said.as_ref()?;
         Some(Place {
             agent: (said.session != row.id).then(|| said.session.clone()),
-            seq: said.seq,
-            words: self.words(),
+            at: Some((said.seq, self.words())),
         })
     }
 
@@ -683,7 +682,7 @@ impl Screen {
                     id,
                     title,
                     dir,
-                    input,
+                    input: *input,
                     steer,
                     draft,
                 })))

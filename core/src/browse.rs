@@ -1,0 +1,480 @@
+//! The files of a project, read for its owner and not for a session.
+//!
+//! No session need exist, no trust is asked, and nothing of the project runs: not even
+//! `git`, whose config can name a program to start. So what is ignored is worked out here.
+//!
+//! Every file and folder is opened one name at a time from the top of the disk, none
+//! through a link, and compared by what it is with what Servo keeps from being read. A
+//! command that swaps something on the way for a link changes what is refused, never what
+//! is read.
+
+use std::collections::HashSet;
+use std::ffi::{CStr, OsStr};
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Read as _};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
+use nix::dir::Dir;
+use nix::errno::Errno;
+use nix::fcntl::{AtFlags, OFlag, open, openat};
+use nix::libc::{dev_t, ino_t};
+use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat};
+use servo_agent_sdk::protocol::rpc::{ContentKind, EntryKind, FileContent, FileEntry};
+use servo_agent_sdk::{AttachmentKind, Error, ErrorCode, RpcError};
+
+use crate::hash::sha256_hex;
+use crate::names::{
+    Folder,
+    index::{Index, scan},
+};
+
+/// The most entries that one page of a folder has.
+pub const PAGE: usize = 1_000;
+
+/// The most entries of a folder that are looked at.
+const ENTRIES_MOST: usize = 100_000;
+
+/// The largest text that is read.
+const TEXT_MOST: u64 = 4 * 1024 * 1024;
+
+/// The largest picture that is read.
+const PICTURE_MOST: u64 = 32 * 1024 * 1024;
+
+/// The largest ignore file that is read.
+const IGNORE_MOST: u64 = 1024 * 1024;
+
+/// How long the names of a project's files are searched before they are read again.
+const FRESH: Duration = Duration::from_secs(5);
+
+/// Why something could not be read.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum BrowseError {
+    /// It is not a path from the root down.
+    Path(String),
+    /// There is nothing there, or a link.
+    Missing(String),
+    /// Servo keeps it from being read.
+    Denied(String),
+    /// It is a folder where a file was asked for, or the other way around.
+    Kind(String),
+    Io(String, io::Error),
+}
+
+impl fmt::Display for BrowseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Path(path) => write!(f, "{path} is not a path inside the project"),
+            Self::Missing(path) => write!(f, "there is no {path}, or it is a link"),
+            Self::Denied(path) => write!(f, "{path} is kept from being read"),
+            Self::Kind(path) => write!(f, "{path} is not what was asked for"),
+            Self::Io(path, error) => write!(f, "{path} could not be read: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for BrowseError {}
+
+impl BrowseError {
+    fn of(path: &Path, error: Errno) -> Self {
+        let path = path.display().to_string();
+        match error {
+            // All but the first are what systems say of a link that is not to be followed.
+            Errno::ENOENT | Errno::ELOOP | Errno::EMLINK | Errno::ENOTDIR => Self::Missing(path),
+            error => Self::Io(path, error.into()),
+        }
+    }
+}
+
+impl From<BrowseError> for RpcError {
+    fn from(error: BrowseError) -> Self {
+        let said = error.to_string();
+        match error {
+            BrowseError::Missing(_) => {
+                Self::of(ErrorCode::NotFound, said, "list the folder it was in again")
+            }
+            BrowseError::Denied(_) => Self::of(
+                ErrorCode::Denied,
+                said,
+                "it holds secrets, or sandbox.read_deny names it",
+            ),
+            BrowseError::Io(..) => Self::failed(&Error::Other(said)),
+            BrowseError::Path(_) | BrowseError::Kind(_) => Self::failed(&Error::Invalid(said)),
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, BrowseError>;
+
+/// What a file or a folder is, whatever it is called.
+type Identity = (dev_t, ino_t);
+
+/// What changes when a file or what is in a folder does.
+pub type Stamp = (Identity, i64, i64, i64);
+
+/// One folder that its owner reads.
+pub struct Browse {
+    root: PathBuf,
+    /// What is kept from being read, as it is spelled.
+    denied: Vec<PathBuf>,
+    names: Mutex<Option<(Instant, Arc<Index>)>>,
+}
+
+impl fmt::Debug for Browse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Browse")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Something that was opened, with nothing on the way to it a link or kept from being read.
+struct Opened {
+    fd: OwnedFd,
+    stat: FileStat,
+}
+
+impl Browse {
+    /// The folder at `root`, without what is in `denied`. Links on the way to it are
+    /// followed now and never again.
+    pub fn new(root: &Path, denied: Vec<PathBuf>) -> Result<Self> {
+        let said = || root.display().to_string();
+        let real = root.canonicalize().map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => BrowseError::Missing(said()),
+            _ => BrowseError::Io(said(), error),
+        })?;
+        // Whoever is told of it reads it as text.
+        if real.to_str().is_none() {
+            return Err(BrowseError::Path(said()));
+        }
+        let browse = Self {
+            root: real,
+            denied,
+            names: Mutex::default(),
+        };
+        browse.folder("")?;
+        Ok(browse)
+    }
+
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// What is in the folder at `path`: folders first, and after the entry `after`. Also
+    /// whether there is more.
+    pub fn list(&self, path: &str, after: Option<&str>) -> Result<(Vec<FileEntry>, bool)> {
+        let full = self.full(path)?;
+        let folder = self.folder(path)?;
+        let denied = self.identities();
+        let ignored = Ignored::on_the_way(self, path)?;
+        let names = names_in(folder.fd.as_fd(), &full)?;
+        let mut entries = Vec::with_capacity(names.len());
+        for name in names {
+            // It went since the folder was read.
+            let Ok(stat) = fstatat(&folder.fd, name.as_str(), AtFlags::AT_SYMLINK_NOFOLLOW) else {
+                continue;
+            };
+            let kind = kind_of(&stat);
+            let is_folder = kind == EntryKind::Folder;
+            let entry = FileEntry::new(name, kind);
+            let bytes = u64::try_from(stat.st_size).ok();
+            let ignored = ignored.covers(&full.join(&entry.name), is_folder);
+            entries.push(
+                entry
+                    .with_bytes(bytes.filter(|_| kind == EntryKind::File))
+                    .with_ignored(ignored)
+                    .with_denied(denied.contains(&identity(&stat))),
+            );
+        }
+        entries.sort_by_cached_key(|entry| {
+            let folder = entry.kind == EntryKind::Folder;
+            (!folder, entry.name.to_lowercase(), entry.name.clone())
+        });
+        let from = match after {
+            None => 0,
+            Some(after) => {
+                let at = entries.iter().position(|entry| entry.name == after);
+                let gone = || BrowseError::Missing(full.join(after).display().to_string());
+                at.ok_or_else(gone)? + 1
+            }
+        };
+        let more = entries.len() > from + PAGE;
+        let page = entries.into_iter().skip(from).take(PAGE).collect();
+        Ok((page, more))
+    }
+
+    /// The paths that `text` finds, best first, without what is hidden or ignored.
+    pub fn find(&self, text: &str) -> Vec<String> {
+        let known = {
+            let names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+            let fresh = names.as_ref().filter(|(at, _)| at.elapsed() < FRESH);
+            fresh.map(|(_, index)| Arc::clone(index))
+        };
+        let index = known.unwrap_or_else(|| {
+            let index = Arc::new(scan(&Folder {
+                root: self.root.clone(),
+                protected: self.denied.clone(),
+            }));
+            let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+            *names = Some((Instant::now(), Arc::clone(&index)));
+            index
+        });
+        index
+            .matching(text)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// What is in the file at `path`, if an app can show it.
+    pub fn read(&self, path: &str) -> Result<FileContent> {
+        let full = self.full(path)?;
+        let opened = self.open(&full)?;
+        let said = || full.display().to_string();
+        if kind_of(&opened.stat) != EntryKind::File {
+            return Err(BrowseError::Kind(said()));
+        }
+        let bytes = u64::try_from(opened.stat.st_size).unwrap_or_default();
+        let mut file = File::from(opened.fd);
+        let mut read = Vec::new();
+        let mut up_to = |most: u64, read: &mut Vec<u8>| -> Result<bool> {
+            let room = (most + 1).saturating_sub(read.len() as u64);
+            let more = (&mut file).take(room).read_to_end(read);
+            more.map_err(|error| BrowseError::Io(said(), error))?;
+            Ok(read.len() as u64 <= most)
+        };
+        let small = up_to(TEXT_MOST, &mut read)?;
+        let picture = AttachmentKind::sniff(&read);
+        let picture = picture.filter(|kind| kind.media_type().starts_with("image/"));
+        let whole = match picture {
+            Some(_) => up_to(PICTURE_MOST, &mut read)?,
+            None => small,
+        };
+        if !whole {
+            return Ok(FileContent::new(ContentKind::Large, bytes));
+        }
+        if let Some(picture) = picture {
+            return Ok(picture_of(&read, picture));
+        }
+        let bytes = read.len() as u64;
+        let hash = sha256_hex(&read).as_str().to_owned();
+        Ok(match String::from_utf8(read) {
+            Ok(text) if !text.contains('\0') => {
+                let lines = text.lines().count() as u64;
+                FileContent::new(ContentKind::Text, bytes)
+                    .with_text(Some(text))
+                    .with_lines(Some(lines))
+                    .with_sha256(Some(hash))
+            }
+            _ => FileContent::new(ContentKind::Other, bytes),
+        })
+    }
+
+    /// What tells whether the file or folder at `path` changed. Nothing for one that
+    /// cannot be opened, which is a change too once it could.
+    #[must_use]
+    pub fn stamp(&self, path: &str) -> Option<Stamp> {
+        let opened = self.open(&self.full(path).ok()?).ok()?;
+        let stat = &opened.stat;
+        Some((
+            identity(stat),
+            stat.st_mtime,
+            stat.st_mtime_nsec,
+            stat.st_size,
+        ))
+    }
+
+    /// Whether `path` could be one here, whatever is there.
+    pub fn check(&self, path: &str) -> Result<()> {
+        self.full(path).map(drop)
+    }
+
+    /// Where `path` is, which holds nothing but names.
+    fn full(&self, path: &str) -> Result<PathBuf> {
+        let names = path.split('/').filter(|_| !path.is_empty());
+        let mut full = self.root.clone();
+        for name in names {
+            let mut parts = Path::new(name).components();
+            let one = matches!(parts.next(), Some(Component::Normal(it)) if it == name);
+            if !one || parts.next().is_some() || name.contains('\0') {
+                return Err(BrowseError::Path(path.to_owned()));
+            }
+            full.push(name);
+        }
+        Ok(full)
+    }
+
+    fn folder(&self, path: &str) -> Result<Opened> {
+        let full = self.full(path)?;
+        let opened = self.open(&full)?;
+        match kind_of(&opened.stat) {
+            EntryKind::Folder => Ok(opened),
+            _ => Err(BrowseError::Kind(full.display().to_string())),
+        }
+    }
+
+    /// What is at `full`, a path without a link in it, unless it or a folder on the way is
+    /// kept from being read.
+    fn open(&self, full: &Path) -> Result<Opened> {
+        let denied = self.identities();
+        let on_the_way = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        let top = open("/", on_the_way | OFlag::O_DIRECTORY, Mode::empty());
+        let mut held = top.map_err(|error| BrowseError::of(full, error))?;
+        let mut stat = fstat(&held).map_err(|error| BrowseError::of(full, error))?;
+        let mut names = full.components().skip(1).peekable();
+        while let Some(name) = names.next() {
+            let flags = match names.peek() {
+                Some(_) => on_the_way | OFlag::O_DIRECTORY,
+                // Nobody waits for whoever writes into a pipe.
+                None => on_the_way | OFlag::O_NONBLOCK,
+            };
+            held = openat(&held, name.as_os_str(), flags, Mode::empty())
+                .map_err(|error| BrowseError::of(full, error))?;
+            stat = fstat(&held).map_err(|error| BrowseError::of(full, error))?;
+            if denied.contains(&identity(&stat)) {
+                return Err(BrowseError::Denied(full.display().to_string()));
+            }
+        }
+        Ok(Opened { fd: held, stat })
+    }
+
+    /// What is kept from being read, as it is on the disk now.
+    fn identities(&self) -> HashSet<Identity> {
+        let stats = self
+            .denied
+            .iter()
+            .filter_map(|path| nix::sys::stat::stat(path).ok());
+        stats.map(|stat| identity(&stat)).collect()
+    }
+
+    /// The text of the ignore file at `full`, unless there is none that can be read.
+    fn ignore_file(&self, full: &Path) -> Option<String> {
+        let opened = self.open(full).ok()?;
+        if kind_of(&opened.stat) != EntryKind::File {
+            return None;
+        }
+        let mut text = Vec::new();
+        let file = File::from(opened.fd);
+        file.take(IGNORE_MOST).read_to_end(&mut text).ok()?;
+        Some(String::from_utf8_lossy(&text).into_owned())
+    }
+}
+
+fn picture_of(bytes: &[u8], kind: AttachmentKind) -> FileContent {
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    FileContent::new(ContentKind::Picture, bytes.len() as u64)
+        .with_sha256(Some(sha256_hex(bytes).as_str().to_owned()))
+        .with_media_type(Some(kind.media_type().to_owned()))
+        .with_data(Some(data))
+}
+
+/// The names in `folder`, which was opened at `full`. One that is not UTF-8 is left out,
+/// since an app could not ask for it.
+fn names_in(folder: std::os::fd::BorrowedFd<'_>, full: &Path) -> Result<Vec<String>> {
+    let failed = |error| BrowseError::of(full, error);
+    // Opened again, so that reading it moves nothing that somebody else reads.
+    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+    let own = openat(folder, ".", flags, Mode::empty()).map_err(failed)?;
+    let mut dir = Dir::from_fd(own).map_err(failed)?;
+    let mut names = Vec::new();
+    for entry in dir.iter().take(ENTRIES_MOST) {
+        let entry = entry.map_err(failed)?;
+        let name: &CStr = entry.file_name();
+        if let Some(name) = OsStr::from_bytes(name.to_bytes()).to_str()
+            && !matches!(name, "." | "..")
+        {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(names)
+}
+
+fn identity(stat: &FileStat) -> Identity {
+    (stat.st_dev, stat.st_ino)
+}
+
+fn kind_of(stat: &FileStat) -> EntryKind {
+    match SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT {
+        SFlag::S_IFDIR => EntryKind::Folder,
+        SFlag::S_IFREG => EntryKind::File,
+        SFlag::S_IFLNK => EntryKind::Link,
+        _ => EntryKind::Other,
+    }
+}
+
+/// What git ignores in one folder.
+struct Ignored {
+    /// The folder is ignored itself, so everything in it is.
+    all: bool,
+    /// The rules, the ones that count most last.
+    rules: Vec<Gitignore>,
+}
+
+impl Ignored {
+    /// The rules that hold in the folder at `path`: the owner's own, those of the repository
+    /// that git does not share, and those of each folder on the way.
+    fn on_the_way(browse: &Browse, path: &str) -> Result<Self> {
+        let mut ignored = Self {
+            all: false,
+            rules: Vec::new(),
+        };
+        // The owner's own file, which can be a link to where they keep such files.
+        let own = gitconfig_excludes_path().and_then(|file| fs::read_to_string(file).ok());
+        if let Some(own) = own {
+            ignored.add_text(&browse.root, &own);
+        }
+        ignored.add(browse, &browse.root, &browse.root.join(".git/info/exclude"));
+        ignored.add(browse, &browse.root, &browse.root.join(".gitignore"));
+        let mut folder = browse.root.clone();
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            folder.push(name);
+            ignored.all = ignored.covers(&folder, true);
+            if ignored.all {
+                break;
+            }
+            ignored.add(browse, &folder, &folder.join(".gitignore"));
+        }
+        Ok(ignored)
+    }
+
+    fn add(&mut self, browse: &Browse, folder: &Path, file: &Path) {
+        if let Some(text) = browse.ignore_file(file) {
+            self.add_text(folder, &text);
+        }
+    }
+
+    fn add_text(&mut self, folder: &Path, text: &str) {
+        let mut rules = GitignoreBuilder::new(folder);
+        for line in text.lines() {
+            // One that git could not read either says nothing.
+            let _ = rules.add_line(None, line);
+        }
+        self.rules.extend(rules.build().ok());
+    }
+
+    /// Whether what is at `full`, directly in the last folder on the way, is ignored.
+    fn covers(&self, full: &Path, folder: bool) -> bool {
+        if self.all || full.file_name() == Some(OsStr::new(".git")) {
+            return true;
+        }
+        let mut said = self
+            .rules
+            .iter()
+            .rev()
+            .map(|rules| rules.matched(full, folder));
+        let said = said.find(|said| !said.is_none());
+        matches!(said, Some(Match::Ignore(_)))
+    }
+}
+
+#[cfg(test)]
+mod tests;

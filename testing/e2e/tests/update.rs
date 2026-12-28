@@ -508,7 +508,7 @@ fn what_a_release_did_not_install_is_left_alone() {
 
 /// Wait for a look to be through, and say whether the terminal showed the line.
 fn opened(install: &Install, wanted: Option<&str>) {
-    let terminal = Terminal::start(&install.command_at(&install.program));
+    let terminal = Terminal::start_installed(&install.command_at(&install.program));
     match wanted {
         Some(line) => terminal.wait_for(line),
         None => {
@@ -558,6 +558,101 @@ fn a_terminal_says_once_a_day_that_there_is_a_newer_version() {
 }
 
 #[test]
+fn a_terminal_installs_what_it_finds_once_that_is_turned_on() {
+    let install = Install::new(GitHub::with(RUNNING));
+    // Hosts run from a copy of the program, as they do when it is installed.
+    let copies = |args: &[&str]| {
+        let mut command = install.command_at(&install.program);
+        command.env("FIXTURE_COPIES", "1").args(args);
+        Terminal::start_installed(&command)
+    };
+    let mut terminal = copies(&[]);
+    terminal.wait_for("mock/scenario");
+    terminal.enter("/update auto");
+    terminal.wait_for("Automatic updates are off.");
+    terminal.enter("/update auto on");
+    terminal.wait_for("Automatic updates are on.");
+    let config = install.home.join("config.json");
+    let config = fs::read_to_string(config).expect("the config");
+    let config: Value = serde_json::from_str(&config).expect("an object");
+    assert_eq!(config["update"]["auto"], true, "{config}");
+    terminal.enter("say hello");
+    terminal.wait_for("hello");
+    terminal.enter("/detach");
+    terminal.wait_to_end();
+    install.is_as_it_was();
+
+    let state = install.home.join("cache/update.json");
+    fs::remove_file(&state).expect("what was found");
+    install.github.change(|site| site.latest = NEWER.to_owned());
+    install.github.release(NEWER, &program(NEWER));
+    let logs = install.work.logs();
+    let id = logs[0][0]["session_id"].as_str().expect("an id").to_owned();
+    // It has started no host when the program is replaced, and still starts one of its own.
+    let mut terminal = copies(&["session", "resume", &id]);
+    terminal.wait_for(&format!("Servo was updated to {NEWER}."));
+    assert!(install.is_new());
+    terminal.enter("/new");
+    wait_until("another session", || {
+        let hosts = fs::read_dir(install.home.join("run/hosts"));
+        hosts.is_ok_and(|hosts| hosts.count() > 1)
+    });
+    terminal.enter("/update");
+    terminal.wait_for(&format!("Servo {NEWER} is installed already."));
+    terminal.kill();
+}
+
+#[test]
+fn an_automatic_update_that_fails_says_what_to_run() {
+    let install = Install::new(GitHub::with(NEWER));
+    // The daily look is off, and this one is made all the same.
+    let config = json!({"update": {"check": false, "auto": true}});
+    install.work.configure(&config);
+    let sums = format!("{NEWER}/SHA256SUMS");
+    install.github.change(|site| {
+        let wrong = "0".repeat(64);
+        let line = format!("{wrong}  servo-{NEWER}-{}.tar.gz\n", target());
+        site.files.insert(sums, line.into_bytes());
+    });
+    opened(&install, Some("could not be installed"));
+    install.is_as_it_was();
+
+    // What Cargo installed is not replaced, and is not looked for either.
+    let root = install.program.parent().and_then(Path::parent);
+    let list = root.expect("a root").join(".crates.toml");
+    fs::write(&list, "[v1]\n\"servo-agent 0.1.0 (r+x)\" = [\"servo\"]\n").expect("a list");
+    fs::remove_file(install.home.join("cache/update.json")).expect("what was found");
+    let asked = install.github.asked().len();
+    opened(&install, None);
+    assert_eq!(install.github.asked().len(), asked);
+}
+
+#[test]
+fn a_person_updates_from_the_terminal() {
+    let install = Install::new(GitHub::with(NEWER));
+    install.work.configure(&json!({"update": {"check": false}}));
+    let mut terminal = Terminal::start_installed(&install.command_at(&install.program));
+    terminal.wait_for("mock/scenario");
+    terminal.enter("/update");
+    terminal.wait_for(&format!("Updated Servo {RUNNING} to {NEWER}."));
+    assert!(install.is_new());
+    terminal.kill();
+
+    install.put();
+    let root = install.program.parent().and_then(Path::parent);
+    let list = root.expect("a root").join(".crates.toml");
+    fs::write(&list, "[v1]\n\"servo-agent 0.1.0 (r+x)\" = [\"servo\"]\n").expect("a list");
+    let mut terminal = Terminal::start_installed(&install.command_at(&install.program));
+    terminal.wait_for("mock/scenario");
+    terminal.enter("/update");
+    terminal.wait_for("cargo install servo-agent");
+    terminal.enter("/update auto on");
+    terminal.wait_for("cannot update itself");
+    terminal.kill();
+    install.is_as_it_was();
+}
+
+#[test]
 fn an_uninstall_removes_the_program_and_its_data_when_asked() {
     let mut install = Install::new(GitHub::with(NEWER));
     install.home.push(".servo");
@@ -594,7 +689,7 @@ fn an_uninstall_removes_the_program_and_its_data_when_asked() {
 #[test]
 fn an_open_session_goes_on_after_an_update_and_is_stopped_by_an_uninstall() {
     let install = Install::new(GitHub::with(NEWER));
-    let mut terminal = Terminal::start(&install.command_at(&install.program));
+    let mut terminal = Terminal::start_installed(&install.command_at(&install.program));
     terminal.wait_for("mock/scenario");
     let hosts = install.work.home.join("run/hosts");
     wait_until("a session", || {

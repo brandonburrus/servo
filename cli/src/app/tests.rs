@@ -1701,7 +1701,7 @@ fn a_reload_decides_on_the_project_as_it_then_is() {
     let sources = checkouts.sources(&checkouts.main());
     prepare_opening(None, None, &sources, &Given::default()).expect("a trusted project");
 
-    checkouts.edit_skill();
+    checkouts.add_skill();
 
     let refused =
         prepare_opening(None, None, &sources, &Given::default()).expect_err("the project changed");

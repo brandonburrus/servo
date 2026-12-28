@@ -61,8 +61,8 @@ listed as shadowed. A server that cannot be started is a row with its reason, no
 a failed command. Aliases: `list`.
 
 Options:
-  --json    Print an array of objects: name, type, scope, source, status, and,
-            where they apply, error, tools, and shadowed_by
+  -j, --json    Print an array of objects: name, type, scope, source, status, and,
+                where they apply, error, tools, and shadowed_by
 
 === mcp tools ===
 Usage: servo mcp tools <name> [options]
@@ -74,7 +74,7 @@ Arguments:
   <name>    A server name, as `servo mcp ls` prints it
 
 Options:
-  --json    Print an array of objects: name, title, description, and input_schema
+  -j, --json    Print an array of objects: name, title, description, and input_schema
 
 === mcp add ===
 Usage: servo mcp add <name> [options] -- <command> [args...]
@@ -90,17 +90,17 @@ No option takes a secret value: store it with `servo secret set <name>`, then na
 it with `--env-secret`, `--header-secret`, or `--oauth-client-secret`.
 
 Options:
-      --scope SCOPE          Write to the `user` config (default), or to the
+  -s, --scope SCOPE          Write to the `user` config (default), or to the
                              trusted project's `.servo.json`
       --description TEXT     The server's line in the command index
-      --env KEY=VALUE        Set an environment variable for the program
+  -e, --env KEY=VALUE        Set an environment variable for the program
       --env-secret KEY=SECRET
                              Set one from a stored secret
-      --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
+  -t, --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
                              HTTP+SSE); `http` when --url is given
-      --url URL              The server's address
+  -u, --url URL              The server's address
       --insecure             Allow a plain http URL, for a trusted local server
-      --header NAME=VALUE    Send a header with every request
+  -H, --header NAME=VALUE    Send a header with every request
       --header-secret NAME=SECRET
                              Send a header whose value is a stored secret
       --oauth-client-id ID   Use a pre-registered OAuth client
@@ -127,8 +127,8 @@ Arguments:
   <json>    The JSON as one quoted word. `-` reads it from stdin.
 
 Options:
-  --scope SCOPE    Write to the `user` config (default), or to the trusted
-                   project's `.servo.json`
+  -s, --scope SCOPE    Write to the `user` config (default), or to the trusted
+                       project's `.servo.json`
 
 === mcp rm ===
 Usage: servo mcp rm <name> [options]
@@ -140,8 +140,8 @@ with the next session, or after `/reload` in a running one. Aliases: `remove`,
 `delete`.
 
 Options:
-  --scope SCOPE    Remove from the `user` config (default), or from the project's
-                   `.servo.json`
+  -s, --scope SCOPE    Remove from the `user` config (default), or from the project's
+                       `.servo.json`
 
 === mcp login ===
 Usage: servo mcp login <name>

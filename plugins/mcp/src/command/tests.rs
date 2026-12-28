@@ -29,6 +29,7 @@ fn connections(fake: &Arc<Fake>) -> Arc<Connections> {
         Resolved {
             servers: [("fixture".to_owned(), fixture)].into_iter().collect(),
             shadowed: Vec::new(),
+            left_out: Vec::new(),
             project_root: Some(PathBuf::from("/project")),
             lock_dir: None,
             pid_dir: None,

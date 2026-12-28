@@ -188,6 +188,10 @@ struct FakeExecutor {
     prepare_wait: Mutex<PrepareWait>,
     reap_probe: Mutex<Option<(Duration, Arc<ReapProbe>)>>,
     sticky_unverified: Mutex<Option<String>>,
+    listener: Mutex<Option<servo_agent_sdk::Listener>>,
+    /// How many looks at the ports fail before one works.
+    failing_looks: AtomicUsize,
+    looks: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -234,6 +238,16 @@ impl FakeExecutor {
         *self.sticky_unverified.lock().unwrap() = Some(reason.into());
         self
     }
+
+    fn failing_looks(self, looks: usize) -> Self {
+        self.failing_looks.store(looks, Ordering::SeqCst);
+        self
+    }
+
+    fn with_listener(self, listener: servo_agent_sdk::Listener) -> Self {
+        *self.listener.lock().unwrap() = Some(listener);
+        self
+    }
 }
 
 impl Executor for FakeExecutor {
@@ -242,7 +256,37 @@ impl Executor for FakeExecutor {
     }
 
     fn info(&self) -> ExecutorInfo {
-        ExecutorInfo::new(false, "fake")
+        ExecutorInfo::new(true, "fake")
+    }
+
+    fn posture(&self) -> servo_agent_sdk::SandboxPosture {
+        servo_agent_sdk::SandboxPosture::new(
+            "fake".to_owned(),
+            true,
+            true,
+            "fake".to_owned(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            servo_agent_sdk::NetworkPolicy::default(),
+            None,
+            true,
+            0,
+        )
+    }
+
+    fn listening(&self, ports: &[u16]) -> Result<Vec<servo_agent_sdk::Listener>> {
+        if self.looks.fetch_add(1, Ordering::SeqCst) < self.failing_looks.load(Ordering::SeqCst) {
+            return Err(Error::Process("lsof took too long".to_owned()));
+        }
+        Ok(self
+            .listener
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|listener| ports.contains(&listener.port))
+            .cloned()
+            .collect())
     }
 
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
@@ -1906,4 +1950,114 @@ async fn ids_go_on_from_the_logs_and_guards_that_are_there() {
     std::fs::write(background.jobs_dir().join(format!("{}.log", u64::MAX)), "").expect("a log");
     let refused = background.next_id(0).await.expect_err("none left");
     assert!(refused.to_string().contains("no job ids left"), "{refused}");
+}
+
+/// Whether a job is ended when the first `failing` looks at its port fail.
+async fn ended_after_failed_looks(failing: usize) -> bool {
+    let root = dir();
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    let signal = Arc::new(FakeSignal::default());
+    let executor = Arc::new(
+        FakeExecutor::pushing([SpawnPlan::pending(rx).with_signal(Arc::clone(&signal))])
+            .failing_looks(failing),
+    );
+    let bg = background(Arc::clone(&executor) as Arc<dyn Executor>, root.path());
+    bg.start_for(
+        &BackgroundStart::new("server", argv(&["/bin/server"]), root.path())
+            .with_listen(vec![3000]),
+    )
+    .await
+    .expect("started");
+    let looked = async {
+        while executor.looks.load(Ordering::SeqCst) < 4
+            && !signal.signals.lock().unwrap().contains(&Signal::Kill)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), looked)
+        .await
+        .expect("looked or ended");
+    signal.signals.lock().unwrap().contains(&Signal::Kill)
+}
+
+#[tokio::test]
+async fn a_job_whose_ports_cannot_be_checked_is_ended_after_the_third_look() {
+    assert!(!ended_after_failed_looks(2).await);
+    assert!(ended_after_failed_looks(usize::MAX).await);
+}
+
+#[tokio::test]
+async fn a_job_that_listens_on_every_address_is_killed_with_its_reason_and_the_owner_told() {
+    let root = dir();
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let signal = Arc::new(FakeSignal::default());
+    let executor = Arc::new(
+        FakeExecutor::pushing([SpawnPlan::pending(rx).with_signal(Arc::clone(&signal))])
+            .with_listener(servo_agent_sdk::Listener::new(
+                3000,
+                "*",
+                false,
+                Some(42),
+                Some("node".to_owned()),
+            )),
+    );
+    let bg = background(executor, root.path());
+    let warnings = Arc::new(Mutex::new(Vec::<servo_agent_sdk::Warning>::new()));
+    let sink = Arc::clone(&warnings);
+    bg.set_warning_sink(Arc::new(move |warning| {
+        sink.lock().unwrap().push(warning);
+    }));
+    let status = bg
+        .start_for(
+            &BackgroundStart::new("server", argv(&["/bin/server"]), &work).with_listen(vec![3000]),
+        )
+        .await
+        .unwrap();
+    assert!(status.state.is_running());
+    let killed = async {
+        loop {
+            if signal.signals.lock().unwrap().contains(&Signal::Kill) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(4), killed)
+        .await
+        .expect("the monitor kills it");
+    tx.send(ExitStatus::new(None, Some(9))).unwrap();
+    let final_status = bg
+        .wait("server", Some(Duration::from_secs(2)))
+        .await
+        .unwrap();
+    assert_eq!(
+        final_status.state,
+        BackgroundState::Killed(ExitStatus::new(None, Some(9)))
+    );
+    assert_eq!(
+        final_status.reason.as_deref(),
+        Some(
+            "It listened on every address, so others on your network could reach it. Start it on 127.0.0.1"
+        )
+    );
+    assert!(describe_status(&final_status).contains("It listened on every address"));
+    let warned = async {
+        loop {
+            if !warnings.lock().unwrap().is_empty() {
+                return warnings.lock().unwrap().clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let warned = tokio::time::timeout(Duration::from_secs(2), warned)
+        .await
+        .expect("the owner is told");
+    let text = format!("{} {}", warned[0].message, warned[0].hint);
+    assert!(
+        text.contains("3000") && text.contains("node") && text.contains("42"),
+        "{text}"
+    );
 }

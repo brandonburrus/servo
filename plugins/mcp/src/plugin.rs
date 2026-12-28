@@ -107,6 +107,7 @@ impl Plugin for Mcp {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let resolved = config::resolve(config)?;
+        warn_left_out(registry, &resolved);
         let secrets = config.host().secrets();
         let setup = self
             .hub
@@ -144,6 +145,25 @@ impl Plugin for Mcp {
     fn config_schema(&self) -> Option<serde_json::Value> {
         Some(servo_agent_sdk::settings_schema::<crate::config::BlockKeys>())
     }
+}
+
+/// Say once which servers of Agent Plugins are missing, with what to do about the first.
+fn warn_left_out(registry: &mut Registry, resolved: &Resolved) {
+    let Some(first) = resolved.left_out.first() else {
+        return;
+    };
+    let problems: Vec<&str> = resolved
+        .left_out
+        .iter()
+        .map(|warning| warning.problem.as_str())
+        .collect();
+    registry.warning(
+        format!(
+            "MCP servers of Agent Plugins were left out: {}",
+            problems.join("; ")
+        ),
+        first.hint.clone(),
+    );
 }
 
 /// Remembers the session directory and stops the servers when the session ends.

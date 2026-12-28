@@ -165,6 +165,11 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
     fn size(&self, blob: &BlobRef) -> Result<u64> {
         self.read(blob).map(|bytes| bytes.len() as u64)
     }
+
+    /// Open the output of a command that a result says was saved at `path`.
+    fn output(&self, _path: &str) -> Result<std::fs::File> {
+        Err(Error::Other("this session saves no output".to_owned()))
+    }
 }
 
 impl BlobStore for crate::OpenSession {
@@ -180,6 +185,11 @@ impl BlobStore for crate::OpenSession {
 
     fn size(&self, blob: &BlobRef) -> Result<u64> {
         self.blob_size(blob)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn output(&self, path: &str) -> Result<std::fs::File> {
+        self.open_output(path)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }
@@ -2716,6 +2726,17 @@ impl Session {
     fn redact_job_logs(&self) {
         if let Some(background) = self.shell.background() {
             background.set_redaction(self.redaction.clone());
+            let emitter = self.emitter.clone();
+            let redaction = self.redaction.clone();
+            background.set_warning_sink(Arc::new(move |warning: Warning| {
+                let message = redaction.redact_text(&warning.message);
+                let hint = redaction.redact_text(&warning.hint);
+                emitter.commit(CommittedPayload::Warning {
+                    code: "sandbox.listen".to_owned(),
+                    message,
+                    hint: Some(hint),
+                });
+            }));
         }
     }
 
@@ -5051,6 +5072,7 @@ impl Session {
         let Permitted {
             approved,
             commands,
+            model_only,
             hardened_git,
             allowed: _,
         } = permitted;
@@ -5065,6 +5087,7 @@ impl Session {
                 cancel,
                 clock.shared(),
                 commands,
+                model_only,
                 approved,
             )
         });
@@ -5110,6 +5133,7 @@ impl Session {
                     live: &tap,
                     clock: Some(clock.clock()),
                     named: args.shell.as_deref(),
+                    scope: scope.as_ref(),
                 },
             )
             .await;

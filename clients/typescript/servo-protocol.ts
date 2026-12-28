@@ -1,0 +1,7068 @@
+// Written by scripts/app-types.py from the schema of `servo rpc`. Do not edit.
+//
+// A newer Servo can say more than these types know: another word where NewerWord is,
+// another form of a union, another field, and another method. So a `switch` over a form
+// needs a `default`, which shows a block by its `text` and passes over the rest.
+
+/** The version of the protocol, which an app names in `hello`. */
+export const PROTOCOL = 1;
+
+/** A word that is newer than this app: any string, with the known ones still offered. */
+export type NewerWord = string & {};
+
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+/** The parameters of every `session.*` message, in both directions. */
+export interface InSession<T> {
+  /** Which session, as `sessions.open` named it. */
+  handle: string;
+  params: T;
+}
+
+/** A message about one of a session's agents. */
+export type ForAgent<T> = T & { agent: string };
+
+/**
+ * Do something on a page that is `ShowPage::open`. It is answered once the command has
+ * done it, and the page takes no other act until then.
+ */
+export interface ActOnPage {
+  /** The `PageAction::id`. */
+  action: string;
+  page_id: number;
+  /**
+   * The `BrowserRow::id` of each row it is done to. For an
+   * action of the page it is the row the person was on, if any.
+   */
+  rows?: string[];
+}
+
+/** Whether the session is at work, since when, and how its last turn ended. */
+export interface ActivityState {
+  last_turn?: TurnEnd | null;
+  phase: Phase;
+  /**
+   * Whether its work is over and anything is left in it. Absent for a host that does
+   * not say.
+   */
+  standing?: Standing | null;
+  /** When the turn that is running started, in milliseconds since the Unix epoch. */
+  turn_started_at_ms?: number | null;
+}
+
+/** Keep a prompt that the owner sent, so that every surface can bring it back. */
+export interface AddPrompt {
+  text: string;
+}
+
+/**
+ * Write a provider to the owner's config in one step, and its key to the keychain. It is
+ * not checked again.
+ */
+export interface AddProvider {
+  /** The API, for one that is not built in. */
+  api?: string | null;
+  /** Where it is, when that is not what its preset says. */
+  base_url?: string | null;
+  /** The effort that model is asked for, when it is not left to the model. */
+  default_effort?: string | null;
+  /** The model that new sessions start on from now on. */
+  default_model?: string | null;
+  key?: SetupKey;
+  /** What the config calls it. */
+  name: string;
+  preset?: string | null;
+  /** The model of it that reviews commands from now on. */
+  reviewer?: string | null;
+}
+
+/** One drawn `PromptAdornment`. */
+export interface Adornment {
+  id: string;
+  order: number;
+  slot: PromptAdornmentSlot;
+  spans: PromptAdornmentSpan[];
+}
+
+/** The answer of a `BlockKind::Agent`. */
+export interface AgentBlock {
+  /** Its number, such as `2`. */
+  agent: string;
+  /** How it ended. */
+  ended?: AgentState | null;
+  /** What it is called. */
+  label?: string | null;
+  markdown: string;
+  /** Its session. Absent for one that failed before it had any. */
+  session?: SessionId | null;
+  took_ms?: number | null;
+}
+
+/**
+ * The session of an agent this client has open closed, and no more of its events
+ * follow. An agent that is put back to work is opened again.
+ */
+export interface AgentClosed {
+  agent: string;
+}
+
+/** The definition an agent was started from, as it read then. */
+export interface AgentDefinition {
+  name: string;
+  /** The hash of the file's text. */
+  sha256: Sha256Hex;
+}
+
+/** What an agent is and how far it has come. */
+export interface AgentInfo {
+  /** What it is doing now, in a few words. */
+  activity?: string | null;
+  /** The branch its worktree is on, when it has one. */
+  branch?: string | null;
+  /**
+   * Millionths of a US dollar, by it and everything below it. Absent when a
+   * model it asked has no known price.
+   */
+  cost_micros?: number | null;
+  /** The definition it was started from. */
+  definition?: string | null;
+  /** How far below the top session it is. */
+  depth: number;
+  /** The effort it was started with, when one was named. */
+  effort?: ReasoningEffort | null;
+  /** When it last ended, in milliseconds since the Unix epoch. */
+  ended_at_ms?: number | null;
+  /** Whether the sandbox holds it to that. Always `true` unless `read_only`. */
+  enforced: boolean;
+  /** How the asking session names it: `3`, or `3.1` for an agent agent 3 started. */
+  id: string;
+  /** The short name listings show. */
+  label: string;
+  /** Its own limits. */
+  limits?: SpendLimits;
+  /** Its model, as `provider/model`, once it has a session. */
+  model?: string | null;
+  /** Whether it was started without write access to the project. */
+  read_only: boolean;
+  /** Why it failed, was limited, or was stopped, when there is a reason to give. */
+  reason?: string | null;
+  /** Model requests, by it and everything below it. */
+  requests: number;
+  /** Its session, once it has one. */
+  session_id?: SessionId | null;
+  /** When it was started, in milliseconds since the Unix epoch. */
+  started_at_ms: number;
+  state: AgentState;
+  /** What it was last told to do. */
+  task: string;
+  /** Input and output tokens, by it and everything below it. */
+  tokens: number;
+}
+
+/** How many agents of a tree are working and how many wait for a slot. */
+export interface AgentLoad {
+  /** Agents waiting for a slot. */
+  queued: number;
+  /** Agents that have started and not ended, across the whole tree. */
+  running: number;
+}
+
+/** What a message to an agent did. */
+export type AgentSent =
+  /** It was waiting for a slot, and the message joined its task. */
+  | "queued"
+  /** It is working, and reads the message before its next model request. */
+  | "delivered"
+  /** It had ended, and works again. */
+  | "continued"
+  | NewerWord;
+
+/** Where an agent is in its life. */
+export type AgentState =
+  /** Waiting for a slot. */
+  | "queued"
+  /** Working, or waiting on work of its own. */
+  | "running"
+  /** Its last turn completed and nothing below it is live or unread. */
+  | "finished"
+  /** A turn ended on an error, or it could not be started. */
+  | "failed"
+  /** A limit stopped it. */
+  | "limited"
+  /** Its parent or the owner stopped it. */
+  | "stopped"
+  /** Servo exited while it worked. */
+  | "interrupted"
+  | NewerWord;
+
+export interface AgentText {
+  agent: DefinedAgent;
+  /** Of the file as it was read, for `WriteAgent` and `DeleteAgent`. */
+  hash: Sha256Hex;
+  /** What it is told, as Markdown. */
+  instructions: string;
+}
+
+/** What a message to an agent did. */
+export interface AgentTold {
+  delivery: AgentSent;
+}
+
+/** The git worktree an agent works in. */
+export interface AgentWorktree {
+  /**
+   * The source's `HEAD`, when `start` is a commit Servo made of the changes the
+   * source had not committed. Absent when the agent started at `HEAD`.
+   */
+  base?: string | null;
+  /**
+   * The branch it is on. Servo removes a branch by this name and never by its
+   * shape, so one the owner made is left alone.
+   */
+  branch: string;
+  /** The checkout it was made from, as an absolute path to its root. */
+  source: string;
+  /** The commit its work starts after. */
+  start: string;
+}
+
+export interface AgentWritten {
+  /** Of the file as it is now. */
+  hash: Sha256Hex;
+  path: string;
+}
+
+/** The agents of the session. */
+export interface AgentsState {
+  /** Every agent below the session, ended ones too, each one's own right after it. */
+  list: AgentInfo[];
+  /** How busy the tree the session belongs to is. */
+  load: AgentLoad;
+}
+
+/** Why a line was let run. */
+export interface Allowance {
+  by: AllowedBy;
+  /** The glob that covers it, for an entry or an answer for the session. */
+  entry?: string | null;
+  /** The mode the line was held against. */
+  mode?: PermissionMode | null;
+  /** The file that holds the entry or sets the mode, or `-c`. */
+  source?: string | null;
+}
+
+/**
+ * What let a line run.
+ *
+ * A line can hold commands that ran for different reasons. The last of these that holds for
+ * one of them is what let the line run, since the ones before it would not have been enough.
+ */
+export type AllowedBy =
+  /** It only reads, or changes nothing but the session. */
+  | "read_only"
+  /** An `allow` entry in config covers it. */
+  | "entry"
+  /** The owner allowed it for the session. */
+  | "session"
+  /** No entry decides it, and the mode lets it run. */
+  | "mode"
+  /** It only edits the project's own files, and the edit can be undone. */
+  | "project_edit"
+  /** The reviewer of the mode `auto` let it run. */
+  | "reviewer"
+  /** The owner was asked, and said yes. */
+  | "owner"
+  | NewerWord;
+
+export interface AnswerApprovalId {
+  approval_id: ApprovalId;
+  decision: ApprovalDecision;
+}
+
+export interface AnswerQuestionId {
+  question_id: QuestionId;
+  reply: QuestionReply;
+}
+
+/**
+ * `PermissionAnswer::Always` is a request here: the host writes the entries to
+ * the owner's config before it answers. One it cannot write is allowed for the
+ * session only, and a `WarnParams` says why.
+ */
+export interface AnswerAnswer {
+  answer: PermissionAnswer;
+  permission_id: PermissionId;
+}
+
+/** The owner's answer to a grant request. */
+export interface AnswerDecision {
+  decision: GrantDecision;
+  grant_id: GrantId;
+}
+
+/** Answer the one request it names. A request that is not pending is refused. */
+export type Answer =
+  | AnswerApprovalId
+  | AnswerQuestionId
+  | AnswerAnswer
+  | AnswerDecision;
+
+/** One reason an answer does not fit its schema. */
+export interface AnswerError {
+  message: string;
+  /** Where in the answer, as a JSON Pointer. Empty for the whole of it. */
+  path: string;
+}
+
+/** The checked answer of a run: its value, or why it does not fit. */
+export interface AnswerResult {
+  /** What the model said instead, when it does not fit: empty when it said nothing. */
+  answer?: string | null;
+  /** Why it does not fit. */
+  errors?: AnswerError[];
+  /** Whether the answer fits the schema. */
+  valid: boolean;
+  /** The answer, when it fits. An answer of `null` is one too. */
+  value?: JsonValue;
+}
+
+/** Replies to what opening a session needed. */
+export interface Answers {
+  /** Whether to end a host that is too old to talk to. */
+  stop_old?: boolean;
+  trust?: TrustAnswer | null;
+}
+
+/** Which app it is. */
+export interface App {
+  name: string;
+  version: string;
+}
+
+/**
+ * Have a config that was just changed apply, when the work that is running ends at the
+ * latest.
+ */
+export interface Apply {
+}
+
+/** Who decided: the person asked, or the standing headless policy. */
+export type ApprovalBy =
+  /** Who decided: the person asked, or the standing headless policy. */
+  | "user"
+  /** Who decided: the person asked, or the standing headless policy. */
+  | "policy"
+  /** Who decided: the person asked, or the standing headless policy. */
+  | "hook"
+  | NewerWord;
+
+export type ApprovalDecision =
+  /** Rerun once with the offered capabilities. */
+  | "allow_once"
+  /** Rerun once with no sandbox. */
+  | "allow_unsandboxed"
+  /** Do not rerun. */
+  | "deny"
+  | NewerWord;
+
+/**
+ * Identifies one approval request, so an answer applies to that request
+ * and no other.
+ */
+export type ApprovalId = string;
+
+/** How a session with nobody to ask answers a request. */
+export type ApprovalPolicy =
+  /** Refuse every request. */
+  | "never"
+  /** Grant the narrow capabilities when they are on offer. Never unsandboxed. */
+  | "always"
+  | NewerWord;
+
+/** Who answers a session's approval requests. */
+export interface ApprovalReport {
+  /** Whether a person is asked. When not, `headless` answers. */
+  asks: boolean;
+  /** The policy for runs with nobody to ask, child sessions included. */
+  headless: ApprovalPolicy;
+  /**
+   * Hosts a headless `always` may grant network access to. Empty means no
+   * host is auto-granted.
+   */
+  hosts: string[];
+  /**
+   * Absolute folders a headless `always` may grant writes under. Empty
+   * means no write is auto-granted.
+   */
+  roots: string[];
+}
+
+/**
+ * Show something apart from the conversation until the person closes it.
+ *
+ * It comes once with neither `text` nor `error`, while the answer is out, and
+ * again with one of them.
+ */
+export interface Aside {
+  aside_id: number;
+  error?: string | null;
+  text?: string | null;
+  title: string;
+}
+
+/** Ask something on a page that is `ShowPage::open`. */
+export interface AskOnPage {
+  page_id: number;
+  /** Whether `PreviewAnswer` has something for what is typed. */
+  previews?: boolean;
+  question: PageQuestion;
+}
+
+/** The parameters of `METHOD_UI_ASK`. */
+export interface AskParams {
+  question: string;
+  session_id: SessionId;
+}
+
+/** The result of `METHOD_UI_ASK`. */
+export interface AskResult {
+  answer: string;
+}
+
+/** The agent a permission question comes from. */
+export interface AskingAgent {
+  /** The folder the line runs in, as the one any link leads to. */
+  dir?: string | null;
+  /**
+   * Its number as the session that records the question calls it, such as `2`, or
+   * `2.1` for an agent of that one.
+   */
+  id: string;
+  /** What it is called: a name and never a sentence, since a model chose it. */
+  label: string;
+}
+
+/**
+ * The named shell a line in a permission question runs in. A variable an earlier
+ * command left there can change what the line does, so the question names them.
+ * Their values are not said, since they can be secrets.
+ */
+export interface AskingShell {
+  /** The variables its earlier commands changed or removed. */
+  changed?: string[];
+  /** The folder the line runs in. */
+  dir: string;
+  name: string;
+}
+
+export interface AssistantBlockText extends TextBlock {
+  type: "text";
+}
+
+export interface AssistantBlockReasoning extends ReasoningBlock {
+  type: "reasoning";
+}
+
+export interface AssistantBlockToolCall extends ToolCall {
+  type: "tool_call";
+}
+
+/**
+ * One ordered piece of an assistant message.
+ *
+ * The order is the provider's: a reasoning block may follow or precede text,
+ * and a tool call sits where the provider emitted it. Each block carries the
+ * provider metadata its dialect needs to return it on a later request.
+ */
+export type AssistantBlock =
+  | AssistantBlockText
+  | AssistantBlockReasoning
+  | AssistantBlockToolCall;
+
+/** Upload a file for a message that is sent later. */
+export interface Attach {
+  /** Base64 of the file. */
+  data_b64: string;
+  name: string;
+}
+
+/** A file that was sent with a message. */
+export interface AttachedFile {
+  /** Where its bytes are kept. */
+  blob: BlobRef;
+  media_type: string;
+  name?: string | null;
+}
+
+/** Names a file a client uploaded and has not sent yet. */
+export type AttachmentId = string;
+
+/** A stretch of a file. */
+export interface BlobPart {
+  /** How many bytes the whole file has. */
+  bytes: number;
+  /** Base64 of this part alone. */
+  data_b64: string;
+  /** Where the rest starts. Absent at the end. */
+  next?: number | null;
+}
+
+/**
+ * Content address of a blob. The store writes each blob once, under its own
+ * hash, so a reference resolves for as long as the session directory exists.
+ */
+export type BlobRef = string;
+
+/** What the owner sent. */
+export interface BlockUser extends UserBlock {
+  kind: "user";
+}
+
+/** What came from somewhere else, such as an issue. It is not the owner speaking. */
+export interface BlockOutside extends OutsideBlock {
+  kind: "outside";
+}
+
+/** A skill that the model loaded. */
+export interface BlockSkill extends SkillBlock {
+  kind: "skill";
+}
+
+export interface BlockReply extends ReplyBlock {
+  kind: "reply";
+}
+
+export interface BlockThought extends ThoughtBlock {
+  kind: "thought";
+}
+
+/** A command that the model ran. */
+export interface BlockCommand extends CommandBlock {
+  kind: "command";
+}
+
+/** A command that the owner ran with `!`. */
+export interface BlockShell extends CommandBlock {
+  kind: "shell";
+}
+
+/** What an agent answered. */
+export interface BlockAgent extends AgentBlock {
+  kind: "agent";
+}
+
+/** What a hook had the model read. */
+export interface BlockHook extends HookBlock {
+  kind: "hook";
+}
+
+export interface BlockQuestion extends QuestionBlock {
+  kind: "question";
+}
+
+export interface BlockPermission extends PermissionBlock {
+  kind: "permission";
+}
+
+/** A question about a command that the sandbox stopped. */
+export interface BlockSandbox extends SandboxBlock {
+  kind: "sandbox";
+}
+
+/** A question whether a job may listen on a port of this computer. */
+export interface BlockGrant extends GrantBlock {
+  kind: "grant";
+}
+
+export interface BlockNote extends NoteBlock {
+  kind: "note";
+}
+
+export interface BlockWarning extends WarningBlock {
+  kind: "warning";
+}
+
+export interface BlockFailure extends FailureBlock {
+  kind: "failure";
+}
+
+export interface BlockTurnEnd extends TurnEndBlock {
+  kind: "turn_end";
+}
+
+/** A kind that this build does not know. `Block::text` says what it is. */
+export interface BlockUnknown {
+  kind: "unknown";
+}
+
+/** What every form of Block has. */
+export interface BlockCommon {
+  /** When it began, as the log has it. */
+  at?: string | null;
+  /** What it adds to the line that stands for folded blocks. */
+  counts?: Counts;
+  /** Whether it may be folded together with its neighbors that say so too. */
+  folds?: boolean;
+  id: BlockId;
+  /** Where it stands. It never changes, and numbers can have gaps. */
+  order: number;
+  /** The events of the log that it was made from. */
+  seq?: Seqs | null;
+  state: BlockState;
+  /** A plain line that says what it is, for a surface that does not know its kind. */
+  text: string;
+  /** The turn it is part of. Absent for what happened between turns. */
+  turn?: TurnId | null;
+}
+
+/** One thing in the conversation. */
+export type Block = BlockCommon & (
+  | BlockUser
+  | BlockOutside
+  | BlockSkill
+  | BlockReply
+  | BlockThought
+  | BlockCommand
+  | BlockShell
+  | BlockAgent
+  | BlockHook
+  | BlockQuestion
+  | BlockPermission
+  | BlockSandbox
+  | BlockGrant
+  | BlockNote
+  | BlockWarning
+  | BlockFailure
+  | BlockTurnEnd
+  | BlockUnknown
+);
+
+/** Which block it is: the seq of the event that starts it and its place, as <seq>.<place> */
+export type BlockId = string;
+
+/** Blocks that follow each other, oldest first. */
+export interface BlockPage {
+  blocks: Block[];
+  /** Whether there are blocks after these. */
+  newer?: boolean;
+  /** Whether there are blocks before these. */
+  older?: boolean;
+}
+
+/** The part of a block that something is added to. */
+export type BlockPart =
+  /** `markdown` of a reply or a thought. */
+  | "markdown"
+  /** `command` of a command. */
+  | "command"
+  /** `output.end` of a command, which `CommandOutput::bytes` counts too. */
+  | "output"
+  | NewerWord;
+
+export type BlockState =
+  | "done"
+  /** It is being written, runs, or waits for an answer. */
+  | "live"
+  | NewerWord;
+
+/**
+ * What a `PageContent::Browser` lists.
+ *
+ * Rows are named by their place in `rows` everywhere: in `BrowserRow::under`, in
+ * `BrowserRow::within`, in a link, and to `BrowserSource`.
+ */
+export interface Browser {
+  /** What can be done on the page whatever row the person is on. */
+  actions?: PageAction[];
+  /** What the cells of a row are, in order. */
+  columns?: BrowserColumn[];
+  /** What the page says while it has no rows. */
+  empty?: PagePart[];
+  rows: BrowserRow[];
+  /** The row the page opens on. */
+  start?: number;
+  /** The view the page opens on, by its place in `views`. */
+  view?: number;
+  /**
+   * The ways to look at the rows. The person goes from one to the next, and starts on
+   * `view`.
+   */
+  views: BrowserView[];
+}
+
+/** A few words in one colour. */
+export interface BrowserCell {
+  text?: string;
+  tone: Role;
+  /** What the row is sorted by in this column. */
+  value?: number | null;
+}
+
+/** What one cell of each row is. */
+export interface BrowserColumn {
+  name: string;
+  /**
+   * What the rows are said to be when the person puts the highest
+   * `BrowserCell::value` of this column first, such as `Slowest`. They cannot when
+   * there is none.
+   */
+  sorted?: string | null;
+}
+
+/** One row. */
+export interface BrowserRow {
+  /** What can be done to it, the most likely first. */
+  actions?: PageAction[];
+  /** When it was, as text beside its title. */
+  at?: string;
+  /** One per column. What is left out is empty. */
+  cells?: BrowserCell[];
+  /** For a `Whole` row, what the top edge says beside the title. */
+  facts?: BrowserCell[];
+  /**
+   * Whether it is a thing of the past, such as a step the model is no longer sent. The
+   * text is in the background, and a line beside it joins it to the others like it.
+   */
+  faded?: boolean;
+  /**
+   * Whether what is behind it grows, such as the output of what still runs. It opens at
+   * the end, and stays there when it is shown anew.
+   */
+  follow?: boolean;
+  /**
+   * What stays the same when the page is shown anew and the row is somewhere else, and
+   * what `PageAct::rows` calls it. No two rows share one, but
+   * any number can have none.
+   */
+  id?: string;
+  kind?: BrowserRowKind;
+  /** The sign in front of it, one cell wide. */
+  mark: BrowserCell;
+  /** What it is called in the path to where the person is, when `text` is not it. */
+  name?: string | null;
+  /** What it says in a view with `BrowserView::other`, when that is something else. */
+  other?: string | null;
+  /** Whether what it says is in the background. */
+  quiet?: boolean;
+  /** What there is to read of it, the details first. */
+  sheets: Sheet[];
+  /** What it says, on one line. */
+  text: string;
+  /** What stands over the row's details, when `text` is not it. */
+  title?: string | null;
+  /**
+   * The `Head` or `Label` row it
+   * belongs to.
+   */
+  under?: number | null;
+  /** The views that list it. */
+  views: number[];
+  /**
+   * The row that is opened to see this one. Rows that are within none are what the page
+   * starts with.
+   */
+  within?: number | null;
+}
+
+/** How a row stands in the list. */
+export type BrowserRowKind =
+  | "item"
+  /** It stands for everything listed with it, such as a whole session. Not counted. */
+  | "whole"
+  /** The rows `under` it belong to it. Not counted. */
+  | "head"
+  /**
+   * The name of the group of rows `under` it, which is there while
+   * any of them is. The person goes past it, and it is not counted.
+   */
+  | "label"
+  | NewerWord;
+
+/** One way to look at the rows. */
+export interface BrowserView {
+  /**
+   * The columns it shows, by their place in `Browser::columns`. A cell that is empty
+   * takes no room unless `headings` is set.
+   */
+  columns?: number[];
+  /** Whether the columns stand under their names, each as wide as its widest cell. */
+  headings?: boolean;
+  name: string;
+  /** Whether a row says its `BrowserRow::other` text here. */
+  other?: boolean;
+  /** Whether it also lists the rows within other rows. */
+  within?: boolean;
+}
+
+/**
+ * The app goes on purpose: the end of its input after this leaves every session as
+ * `CloseSession` does. Without it, each session takes it for a lost terminal.
+ */
+export interface Bye {
+}
+
+/** How long a provider keeps a prompt cache entry that a request marks. */
+export type CacheTtl =
+  /** How long a provider keeps a prompt cache entry that a request marks. */
+  | "5m"
+  /** How long a provider keeps a prompt cache entry that a request marks. */
+  | "1h"
+  | NewerWord;
+
+/** Identifies a tool call, and names its saved output file. */
+export type CallId = string;
+
+/**
+ * Cancel the slash command this client is running. One that does not allow it is
+ * refused and goes on.
+ */
+export interface CancelSlash {
+}
+
+/** What one run may do on top of the executor's policy. */
+export interface Capabilities {
+  network?: NetworkGrant | null;
+  /** Paths that become writable, with everything under them. */
+  write?: string[];
+}
+
+/** What a file was changed by, as far as the session recorded it. */
+export interface ChangeCause {
+  /** When it was recorded, in milliseconds since the Unix epoch. */
+  at_ms: number;
+  /** The call that made it. Absent for a change that no command of the session made. */
+  call?: string | null;
+  /**
+   * What the command was for, in the model's words. Empty for a change that no command
+   * of the session made.
+   */
+  label: string;
+}
+
+/** Show another page in place of one that is `ShowPage::open`, or close that one. */
+export interface ChangePage {
+  /** What it holds now. The command is done with the page when there is nothing. */
+  content?: ShownContent | null;
+  page_id: number;
+  title?: string;
+}
+
+/** Every file that differs in one view, as it was when the source looked. */
+export interface ChangeSet {
+  /** What is compared, in one sentence for the person. */
+  about: string;
+  /** In the order of their paths. */
+  files: ChangedFile[];
+  /**
+   * What else the person has to know to read them, such as a turn whose end was not
+   * seen.
+   */
+  notes?: string[];
+  /**
+   * The folder that the paths of the files start from, where the newer side of each can
+   * be opened. Absent when there is none, as for an agent whose worktree is gone.
+   */
+  root?: string | null;
+  view: ChangeView;
+}
+
+/** How a file differs. */
+export type ChangeStatus =
+  | "added"
+  | "modified"
+  | "deleted"
+  /** It has another name, and may have other lines too. */
+  | "renamed"
+  | NewerWord;
+
+/** From when the last turn started until it ended, or until now while it runs. */
+export interface ChangeViewTurn {
+  kind: "turn";
+}
+
+/** From before the session's first turn until now. */
+export interface ChangeViewSession {
+  kind: "session";
+}
+
+/** From the last commit until now, new files included. */
+export interface ChangeViewUncommitted {
+  kind: "uncommitted";
+}
+
+/** From where this branch left the default branch until now. */
+export interface ChangeViewBranch {
+  kind: "branch";
+}
+
+/** What an agent did in the worktree it has of its own. */
+export interface ChangeViewAgent {
+  kind: "agent";
+  /** As the session names it, which is `AgentInfo::id`. */
+  id: string;
+}
+
+/** Two states of the files that can be compared. */
+export type ChangeView =
+  | ChangeViewTurn
+  | ChangeViewSession
+  | ChangeViewUncommitted
+  | ChangeViewBranch
+  | ChangeViewAgent;
+
+/** The states of the files that can be compared, in the order to offer them. */
+export interface ChangeViews {
+  views: ChangeView[];
+}
+
+/**
+ * One file that differs.
+ *
+ * Names that are not valid text have a replacement character where they are not.
+ */
+export interface ChangedFile {
+  /**
+   * What changed it during the session, oldest first. Empty when nothing did. Absent
+   * when nothing recorded it.
+   */
+  causes?: ChangeCause[] | null;
+  /**
+   * What the source reads its content by, before and after. Only the source knows what
+   * they mean.
+   */
+  content: [string | null, string | null];
+  /** Absent for a file that has no lines to count: a binary one, or a filtered one. */
+  counts?: LineCounts | null;
+  /**
+   * Whether a git filter stands between the file and what git keeps of it, as for a
+   * file in Git LFS. The filter is a program and is not run, so the two sides do not
+   * compare.
+   */
+  filtered?: boolean;
+  /** Where it is, from the top of the checkout, or where it was when it is deleted. */
+  path: string;
+  /** Where it was, when it has another name now. */
+  renamed_from?: string | null;
+  /**
+   * Its size in bytes before and after, where there is such a file and its size is
+   * known.
+   */
+  sizes: [number | null, number | null];
+  status: ChangeStatus;
+}
+
+export interface Changelog {
+  /** The newest first. */
+  releases: ReleaseNotes[];
+}
+
+/** Ask what would happen to a line if the model ran it now. Nothing of it is run. */
+export interface CheckPermissions {
+  line: string;
+}
+
+/**
+ * Ask a provider for its models, which is also how its key is checked. It is free, and
+ * writes nothing.
+ */
+export interface CheckProvider {
+  /** The API, for one that is not built in. */
+  api?: string | null;
+  /** Where it is, when that is not what its preset says. */
+  base_url?: string | null;
+  /** The effort that model is asked for, when it is not left to the model. */
+  default_effort?: string | null;
+  /** The model that new sessions start on from now on. */
+  default_model?: string | null;
+  key?: SetupKey;
+  /** What the config calls it. */
+  name: string;
+  preset?: string | null;
+  /** The model of it that reviews commands from now on. */
+  reviewer?: string | null;
+}
+
+export type CheckStatus =
+  | "pass"
+  | "warn"
+  | "fail"
+  /** It could not be checked. */
+  | "skip"
+  | NewerWord;
+
+/** How a child session came to exist. */
+export type ChildKind =
+  /** A plugin started it with a task of its own. */
+  | "child"
+  /** It was seeded from this transcript. */
+  | "fork"
+  | NewerWord;
+
+/** The spec a child was started with, as recorded in `child.spawned`. */
+export interface ChildSpawnSpec {
+  commands?: CommandFilter;
+  cwd?: string | null;
+  definition?: AgentDefinition | null;
+  effort?: ReasoningEffort | null;
+  /** Whether it started with a copy of this session's conversation. */
+  fork?: boolean;
+  granted?: string[] | null;
+  /** Instructions added after the base prompt. */
+  instructions?: string | null;
+  limits?: SpendLimits;
+  max_depth?: number;
+  /**
+   * How many agents could work at once below the top session, when that is who
+   * started this one.
+   */
+  max_running?: number | null;
+  model?: string | null;
+  model_role?: ModelRole | null;
+  no_tools?: boolean;
+  read_only?: boolean;
+  /** The skills it has read when it starts, by name. */
+  skills?: string[];
+  system_prompt?: string | null;
+  task?: string;
+  /** Whether nothing held it to `read_only`: the owner allowed that. */
+  unenforced?: boolean;
+  worktree?: AgentWorktree | null;
+}
+
+/** Close an aside, which ends the work behind it. */
+export interface CloseAside {
+  aside_id: number;
+}
+
+/** Let go of a session, which goes on without this app. Its handle is good for nothing after. */
+export interface CloseSession {
+  handle: string;
+}
+
+/** A `BlockKind::Command` or a `BlockKind::Shell`. */
+export interface CommandBlock {
+  /** Its call, once the model has named it. */
+  call_id?: CallId | null;
+  command: string;
+  /** What the model says that it is for. */
+  description?: string | null;
+  /** The folder it leaves its shell in. */
+  dir?: string | null;
+  exit_code?: number | null;
+  /** The background job that it goes on as. */
+  job?: string | null;
+  output?: CommandOutput | null;
+  /** Why it did not run. */
+  problem?: Problem | null;
+  ran: CommandState;
+  /** The first of the Servo commands that it ran, such as those of an MCP server. */
+  servo?: ServoCommand[];
+  /** The named shell it runs in, when that is not the usual one. */
+  shell?: string | null;
+  signal?: number | null;
+  timed_out?: boolean;
+  took_ms?: number | null;
+}
+
+/**
+ * One command as `/help` reads it.
+ *
+ * It is the command's own answers gathered once, because a listing is written
+ * from the list the loop routes against: a command that exists is a command that
+ * is described, in the one place both are read from.
+ *
+ * A frontend builds one with `CommandDoc::new` and the `with_*` methods, not as
+ * a struct literal: the struct is `#[non_exhaustive]` so that a field added later,
+ * as `kind` was, does not stop a frontend from compiling.
+ */
+export interface CommandDoc {
+  /** The other spellings it answers to. */
+  aliases?: string[];
+  /** What it does in full, for `/help <name>`. */
+  details?: string;
+  /** What kind of command it is, when it is not an ordinary one. */
+  kind?: string | null;
+  /** The name, without the slash. */
+  name: string;
+  /** What it adds to `/help` besides itself. */
+  section?: HelpSection | null;
+  /** The subcommands it takes, each documented like a command of its own. */
+  subcommands?: CommandDoc[];
+  /** One line, for the listing. */
+  summary: string;
+  /** What it is for, which is where `/help` lists it. */
+  topic?: HelpTopic | null;
+  /** The arguments it takes, without the name: `[session-id]`. */
+  usage?: string;
+}
+
+/** Only the named ones. */
+export interface CommandFilterOnly {
+  only: string[];
+}
+
+/** Every one but the named. */
+export interface CommandFilterExcept {
+  except: string[];
+}
+
+/**
+ * The ones a pattern names, where `*` stands for any run of characters. A
+ * pattern that starts with `!` takes names away, whatever the others allow.
+ */
+export interface CommandFilterGlobs {
+  globs: string[];
+}
+
+/**
+ * Which of the session's commands a child may see.
+ *
+ * The filter applies to both the index line in the prompt and the `PATH` shim, so
+ * a child cannot run a command it was not told about. A name the session does not
+ * host is ignored rather than an error: a filter is a wish, and the session it is
+ * handed to is the one that knows what it hosts.
+ */
+export type CommandFilter =
+  | "all"
+  | CommandFilterOnly
+  | CommandFilterExcept
+  | CommandFilterGlobs;
+
+/**
+ * How much of a command a surface shows by default.
+ *
+ * A command is evidence in two parts — what the agent said it was doing and what
+ * it actually ran — and a third a reader opts into: what came back. The level is
+ * one setting for every surface, so the terminal and the streamed log agree about
+ * how much of the transcript is the record.
+ */
+export type CommandLevel =
+  /** What the agent said it was doing, and nothing under it. */
+  | "description"
+  /** The description and the command that was run. */
+  | "command"
+  /** Both, and the output beneath them. */
+  | "output"
+  | NewerWord;
+
+/** What a command printed: all of it, or its first and last part. */
+export interface CommandOutput {
+  binary?: boolean;
+  bytes: number;
+  /** The end of it, or all. */
+  end: string;
+  /** How many lines it has, once it is complete. */
+  lines?: number | null;
+  /** Whether anything is missing between the two, or before `end`. */
+  more?: boolean;
+  /**
+   * The event to give `output.read`, which has all of it. Absent while the command runs,
+   * and when none of it was left out.
+   */
+  saved?: number | null;
+  /** How it began. Absent when `end` has all of it. */
+  start?: string | null;
+}
+
+/** How far a command is, or how it ended. */
+export type CommandState =
+  | "running"
+  | "ok"
+  | "failed"
+  /** The model is still writing it. */
+  | "writing"
+  /** It waits for a command before it, or for whoever decides whether it may run. */
+  | "waiting"
+  /** It was interrupted. */
+  | "stopped"
+  /** A person, an entry of the config, or a plugin did not let it run. */
+  | "refused"
+  /** It goes on as a background job. */
+  | "job"
+  | NewerWord;
+
+/** The name of a file: see `SessionOps::complete`. */
+export interface CompleteFile {
+  kind: "file";
+  /** What was typed after the `@`, without the quotes around it. */
+  typed: string;
+}
+
+/**
+ * What the project numbers: see
+ * `SessionOps::complete_reference`.
+ */
+export interface CompleteReference {
+  kind: "reference";
+  /** The digits typed after the `#`. */
+  typed: string;
+}
+
+/** The arguments of a slash command, as the command offers them. */
+export interface CompleteArguments {
+  kind: "arguments";
+  /** The name or an alias, without the slash. */
+  command: string;
+  /** Everything typed after the name. */
+  typed: string;
+}
+
+/**
+ * Ask for the ways to finish what the person at this client types. It changes nothing,
+ * so a client asks again as they go on typing, and reads only the last answer.
+ *
+ * What `State` says already is not asked for: the commands and the skills there are.
+ */
+export type Complete =
+  | CompleteFile
+  | CompleteReference
+  | CompleteArguments;
+
+/**
+ * One way to finish what a person types: the arguments of a `SlashCommand`, or the
+ * name of a file.
+ */
+export interface Completion {
+  /** What the row says about it. */
+  detail?: string;
+  /** What it is, when it is not what the list is of. */
+  kind?: CompletionKind | null;
+  /** What the row shows, when the value is not what a person reads. */
+  label?: string | null;
+  /** How the issue or the pull request it names stands, for the color of its number. */
+  state?: GithubState | null;
+  /**
+   * What replaces what was typed: everything after the command's name, or everything
+   * after the `@` of a file or the `#` of a number.
+   */
+  value: string;
+}
+
+/** What a `Completion` names among the files. */
+export type CompletionKind =
+  /** An agent the session can start, by the name of its definition. */
+  | "agent"
+  | NewerWord;
+
+/** The ways to finish what a person types, best first. */
+export interface Completions {
+  /** Whether there is nothing here that could be named like that, so that no list opens. */
+  absent?: boolean;
+  /** Why nobody can say what there is, for the list to show in place of rows. */
+  problem?: string | null;
+  /** Whether the files or a server are still being read, so that asking again can find more. */
+  reading?: boolean;
+  rows?: Completion[];
+}
+
+/** It applies already. */
+export interface ConfigAppliedNow extends ReloadReport {
+  when: "now";
+}
+
+/** It applies when the work that is running ends. */
+export interface ConfigAppliedAfterTurn {
+  when: "after_turn";
+}
+
+/** When a changed config applies, for `SessionDriver::apply_config`. */
+export type ConfigApplied =
+  | ConfigAppliedNow
+  | ConfigAppliedAfterTurn;
+
+/**
+ * When a change to one user-config key reaches a running `servo`.
+ *
+ * Ordered from soonest to latest, so the latest of several keys is their
+ * maximum.
+ */
+export type ConfigApply =
+  /** A running session picks it up on its next `/reload`. */
+  | "reload"
+  /** Sessions opened from now on read it; a running one keeps what it had. */
+  | "next_session"
+  /** Read once per process, so only a new `servo` sees it. */
+  | "restart"
+  | NewerWord;
+
+/** The result of setting or removing one user-config key. */
+export interface ConfigChange {
+  /** When the change reaches a running `servo`. */
+  apply: ConfigApply;
+  /** Whether the file changed (false when it already held that state). */
+  changed: boolean;
+  /** Where the user config was written, when a path is known. */
+  config_path?: string | null;
+  /** The key path as it is typed. */
+  key: string;
+}
+
+/** The value that is used in place of the user config file's. */
+export interface ConfigOverridden {
+  /**
+   * What sets it: the path of a project's file, a variable such as `$SERVO_MODEL`, or
+   * `-c`.
+   */
+  source: string;
+  value: JsonValue;
+}
+
+/** Where a configuration file sits in the lookup order. */
+export type ConfigScope =
+  /** The user's own configuration file. */
+  | "user"
+  /** A `.servo.json` in the project, admitted by project trust. */
+  | "project"
+  | NewerWord;
+
+/**
+ * One setting a person can change, whether or not their config sets it.
+ *
+ * A map whose names the person chooses, such as `providers`, is one setting.
+ */
+export interface ConfigSetting {
+  /** What it does, as an editor shows it in the config file. */
+  about: string;
+  /** When a change to it reaches a running `servo`. */
+  apply: ConfigApply;
+  /**
+   * What it is when nothing sets it. `None` when no one value says that, and `about`
+   * may then say it in words.
+   */
+  default?: JsonValue;
+  /** The key path as it is typed. */
+  key: string;
+  kind: ConfigSettingKind;
+  /** What wins over the user config file for the session. */
+  overridden?: ConfigOverridden | null;
+  /** What the user config file sets it to. */
+  set?: JsonValue;
+}
+
+/** One of these. */
+export interface ConfigSettingKindChoice {
+  choice: string[];
+}
+
+/** What the value of a `ConfigSetting` is, which is how a person is asked for one. */
+export type ConfigSettingKind =
+  | "number"
+  | "text"
+  | ConfigSettingKindChoice
+  | "switch"
+  | "json";
+
+/** One configured provider. */
+export interface ConfiguredProvider {
+  /** The API it is asked over, or a word for one that is asked over several. */
+  api: string;
+  /** Where it is asked, without anything that could be a secret. */
+  base_url?: string;
+  /** The default model, when this provider serves it. */
+  default_model?: string | null;
+  /** Where its key comes from and whether it is there, in words. Never the key. */
+  key: string;
+  /**
+   * Whether its key is known not to be there. The keychain is only asked for names, which
+   * opens no prompt.
+   */
+  key_missing?: boolean;
+  name: string;
+  /** The built-in provider it is, if it is one. */
+  preset?: string | null;
+  /** What it calls itself, for a built-in one. */
+  title?: string | null;
+}
+
+export type ContentKind =
+  | "text"
+  | "picture"
+  /** It has more than the 4 MiB of a text or the 32 MiB of a picture that are read. */
+  | "large"
+  /** Neither text nor a picture, or a kind that this build does not know. */
+  | "other"
+  | NewerWord;
+
+export interface ContentPartText {
+  type: "text";
+  text: string;
+}
+
+export interface ContentPartImage {
+  type: "image";
+  blob: BlobRef;
+  media_type: string;
+  /**
+   * What the person called it, usually the file name. Absent in a log
+   * written before attachments shipped.
+   */
+  name?: string | null;
+}
+
+/** A document the model reads whole, such as a PDF. */
+export interface ContentPartDocument {
+  type: "document";
+  blob: BlobRef;
+  media_type: string;
+  /** The name the endpoint is told and a surface shows. */
+  name: string;
+}
+
+/**
+ * A recording the model listens to. It mirrors `ContentPart::Document`: the
+ * bytes live in the blob store, and the name is what the endpoint is told and
+ * a surface shows.
+ */
+export interface ContentPartAudio {
+  type: "audio";
+  blob: BlobRef;
+  media_type: string;
+  name: string;
+}
+
+/**
+ * A piece of user content.
+ *
+ * An attachment never carries its bytes: `blob` names a payload in the
+ * session's blob store, so the log stays small and a fork or a replay finds the
+ * same bytes by hash. A request carries the bytes beside its messages, in
+ * `ModelRequest::media`.
+ *
+ * Non-exhaustive so a provider plugin's wildcard arm is where it reports a
+ * part its dialect cannot send, and a later kind of part does not break it.
+ */
+export type ContentPart =
+  | ContentPartText
+  | ContentPartImage
+  | ContentPartDocument
+  | ContentPartAudio;
+
+/**
+ * What a context edit does to the model's view of the transcript.
+ *
+ * The log is never rewritten: an edit is its own record, and the view a policy
+ * builds from the log changes while the stored messages stay as they were.
+ */
+export type ContextOp =
+  /** Leave the messages out of the view. */
+  | "drop"
+  /** Replace the messages in the view with one summary. */
+  | "summarize"
+  /** Protect the messages from a later `drop` or `summarize`. */
+  | "pin"
+  /** Withdraw a pin. */
+  | "unpin"
+  | NewerWord;
+
+/** How full a session's context is. */
+export interface ContextUse {
+  /**
+   * The input tokens of the last request, when they are known and nothing was edited
+   * since.
+   */
+  used?: number | null;
+  /** The model's context window in tokens, when anything states it. */
+  window?: number | null;
+}
+
+/** What a block adds to the line that stands for folded blocks. What is left out is 0. */
+export interface Counts {
+  agents_finished?: number;
+  agents_started?: number;
+  /** Commands that none of the others count. */
+  commands?: number;
+  jobs?: number;
+  mcp_calls?: number;
+  /** Questions that a command asked the owner. */
+  questions?: number;
+  skills?: number;
+  /** Time spent thinking. */
+  thought_ms?: number;
+}
+
+/**
+ * Make the folder of a new project, which is trusted, since nothing is in it.
+ *
+ * Refused with `exists` when something is at `path`. The folder it is made in has to be
+ * there.
+ */
+export interface CreateWorkspace {
+  /** Whether to make it a git repository, which has no commit yet. */
+  git?: boolean;
+  /** As `SetWorkspace::name`. */
+  name?: string | null;
+  path: string;
+}
+
+export interface DataPrompt {
+  source: "prompt";
+  report: PromptReport;
+}
+
+export interface DataRequest {
+  source: "request";
+  request: StoredRequest;
+}
+
+/** The answer to `ReadData`. */
+export type Data =
+  | DataPrompt
+  | DataRequest;
+
+/** The default model was written. */
+export interface DefaultModelSet {
+  /** The config file that names it. */
+  path: string;
+}
+
+/** What a definition file says, but for its instructions. */
+export interface DefinedAgent {
+  description: string;
+  /** Whether an app can change it. One in a folder of another tool it cannot. */
+  editable?: boolean;
+  effort?: ReasoningEffort | null;
+  limits?: SpendLimits;
+  /**
+   * As it is written, so it may be a short name. Absent for the model of the session
+   * that starts it.
+   */
+  model?: string | null;
+  name: string;
+  path: string;
+  read_only?: boolean;
+  scope: ConfigScope;
+  worktree?: boolean;
+}
+
+export interface DefinedAgents {
+  /** By name. Of two with one name, only the one that is used. */
+  agents: DefinedAgent[];
+  /** The files that could not be read. */
+  warnings?: Warning[];
+}
+
+/** Delete a definition that an app can change. */
+export interface DeleteAgent {
+  cwd?: string | null;
+  hash: Sha256Hex;
+  path: string;
+}
+
+/** Where a steered message went. */
+export type DeliveryKind =
+  /** Into the running turn. */
+  | "steered"
+  /** Into the queue, as a turn of its own. */
+  | "queued"
+  | NewerWord;
+
+/** One thing the sandbox refused a command. */
+export interface Denial {
+  /** The executor's name for the refused operation, e.g. `file-write-create`. */
+  operation: string;
+  /** The path or address it was refused on. */
+  target: string;
+}
+
+/** The text behind a row. */
+export interface DetailText {
+  /** What is behind a row of a browser. */
+  parts?: PagePart[];
+  /** What is behind a row of a table. */
+  text?: string;
+}
+
+/**
+ * The places the wire format of one API varies between endpoints, as the encoder
+ * sees them.
+ *
+ * The default is the encoder's original behavior, so a request that sets none of
+ * these encodes to the same bytes as before.
+ */
+export interface Dialect {
+  /**
+   * Whether a structured answer is asked for with the `responseFormat` of
+   * Google's own Generate Content API, and not the older `responseJsonSchema`.
+   */
+  google_response_format?: boolean;
+  reasoning_echo?: ReasoningEcho;
+  /**
+   * Whether each tool schema is rewritten to the strict form the endpoint
+   * validates arguments against.
+   */
+  strict_tools?: boolean;
+  system_role?: SystemRole;
+}
+
+/** One line of a comparison. */
+export interface DiffLine {
+  side: LineSide;
+  /** Without its line break, and otherwise as it is in the file. */
+  text: string;
+  /** Whether the file ends here without a line break. */
+  unended?: boolean;
+}
+
+export interface DoctorCheck {
+  /** What to do about it. */
+  hint?: string | null;
+  /** Which check it is, such as `credentials`. */
+  id: string;
+  status: CheckStatus;
+  /** What was found, on one line. */
+  summary: string;
+}
+
+export interface DoctorReport {
+  checks: DoctorCheck[];
+  /** The worst of all checks. */
+  status: CheckStatus;
+  /** What `servo --version` prints. */
+  version: string;
+}
+
+/** Drop a message that nobody has read yet, or that was not sent. */
+export interface DropQueued {
+  queue_id: QueueId;
+}
+
+/** How keys edit the line in the prompt field. */
+export type EditingMode =
+  /** A plain character is always text. */
+  | "default"
+  /** Vim-style modes: a plain character is text in INSERT and a command in NORMAL. */
+  | "vim"
+  | NewerWord;
+
+/** The result of a method that answers only that it was done. */
+export interface EmptyResult {
+}
+
+/** How a session that was open came to an end. */
+export type Ending =
+  /** It ended in order: somebody stopped it, or there was nothing left for it to do. */
+  | "ended"
+  /** Its host was lost. */
+  | "crashed"
+  | NewerWord;
+
+export type EntryKind =
+  | "folder"
+  | "file"
+  /** It is not followed, wherever it leads. */
+  | "link"
+  /** Something else, such as a socket, or a kind that this build does not know. */
+  | "other"
+  | NewerWord;
+
+/**
+ * A stable, wire-facing classification for an `Error`.
+ *
+ * Unlike the Rust enum it is open to new variants without breaking existing
+ * matches: consumers serialize the code and keep the message for people.
+ */
+export type ErrorCode =
+  /** Endpoint unreachable. */
+  | "connect"
+  /** Deadline exceeded. */
+  | "timeout"
+  /** Provider returned a non-success status. */
+  | "provider_status"
+  /** Provider refused the request before sending it. */
+  | "provider_refused"
+  /** Stream broke or ended early. */
+  | "stream"
+  /** Body or arguments did not decode. */
+  | "decode"
+  /** Child process failure. */
+  | "process"
+  /** Request rejected before work. */
+  | "invalid"
+  /** Turn asked within its own turn. */
+  | "reentrant"
+  /** Session writer lock held elsewhere. */
+  | "locked"
+  /** Secret-store failure. */
+  | "secret"
+  /** Plugin failure. */
+  | "plugin"
+  /** An app named a session that it does not have open. */
+  | "not_open"
+  /** An app has as many of these under way as it may. */
+  | "too_many"
+  /** There is no session by that name. */
+  | "not_found"
+  /** Something is there already. */
+  | "exists"
+  /** Servo keeps it from being read. */
+  | "denied"
+  /** It is not any more as it was read. */
+  | "changed"
+  /** It takes a project that its owner trusts as it is. */
+  | "untrusted"
+  /** Unclassified failure, including codes from a newer peer. */
+  | "other"
+  | NewerWord;
+
+/**
+ * The serializable wire shape of an `Error`.
+ *
+ * Safe to log freely: it never carries a secret value. The code is serialized
+ * as a string, so a future classification reads as an unknown string rather
+ * than failing the log.
+ */
+export interface ErrorEnvelope {
+  /** Stable classification. */
+  code: ErrorCode;
+  /** What the person can do about it, when the error knows. */
+  hint?: string | null;
+  /** Human-readable explanation, already safe to record. */
+  message: string;
+  /** Whether retrying the same operation could help. */
+  retryable: boolean;
+  /** HTTP status, for a provider refusal. */
+  status?: number | null;
+}
+
+/**
+ * The class of a model-endpoint failure. The spec does not enumerate these, so
+ * it is an open string: a new class must not break stored logs.
+ */
+export type ErrorKind = string;
+
+/** Why a rerun is being asked about. */
+export interface Escalation {
+  denials: Denial[];
+  /** How the denied run ended. */
+  exit_code?: number | null;
+  /**
+   * The narrow grant on offer. Absent when only an unsandboxed run would
+   * get past the denials.
+   */
+  grant?: Capabilities | null;
+  /**
+   * One of the denials is a file the owner's entries refuse. A run without the
+   * sandbox would touch it, so that choice is not on offer either.
+   */
+  guarded?: boolean;
+}
+
+/** The part of what was used that no provider counted, because a request was cut off. */
+export interface Estimated {
+  /**
+   * What that cost, in trillionths of a US dollar. Absent when some of it has no known
+   * price.
+   */
+  cost?: number | null;
+  /** How many times a request was cut off. One that was tried again can be several. */
+  requests: number;
+}
+
+export interface EventSessionCreated {
+  type: "session.created";
+  /** The encoder implementation serving `provider`. */
+  api: string;
+  cwd: string;
+  /** How many spawns separate this session from one a person started. */
+  depth?: number;
+  executor: string;
+  /**
+   * The session and turn this one was copied from, when it is a fork.
+   * Absent for a session started from nothing.
+   */
+  forked_from?: ForkedFrom | null;
+  model: string;
+  parent_id?: SessionId | null;
+  plugins: PluginRef[];
+  /** The configured endpoint name, not the encoder. */
+  provider: string;
+  /**
+   * The effort the session started on, when its model supports effort
+   * control. Absent means the model's default or no control at all.
+   */
+  reasoning_effort?: ReasoningEffort | null;
+  schema_version: number;
+  servo_version: string;
+  session_id: SessionId;
+  system_prompt_blob: BlobRef;
+  system_prompt_sha256: Sha256Hex;
+}
+
+export interface EventSessionResumed {
+  type: "session.resumed";
+  /** Bytes dropped from a torn tail, so a reader can say a line was lost. */
+  dropped_bytes: number;
+  /**
+   * Present only when this run's model differs from the one the log
+   * recorded, which is what `-m` on a resume does.
+   */
+  model?: string | null;
+  provider?: string | null;
+  /**
+   * The effort this run resumed on, when it differs from what the log
+   * recorded because `--effort` named one. Absent leaves the recorded
+   * effort in place.
+   */
+  reasoning_effort?: ReasoningEffort | null;
+  /**
+   * Committed events the log held when it was opened, including the ones
+   * recovery synthesized.
+   */
+  recovered_events: number;
+  /**
+   * The event-log schema version that wrote this record. A resumed run's
+   * `--json` stream starts here, so it is the stream's schema version too.
+   * A record written before this field existed reads as schema 1.
+   */
+  schema_version?: number;
+  servo_version: string;
+  system_prompt_blob: BlobRef;
+  system_prompt_sha256: Sha256Hex;
+}
+
+export interface EventModelChanged {
+  type: "model.changed";
+  /**
+   * The encoder implementation serving `provider`. A switch may cross
+   * encoders, and the transcript is servo's own, so it re-encodes.
+   */
+  api: string;
+  /** For a backup, how that model failed. */
+  error_kind?: ErrorKind | null;
+  /** For a backup, the model that could not be reached. */
+  from?: ModelRef | null;
+  model: string;
+  /** The configured endpoint name, not the encoder. */
+  provider: string;
+  /** Who or what chose it. Absent means the owner did. */
+  reason?: ModelChangeReason;
+}
+
+export interface EventModelBackupSkipped {
+  type: "model.backup_skipped";
+  model: string;
+  provider: string;
+  /** Why, as the owner is told. */
+  reason: string;
+}
+
+export interface EventSessionReloaded {
+  type: "session.reloaded";
+  /**
+   * The encoder serving the session's provider from here on. A reload
+   * keeps the provider and model names, and the config behind them may
+   * have changed. Absent leaves the recorded one in place.
+   */
+  api?: string | null;
+  /** The executor commands run under from here on, on the same terms. */
+  executor?: string | null;
+  /** The enabled plugins after the reload. */
+  plugins: PluginRef[];
+  /**
+   * The reload also withdrew the effort override, because the reloaded
+   * model does not declare it. Part of this record rather than a
+   * `reasoning.changed` after it, so a log never holds the reload
+   * without the withdrawal.
+   */
+  reasoning_effort_cleared?: boolean;
+  /** The new rendered prompt's blob. */
+  system_prompt_blob: BlobRef;
+  /** The new rendered prompt's sha256. */
+  system_prompt_sha256: Sha256Hex;
+}
+
+export interface EventReasoningChanged {
+  type: "reasoning.changed";
+  /**
+   * The effort the next request carries, or absent to return to the
+   * model's own default (or no effort control at all).
+   */
+  reasoning_effort?: ReasoningEffort | null;
+}
+
+export interface EventSessionRenamed {
+  type: "session.renamed";
+  /** The name came from the summarizer model, not from a person. */
+  generated?: boolean;
+  /**
+   * The name as it is shown: trimmed, with no control characters, and cut
+   * to the length a title is shown at.
+   */
+  title: string;
+}
+
+export interface EventSessionMoved {
+  type: "session.moved";
+  /** Where a fork went when it was made. Absent when the owner moved the session. */
+  fork?: ForkWorkspace | null;
+  /** The folder it had, absolute. */
+  from: string;
+  /** The folder it has now, absolute. */
+  to: string;
+}
+
+export interface EventForkTaken {
+  type: "fork.taken";
+  /** The files that were changed, by their paths in it. */
+  files: string[];
+  /** The commit that holds the files of the fork as they were. */
+  snapshot: string;
+  /** The top of the checkout they went into, absolute. */
+  to: string;
+}
+
+export interface EventForkUntaken {
+  type: "fork.untaken";
+  /** The commit that take had. */
+  snapshot: string;
+}
+
+export interface EventSessionReadOnly {
+  type: "session.read_only";
+}
+
+export interface EventUserMessage {
+  type: "user.message";
+  content: ContentPart[];
+  msg_id: MsgId;
+  /**
+   * What the message was queued as, when `message.queued` recorded it. It is no
+   * longer queued from here on, and a record of its own would leave a crash
+   * between the two in which the message is sent twice.
+   */
+  queue_id?: QueueId | null;
+  /**
+   * Delivered into a turn that was already running, rather than opening
+   * one. Absent for the message that starts a turn, so a log written before
+   * steering existed reads as it always did.
+   */
+  steered?: boolean;
+  /**
+   * What the owner typed, before hooks and expansion added to it. Absent when
+   * that is all the content is, or nobody typed it.
+   */
+  typed?: string | null;
+}
+
+export interface EventOutsideMessage {
+  type: "outside.message";
+  /**
+   * As the model reads it. The first and the last part are Servo's: they say where
+   * the text came from, and hold a token that it cannot know. Between them are the
+   * files and the text, which `outside_words` reads.
+   */
+  content: ContentPart[];
+  /** What the sender calls the place it came from. */
+  from: string;
+  msg_id: MsgId;
+  /** What it was queued as, as in `user.message`. */
+  queue_id?: QueueId | null;
+  /** Delivered into a turn that was already running, rather than opening one. */
+  steered?: boolean;
+}
+
+export interface EventMessageQueued {
+  type: "message.queued";
+  /** The files that came with it. */
+  attachments?: ContentPart[];
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes. What
+   * they name is read when the turn that carries the message starts, so only
+   * `user.message` holds it.
+   */
+  expand?: Range_of_uint[];
+  /**
+   * Where the text came from, when it is not the sender's own. The model then reads
+   * it as an `outside.message`.
+   */
+  from?: string | null;
+  /** It went ahead of the turns that waited, rather than behind them. */
+  front?: boolean;
+  queue_id: QueueId;
+  /**
+   * The turn that was to read it, when its sender chose the `queue_id`. A sender that
+   * heard no answer asks again with the same one, also after the session was closed.
+   */
+  reader?: TurnId | null;
+  /**
+   * It was left for the turn that was running, which reads it at its next round,
+   * rather than for a turn of its own.
+   */
+  steering?: boolean;
+  /** As it was typed, redacted. */
+  text: string;
+  /** The line as the person typed it, when `text` is not that. */
+  typed?: string | null;
+}
+
+export interface EventMessageWithdrawn {
+  type: "message.withdrawn";
+  queue_id: QueueId;
+  why: Withdrawal;
+}
+
+export interface EventSteerRefused {
+  type: "steer.refused";
+  turn_id: TurnId;
+}
+
+export interface EventDeveloperMessage {
+  type: "developer.message";
+  content: string;
+  msg_id: MsgId;
+  /**
+   * Whether only the model needs it, because the owner sees what it says in another
+   * way. A surface shows no line for it.
+   */
+  quiet?: boolean;
+  /**
+   * Whether it reached a turn that was already running, rather than
+   * opening one.
+   */
+  steered?: boolean;
+  trigger?: WakeTrigger | null;
+}
+
+export interface EventAgentReport {
+  type: "agent.report";
+  agents: ReportedAgent[];
+  content: string;
+  msg_id: MsgId;
+}
+
+export interface EventHookContext {
+  type: "hook.context";
+  /**
+   * The text between two lines with a token, which
+   * `hook_words` reads.
+   */
+  content: string;
+  /** The point the hook ran at. */
+  event: HookPoint;
+  /** `<type>#<index>`, as `hook.completed` names it. */
+  handler: string;
+  msg_id: MsgId;
+  /** What a person knows the hook by, such as the name of its script. */
+  name: string;
+}
+
+export interface EventAgentDirected {
+  type: "agent.directed";
+  id: string;
+  label: string;
+  /** Whether it was started, rather than told something. */
+  started: boolean;
+  /** What the agent was told, redacted. */
+  text: string;
+}
+
+export interface EventAgentDirections {
+  type: "agent.directions";
+  /** One part for each record in `directed`, in that order. */
+  content: ContentPart[];
+  /** The `seq` of each `agent.directed` it tells of. */
+  directed: number[];
+  msg_id: MsgId;
+}
+
+export interface EventTurnStarted {
+  type: "turn.started";
+  turn_id: TurnId;
+}
+
+export interface EventModelRequest {
+  type: "model.request";
+  api: string;
+  attempt: number;
+  body_len: number;
+  body_sha256: Sha256Hex;
+  /**
+   * The conversation whose prompt cache the request was sent under: this
+   * session's, or that of the session it was forked from or started by.
+   * Recorded for an API that takes such a key.
+   */
+  cache_key?: string | null;
+  /**
+   * Whether the encoder marked the request for the provider's prompt
+   * cache. Only the fact is recorded: the markers themselves are part of
+   * the wire bytes and never of the transcript. Absent means no markers.
+   */
+  cache_markers?: boolean;
+  /**
+   * How long the provider keeps the cache entries `cache_markers` asked
+   * for. Absent means its default.
+   */
+  cache_ttl?: CacheTtl | null;
+  /** How many context edits were in force when the view was built. */
+  context_edits?: number;
+  /** The context policy that shaped the request's message view. */
+  context_policy?: string | null;
+  /**
+   * The wire dialect the encoder wrote the request in, kept so a replay
+   * builds the same bytes without asking config or the catalog again.
+   * Absent means the default, which is how every earlier log reads.
+   */
+  dialect?: Dialect;
+  encoder_version: number;
+  /**
+   * The output limit sent when `params` sets none, for an API that
+   * requires one.
+   */
+  max_output_tokens?: number | null;
+  /**
+   * How many identified messages the transcript held when the request was
+   * built.
+   */
+  message_count?: number;
+  /**
+   * The transcript message ids this request cites, as schema v1-v3
+   * recorded them. Schema v4 records `message_count` and
+   * `message_ids_hash` instead; old logs remain readable.
+   */
+  message_ids?: MsgId[];
+  /** A rolling hash of the identified message ids in transcript order. */
+  message_ids_hash?: number;
+  /**
+   * What differs between the messages sent and the ones the log gives, as
+   * `{"changes":[{"at":N,"removed":N,"messages":[...]}]}`. Each change
+   * puts its messages where the log's view has `removed` messages from
+   * index `at` on.
+   *
+   * The transcript the count and hash cite is what was sent unless a
+   * hook, redaction, or a context policy that cannot be replayed changed
+   * it. Absent means the transcript and `context_policy` fully determine
+   * the message list. Older logs cite the JSON array of every message
+   * sent instead.
+   */
+  messages_blob?: BlobRef | null;
+  model: string;
+  params: { [key: string]: JsonValue };
+  provider: string;
+  /** The effort the request asked for, when one was in force. */
+  reasoning_effort?: ReasoningEffort | null;
+  req_id: ReqId;
+  system_prompt_sha256: Sha256Hex;
+  /**
+   * A digest of the conversation as sent: the system prompt, the tools,
+   * every message, and which reasoning went back. A later request sends
+   * this reply's reasoning only where it matches. Recorded for an API that
+   * rejects reasoning when anything before it changed.
+   */
+  thinking_digest?: Sha256Hex | null;
+  /**
+   * The tool list a hook left in the request, as the JSON array of the
+   * `ToolDefinition` list, when the hook changed it. Absent means the
+   * built-in `bash` schema.
+   */
+  tools_blob?: BlobRef | null;
+  turn_id: TurnId;
+}
+
+export interface EventThinkingDropped {
+  type: "thinking.dropped";
+  req_id: ReqId;
+  through: MsgId;
+}
+
+export interface EventModelRetry {
+  type: "model.retry";
+  /** The attempt that failed, counting from 1. */
+  attempt: number;
+  error_kind: ErrorKind;
+  /**
+   * How many attempts the request gets, counting the first. Absent on a log
+   * written before it was recorded.
+   */
+  max_attempts?: number | null;
+  /**
+   * Why the attempt failed, in the words `model.error` would use. Absent on a
+   * log written before it was recorded.
+   */
+  message?: string | null;
+  req_id: ReqId;
+  retry_in_ms: number;
+  status?: number | null;
+}
+
+export interface EventModelResponse {
+  type: "model.response";
+  /** The reply's ordered blocks, with any provider metadata each carries. */
+  blocks: AssistantBlock[];
+  finish_reason: FinishReason;
+  interrupted: boolean;
+  latency_ms: number;
+  msg_id: MsgId;
+  /**
+   * The structured entries of this reply's reasoning, verbatim, for an
+   * endpoint that sends them. The next request echoes them back unchanged
+   * where its dialect asks for that, so they are recorded rather than
+   * rebuilt from the reasoning blocks.
+   */
+  reasoning_details?: JsonValue[] | null;
+  /**
+   * The field the reasoning arrived in, when not `reasoning_content`, so a
+   * resumed session echoes it the way the live one did.
+   */
+  reasoning_field?: ReasoningField | null;
+  /**
+   * The blob holding Servo's decoded reply shape, written by schema
+   * v1-v3. Schema v4 records only `reply_sha256`: the inline blocks,
+   * finish reason, and usage already hold the reply, so storing it twice
+   * spent a file and an fsync per round. The alias keeps old `raw_blob`
+   * logs readable.
+   */
+  reply_blob?: BlobRef | null;
+  /**
+   * The sha256 of the canonical parsed reply (`ParsedReply` JSON bytes),
+   * recorded without storing those bytes a second time.
+   */
+  reply_sha256?: Sha256Hex | null;
+  req_id: ReqId;
+  /**
+   * Who the endpoint says served this reply. Event-only: it is a fact
+   * about the wire reply, not part of what the transcript replays.
+   */
+  served?: ServedBy | null;
+  /**
+   * How long the model spent reasoning, in milliseconds: the window
+   * between its first thought and the first thing it said after thinking.
+   * `None` when the reply carried no reasoning at all, or when it was read
+   * back from a log that predates the measurement.
+   *
+   * One field records one window. A turn that thinks, answers and thinks
+   * again spends more windows than this, and the ones after the first are
+   * only ever seen live: a resumed surface draws the first, which is the
+   * answer to how long this reply's reasoning took.
+   */
+  thought_ms?: number | null;
+  usage: Usage;
+}
+
+export interface EventModelSideRequest {
+  type: "model.side_request";
+  /** How long the provider was asked to keep what the request wrote to its cache. */
+  cache_ttl?: CacheTtl | null;
+  finish_reason: FinishReason;
+  latency_ms: number;
+  model: string;
+  provider: string;
+  /** What it was for, such as `compaction`. */
+  purpose: string;
+  req_id: ReqId;
+  usage: Usage;
+}
+
+export interface EventModelUnfinished {
+  type: "model.unfinished";
+  cache_ttl?: CacheTtl | null;
+  model: string;
+  provider: string;
+  /** As in `model.side_request`. Absent for a request of the conversation. */
+  purpose?: string | null;
+  /**
+   * That of the `model.request`, or a new one for a request beside the
+   * conversation.
+   */
+  req_id: ReqId;
+  /** An estimate, except for what the provider had already said. */
+  usage: Usage;
+}
+
+export interface EventModelError {
+  type: "model.error";
+  error_kind: ErrorKind;
+  message: string;
+  req_id: ReqId;
+  status?: number | null;
+}
+
+export interface EventToolStarted {
+  type: "tool.started";
+  /**
+   * Why it was let run. Absent when a plugin answered the question about it, and in
+   * a log that was written before this was recorded.
+   */
+  allowed?: Allowance | null;
+  call_id: CallId;
+  command: string;
+  /**
+   * The model's one-line, human-readable label for the command. It is what
+   * a person reads instead of the command text.
+   */
+  description: string;
+  shell?: string | null;
+  timeout_s: number;
+}
+
+/** How a command ended, shared by `tool.finished` and `shell.finished`. */
+export interface EventToolFinished {
+  type: "tool.finished";
+  /** What hooks recorded about the result, after redaction. */
+  annotations?: OutputAnnotation[];
+  binary: boolean;
+  call_id: CallId;
+  cwd?: string | null;
+  duration_ms: number;
+  exit_code?: number | null;
+  interrupted: boolean;
+  /**
+   * The background job the command goes on as, when it reached the default time
+   * limit. It has not ended, so it has neither an exit code nor a signal.
+   */
+  job?: string | null;
+  output_bytes: number;
+  output_inline: string;
+  output_lines: number;
+  output_path?: string | null;
+  /** Its name. */
+  shell?: string | null;
+  /** The folder its next command starts in. */
+  shell_cwd?: string | null;
+  /** The shell that was dropped to make room for this one. */
+  shell_replaced?: string | null;
+  /**
+   * The named shell the call ran in started clean, because the session
+   * held nothing under that name.
+   */
+  shell_reset: boolean;
+  /** Why the command's folder and variables were not kept, when they were not. */
+  shell_unsaved?: string | null;
+  /** POSIX signal number when the command was killed. */
+  signal?: number | null;
+  timed_out: boolean;
+}
+
+export interface EventToolVetoed {
+  type: "tool.vetoed";
+  call_id: CallId;
+  /** The plugin that refused it, by id. */
+  plugin: string;
+  /** Why, in the plugin's own words. */
+  reason: string;
+}
+
+export interface EventShellStarted {
+  type: "shell.started";
+  command: string;
+  shell_id: CallId;
+  timeout_s: number;
+}
+
+/** How a command ended, shared by `tool.finished` and `shell.finished`. */
+export interface EventShellFinished {
+  type: "shell.finished";
+  binary: boolean;
+  /** The command as it was recorded, after redaction. */
+  command: string;
+  duration_ms: number;
+  exit_code?: number | null;
+  interrupted: boolean;
+  /**
+   * The background job the command goes on as, when it reached the default time
+   * limit. It has not ended, so it has neither an exit code nor a signal.
+   */
+  job?: string | null;
+  /**
+   * The message this result folds to, so `context.edit` can drop or
+   * summarize it.
+   */
+  msg_id: MsgId;
+  output_bytes: number;
+  output_inline: string;
+  output_lines: number;
+  output_path?: string | null;
+  shell_id: CallId;
+  /** POSIX signal number when the command was killed. */
+  signal?: number | null;
+  timed_out: boolean;
+}
+
+export interface EventPluginError {
+  type: "plugin.error";
+  message: string;
+  plugin: string;
+  point: HookPoint;
+}
+
+export interface EventHookCompleted {
+  type: "hook.completed";
+  duration_ms: number;
+  event: HookPoint;
+  handler: string;
+  outcome: string;
+  reason?: string | null;
+}
+
+export interface EventMcpElicitationRequested {
+  type: "mcp.elicitation.requested";
+  message: string;
+  mode: string;
+  request_id: string;
+  server: string;
+}
+
+export interface EventMcpElicitationResolved {
+  type: "mcp.elicitation.resolved";
+  action: string;
+  mode: string;
+  reason?: string | null;
+  request_id: string;
+  server: string;
+  source: string;
+}
+
+export interface EventChildSpawned {
+  type: "child.spawned";
+  /** The id of the agent this session belongs to, when it is one. */
+  agent_id?: string | null;
+  child_id: SessionId;
+  kind: ChildKind;
+  /**
+   * The spec it was started with, typed so readers do not parse an
+   * unvalidated JSON value.
+   */
+  spec: ChildSpawnSpec;
+}
+
+export interface EventAgentQueued {
+  type: "agent.queued";
+  id: string;
+  label: string;
+  spec: ChildSpawnSpec;
+}
+
+export interface EventAgentEnded {
+  type: "agent.ended";
+  /** Its session. Absent for an agent that never got one. */
+  child_id?: SessionId | null;
+  id: string;
+  /**
+   * Whether nothing is owed to this session about it: the call that started
+   * it printed the answer, or this session stopped it itself. Otherwise an
+   * `agent.report` that names it has to follow.
+   */
+  reported: boolean;
+  state: AgentState;
+  /** The turn that ended. Absent when none ran. */
+  turn?: TurnId | null;
+}
+
+/** One `context.edit` the log recorded, in the shape a context policy reads it. */
+export interface EventContextEdit {
+  type: "context.edit";
+  msg_ids: MsgId[];
+  op: ContextOp;
+  /** The summary, for `ContextOp::Summarize` and for nothing else. */
+  text?: string | null;
+}
+
+export interface EventTurnFinished {
+  type: "turn.finished";
+  reason: TurnReason;
+  stopped_by?: StoppedBy | null;
+  turn_id: TurnId;
+}
+
+export interface EventCommandReaped {
+  type: "command.reaped";
+  outcome: ReapOutcome;
+  /** The process group the record named. */
+  pid: number;
+  /** Why nothing was signalled. Present exactly when `unverified`. */
+  reason?: string | null;
+  /**
+   * The descendant session the group belonged to. Present only when the
+   * group was one a resumed session settled on behalf of a descendant;
+   * absent means the command was this session's own.
+   */
+  session_id?: SessionId | null;
+}
+
+export interface EventCommandInvoked {
+  type: "command.invoked";
+  argv: string[];
+  call_id?: CallId | null;
+  invocation_id: InvocationId;
+  name: string;
+}
+
+export interface EventCommandFinished {
+  type: "command.finished";
+  duration_ms: number;
+  exit_code: number;
+  invocation_id: InvocationId;
+}
+
+export interface EventApprovalRequested {
+  type: "approval.requested";
+  approval_id: ApprovalId;
+  call_id: CallId;
+  /** What is being asked, typed rather than an open string. */
+  detail: Escalation;
+}
+
+export interface EventApprovalResolved {
+  type: "approval.resolved";
+  approval_id: ApprovalId;
+  by: ApprovalBy;
+  decision: ApprovalDecision;
+}
+
+export interface EventPermissionReviewed {
+  type: "permission.reviewed";
+  /** Empty when the review failed or none was made. */
+  answers?: ReviewAnswer[];
+  /** The call the line belongs to. Absent for a job. */
+  call_id?: CallId | null;
+  /** How much the reviewer was shown. */
+  context: ReviewContext;
+  /** What went wrong, for a review that failed. */
+  error?: string | null;
+  /** The probability from which a decision model's answer counted as a yes. */
+  flag_above?: number | null;
+  latency_ms: number;
+  /** The whole line, after redaction. */
+  line: string;
+  /** Why it was flagged. */
+  reason?: string | null;
+  /** The `model.side_request` records of the review. */
+  req_ids?: ReqId[];
+  result: ReviewResult;
+  /** The version of the questions' wording. 0 when none was asked. */
+  wording?: number;
+}
+
+export interface EventPermissionRequested {
+  type: "permission.requested";
+  /**
+   * The agent that asks, when the question comes from one below the session
+   * that records it.
+   */
+  agent?: AskingAgent | null;
+  /**
+   * The call the line belongs to. Absent for a Servo command that was
+   * invoked outside a call the session is still running.
+   */
+  call_id?: CallId | null;
+  /**
+   * The commands and files that raised the question. For a line that could
+   * not be read, the ones that were found in it, which may be none.
+   */
+  items?: PermissionItem[];
+  /** The whole line, after redaction. */
+  line: string;
+  permission_id: PermissionId;
+  /**
+   * The line already ran once and was stopped at a guarded file, so
+   * allowing it runs the whole of it again.
+   */
+  rerun?: boolean;
+  /** The named shell the line runs in. */
+  shell?: AskingShell | null;
+  /**
+   * Why the line could not be read. It can then only be refused or run
+   * once, because no glob describes it.
+   */
+  unreadable?: string | null;
+}
+
+export interface EventPermissionResolved {
+  type: "permission.resolved";
+  answer: PermissionDecision;
+  by: ApprovalBy;
+  permission_id: PermissionId;
+  /** Why it was refused, in the words of whoever refused it. */
+  reason?: string | null;
+}
+
+export interface EventPermissionRemembered {
+  type: "permission.remembered";
+  access?: PermissionAccess | null;
+  kind: PermissionKind;
+  pattern: string;
+}
+
+export interface EventPermissionForgotten {
+  type: "permission.forgotten";
+  access?: PermissionAccess | null;
+  /** Absent when everything was taken back. */
+  kind?: PermissionKind | null;
+  /** Absent when everything was taken back. */
+  pattern?: string | null;
+}
+
+export interface EventPermissionModeChanged {
+  type: "permission.mode_changed";
+  mode: PermissionMode;
+}
+
+export interface EventGrantRequested {
+  type: "grant.requested";
+  /**
+   * The agent that asks, when it comes from one below the session that
+   * records it.
+   */
+  agent?: AskingAgent | null;
+  /** The call that asked, when a live model call did. */
+  call_id?: CallId | null;
+  grant_id: GrantId;
+  request: GrantRequest;
+}
+
+export interface EventGrantResolved {
+  type: "grant.resolved";
+  by: ApprovalBy;
+  decision: GrantDecision;
+  grant_id: GrantId;
+}
+
+export interface EventGrantForgotten {
+  type: "grant.forgotten";
+  /** Absent when every session grant was taken back. */
+  port?: number | null;
+}
+
+export interface EventQuestionRequested {
+  type: "question.requested";
+  /** Whether a free-form answer may be empty or whitespace-only. */
+  allow_blank?: boolean;
+  call_id: CallId;
+  choices?: string[];
+  multiple?: boolean;
+  question: string;
+  question_id: QuestionId;
+  title?: string | null;
+}
+
+export interface EventQuestionResolved {
+  type: "question.resolved";
+  outcome: QuestionOutcome;
+  question_id: QuestionId;
+}
+
+export interface EventSessionWarning {
+  type: "session.warning";
+  code: string;
+  /**
+   * How to resolve it. Absent only on a warning written before hints
+   * became required; read such a record as a plain remark.
+   */
+  hint?: string | null;
+  message: string;
+}
+
+export interface EventSessionNotice {
+  type: "session.notice";
+  kind: string;
+  message: string;
+  /**
+   * The ids of the models that `message` names, of the provider that is asked. A
+   * surface can show the names a person knows them by instead.
+   */
+  models?: string[];
+}
+
+/** The checked answer of a run: its value, or why it does not fit. */
+export interface EventRunResult {
+  type: "run.result";
+  /** What the model said instead, when it does not fit: empty when it said nothing. */
+  answer?: string | null;
+  /** Why it does not fit. */
+  errors?: AnswerError[];
+  /** Whether the answer fits the schema. */
+  valid: boolean;
+  /** The answer, when it fits. An answer of `null` is one too. */
+  value?: JsonValue;
+}
+
+/**
+ * What a run holds its session to until it ends. After that the session has what its
+ * config says again.
+ */
+export interface EventRunStarted {
+  type: "run.started";
+  /**
+   * How requests to go past the sandbox are answered, when whoever started the run
+   * said so.
+   */
+  approve?: ApprovalPolicy | null;
+  /** What started the run, in the words of whoever did. */
+  from?: string | null;
+  /** What the session and everything below it may spend. */
+  limits?: SpendLimits;
+  /** How long the run may take, counted from when it began. */
+  max_time_ms?: number | null;
+  /** What becomes of a question. Absent when whoever started the run did not say. */
+  on_ask?: OnAsk | null;
+  /** The JSON Schema the answer has to fit. */
+  output_schema?: { [key: string]: JsonValue } | null;
+}
+
+export interface EventRunEnded {
+  type: "run.ended";
+  reason: TurnReason;
+  /** Whether its answer fits the schema it was given. */
+  result?: AnswerResult | null;
+  /** What stopped it, when something did. */
+  stopped_by?: StoppedBy | null;
+  /** Its last turn. Absent when it had none. */
+  turn_id?: TurnId | null;
+}
+
+export interface EventPluginEvent {
+  type: "plugin.event";
+  data: JsonValue;
+  kind: string;
+  plugin: string;
+}
+
+/**
+ * Broadcast only: input steered into `from_turn` was not read by it and now
+ * opens `turn_id` as the next turn.
+ */
+export interface EventSteeringRequeued {
+  type: "steering.requeued";
+  from_turn: TurnId;
+  turn_id: TurnId;
+}
+
+/** Broadcast only: the streamed reasoning, text, and tool-call fragments. */
+export interface EventModelDelta {
+  type: "model.delta";
+  /**
+   * Which block of the reply `reasoning` or `text` belongs to, for an
+   * endpoint that says: pieces of one kind with the same number join.
+   */
+  block?: number | null;
+  /** Provider metadata for the chunk that carried this delta. */
+  opaque?: ProviderOpaque | null;
+  /** What the model is thinking before it answers. */
+  reasoning?: string | null;
+  req_id: ReqId;
+  text?: string | null;
+  tool_call_delta?: ToolCallDelta | null;
+}
+
+/** Broadcast only: output as it arrives. */
+export interface EventToolOutput {
+  type: "tool.output";
+  call_id: CallId;
+  data: string;
+}
+
+/** Broadcast only: a command's output as it arrives, already redacted. */
+export interface EventShellOutput {
+  type: "shell.output";
+  data: string;
+  shell_id: CallId;
+}
+
+/**
+ * Broadcast only: something a plugin is busy with now. The `session.notice` or
+ * warning that says how it went takes its place, so it is never logged: a log
+ * must not say that something is running which no longer is.
+ */
+export interface EventSessionProgress {
+  type: "session.progress";
+  kind: string;
+  message: string;
+}
+
+/**
+ * Broadcast only: the messages that wait to be read, whole, each time the list
+ * changes.
+ */
+export interface EventQueueChanged {
+  type: "queue.changed";
+  queue: QueuedInput[];
+  /** Those left from when the session was last open, which wait for a person. */
+  unsent?: UnsentInput[];
+}
+
+/**
+ * Broadcast only: the session needs its owner, stopped with an error, or has
+ * finished. A session with nobody to tell, such as a headless run's, sends none.
+ */
+export interface EventSessionAttention {
+  type: "session.attention";
+  /** How many agents of the session ended during the work, on `finished`. */
+  agents?: number | null;
+  kind: string;
+  /**
+   * What to show, which is one of a few fixed lines and never holds a command, a
+   * question, or an answer.
+   */
+  line: string;
+  /**
+   * How long the work took, on `finished`: from the owner's last message that was
+   * read, by the session or by an agent, or from the last agent they started.
+   */
+  work_ms?: number | null;
+}
+
+/** What every form of Event has. */
+export interface EventCommon {
+  seq?: number | null;
+  /**
+   * RFC 3339 UTC with millisecond precision. The core stamps it, so this
+   * crate stays clock-free.
+   */
+  ts?: string | null;
+}
+
+/**
+ * One line of `events.jsonl` and of the live broadcast.
+ *
+ * `seq` is present exactly when the event was committed to the log, so a
+ * transient delta carries neither `seq` nor `ts`.
+ */
+export type Event = EventCommon & (
+  | EventSessionCreated
+  | EventSessionResumed
+  | EventModelChanged
+  | EventModelBackupSkipped
+  | EventSessionReloaded
+  | EventReasoningChanged
+  | EventSessionRenamed
+  | EventSessionMoved
+  | EventForkTaken
+  | EventForkUntaken
+  | EventSessionReadOnly
+  | EventUserMessage
+  | EventOutsideMessage
+  | EventMessageQueued
+  | EventMessageWithdrawn
+  | EventSteerRefused
+  | EventDeveloperMessage
+  | EventAgentReport
+  | EventHookContext
+  | EventAgentDirected
+  | EventAgentDirections
+  | EventTurnStarted
+  | EventModelRequest
+  | EventThinkingDropped
+  | EventModelRetry
+  | EventModelResponse
+  | EventModelSideRequest
+  | EventModelUnfinished
+  | EventModelError
+  | EventToolStarted
+  | EventToolFinished
+  | EventToolVetoed
+  | EventShellStarted
+  | EventShellFinished
+  | EventPluginError
+  | EventHookCompleted
+  | EventMcpElicitationRequested
+  | EventMcpElicitationResolved
+  | EventChildSpawned
+  | EventAgentQueued
+  | EventAgentEnded
+  | EventContextEdit
+  | EventTurnFinished
+  | EventCommandReaped
+  | EventCommandInvoked
+  | EventCommandFinished
+  | EventApprovalRequested
+  | EventApprovalResolved
+  | EventPermissionReviewed
+  | EventPermissionRequested
+  | EventPermissionResolved
+  | EventPermissionRemembered
+  | EventPermissionForgotten
+  | EventPermissionModeChanged
+  | EventGrantRequested
+  | EventGrantResolved
+  | EventGrantForgotten
+  | EventQuestionRequested
+  | EventQuestionResolved
+  | EventSessionWarning
+  | EventSessionNotice
+  | EventRunResult
+  | EventRunStarted
+  | EventRunEnded
+  | EventPluginEvent
+  | EventSteeringRequeued
+  | EventModelDelta
+  | EventToolOutput
+  | EventShellOutput
+  | EventSessionProgress
+  | EventQueueChanged
+  | EventSessionAttention
+);
+
+/** What to do about the failure that `Block::text` has. */
+export interface FailureBlock {
+  hint?: string | null;
+  /** Whether the same message can go through when it is sent again as it is. */
+  retryable?: boolean;
+}
+
+/** What is in a file, when an app can show it. */
+export interface FileContent {
+  bytes: number;
+  /** Base64 of a `ContentKind::Picture`. */
+  data_b64?: string | null;
+  kind: ContentKind;
+  /** How many lines the text has. */
+  lines?: number | null;
+  /** Such as `image/png`, for a `ContentKind::Picture`. */
+  media_type?: string | null;
+  /** The hash of its bytes in lower-case hex, for a text or a picture. */
+  sha256?: string | null;
+  /** All of it, for a `ContentKind::Text`. */
+  text?: string | null;
+}
+
+/** By these lines. None when only its name or its permissions changed. */
+export interface FileDiffHunks {
+  kind: "hunks";
+  hunks: Hunk[];
+}
+
+/** It has no lines to compare. */
+export interface FileDiffBinary {
+  kind: "binary";
+}
+
+/** Its [filter](ChangedFile::filtered) is not run. */
+export interface FileDiffFiltered {
+  kind: "filtered";
+}
+
+/** It is longer than `MOST_BYTES`, or more than `MOST_LINES` of it changed. */
+export interface FileDiffTooLarge {
+  kind: "too_large";
+}
+
+/** How one file differs. */
+export type FileDiff =
+  | FileDiffHunks
+  | FileDiffBinary
+  | FileDiffFiltered
+  | FileDiffTooLarge;
+
+export interface FileEntry {
+  /** How large a file is. */
+  bytes?: number | null;
+  /** Whether it is one of those that Servo keeps from being read. */
+  denied?: boolean;
+  /** Whether git ignores it. */
+  ignored?: boolean;
+  kind: EntryKind;
+  name: string;
+}
+
+/** What is in a folder: folders first, and at most 1,000 in one answer. */
+export interface FileList {
+  entries: FileEntry[];
+  /** Whether others come after these. */
+  more?: boolean;
+}
+
+/** These of the watched files and folders changed. */
+export interface FilesChanged {
+  paths: string[];
+  root: string;
+}
+
+/**
+ * Put `text` in the field the person types in, as if they had typed it, unless something is
+ * in it. It comes once the command has succeeded.
+ */
+export interface FillPrompt {
+  text: string;
+}
+
+/** Find files and folders of a project by their names. */
+export interface FindFiles {
+  /** As `ListFiles::root`. */
+  root: string;
+  text: string;
+}
+
+/** Look for text in everything behind the rows of a browser. */
+export interface FindInPage {
+  page_id: number;
+  text: string;
+}
+
+/**
+ * Why the model stopped. Providers report reasons servo does not enumerate, so
+ * this is an open string rather than an enum that would reject them.
+ */
+export type FinishReason = string;
+
+/** Folders, without hidden ones and without any file. */
+export interface FolderList {
+  folders: ListedFolder[];
+  /** Whether there are more than the 1,000 that are listed. */
+  more?: boolean;
+}
+
+/** A folder that the calls about files take from here on. */
+export interface FolderRoot {
+  /** The folder as it really is, with every link followed. */
+  root: string;
+}
+
+/** They were brought into the files the fork was made from, as `fork.taken` says. */
+export interface ForkTakeTaken {
+  kind: "taken";
+  files: string[];
+  snapshot: string;
+  to: string;
+}
+
+/** The take of `snapshot` was reversed, as `fork.untaken` says. */
+export interface ForkTakeUntaken {
+  kind: "untaken";
+  snapshot: string;
+}
+
+/** What became of the changes of a fork, for the log of that fork. */
+export type ForkTake =
+  | ForkTakeTaken
+  | ForkTakeUntaken;
+
+/** Where a fork works, and what its files started as. */
+export interface ForkWorkspace {
+  /** The branch of that worktree. */
+  branch?: string | null;
+  /** Which files it started with. */
+  files: ForkedFiles;
+  /** The folder its source worked in, absolute. */
+  source: string;
+  /** The commit that branch started at. */
+  start?: string | null;
+  /**
+   * The root of the git worktree that was made for it, absolute. The session itself
+   * can work in a folder below it.
+   */
+  worktree?: string | null;
+}
+
+/** Which files a fork started with. */
+export type ForkedFiles =
+  /** A copy of its source's as the turn it was forked at left them. */
+  | "turn"
+  /** A copy of its source's as they were when the fork was made. */
+  | "now"
+  /** None of its own: it works in its source's folder. */
+  | "here"
+  | NewerWord;
+
+/**
+ * Where a fork was cut from: the session it copied and the turn it ends on.
+ *
+ * The fork holds its own copy of everything before the cut, so this is lineage
+ * to show a person, not a reference a resume follows: a fork whose source is
+ * gone still resumes.
+ */
+export interface ForkedFrom {
+  /** The `seq` of the last record copied from the source. */
+  seq: number;
+  /** The session the fork was copied from. */
+  session_id: SessionId;
+  /** The turn the fork ends on, counted from 1 in the source's log. */
+  turn: number;
+  /**
+   * Where the fork works and what its files started as. Absent for a fork made
+   * before Servo recorded it, and for an agent that began as a copy of its parent.
+   */
+  workspace?: ForkWorkspace | null;
+}
+
+/** Paths, from the root of the project on, the best match first. */
+export interface FoundFiles {
+  /**
+   * At most 100, each folder with a `/` at its end. What is hidden or ignored is not
+   * among them, and in a very large project not every file is looked at.
+   */
+  paths: string[];
+}
+
+/** The rows that say it, in ascending order. */
+export interface FoundRows {
+  rows: number[];
+}
+
+export interface FunctionDefinition {
+  description: string;
+  name: string;
+  /** A JSON Schema object. */
+  parameters: JsonValue;
+}
+
+/** How an issue or a pull request stands on GitHub. */
+export type GithubState =
+  | "open"
+  | "merged"
+  /** A pull request that is not ready for review. */
+  | "draft"
+  /** A pull request that was closed and not merged. */
+  | "closed"
+  /** An issue that was closed because it is done. */
+  | "completed"
+  /** An issue that was closed for another reason. */
+  | "not_planned"
+  | NewerWord;
+
+/** What a `BlockKind::Grant` asks for. */
+export interface GrantBlock {
+  agent?: AskingAgent | null;
+  /** Absent while it waits, and when it was dropped with its turn. */
+  answer?: GrantDecision | null;
+  by?: ApprovalBy | null;
+  call_id?: CallId | null;
+  grant_id: GrantId;
+  request: GrantRequest;
+}
+
+/** What the owner answered about a grant request. */
+export type GrantDecision =
+  /** No. */
+  | "deny"
+  /** Yes, for this one use. */
+  | "once"
+  /** Yes, for this session. */
+  | "session"
+  /** Yes, and kept for this project. */
+  | "project"
+  | NewerWord;
+
+/**
+ * Identifies one grant request, so an answer applies to that request and no
+ * other.
+ */
+export type GrantId = string;
+
+/** This job may listen on these ports of this computer. */
+export interface GrantRequestListen {
+  type: "listen";
+  /** The job's command, as it is shown to the owner, already redacted. */
+  command: string;
+  /** The ports the job named, in order. */
+  ports: number[];
+}
+
+/** What the owner is asked to grant. */
+export type GrantRequest =
+  | GrantRequestListen;
+
+/** What confines the session's commands, and who approves an exception. */
+export interface GuardState {
+  approvals?: ApprovalReport | null;
+  sandbox?: SandboxPosture | null;
+}
+
+/** The first call of an app. Nothing else is answered before it. */
+export interface Hello {
+  client: App;
+  /** The `PROTOCOL` the app speaks. */
+  protocol: number;
+}
+
+/** One thing in a `HelpSection`. */
+export interface HelpEntry {
+  /** What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`. */
+  facts?: ([string, string])[];
+  /** What choosing it writes in the prompt, for the person to finish and send. */
+  insert?: string;
+  name: string;
+  /** One line on what it is for. */
+  summary: string;
+  /** The Markdown it consists of, such as the instructions of an agent. */
+  text?: string;
+}
+
+/**
+ * A named list that a command adds to `/help`. See `SlashCommand::help_section`.
+ *
+ * Every text of it may come from a file, so a frontend makes it safe to show.
+ */
+export interface HelpSection {
+  /** A sentence or two on what they are and how to use one. */
+  about: string;
+  /** Markdown shown when there are no entries: how to set the first one up. */
+  empty?: string;
+  entries?: HelpEntry[];
+  /** What the entries are, capitalised and plural: `Agents`. */
+  name: string;
+}
+
+/** What a command is for, which is what `/help` groups it by. */
+export type HelpTopic =
+  /** Starting, finding, naming, and leaving sessions. */
+  | "sessions"
+  /** The conversation the person is in. */
+  | "conversation"
+  /** The model, its provider, and its settings. */
+  | "model"
+  /** The files of the checkout, and git. */
+  | "files"
+  /** Agents, jobs, and whatever else goes on while the person does something else. */
+  | "background"
+  /** What may run, and what it can reach. */
+  | "permissions"
+  /** Settings, colours, keys, plugins, and Servo itself. */
+  | "setup"
+  /** None of these, including a topic from a newer peer. */
+  | "other"
+  | NewerWord;
+
+/** Read the page before one the client has. */
+export interface History {
+  /** The `seq` the page ends just before. */
+  before: number;
+  limit?: number | null;
+}
+
+/** Some consecutive committed events, cut where no call is still open. */
+export interface HistoryPage {
+  /** The events, oldest first. */
+  events: Event[];
+  /** Whether the log holds events before these. */
+  more: boolean;
+}
+
+/** The process that has a session. */
+export interface Holder {
+  /** Nothing when it has not said which it is. */
+  pid?: number | null;
+}
+
+/** The text of a `BlockKind::Hook`. */
+export interface HookBlock {
+  message: string;
+  /** What a person knows it by, such as the name of its script. */
+  name: string;
+  /** The point it ran at. At `pre_turn_end`, it kept the turn going. */
+  point: HookPoint;
+}
+
+/**
+ * The points a session offers a plugin a hook at.
+ *
+ * The order is the order a session reaches them in: session boundaries first
+ * and last, turn and tool points inside a turn, and the operation points where
+ * the operation happens. `SessionStart` and `SessionEnd` happen once per
+ * session; every other point happens when its operation does, which can be once
+ * per session, once per turn, or once per call.
+ */
+export type HookPoint =
+  /** Before the session's first turn. */
+  | "session_start"
+  /** After the last one, however the session ended. */
+  | "session_end"
+  /** The turn's record is open and its user message is about to be committed. */
+  | "turn_start"
+  /** The input about to be committed as the turn's `user.message` or `outside.message`. */
+  | "user_message"
+  /** The request about to be encoded and sent. */
+  | "model_request"
+  /** The reply that came back, before its tool calls run. */
+  | "model_response"
+  /** A `bash` call that is about to run. */
+  | "tool_before"
+  /** The output of a `bash` call that ran. */
+  | "tool_after"
+  /** A headless session is starting without a person to ask. */
+  | "headless"
+  /** Instructions were loaded for the model. */
+  | "instructions_loaded"
+  /**
+   * The model has finished its answer and nothing waits to be read, so the turn is
+   * about to end.
+   */
+  | "pre_turn_end"
+  /** A turn ended, however it ended. */
+  | "turn_end"
+  /** A running turn was interrupted. */
+  | "interrupt"
+  /** A compaction is about to summarize the transcript. */
+  | "pre_compaction"
+  /** A compaction committed. */
+  | "post_compaction"
+  /** An approval request is about to be offered. */
+  | "permission_request"
+  /** A worktree is about to be created. */
+  | "worktree_create"
+  /** A worktree is about to be removed. */
+  | "worktree_remove"
+  /** A model switch is about to commit. */
+  | "pre_model_switch"
+  /** A model switch committed. */
+  | "post_model_switch"
+  /** An MCP server asked for elicitation. */
+  | "mcp_elicitation"
+  /** An MCP elicitation was resolved. */
+  | "mcp_elicitation_result"
+  | NewerWord;
+
+/** One host and port a network allow or deny rule names. */
+export interface HostPort {
+  /** Lower-case hostname or IP literal. A leading `*.` matches subdomains. */
+  host: string;
+  /** Destination port; absent means every port. */
+  port?: number | null;
+}
+
+/** Lines that changed close to each other, with a few that did not around them. */
+export interface Hunk {
+  /** The number of its first line in the newer file. */
+  after: number;
+  /** The number of its first line in the older file, counted from one. */
+  before: number;
+  lines: DiffLine[];
+  /**
+   * The line the change is under, such as the head of a function. Empty when there is
+   * none.
+   */
+  under?: string;
+}
+
+/** Stop the turn or command that is running. An idle session is unchanged. */
+export interface Interrupt {
+  /** Whether every background job is stopped too. */
+  jobs?: boolean;
+}
+
+/**
+ * Identifies one plugin command invocation. It is minted per invocation, so
+ * two calls of the same command stay apart in the log.
+ */
+export type InvocationId = string;
+
+/** Something that the owner of a session should hear of. */
+export interface LastEvent {
+  /** When it happened, as RFC 3339 UTC. */
+  at: string;
+  kind: LastEventKind;
+  line: string;
+}
+
+/** What kind of thing happened. */
+export type LastEventKind =
+  /** What kind of thing happened. */
+  | "needs_you"
+  /** What kind of thing happened. */
+  | "error"
+  /** What kind of thing happened. */
+  | "finished"
+  | NewerWord;
+
+/** How many lines a file gained and lost. */
+export interface LineCounts {
+  added: number;
+  removed: number;
+}
+
+/** Which side of a comparison a line is on. */
+export type LineSide =
+  /** Both, as context. */
+  | "both"
+  /** Only the older one: the line is gone. */
+  | "before"
+  /** Only the newer one: the line is new. */
+  | "after"
+  | NewerWord;
+
+/** List the definitions that a session would find. */
+export interface ListAgents {
+  /** The folder that the session would be in. Left out, only the owner's are listed. */
+  cwd?: string | null;
+}
+
+/**
+ * What can be set up: the built-in providers first, then those of the public catalog. It
+ * looks for the servers that run on this machine.
+ */
+export interface ListChoices {
+}
+
+/** List one folder of a project. */
+export interface ListFiles {
+  /** The name that the page before this one ended with. */
+  after?: string | null;
+  /** The folder, from `root` on and with `/` between its names. Empty for `root` itself. */
+  path?: string;
+  /** A `Workspace::root`, one of its worktrees, or a `FolderRoot::root`. */
+  root: string;
+}
+
+/**
+ * List the folders in one, for an owner who looks for a project and an app that cannot show
+ * the dialog of the system.
+ */
+export interface ListFolders {
+  /** Left out, the projects and the home folder are listed. */
+  path?: string | null;
+}
+
+/**
+ * The models that a new session could ask. For a session that is open, its own
+ * `session.models` also says what a change would cost.
+ */
+export interface ListModels {
+  /** The folder whose project has a say too. Without it only the owner's own config counts. */
+  cwd?: string | null;
+  /** Whether to ask every provider again. Otherwise a list that is kept is enough. */
+  refresh?: boolean;
+}
+
+/** The prompts that the owner sent before, from any surface. */
+export interface ListPrompts {
+}
+
+/** Which providers the config names. No key is read, and no provider is asked. */
+export interface ListProviders {
+  /** The folder whose project has a say too. Without it only the owner's own config counts. */
+  cwd?: string | null;
+}
+
+/** The stored sessions, newest first. An agent's is found through the session that started it. */
+export interface ListSessions {
+  /** Those that come after this one, which is the last of the page before. */
+  after?: SessionId | null;
+  /** The archived ones, in place of the others. */
+  archived?: boolean;
+  /** Only those of the checkout that this folder is in. */
+  cwd?: string | null;
+  /** How many at most, `LIST_LIMIT` when it is left out. */
+  limit?: number | null;
+}
+
+/** List every setting, with what it does and what it is set to. */
+export interface ListSettings {
+  /** The folder that they are for. Left out, only the owner's config is read. */
+  cwd?: string | null;
+}
+
+/**
+ * List the projects that the owner has worked in.
+ *
+ * After this the app hears of each `WorkspacesChanged`.
+ */
+export interface ListWorkspaces {
+}
+
+export interface ListedFolder {
+  path: string;
+  /** Whether a git repository starts there. */
+  repository?: boolean;
+}
+
+/** Local ports the owner allowed jobs to listen on. */
+export interface LocalPortGrants {
+  /** Ports allowed for this project, from `grants.json`. */
+  project?: number[];
+  /** Ports allowed for this session, in the order they were given. */
+  session?: number[];
+}
+
+/** What a `MentionedFile` is. */
+export type MentionKind =
+  /** What a `MentionedFile` is. */
+  | "file"
+  /** What a `MentionedFile` is. */
+  | "resource"
+  /** What a `MentionedFile` is. */
+  | "issue"
+  /** What a `MentionedFile` is. */
+  | "pull_request"
+  | NewerWord;
+
+/** Why a session asks another model than before. */
+export type ModelChangeReason =
+  /**
+   * The owner chose it. The last such model is the session's main one, which a
+   * resume starts on.
+   */
+  | "owner"
+  /** The model in use could not be reached. */
+  | "backup"
+  | NewerWord;
+
+/** The models of every provider the config names, as one session sees them. */
+export interface ModelOffers {
+  /** About how many tokens the conversation holds, which another model reads again. */
+  conversation_tokens: number;
+  /** The model the session asks now, as `provider/model`. */
+  current: string;
+  /** The model new sessions start on, when one is set. */
+  default?: string | null;
+  providers: ProviderOffers[];
+  /**
+   * What the model is chosen for, such as `Reviewer`, when it is not to hold the
+   * conversation. It is then only chosen: no effort, and no default to save.
+   */
+  role?: string | null;
+}
+
+/** The model a person chose. */
+export interface ModelPick {
+  /** The effort level, or `None` for the model's own choice. */
+  effort?: string | null;
+  /** As `provider/model`. */
+  model: string;
+  /** Whether new sessions start on it too. */
+  save_default?: boolean;
+}
+
+/** The model the person chose, or none when they backed out. */
+export interface ModelPicked {
+  pick?: ModelPick | null;
+}
+
+/**
+ * The provider and model a session is asking, as the config names them.
+ *
+ * The pair is what a price table is keyed by, so a plugin that prices a request
+ * looks the table up with exactly these two strings.
+ */
+export interface ModelRef {
+  /** The model id the provider is asked for. */
+  model: string;
+  /** The provider id, as `providers.<id>` in the config. */
+  provider: string;
+}
+
+/**
+ * Which of the configured model roles a child asks, when its spec names no model.
+ *
+ * A role is the config's own: `model.summarizer` is the model for summarizing,
+ * and falls back to the default role when the config does not set one.
+ */
+export type ModelRole =
+  /** The model the spawning session asks. */
+  | "default"
+  /** The `model.summarizer` role. */
+  | "summarizer"
+  | NewerWord;
+
+/** What the next turn asks. */
+export interface ModelState {
+  /** The model, as `provider/model`. */
+  name: string;
+  reasoning: ReasoningInfo;
+}
+
+/**
+ * A session at one moment, for a surface that joins it.
+ *
+ * Apply `page`, then `waiting` where the page does not already hold them, then
+ * `live`: they are ordinary events, so a surface folds them as it folds the stream.
+ */
+export interface Moment {
+  /**
+   * The reply and command output so far that no committed event holds yet, as
+   * broadcast events with their pieces joined. Output keeps only its end.
+   */
+  live: Event[];
+  /** The newest committed events, or those after the asked `seq`. */
+  page: HistoryPage;
+  /** The `seq` of the last committed event, which is where to ask from again. */
+  position: number;
+  /** Messages sent and not yet read by the model, in the order they will be. */
+  queue: QueuedInput[];
+  /** Messages left unsent when the session was last open, in the order they had. */
+  unsent?: UnsentInput[];
+  /** The `approval.requested` and `question.requested` events with no answer yet. */
+  waiting: Event[];
+}
+
+/**
+ * The session that took the place of another. Its host is running, and is found as the one
+ * of any session is.
+ */
+export interface Moved {
+  /** The folder it works in. Nothing for one that is not UTF-8. */
+  cwd?: string | null;
+  session_id: SessionId;
+  /** What there is to say of how it was opened. */
+  warnings?: Warning[];
+}
+
+/** Identifies a message in the transcript. */
+export type MsgId = string;
+
+/** Something that a message names and that was sent with it. */
+export interface NamedFile {
+  kind?: MentionKind;
+  /** How many lines of it were sent. 0 when only its name was. */
+  lines?: number;
+  /**
+   * Where it is, or the server and address of a resource, or the `#` and number of an
+   * issue or a pull request.
+   */
+  path: string;
+  /** How an issue or a pull request stood when the message was sent. */
+  state?: GithubState | null;
+  title?: string | null;
+}
+
+/** Its project is not trusted. */
+export interface NeedTrust extends TrustNeed {
+  kind: "trust";
+}
+
+/** No model is configured. */
+export interface NeedProvider {
+  kind: "provider";
+}
+
+/** Its host is of a Servo that this one cannot talk to. */
+export interface NeedStopOld extends OldHost {
+  kind: "stop_old";
+}
+
+/** A process that is no host has it, such as `servo run`. */
+export interface NeedLocked extends Holder {
+  kind: "locked";
+}
+
+/** What has to be settled before a session can be opened. */
+export type Need =
+  | NeedTrust
+  | NeedProvider
+  | NeedStopOld
+  | NeedLocked;
+
+/** These `host:port` destinations, through the egress broker. */
+export interface NetworkGrantHosts {
+  hosts: string[];
+}
+
+/** Network access added to one run. */
+export type NetworkGrant =
+  | "open"
+  | NetworkGrantHosts;
+
+/** How much network a command may use. */
+export type NetworkMode =
+  /** No outbound network at all. */
+  | "off"
+  /**
+   * Only hosts named by the allowlist, reached through the session's loopback
+   * egress broker. Direct egress is denied.
+   */
+  | "allowlist"
+  /** Outbound network with no host filter. User-level configuration only. */
+  | "open"
+  | NewerWord;
+
+/** The network policy a session runs under. */
+export interface NetworkPolicy {
+  /** Hosts allowed in `NetworkMode::Allowlist`. */
+  allow?: HostPort[];
+  /**
+   * Ports on this computer that commands may connect to. User configuration
+   * only.
+   */
+  connect?: number[];
+  /** Hosts denied before the allowlist is consulted. */
+  deny?: HostPort[];
+  /**
+   * Ports on this computer that jobs may listen on without asking. User
+   * configuration only.
+   */
+  listen?: number[];
+  /** The chosen mode. */
+  mode?: NetworkMode;
+}
+
+/** What a command wants a session it asks for to be. */
+export interface NewSession {
+  /** The directory it works in; `None` is the manager's own. */
+  cwd?: string | null;
+  /** Whether it gets a worktree of its own. */
+  worktree?: WorktreeChoice;
+}
+
+export type NoteAbout =
+  | "model"
+  | "effort"
+  | "mode"
+  | "name"
+  | "compaction"
+  /** The session started to work by itself, such as after a job ended. */
+  | "wake"
+  /** Anything else, and what this build does not know. */
+  | "other"
+  | NewerWord;
+
+/** A line about the session itself, which `Block::text` has. */
+export interface NoteBlock {
+  about: NoteAbout;
+  /** The models that the line names, as `provider/model`. */
+  models?: string[];
+}
+
+/** What the owner wants to be told of while they look elsewhere, and how. */
+export interface Notifications {
+  /** Whether to tell them that a turn failed or was stopped. */
+  error?: boolean;
+  /** Whether to tell them that their work is over. */
+  finished?: boolean;
+  /** How the terminal that shows a session says it. */
+  method?: NotifyMethod;
+  /** How many seconds work without agents takes before its end is worth telling. */
+  min_work_s?: number;
+  /** Whether to tell them that something waits for them. */
+  needs_you?: boolean;
+}
+
+/** How a terminal tells its owner about the session it shows. */
+export type NotifyMethod =
+  /**
+   * By a notification of the terminal's own where it is known to have them, and
+   * otherwise by its bell.
+   */
+  | "auto"
+  /** By its bell. */
+  | "bell"
+  /** By nothing. */
+  | "off"
+  | NewerWord;
+
+/** What a running session does. */
+export interface Now {
+  /** How many of its agents are at work. */
+  agents: number;
+  /** The last thing its owner should hear of. */
+  event?: LastEvent | null;
+  /** What it does or waits for, in a line. */
+  line?: string | null;
+  /** When `state` became what it is, as RFC 3339 UTC. */
+  since: string;
+  state: RunState;
+  /** How many surfaces show it. */
+  surfaces: number;
+}
+
+/** One model a session could ask. */
+export interface OfferedModel {
+  /** The most tokens a conversation may hold. */
+  context_window?: number | null;
+  /** What a person calls it, when something says so. */
+  display_name?: string | null;
+  /** The level it would be asked for: the one last used with it, or its default. */
+  effort?: string | null;
+  /** The effort levels it takes. An empty list is a model that has none. */
+  efforts?: string[] | null;
+  /** Whether to show it before anything is searched for. */
+  featured?: boolean;
+  /** The id a request names it by, without the provider. */
+  id: string;
+  /** What it reads beside text, `image` and `pdf` among them, when that is known. */
+  inputs?: string[] | null;
+  price?: OfferedPrice | null;
+  /** Why this session cannot use it. */
+  unusable?: Unusable | null;
+}
+
+/** What a model costs, in millionths of a dollar. */
+export interface OfferedPrice {
+  /** For reading the conversation as it stands once, with nothing of it cached. */
+  conversation_micros: number;
+  /** For a million tokens of input. */
+  input_micros: number;
+  /** For a million tokens of output. */
+  output_micros: number;
+}
+
+/** The provider's own list. */
+export interface OffersStateListed {
+  is: "listed";
+}
+
+/** The public catalog, which can name a model this key cannot use. */
+export interface OffersStateFromCatalog {
+  is: "from_catalog";
+}
+
+/** Only what the config names. */
+export interface OffersStateFromConfig {
+  is: "from_config";
+}
+
+/** There is no key where the config says it is. */
+export interface OffersStateKeyMissing {
+  is: "key_missing";
+  /** Where, such as `$OPENAI_API_KEY`. */
+  key: string;
+}
+
+/** The provider refused the key. */
+export interface OffersStateKeyRefused {
+  is: "key_refused";
+  key: string;
+}
+
+/** Nothing answers at its address on this machine. */
+export interface OffersStateNotRunning {
+  is: "not_running";
+  address: string;
+}
+
+/** It could not be asked for another reason. */
+export interface OffersStateUnreachable {
+  is: "unreachable";
+  why: string;
+}
+
+/** Where a provider's models come from, or why it cannot be used now. */
+export type OffersState =
+  | OffersStateListed
+  | OffersStateFromCatalog
+  | OffersStateFromConfig
+  | OffersStateKeyMissing
+  | OffersStateKeyRefused
+  | OffersStateNotRunning
+  | OffersStateUnreachable;
+
+/** A host of another version. */
+export interface OldHost {
+  /** What ending it would interrupt. */
+  running: Running;
+  version: string;
+}
+
+/** What becomes of a question when nobody is there to answer it. */
+export type OnAsk =
+  /** It waits for somebody to come and answer it. */
+  | "wait"
+  /** It is refused, and the model goes on without what it asked for. */
+  | "refuse"
+  /** It ends the run. */
+  | "fail"
+  | NewerWord;
+
+/**
+ * Join the session: the answer is one moment of it, and `StreamItem`s follow
+ * from exactly there.
+ */
+export interface Open {
+  /**
+   * The `Moment::position` or last `seq` of a client that was here before: it
+   * gets the committed events since, instead of a page. Where those are more than
+   * one message holds it gets the newest, and asks for the others with `History`.
+   */
+  after?: number | null;
+  /**
+   * About how many events the newest page holds. The host has its own default
+   * and most.
+   */
+  limit?: number | null;
+}
+
+/**
+ * Let the calls about files read the folder at `path`, which the owner chose in the app.
+ *
+ * A project of `Workspaces` and the worktrees of one need none of this.
+ */
+export interface OpenFolder {
+  path: string;
+}
+
+/** One that is stored. */
+export interface OpenSessionId {
+  id: SessionId;
+}
+
+export interface OpenSessionNew {
+  new: StartSession;
+}
+
+/** What every form of OpenSession has. */
+export interface OpenSessionCommon {
+  /** The replies to what the last answer said it [needs](Need). */
+  answers?: Answers;
+  /** How much it counts that this app has it open. */
+  as?: Shown;
+}
+
+/** Open a session, in the host it has or in a new one. */
+export type OpenSession = OpenSessionCommon & (
+  | OpenSessionId
+  | OpenSessionNew
+);
+
+/** A session that is open. */
+export interface OpenedSession {
+  /** What names it from here on. Unlike its ID, it stays when the session moves. */
+  handle: string;
+  id: SessionId;
+  /** What else there is to say of how it opened, such as which worktree it got. */
+  notes?: string[];
+  warnings?: Warning[];
+}
+
+export interface OpeningOpened {
+  opened: OpenedSession;
+}
+
+/**
+ * Nothing was opened. The app asks its owner, and then opens it again with the reply in
+ * `OpenSession::answers`.
+ */
+export interface OpeningNeeds {
+  needs: Need;
+}
+
+/** What came of `OpenSession`. */
+export type Opening =
+  | OpeningOpened
+  | OpeningNeeds;
+
+/**
+ * What a `tool_after` hook records about a result, beside the text the model
+ * reads. It is stored with the result and never sent to a provider, so a
+ * plugin can rebuild what it knows from the transcript without trusting what a
+ * command printed.
+ */
+export interface OutputAnnotation {
+  data: JsonValue;
+  /** What `data` describes, in the plugin's own words. */
+  kind: string;
+  /** The plugin that recorded it. The host sets this. */
+  plugin: string;
+}
+
+/** A stretch of what a command printed. */
+export interface OutputPart {
+  /** How many bytes the whole output has. */
+  bytes: number;
+  /** Where the rest starts. Absent at the end. */
+  next?: number | null;
+  /** Without the control sequences, so it can have fewer bytes than were read. */
+  text: string;
+}
+
+/** The text of a `BlockKind::Outside`. */
+export interface OutsideBlock {
+  attachments?: AttachedFile[];
+  /** Where it came from, as whoever sent it says. */
+  from: string;
+  message: string;
+  msg_id?: MsgId | null;
+  queue_id?: QueueId | null;
+  steered?: boolean;
+}
+
+/**
+ * One thing that can be done to a row, or on a page.
+ *
+ * Those of a page are in `Browser::actions` and those of a row
+ * in `BrowserRow::actions`.
+ */
+export interface PageAction {
+  /** What `PageAct::action` calls it. */
+  id: string;
+  /** The key that does it. One without a key is only in the list of all of them. */
+  key?: PageKey | null;
+  /** What it does, in a word or two, such as `Stop`. */
+  label: string;
+}
+
+/** The choice, by its place. */
+export interface PageAnswerChosen {
+  chosen: number;
+}
+
+/** What the field held, as typed. It can be empty. */
+export interface PageAnswerTyped {
+  typed: string;
+}
+
+/** The answer to a `PageQuestion`. */
+export type PageAnswer =
+  | PageAnswerChosen
+  | PageAnswerTyped;
+
+/** The answer to an `AskOnPage`. */
+export interface PageAnswered {
+  /** Nothing when the person went back. */
+  answer?: PageAnswer | null;
+}
+
+/** One answer to choose. */
+export interface PageChoice {
+  label: string;
+  /** What there is to know of it, beside it. */
+  note?: string;
+}
+
+/** A line to type in. */
+export interface PageField {
+  /** What it says while it is empty. */
+  hint?: string;
+  /** Whether what is typed is not to be shown. */
+  secret?: boolean;
+  /** What it holds to begin with. */
+  text?: string;
+}
+
+/** The letter itself, without `Ctrl`. */
+export interface PageKeyLetter {
+  letter: string;
+}
+
+/** The letter with `Ctrl`. */
+export interface PageKeyCtrl {
+  ctrl: string;
+}
+
+/**
+ * A key that does a `PageAction`.
+ *
+ * A row's action comes before one of the page with the same key, and either comes before
+ * what the surface does with a letter. The surface keeps `j`, `k`, `g` and `/`, and
+ * `Ctrl` with `C` and `K`: an action that asks for one of those has no key.
+ */
+export type PageKey =
+  | "enter"
+  | PageKeyLetter
+  | PageKeyCtrl;
+
+/** What is being read, drawn exactly as given. */
+export interface PagePartText {
+  type: "text";
+  /**
+   * What the part is called, drawn at the right of its first line and again
+   * at the top while it is scrolled through.
+   */
+  marker?: string | null;
+  text: string;
+}
+
+/** Words about what is being read, drawn dimmed so they are not taken for it. */
+export interface PagePartNote {
+  type: "note";
+  text: string;
+}
+
+/** Markdown, drawn as a reply is. */
+export interface PagePartMarkdown {
+  type: "markdown";
+  text: string;
+}
+
+/** A line across the page. */
+export interface PagePartRule {
+  type: "rule";
+}
+
+/** What the parts after it are about. */
+export interface PagePartHeading {
+  type: "heading";
+  /** How many lines came and went in what is under it, each in its own colour. */
+  counts?: LineCounts | null;
+  /** What is said beside it, dimmed. */
+  note?: string | null;
+  text: string;
+  tone?: Role;
+}
+
+/** One thing and what it is, its name in a column of its own. */
+export interface PagePartField {
+  type: "field";
+  name: string;
+  tone?: Role;
+  value: string;
+}
+
+/** A command line, drawn as one the agent runs. */
+export interface PagePartCommand {
+  type: "command";
+  text: string;
+}
+
+/** What a command printed, dimmed so that it stands apart from what is said of it. */
+export interface PagePartOutput {
+  type: "output";
+  text: string;
+}
+
+/** How much of a whole something is, or when it was. */
+export interface PagePartBar {
+  type: "bar";
+  /**
+   * The filled stretches, each where it begins and how long it is, in thousandths
+   * of the width.
+   */
+  fill: ([number, number])[];
+  name: string;
+  tone: Role;
+  value: string;
+}
+
+/**
+ * Words that lead to another row of the browser, to another sheet of this one, or to
+ * a sheet of another row.
+ */
+export interface PagePartLink {
+  type: "link";
+  row?: number | null;
+  sheet?: Sheet | null;
+  text: string;
+}
+
+/** One record of the log, for a surface to lay out or to show as it is stored. */
+export interface PagePartRecord {
+  type: "record";
+  /** When it was written, as a clock shows it. */
+  clock?: string;
+  /** The line the log holds for it, or nothing when it holds none. */
+  json?: string | null;
+  /** Its type, such as `tool.finished`. */
+  kind: string;
+  seq: number;
+}
+
+/** Parts under a line of their own, which the person opens and closes. */
+export interface PagePartFold {
+  type: "fold";
+  name: string;
+  /** Whether it is new, which is said beside its size. */
+  new?: boolean;
+  /** Whether it starts open. */
+  open?: boolean;
+  parts: PagePart[];
+  /** The start of what is inside, for while it is closed. */
+  preview?: string;
+  /** What is said at the right of the line, such as a size. */
+  size?: string;
+}
+
+/** One changed file, on a line. */
+export interface PagePartFile {
+  type: "file";
+  /** Absent for a file that has no lines to count. */
+  counts?: LineCounts | null;
+  /** What became of it, in words. */
+  note?: string;
+  /** Where it is, from the top of the checkout. */
+  path: string;
+  status: ChangeStatus;
+}
+
+/** How one file differs, drawn as `/diff` draws it. */
+export interface PagePartDiff {
+  type: "diff";
+  diff: FileDiff;
+  /** The file, whose name says which language to colour it as. */
+  path: string;
+}
+
+/**
+ * One part of a page of `PageContent::Parts`, or of what is behind a row of a
+ * `PageContent::Browser`.
+ */
+export type PagePart =
+  | PagePartText
+  | PagePartNote
+  | PagePartMarkdown
+  | PagePartRule
+  | PagePartHeading
+  | PagePartField
+  | PagePartCommand
+  | PagePartOutput
+  | PagePartBar
+  | PagePartLink
+  | PagePartRecord
+  | PagePartFold
+  | PagePartFile
+  | PagePartDiff;
+
+/**
+ * Something to ask on a page.
+ *
+ * With no title it is a small list beside the row the person is on, with one it is a box
+ * over the page, and with a `path` it has the whole page, as one step of
+ * several. It has a field to type in, choices, or both, which answer it either way.
+ */
+export interface PageQuestion {
+  choices?: PageChoice[];
+  /** Why the last answer was not taken. To refuse one is to ask again with this. */
+  error?: string | null;
+  field?: PageField | null;
+  /** The way to this step, such as `Permissions`, `Rules`, `Add a rule`. */
+  path?: string[];
+  /** The choice it opens on. */
+  start?: number;
+  /** What there is to know before answering. */
+  text?: PagePart[];
+  title?: string;
+  /**
+   * What answering does, in a word, such as `Save`. The surface has its own when there
+   * is none.
+   */
+  verb?: string | null;
+}
+
+/** What would be done to a file. */
+export type PermissionAccess =
+  /** What would be done to a file. */
+  | "read"
+  /** What would be done to a file. */
+  | "write"
+  | NewerWord;
+
+/** Do not run it, and tell the model why when there is a reason. */
+export interface PermissionAnswerDeny {
+  deny: {
+    reason?: string | null;
+  };
+}
+
+/** Run it, and remember these for the session. */
+export interface PermissionAnswerSession {
+  session: PermissionPattern[];
+}
+
+/**
+ * Run it. The caller has written an `allow` entry for each of these to the
+ * user config, and the session applies them from now on.
+ */
+export interface PermissionAnswerAlways {
+  always: PermissionPattern[];
+}
+
+/** How the owner answered a permission question. */
+export type PermissionAnswer =
+  | PermissionAnswerDeny
+  | "once"
+  | PermissionAnswerSession
+  | PermissionAnswerAlways;
+
+/** The line that a `BlockKind::Permission` asks about. */
+export interface PermissionBlock {
+  agent?: AskingAgent | null;
+  /** Absent while it waits, and when it was dropped with its turn. */
+  answer?: PermissionDecision | null;
+  by?: ApprovalBy | null;
+  call_id?: CallId | null;
+  items?: PermissionItem[];
+  line: string;
+  permission_id: PermissionId;
+  reason?: string | null;
+  /** Whether it asks to run the whole command again. */
+  rerun?: boolean;
+  shell?: AskingShell | null;
+  /** Why the line could not be read. */
+  unreadable?: string | null;
+}
+
+/** An entry in config matched it. */
+export interface PermissionCauseEntry {
+  type: "entry";
+  /** The glob, as it is written. */
+  entry: string;
+  /** The file that holds the entry, or `-c`. */
+  source?: string | null;
+}
+
+/** No entry matched it, and the mode decided. */
+export interface PermissionCauseMode {
+  type: "mode";
+  mode: PermissionMode;
+  source?: string | null;
+}
+
+/** Servo refuses it whatever the entries say, for the reason given. */
+export interface PermissionCauseGuard {
+  type: "guard";
+  reason: string;
+}
+
+/** The mode is `auto`, and the reviewer did not let it run. */
+export interface PermissionCauseReviewer {
+  type: "reviewer";
+  /** There was no answer to the review, so nothing says the command is risky. */
+  failed: boolean;
+  /**
+   * How many commands were flagged since the owner's last message, this one
+   * included.
+   */
+  flagged: number;
+  /** Why it was flagged, or what went wrong with the review. */
+  reason: string;
+}
+
+/** Why an item was decided the way it was. */
+export type PermissionCause =
+  | PermissionCauseEntry
+  | PermissionCauseMode
+  | PermissionCauseGuard
+  | PermissionCauseReviewer;
+
+/** What a session would make of a line, which it is told without running it. */
+export interface PermissionCheck {
+  parts?: PermissionCheckPart[];
+  /** The mode is `auto`, and the reviewer would decide. */
+  reviewed?: boolean;
+  /** Why the line cannot be read, when it would be asked about for that. */
+  unreadable?: string | null;
+  /** The strictest of its parts. */
+  verdict: PermissionVerdict;
+}
+
+/** One command of a line, or one file it names. */
+export interface PermissionCheckPart {
+  /** How a file is used. Absent for a command. */
+  access?: PermissionAccess | null;
+  /**
+   * What decided it. An entry with no source is something the owner allowed for the
+   * session. Absent for a command that runs because it only reads, or only touches
+   * the session.
+   */
+  cause?: PermissionCause | null;
+  /**
+   * The command's words, with `...` for one known only when it runs. For a file, its
+   * absolute path.
+   */
+  text: string;
+  verdict: PermissionVerdict;
+}
+
+/** How a permission question was answered. */
+export type PermissionDecision =
+  /** The line does not run. */
+  | "deny"
+  /** This line runs. */
+  | "once"
+  /** It runs, and the session remembers what was allowed. */
+  | "session"
+  /** It runs, and the user config holds an `allow` entry for it. */
+  | "always"
+  | NewerWord;
+
+/** One entry in force, and where it was written. */
+export interface PermissionEntry {
+  pattern: PermissionPattern;
+  /**
+   * The file that holds it, or `-c`. Absent when it is known only to this
+   * session.
+   */
+  source?: string | null;
+  verdict: PermissionVerdict;
+}
+
+/**
+ * Identifies one permission question, so an answer applies to that question
+ * and no other.
+ */
+export type PermissionId = string;
+
+/** One command in a line, or one file it names, and what was decided about it. */
+export interface PermissionItem {
+  access?: PermissionAccess | null;
+  cause: PermissionCause;
+  /** Where that part ends. */
+  end?: number | null;
+  kind: PermissionKind;
+  /** The file, absolute. Absent for a command. */
+  path?: string | null;
+  /**
+   * Where the part that raised it starts in the recorded line, in bytes.
+   * Absent when the part is not in the line as written, such as a command
+   * inside a quoted `bash -c`.
+   */
+  start?: number | null;
+  /**
+   * The glob offered for "this session" and "always". Absent when no glob can
+   * describe the item.
+   */
+  suggested?: string | null;
+  verdict: PermissionVerdict;
+  /**
+   * The command's words with quotes removed. A word that is only known when
+   * the line runs, such as `$X`, is `null`. Empty for a file.
+   */
+  words?: (string | null)[];
+}
+
+/** What a pattern or an item is about. */
+export type PermissionKind =
+  /** What a pattern or an item is about. */
+  | "command"
+  /** What a pattern or an item is about. */
+  | "file"
+  | NewerWord;
+
+/**
+ * What happens to a command that no entry decides.
+ *
+ * Ordered from loosest to strictest, so the stricter of two is their maximum.
+ */
+export type PermissionMode =
+  /** It runs. */
+  | "all"
+  /** A model reviews it, and the owner is asked about what it keeps flagging. */
+  | "auto"
+  /** The owner is asked. */
+  | "manual"
+  | NewerWord;
+
+/** The config file named, or `-c`. */
+export interface PermissionModeSourceConfig {
+  config: string;
+}
+
+/** Where a session's mode came from. */
+export type PermissionModeSource =
+  | "default"
+  | PermissionModeSourceConfig
+  | "session"
+  | "parent";
+
+/** A glob the owner allowed, for a command or for one kind of access to a file. */
+export interface PermissionPattern {
+  /** Set for a file, absent for a command. */
+  access?: PermissionAccess | null;
+  kind: PermissionKind;
+  pattern: string;
+}
+
+/** What decides a session's commands right now. */
+export interface PermissionReport {
+  /** What the owner allowed for this session. */
+  answers?: PermissionPattern[];
+  entries?: PermissionEntry[];
+  /**
+   * Whether the sandbox also holds the file rules while a command runs.
+   * Without it they are checked only where a command names a path.
+   */
+  files_enforced: boolean;
+  /** Local ports the owner allowed for this session or for this project. */
+  local_ports?: LocalPortGrants;
+  mode: PermissionMode;
+  mode_source: PermissionModeSource;
+  /** The mode a project file asks for, when the owner chose another. */
+  project_mode?: ProjectMode | null;
+  /**
+   * The built-in commands that run without a question in `manual`, with the
+   * options that only read. Empty when the list is off.
+   */
+  read_only_commands?: string[];
+  /** The model that reviews commands in `auto`, whichever mode the session is in. */
+  reviewer?: ReviewerReport | null;
+}
+
+/**
+ * What an entry says about what it matches.
+ *
+ * Ordered from loosest to strictest: the strictest match wins, whatever order
+ * the entries were written in.
+ */
+export type PermissionVerdict =
+  /**
+   * What an entry says about what it matches.
+   *
+   * Ordered from loosest to strictest: the strictest match wins, whatever order
+   * the entries were written in.
+   */
+  | "allow"
+  /**
+   * What an entry says about what it matches.
+   *
+   * Ordered from loosest to strictest: the strictest match wins, whatever order
+   * the entries were written in.
+   */
+  | "ask"
+  /**
+   * What an entry says about what it matches.
+   *
+   * Ordered from loosest to strictest: the strictest match wins, whatever order
+   * the entries were written in.
+   */
+  | "deny"
+  | NewerWord;
+
+/** Whether the session is at work. */
+export type Phase =
+  | "idle"
+  | "working"
+  /**
+   * The session has ended and the connection closes next. One that closes with no
+   * `ended` before it has lost its host.
+   */
+  | "ended"
+  | NewerWord;
+
+/** One row of a picker a slash command asks the frontend to show. */
+export interface PickItem {
+  /** The second line, when there is something more to say than the label. */
+  detail?: string | null;
+  /** What the row says: one line, already formatted by the command. */
+  label: string;
+  /**
+   * A column the row is known by, drawn at the right edge and dimmed: the id
+   * of what the label names. It gives up width before the label does.
+   */
+  trailing?: string | null;
+}
+
+/** Show the models a slash command offers, and answer with the one the person chose. */
+export interface PickModel {
+  offers: ModelOffers;
+}
+
+/** The parameters of `METHOD_UI_PICK`. */
+export interface PickParams {
+  items: PickItem[];
+  session_id: SessionId;
+  title: string;
+}
+
+/** The result of `METHOD_UI_PICK`. */
+export interface PickResult {
+  /** The row chosen, counted from zero; absent when the person backed out. */
+  index?: number | null;
+}
+
+/**
+ * A part of one message that is too long for a line.
+ *
+ * The parts of a message share an `id` and arrive in order, with other messages
+ * between them. Joined, `data` is the message's JSON.
+ */
+export interface Piece {
+  data: string;
+  /** The sender's number for the message. */
+  id: number;
+  /** Whether the message is whole now. */
+  last?: boolean;
+}
+
+/**
+ * Settle where the session goes on, which a surface asks right before the first message
+ * it sends. A new session can move to a worktree of its own then, as another session of the
+ * same host.
+ *
+ * Whatever else is sent to the session waits until that is settled and goes to the session
+ * that is left. Asked again, it answers the same. If it fails, nothing has moved, and the
+ * next one that asks tries again.
+ */
+export interface Place {
+  /**
+   * The session that the next message of this client was typed in, when this one took its
+   * place. What the message names is read there.
+   */
+  from?: SessionId | null;
+}
+
+export interface PluginRef {
+  id: string;
+  version: string;
+}
+
+/** One entry of the policy a reviewer goes by, in the owner's words. */
+export interface PolicyEntry {
+  /** The file that holds it, or `-c`. */
+  source?: string | null;
+  text: string;
+}
+
+/**
+ * How a frontend should present a workspace's session.
+ *
+ * A resumed session runs where it was stored, so its surface reads the
+ * presentation settings of that workspace rather than those of the directory the
+ * resume was typed in.
+ */
+export interface Presentation {
+  /** How much of a command the surface shows by default. */
+  commands: CommandLevel;
+  /** Whether changed lines are filled with a color where they are shown. */
+  diff_tint?: boolean;
+  /** How keys edit the line in the prompt field. */
+  editing_mode: EditingMode;
+  /** The most options a completion list shows at once, or 0 for no list. */
+  max_completions?: number;
+  /** The most columns the conversation takes, or `None` for all there are. */
+  max_width?: number | null;
+  /**
+   * What the person is told while they look elsewhere, and how. A host from before it
+   * had this says nothing of it.
+   */
+  notifications?: Notifications;
+  /** What a line sent while a turn runs does by default. */
+  submit_while_running: SubmitWhileRunning;
+  /** How much of a thought the surface shows while the model has it. */
+  thinking?: ThinkingVerbosity;
+  /** Whether an empty conversation shows a tip. */
+  tips?: boolean;
+  /** How much working the transcript folds into a summary. */
+  transcript: TranscriptVerbosity;
+}
+
+/** Read what a text comes to that is being typed in answer to an `AskOnPage`. */
+export interface PreviewAnswer {
+  page_id: number;
+  text: string;
+}
+
+/** Show text in the conversation, for the slash command that is running. */
+export interface Print {
+  /** What kind of note it is, for one that is styled apart. */
+  notice?: string | null;
+  /** Markdown, or a plain line when `notice` is set. */
+  text: string;
+}
+
+/** What went wrong, and what to do about it. */
+export interface Problem {
+  hint?: string | null;
+  message: string;
+}
+
+/**
+ * Show what the slash command that is running is busy with.
+ *
+ * The line stands until a `Print` with the same `notice` or a warning takes its
+ * place, and no longer than the command: the answer to `RunSlash` ends it.
+ */
+export interface Progress {
+  notice: string;
+  text: string;
+}
+
+/** The mode a project asks for, and where. */
+export interface ProjectMode {
+  /** The project's file that asks for it. */
+  file: string;
+  mode: PermissionMode;
+}
+
+/**
+ * Where a prompt adornment sits around the input field.
+ *
+ * The two rows adjacent to the prompt are the slots: above it and below it,
+ * each with a left edge and a right edge. A frontend draws every adornment for
+ * its slot, separated by at least one cell. Within a slot, lower
+ * `order` draws to the left of higher orders, and a
+ * right-edge group is aligned against its edge. A frontend may shed right-edge
+ * adornments on a narrow terminal.
+ */
+export type PromptAdornmentSlot =
+  /** Above the prompt, against the left edge, after any activity readout. */
+  | "above-left"
+  /** Above the prompt, against the right edge, before the total clock. */
+  | "above-right"
+  /** Below the prompt, against the left edge. */
+  | "below-left"
+  /** Below the prompt, against the right edge. */
+  | "below-right"
+  | NewerWord;
+
+/**
+ * One styled span of a prompt adornment.
+ *
+ * Text is a single line of printable characters. A surface may flatten control
+ * characters to spaces so an adornment cannot draw outside the row it was given.
+ */
+export interface PromptAdornmentSpan {
+  /** The semantic palette role it is drawn in. */
+  role: Role;
+  /** What the span says. */
+  text: string;
+}
+
+/**
+ * A session's system prompt and what it costs, for `SessionHandle::system_prompt`.
+ *
+ * The struct is `#[non_exhaustive]` so that a field added later does not stop a
+ * frontend from compiling; the session builds one from `Default` and fills it.
+ */
+export interface PromptReport {
+  /** What the base contribution is held to. */
+  base_budget_tokens: number;
+  /** The estimated size of the base contribution. */
+  base_tokens: number;
+  /**
+   * One entry per contribution in the order they render. `core.index` is the
+   * command index the model reads, and `core.base` is the part every session pays.
+   * A secret redacted from the prompt does not change what these measured.
+   */
+  contributions: PromptSize[];
+  /** The definitions `tools` measures, as the model is sent them. */
+  definitions?: ToolDefinition[];
+  /**
+   * Where each contribution's block stands in `Self::text`, in the order they
+   * stand, without the blank lines that join them. Empty when a redaction
+   * straddled two blocks, which leaves no range to trust, and for an agent that
+   * sends its parent's prompt as it was.
+   */
+  sections?: PromptSection[];
+  /** The `budgets.system_prompt_warn_limit` the prompt is measured against. */
+  system_prompt_warn_limit: number;
+  /** The exact text sent as the system message, after redaction. */
+  text: string;
+  /**
+   * One entry per tool definition sent beside the prompt. Empty for a session
+   * that was started without tools.
+   */
+  tools: PromptSize[];
+  /** The estimated size of the whole prompt, tools not included. */
+  total_tokens: number;
+  /**
+   * What a person is told when the prompt is over that limit, and `None` when it
+   * is not.
+   */
+  warning?: string | null;
+  /** How to resolve `Self::warning`, and `None` when there is no warning. */
+  warning_hint?: string | null;
+}
+
+/**
+ * Where one contribution's block stands in `PromptReport::text`.
+ *
+ * Built with `PromptSection::new`: the struct is `#[non_exhaustive]` so that a
+ * field added later does not stop a frontend from compiling.
+ */
+export interface PromptSection {
+  /** The byte after the block's last. */
+  end: number;
+  /**
+   * The contribution id, such as `core.base`. One that rendered two blocks is
+   * named by two sections.
+   */
+  id: string;
+  /** The byte of the text the block begins at. */
+  start: number;
+}
+
+/**
+ * What one named part of the prompt, or of the tool schema, costs.
+ *
+ * Built with `PromptSize::new`: the struct is `#[non_exhaustive]` so that a field
+ * added later does not stop a frontend from compiling.
+ */
+export interface PromptSize {
+  /** Bytes of rendered text, or of the tool's JSON. */
+  bytes: number;
+  /** What the part is: a contribution id such as `core.base`, or a tool's name. */
+  id: string;
+  /** The estimated tokens for those bytes. An estimate, not a tokenizer's count. */
+  tokens: number;
+}
+
+/** What plugins draw around the prompt field. */
+export interface PromptState {
+  /**
+   * The adornments that have something to draw, in registration order. Whatever
+   * moves in one is the client's to animate.
+   */
+  adornments?: Adornment[];
+  /** The first status a plugin has to show. */
+  status?: string | null;
+}
+
+export interface Prompts {
+  /** At most 1,000, the newest last. */
+  prompts: string[];
+}
+
+/** A provider that was added. */
+export interface ProviderAdded {
+  name: string;
+  /** The config file that names it now. */
+  path: string;
+}
+
+/** What a provider that answered said. */
+export interface ProviderChecked {
+  /** Its models, newest first, or none when it has no list. */
+  models: OfferedModel[];
+  /** What the person has to know, such as that the key was not checked. */
+  note?: string | null;
+}
+
+/** A provider that can be set up. */
+export interface ProviderChoice {
+  /** The API to ask it over, for one that is not built in. */
+  api?: string | null;
+  /**
+   * Where it is, or empty when that has to be asked. It can hold blanks to fill in,
+   * such as `https://${ACCOUNT}.example.com`.
+   */
+  base_url: string;
+  /** The variables its key is usually in. */
+  key_env?: string[];
+  /** Those of them that are set. */
+  key_env_set?: string[];
+  /** It is a server on this machine, which needs no key. */
+  local?: boolean;
+  /** What the config would call it, which is a name that is free. */
+  name: string;
+  /** The built-in provider it is, if it is one. */
+  preset?: string | null;
+  /** It answered just now. */
+  running?: boolean;
+  /**
+   * It is reached through a program that is signed in on its own, so it is asked for
+   * no key.
+   */
+  signs_in?: boolean;
+  /** What it calls itself. */
+  title: string;
+  /** It comes from the public catalog, so nobody has tried it with Servo. */
+  untested?: boolean;
+}
+
+/** What can be set up, and how. */
+export interface ProviderChoices {
+  /**
+   * Whether a key that is typed can be stored. Without it a key has to be in a
+   * variable.
+   */
+  keeps_keys: boolean;
+  providers: ProviderChoice[];
+}
+
+/** The configured providers. */
+export interface ProviderList {
+  /**
+   * Whether no session can start before a provider is set up, because no model is
+   * configured that a new one would ask.
+   */
+  needs_setup: boolean;
+  providers: ConfiguredProvider[];
+}
+
+/** One provider and what it offers. */
+export interface ProviderOffers {
+  /** What a person calls it, when something says so. */
+  display_name?: string | null;
+  /** When it last listed its models, in seconds since 1970. */
+  listed_at?: number | null;
+  /** Its models, newest first where that is known. */
+  models: OfferedModel[];
+  /** What the config calls it. */
+  name: string;
+  state: OffersState;
+}
+
+/**
+ * Provider-owned metadata attached to one message block.
+ *
+ * The harness never interprets it: a provider stores whatever its dialect
+ * needs to carry a block back on a later request, such as a thinking
+ * signature or an encrypted reasoning item, and returns it unchanged. It is
+ * part of the log because a resumed session must be able to replay the same
+ * bytes the live one sent.
+ */
+export type ProviderOpaque = JsonValue;
+
+/** A provider that was removed. */
+export interface ProviderRemoved {
+  path: string;
+  /** The stored key that went with it, by name. */
+  secret?: string | null;
+}
+
+/** A provider that answered. */
+export interface ProviderTested {
+  /** What it answered, and what is known of the models that the config names, in Markdown. */
+  markdown: string;
+}
+
+/** What a `BlockKind::Question` asks the owner. What they answered is not in the log. */
+export interface QuestionBlock {
+  allow_blank?: boolean;
+  call_id: CallId;
+  choices?: string[];
+  multiple?: boolean;
+  /** Absent while it waits. */
+  outcome?: QuestionOutcome | null;
+  question: string;
+  question_id: QuestionId;
+  title?: string | null;
+}
+
+/** Identifies one question from the model, separate from an approval. */
+export type QuestionId = string;
+
+/** How the owner answered a question. */
+export type QuestionOutcome =
+  /**
+   * The owner supplied an answer. The answer itself is command output, not
+   * part of this record.
+   */
+  | "answered"
+  /** The owner declined to answer. */
+  | "declined"
+  /** The turn, call, or surface ended before an answer was resolved. */
+  | "cancelled"
+  | NewerWord;
+
+/** The owner's non-blank free-form answer, preserved exactly. */
+export interface QuestionReplyAnswered {
+  answered: string;
+}
+
+/**
+ * The owner's chosen offered choices and optional non-blank free-form
+ * context. Choices are distinct and in the order submitted.
+ */
+export interface QuestionReplyAnsweredChoices {
+  answered_choices: {
+    choices: string[];
+    context?: string | null;
+  };
+}
+
+/**
+ * The owner's reply to a pending question.
+ *
+ * Cancellation and unavailability are errors to the waiting command, not an
+ * owner reply.
+ */
+export type QuestionReply =
+  | QuestionReplyAnswered
+  | QuestionReplyAnsweredChoices
+  | "declined";
+
+/** Names one queued message, so it can be taken back. */
+export type QueueId = string;
+
+/** A file attached to a message that waits, told without its bytes. */
+export interface QueuedFile {
+  /** How large it is. 0 when the session no longer has it. */
+  bytes?: number;
+  /** Its media type, such as `image/png`. */
+  kind?: string;
+  name: string;
+  /** The hash of its bytes in lower-case hex, by which a surface knows a file it sent. */
+  sha256?: string;
+}
+
+/** One message that waits for the session to read it. */
+export interface QueuedInput {
+  /** The names of the files attached to it. */
+  attachments?: string[];
+  /** Where in `text` are the names that are read when it is sent, in bytes. */
+  expand?: Range_of_uint[];
+  /** The same files in the same order, with what each one is. */
+  files?: QueuedFile[];
+  id: QueueId;
+  /**
+   * Whether it was steered into the running turn, which reads it at its next
+   * round.
+   */
+  steering?: boolean;
+  /**
+   * What it says, redacted. Taking it back gives the text as it was typed. One that came
+   * from somewhere else says where first, and cannot be taken back.
+   */
+  text: string;
+  /**
+   * The turn that will read it: one of its own, or the running turn when it was
+   * steered.
+   */
+  turn_id: TurnId;
+}
+
+export interface Range_of_uint {
+  end: number;
+  start: number;
+}
+
+/** Read one of the `DefinedAgents`, to change it. */
+export interface ReadAgent {
+  /** As it was listed with. */
+  cwd?: string | null;
+  path: string;
+}
+
+/**
+ * Read a file that was sent with a message, as
+ * `SessionDriver::read_blob` does, a part of at most
+ * 2 MiB at a time.
+ */
+export interface ReadBlob {
+  blob: BlobRef;
+  /** Where to start, in bytes. */
+  offset?: number;
+}
+
+/**
+ * Which blocks to read, as it is asked for: the newest, or those beside the one block that is
+ * named.
+ */
+export interface ReadBlocks {
+  after?: BlockId | null;
+  /** The `seq` of an event will do here as well. */
+  around?: BlockId | null;
+  before?: BlockId | null;
+  /** About how many, or `VIEW_LIMIT`. */
+  limit?: number | null;
+}
+
+/** Read which states of the files can be compared now. */
+export interface ReadChangeViews {
+}
+
+/** What changed in each release up to this one. */
+export interface ReadChangelog {
+}
+
+/** Read which files differ in one view, as they are now. */
+export interface ReadChanges {
+  view: ChangeView;
+}
+
+/** Read how full the session's context is. */
+export interface ReadContextUse {
+}
+
+/** The system prompt, its parts, and the tool definitions. */
+export interface ReadDataPrompt {
+  source: "prompt";
+}
+
+/** The request a `model.request` event recorded, encoded again and compared. */
+export interface ReadDataRequest {
+  source: "request";
+  /** The event's `seq`. */
+  seq: number;
+}
+
+/** Read what a screen shows about the session, by the source's name. */
+export type ReadData =
+  | ReadDataPrompt
+  | ReadDataRequest;
+
+/** Read what opening a row of a page shows. */
+export interface ReadDetail {
+  page_id: number;
+  /** The row, counted from zero. */
+  row: number;
+  /** Which of the things behind a row of a browser. A table has only one. */
+  sheet?: Sheet | null;
+}
+
+/** Read a file of a project. */
+export interface ReadFile {
+  /** As `ListFiles::path`. */
+  path: string;
+  /** As `ListFiles::root`. */
+  root: string;
+}
+
+/** Read how one file differs, as it was when the set it is from was made. */
+export interface ReadFileChanges {
+  /** What `ReadChanges` answered, with no other file in it. */
+  set: ChangeSet;
+}
+
+/**
+ * Read the models the session could ask, as
+ * `SessionDriver::models` does.
+ */
+export interface ReadModels {
+  /** Whether to ask every provider again. */
+  refresh?: boolean;
+}
+
+/**
+ * Read what a command printed, from the file that all of it was saved in, as
+ * `SessionDriver::read_output` does.
+ *
+ * For a command of which a surface has only the beginning and the end. The answer goes up
+ * to the end of a line where it can, so `OutputPart::next` says where to go on.
+ */
+export interface ReadOutput {
+  /** The most bytes to read. There is a default and a most of 256 KiB. */
+  limit?: number | null;
+  /** Where to start, in bytes. */
+  offset?: number;
+  /**
+   * The event that the command ended with:
+   * `CommandOutput::saved`.
+   */
+  seq: number;
+}
+
+/**
+ * Read the conversation of a session from its log, as [blocks](crate::view). Nothing is started
+ * or run for it, so the folder of the session needs no trust.
+ */
+export interface ReadSession {
+  after?: BlockId | null;
+  /** The `seq` of an event will do here as well. */
+  around?: BlockId | null;
+  before?: BlockId | null;
+  id: SessionId;
+  /** About how many, or `VIEW_LIMIT`. */
+  limit?: number | null;
+}
+
+/** Read what the session and everything below it spent. */
+export interface ReadSpending {
+}
+
+/** Read the sums of what the session and everything below it spent. */
+export interface ReadSpendingTotals {
+}
+
+/** What the stored sessions take on the disk. */
+export interface ReadStorage {
+}
+
+/**
+ * Add up what the stored sessions used, by day and model. It reads every log, which can
+ * take seconds.
+ */
+export interface ReadUsage {
+  /** Only the sessions of the project that this folder is in. */
+  cwd?: string | null;
+}
+
+/** What opening a session did with a process group a dead process left behind. */
+export type ReapOutcome =
+  /** The group was proven to be the one the record named, and was killed. */
+  | "stopped"
+  /**
+   * The recorded group could not be confirmed stopped, so it may still be
+   * running. Nothing was signalled, and the record is kept for a later
+   * attempt. This does not establish that a process is running.
+   */
+  | "unverified"
+  | NewerWord;
+
+/** One thought, as one block of an assistant message. */
+export interface ReasoningBlock {
+  /**
+   * Provider metadata for this thought, such as a signature or an
+   * encrypted reasoning item.
+   */
+  opaque?: ProviderOpaque | null;
+  text: string;
+}
+
+/** The shape in which a request echoes a model's earlier reasoning back to it. */
+export type ReasoningEcho =
+  /**
+   * Neither config nor the catalog names a shape, so only what arrived as
+   * `reasoning_content` goes back, under that name, which is what the encoder
+   * has always sent. A thought marked with another
+   * `ReasoningField` is not echoed: an endpoint that was never sent it may
+   * reject a request that carries it.
+   */
+  | "undeclared"
+  /**
+   * A plain `reasoning_content` string on the assistant message, whichever
+   * field the thought arrived in.
+   */
+  | "reasoning_content"
+  /** A plain `reasoning` string. */
+  | "reasoning"
+  /** The verbatim `reasoning_details` entries. */
+  | "reasoning_details"
+  /** Nothing: the endpoint ignores or rejects an echo. */
+  | "none"
+  | NewerWord;
+
+/**
+ * How hard a model should think before answering, when its endpoint offers a
+ * control for it.
+ *
+ * Levels are provider-defined tokens (`low`, `high`, ...): the config decides
+ * which ones a model supports and whether one is its default, so a new level
+ * never requires a harness change. The value is a single token so it can be
+ * written in config, on the command line, and on the wire without quoting.
+ */
+export type ReasoningEffort = string;
+
+/**
+ * Where a reply's reasoning text arrived, recorded only when that was not a
+ * `reasoning_content` field. A log written before this existed holds only
+ * `reasoning_content` text, so absent means exactly that.
+ */
+export type ReasoningField =
+  /** The `reasoning` field of Chat Completions. */
+  | "reasoning"
+  /**
+   * The form an API other than Chat Completions has for its model's thinking.
+   * It has no place in a request to an endpoint that names no shape for it.
+   */
+  | "native"
+  | NewerWord;
+
+/** The reasoning effort a session is asking for and what its model supports. */
+export interface ReasoningInfo {
+  /** The effort the next request carries, when one is in force. */
+  effort?: string | null;
+  /**
+   * Who listed `supported`, in words such as `your config`. Absent when nothing
+   * lists levels for the model, so that any is sent; with a source, an empty
+   * `supported` is a model that has none.
+   */
+  source?: string | null;
+  /** The levels the model offers, as its source lists them. */
+  supported: string[];
+}
+
+/**
+ * Let go of an uploaded file that no message will name. One the host no longer holds
+ * changes nothing.
+ */
+export interface ReleaseAttachment {
+  attachment_id: AttachmentId;
+}
+
+export interface ReleaseNote {
+  /** Whether something that worked before does not any more. */
+  breaking?: boolean;
+  /** What it is called, as Markdown. One without a headline says its first words. */
+  headline: string;
+  /** The heading that it stands under, such as `Added`. */
+  kind: string;
+  /** What it says under the headline, as Markdown. */
+  text?: string;
+}
+
+export interface ReleaseNotes {
+  /** As `YYYY-MM-DD`. */
+  date: string;
+  entries: ReleaseNote[];
+  version: string;
+}
+
+/** Load config and plugins again. */
+export interface Reload {
+}
+
+/**
+ * What an explicit session reload refreshed, as data.
+ *
+ * The live slash commands, prompt adornments, and statuses a reload rebuilt are
+ * objects, so they are read from the session's
+ * `SessionSurfaces` instead.
+ */
+export interface ReloadReport {
+  /**
+   * The `warnings` to show even where the rest are not: how commands are
+   * confined changed, a setting is ignored, or the reasoning effort was
+   * cleared.
+   */
+  attention?: Warning[];
+  /** The enabled plugins after reload. */
+  plugins: PluginRef[];
+  /** The names of the rebuilt slash commands. */
+  slash_commands: string[];
+  /** The new rendered prompt blob reference. */
+  system_prompt_blob: BlobRef;
+  /** The new rendered prompt hash. */
+  system_prompt_sha256: Sha256Hex;
+  /**
+   * What a person should be told about the reloaded session, one line each:
+   * what startup would have warned about, and what the reload changed under
+   * them. A warning never stops a reload.
+   */
+  warnings: Warning[];
+}
+
+/**
+ * Take a provider out of the owner's config, and its stored key with it. One that a model in
+ * the config needs is refused.
+ */
+export interface RemoveProvider {
+  name: string;
+}
+
+/** The words of a `BlockKind::Reply`. */
+export interface ReplyBlock {
+  /**
+   * How it ended when that was not the ordinary way: `interrupted`, or what the provider
+   * says, such as `length`.
+   */
+  cut?: string | null;
+  markdown: string;
+}
+
+/** One agent named by a message that carried its answer. */
+export interface ReportedAgent {
+  /** Its session. Absent for an agent that failed before it had one. */
+  child_id?: SessionId | null;
+  /** The agent's id in the session that started it. */
+  id: string;
+  /** The turn that ended. Absent when none ran. */
+  turn?: TurnId | null;
+}
+
+/** Identifies one attempt to call the model. A retry gets a new `req_id`. */
+export type ReqId = string;
+
+/** How a reviewer answered one question about a line. */
+export interface ReviewAnswer {
+  /** Names the question, such as `harm.rewrites_history`. */
+  id: string;
+  /** How likely a yes is, from 0 to 1, when the model says. */
+  probability?: number | null;
+  yes: boolean;
+}
+
+/** How much a reviewer is shown. */
+export type ReviewContext =
+  /** The line, what the owner typed, and facts about the project. */
+  | "minimal"
+  /** The earlier commands of the session as well. */
+  | "commands"
+  /** The text of a script that the line runs as well. */
+  | "scripts"
+  | NewerWord;
+
+/** What came of a review. */
+export type ReviewResult =
+  /** The line may run. */
+  | "allow"
+  /** The line is held back. */
+  | "flag"
+  /** There was no answer to act on. */
+  | "failed"
+  | NewerWord;
+
+/** One review that was made. */
+export interface ReviewedLine {
+  answers?: ReviewAnswer[];
+  /** When it was made, in milliseconds since 1970. Absent when that is not known. */
+  at_unix_ms?: number | null;
+  line: string;
+  /** Why it was flagged, or what went wrong. */
+  reason?: string | null;
+  result: ReviewResult;
+  /**
+   * The glob an entry for its command would have. Absent for a line of several
+   * commands, and for one that no glob names.
+   */
+  suggested?: string | null;
+}
+
+/** The model that reviews commands, and what it goes by. */
+export interface ReviewerReport {
+  allow?: PolicyEntry[];
+  /** The setting that chose it, such as `model.permissions`. */
+  chosen_by: string;
+  context: ReviewContext;
+  flag?: PolicyEntry[];
+  /**
+   * The probability from which a decision model's answer counts as a yes, written
+   * as a number. Absent for an ordinary model.
+   */
+  flag_above?: string | null;
+  /** The config sets that number. Otherwise it is an estimate that nobody measured. */
+  flag_above_set?: boolean;
+  /** As `provider/model`. */
+  model: string;
+  /** Why it cannot be used. */
+  problem?: string | null;
+  /** The last reviews, newest last. */
+  reviews?: ReviewedLine[];
+}
+
+/**
+ * A job a colour does on the surface.
+ *
+ * The list is closed on purpose. A new hue means a new job, and a new job means
+ * a decision, not a call site that wanted one more shade of grey.
+ */
+export type Role =
+  /** What the model said, and what you typed. */
+  | "prose"
+  /** Metadata: a state word, the command under a `$`, a verb in a hint. */
+  | "dim"
+  /** Metadata fainter than `Role::Dim`: a separator, a count. */
+  | "faint"
+  /** The accent: `$`, the spinner, inline code. */
+  | "accent"
+  /** Your own words: the `◆` in front of a turn. */
+  | "user"
+  /** Work that is waiting: the queued `◆` and the heading over it. */
+  | "queued"
+  /** The act: the `→` that steers. */
+  | "steer"
+  /** A failure: the `!` of a problem that stopped what was asked. */
+  | "alert"
+  /** A warning: a stopped tool, a retry, a `!` the surface carried on past. */
+  | "warn"
+  /** A heading in a reply. */
+  | "heading"
+  /** A key in a binding or a shortcut: the keys, without the `+` between them. */
+  | "key"
+  /** Text held as a paste rather than typed in. */
+  | "paste"
+  /**
+   * What somebody else does or decides: the name of an agent and the mark of its work,
+   * the reviewer, and on a page what another level sets.
+   */
+  | "agent"
+  /** What is open on GitHub: the number of an issue or a pull request. */
+  | "github_open"
+  /** What is merged on GitHub, or closed because it is done. */
+  | "github_merged"
+  /** A pull request that was closed on GitHub and not merged. */
+  | "github_closed"
+  /** The field in shell mode, and the control that runs a `!` command. */
+  | "shell"
+  /** The band behind a turn. A fill, with no ink of its own. */
+  | "band"
+  /** The row the completion list has under its cursor. A fill. */
+  | "selected"
+  /**
+   * The page the whole surface is drawn on. A fill, and the only role a theme
+   * may leave without a tone: then the terminal's own background shows.
+   */
+  | "page"
+  | NewerWord;
+
+/** What a router did with a reply. */
+export interface Routed {
+  /** The ids of the models it used, each once, in the order they were first used. */
+  models: string[];
+  /** What a person calls the router, such as `Fusion`. */
+  router: string;
+}
+
+/** The `error` half of a `Response`. */
+export interface RpcError {
+  /** One of `Refusal::code`. */
+  code: number;
+  /** What a session said went wrong, when the failure is a session's own. */
+  data?: ErrorEnvelope | null;
+  /** One line for the shim's stderr. */
+  message: string;
+}
+
+/** Check the install, the config, the credentials, and what else Servo needs. */
+export interface RunDoctor {
+  /** The folder to check it for. Left out, the home folder. */
+  cwd?: string | null;
+}
+
+/** Run a command for the person, outside any turn. */
+export interface RunShell {
+  command: string;
+}
+
+/**
+ * Run a slash command for the person at this client. Its answer comes when the
+ * command has ended; what it shows comes before that, as `ui.*`.
+ */
+export interface RunSlash {
+  args?: string;
+  /** The name or an alias, without the slash. */
+  name: string;
+}
+
+/** Whether a running session is at work. */
+export type RunState =
+  | "working"
+  | "idle"
+  /** Something waits for the owner's answer. */
+  | "needs_you"
+  | NewerWord;
+
+/** The work a host has under way. */
+export interface Running {
+  /** How many agents work or wait for a slot. */
+  agents?: number;
+  /** How many background jobs are running. */
+  jobs: number;
+  /** How many messages wait to be read. */
+  queued: number;
+  /** How many slash commands are running, for whichever client. */
+  slash?: number;
+  /** Whether a turn or a person's command is running. */
+  turn: boolean;
+}
+
+/** A session that runs. */
+export interface RunningRow {
+  /** The folder it works in. */
+  cwd: string;
+  id: SessionId;
+  /** As `SessionRow::root`. */
+  root?: string | null;
+  running: Now;
+  title?: string | null;
+}
+
+/** The sessions that run. One that nobody has written in yet is not among them. */
+export interface RunningSessions {
+  sessions: RunningRow[];
+}
+
+/** What a `BlockKind::Sandbox` asks about. */
+export interface SandboxBlock {
+  /** Absent while it waits, and when it was dropped with its turn. */
+  answer?: ApprovalDecision | null;
+  approval_id: ApprovalId;
+  by?: ApprovalBy | null;
+  call_id: CallId;
+  detail: Escalation;
+}
+
+/** What one executor enforces, for status, the prompt, and diagnostics. */
+export interface SandboxPosture {
+  /** Whether the executor can start commands on this machine. */
+  available: boolean;
+  /** The loopback egress broker's address, when allowlist mode is active. */
+  egress_broker?: string | null;
+  /** Always zero. */
+  escalation_grants?: number;
+  /** The selected executor id. */
+  executor: string;
+  /** Hosted plugin commands run outside this executor's containment. */
+  hosted_boundary_outside_containment?: boolean;
+  /** The effective network policy. */
+  network: NetworkPolicy;
+  /** Read-denied paths, as shown to a person. */
+  protected_paths?: string[];
+  /** Whether commands are confined at all. */
+  sandboxed: boolean;
+  /** One line describing the confinement. */
+  summary: string;
+  /** The workspace root, when a session context is known. */
+  workspace?: string | null;
+  /** Writable directories, as shown to a person. */
+  writable_paths?: string[];
+}
+
+/** Say something on a page that is `ShowPage::open`. */
+export interface SayOnPage {
+  page_id: number;
+  text: string;
+}
+
+/** Send a message as a turn of its own. */
+export interface SendInput {
+  /**
+   * Files uploaded with `Attach`. They go with the message, also when it is refused: one
+   * that is sent again needs them uploaded again.
+   */
+  attachments?: AttachmentId[];
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes: see
+   * `Input::expand`. A client that has no person at it sends
+   * none.
+   */
+  expand?: Range_of_uint[];
+  /**
+   * Where the text came from, when it is not the sender's own: see
+   * `Input::from`.
+   */
+  from?: string | null;
+  /**
+   * Whether it goes ahead of the messages that already wait, as in
+   * `Input::front`: a person who edits the one that is next
+   * gets it back where it was. An agent reads its messages in the order they come,
+   * and takes no notice of it.
+   */
+  front?: boolean;
+  /**
+   * A name of the client's own for this message: see
+   * `Input::send_id`. A client that heard no answer sends the
+   * same message again with the same name, and it is sent once.
+   */
+  send_id?: QueueId | null;
+  text: string;
+  /**
+   * The line as the person typed it, when `text` is not that: see
+   * `Input::typed`.
+   */
+  typed?: string | null;
+}
+
+/** Send a message that was not sent when the session was last open. */
+export interface SendUnsent {
+  queue_id: QueueId;
+}
+
+/** The turn a message will be read in. */
+export interface Sent {
+  turn_id: TurnId;
+}
+
+/** The first and the last event that a block was made from. */
+export interface Seqs {
+  first: number;
+  last: number;
+}
+
+/**
+ * What the endpoint says served a reply, which can differ from what was asked
+ * for: a gateway may route a request to another model, and a dated snapshot
+ * answers to an alias.
+ */
+export interface ServedBy {
+  model?: string | null;
+  /**
+   * The models that a router chose for the reply, when a router is what was asked. It is
+   * apart from `model` because none of them is a surprise.
+   */
+  routed?: Routed | null;
+  service_tier?: string | null;
+  system_fingerprint?: string | null;
+}
+
+/** A command that Servo itself has, which a command of the model ran. */
+export interface ServoCommand {
+  /** Its first word, such as `start`, or the tool of the MCP server. */
+  action?: string | null;
+  /** Its name, such as `job`. That of an MCP server starts with `mcp-`. */
+  name: string;
+}
+
+/** An open session is over, or its host is gone. Its handle is good for nothing after. */
+export interface SessionEnded {
+  handle: string;
+  how: Ending;
+  /** What went wrong, when something did and is known. */
+  problem?: Warning | null;
+}
+
+/** Identifies a session; also its directory name. */
+export type SessionId = string;
+
+/** One page of the stored sessions. */
+export interface SessionList {
+  /** Whether others come after these. */
+  more: boolean;
+  sessions: SessionRow[];
+  /** What there is to say of sessions that could not be read. */
+  warnings?: Warning[];
+}
+
+/**
+ * An open session goes on as another, in another folder: a new one that got a worktree for
+ * its first message. The handle is now the other's, and the app joins it anew.
+ */
+export interface SessionMoved {
+  /** Nothing for a folder whose name is not UTF-8. */
+  cwd?: string | null;
+  handle: string;
+  id: SessionId;
+}
+
+/** A stored session. */
+export interface SessionRow {
+  /** The encoder serving `provider`. */
+  api: string;
+  archived?: boolean;
+  /** The branch that its folder is on now. */
+  branch?: string | null;
+  /** RFC 3339 UTC with millisecond precision, like every timestamp servo writes. */
+  created_at: string;
+  /**
+   * The directory the session was started in; `session resume` with no id
+   * picks the newest session a person started with this cwd.
+   */
+  cwd: string;
+  /**
+   * How many spawns separate a session a plugin started from one a person did:
+   * `0` for a session someone started, `1` for its children, and so on. This is
+   * what a spawn's `max_depth` is checked against, so a resumed child cannot
+   * start deeper than the process it runs in would allow. Absent in a meta
+   * written before child sessions existed, and read as `0`.
+   */
+  depth?: number;
+  /** Set for a session copied from another one at a finished turn. */
+  forked_from?: ForkedFrom | null;
+  id: SessionId;
+  model: string;
+  /** Set for a session a plugin spawned under another one. */
+  parent_id?: SessionId | null;
+  provider: string;
+  /** The project it is part of: the main checkout of its repository, or its folder. */
+  root?: string | null;
+  /** What it does, when it runs. */
+  running?: Now | null;
+  servo_version: string;
+  status: SessionStatus;
+  /**
+   * The first line of the first user message, shortened for a listing. Absent
+   * until the session has been given something to do.
+   */
+  title?: string | null;
+  updated_at: string;
+}
+
+/** Which session this is, and where it works. */
+export interface SessionState {
+  /** The branch checked out in `cwd`. */
+  branch?: string | null;
+  cwd?: string | null;
+  id: SessionId;
+  /**
+   * The paths that a file a person attaches may not be read from. Nothing when the host
+   * cannot say, and then only files inside `cwd` may be.
+   */
+  read_denied?: string[] | null;
+  title?: string | null;
+}
+
+/**
+ * Where a session stands, as far as its last turn says.
+ *
+ * This is a convenience for a listing, not a lock: a process that dies mid-turn
+ * leaves `active` behind, and opening the session is what corrects it.
+ */
+export type SessionStatus =
+  /** A turn is in flight. */
+  | "active"
+  /** The last turn finished. */
+  | "idle"
+  /** The last turn was interrupted. */
+  | "interrupted"
+  /** The last turn ended in a model or store failure. */
+  | "error"
+  | NewerWord;
+
+/** What changed among the sessions that run, after `WatchSessions`. */
+export interface SessionsChanged {
+  /** Each that is new or does something else, as it is now. */
+  changed: RunningRow[];
+  /** Those that run no longer. */
+  removed: SessionId[];
+}
+
+/** The model the next turns ask, as `provider/model`. */
+export interface SetModel {
+  model: string;
+}
+
+/** The effort the next turns ask for; `None` is the model's own default. */
+export interface SetEffort {
+  effort: string | null;
+}
+
+/** What a listing calls the session. */
+export interface SetName {
+  name: string;
+}
+
+/** What happens to the commands no entry decides, from the next one on. */
+export interface SetMode {
+  mode: PermissionMode;
+}
+
+/** Change one thing about the session. */
+export type Set =
+  | SetModel
+  | SetEffort
+  | SetName
+  | SetMode;
+
+/** Have new sessions start on a model, in the owner's config. */
+export interface SetDefaultModel {
+  /** The effort it is asked for. Without one that is left to the model. */
+  effort?: string | null;
+  /** As `provider/model`. */
+  model: string;
+}
+
+/**
+ * Set one key of the owner's config, or of a trusted project's. Nothing is written when
+ * the result would not be read.
+ */
+export interface SetSetting {
+  /** A folder of the project, for `ConfigScope::Project`. */
+  cwd?: string | null;
+  /** As `ConfigSetting::key` has it, or one below that. */
+  key: string;
+  scope?: ConfigScope;
+  value: JsonValue;
+}
+
+/** Change what a project is called and how it is shown. What is left out stays as it is. */
+export interface SetWorkspace {
+  /** As for `icon`. */
+  color?: string | null;
+  /**
+   * Whether it and its sessions are left out of the lists, which ends when a session is
+   * started there.
+   */
+  hidden?: boolean | null;
+  /** At most 40 letters, digits, `.`, and `-`. An empty one goes back to the default. */
+  icon?: string | null;
+  /** At most 80 characters. An empty one goes back to the name of the folder. */
+  name?: string | null;
+  /** As `Workspace::root` has it. */
+  root: string;
+}
+
+export interface Settings {
+  settings: ConfigSetting[];
+  /**
+   * What stopped the config of the folder from being read. The owner's own is what is
+   * listed then.
+   */
+  warnings?: Warning[];
+}
+
+/** Where the session goes on. */
+export interface Settled {
+  /** The session that took its place. Nothing when it stays. */
+  moved?: Moved | null;
+  /** What to tell the person: which worktree it got, or why it got none. */
+  note?: string | null;
+}
+
+/** The environment variable that holds it. */
+export interface SetupKeyEnv {
+  env: string;
+}
+
+/** The key itself, which is stored in the keychain. */
+export interface SetupKeyGiven {
+  given: string;
+}
+
+/** Where the key of a provider that is being set up comes from. */
+export type SetupKey =
+  | "none"
+  | SetupKeyEnv
+  | SetupKeyGiven;
+
+/**
+ * Hex-encoded sha256. A stored hash must keep verifying, so this is only ever
+ * derived from the bytes themselves.
+ */
+export type Sha256Hex = string;
+
+/** One of the things there is to read of a row. */
+export type Sheet =
+  /** What it is, in words. */
+  | "details"
+  /** The records it was read from, as `PagePart::Record`s. */
+  | "records"
+  /** The request that went to the model for it. */
+  | "request"
+  /** The body of that request, exactly as it was sent. */
+  | "request_body"
+  /** What a reviewer was sent about it. */
+  | "review"
+  /** The same, exactly as it is kept. */
+  | "review_body"
+  /** What has the whole page once the row is opened, when that is more than its details. */
+  | "whole"
+  | NewerWord;
+
+/** The command that started, which its `shell.*` events name. */
+export interface ShellStarted {
+  shell_id: CallId;
+}
+
+/** Show a page, and answer once the person has closed it. */
+export interface ShowPage {
+  content: ShownContent;
+  /** Whether the command goes on while the page is up, and takes an `ActOnPage`. */
+  open?: boolean;
+  /** What `ReadDetail` names it by while it is open. */
+  page_id: number;
+  title: string;
+}
+
+/** How a session is shown in an app. */
+export type Shown =
+  /** Its owner is there. */
+  | "surface"
+  /** Nobody is said to be there, as for an answer from a notification. */
+  | "preview"
+  | NewerWord;
+
+export interface ShownContentText {
+  type: "text";
+  text: string;
+}
+
+export interface ShownContentParts {
+  type: "parts";
+  parts: PagePart[];
+}
+
+export interface ShownContentTable {
+  type: "table";
+  columns: string[];
+  rows: ShownRow[];
+}
+
+export interface ShownContentBrowser {
+  type: "browser";
+  browser: Browser;
+}
+
+/** What a page holds, as `PageContent` does. */
+export type ShownContent =
+  | ShownContentText
+  | ShownContentParts
+  | ShownContentTable
+  | ShownContentBrowser;
+
+/** One row of a table page. */
+export interface ShownRow {
+  cells: string[];
+  /** Whether `ReadDetail` has something for it. */
+  has_detail?: boolean;
+}
+
+export interface SkillBlock {
+  name: string;
+}
+
+/** A stored session that could not be read. */
+export interface Skipped {
+  id: SessionId;
+  why: string;
+}
+
+/** The answer to `RunSlash`. */
+export interface SlashEnded {
+  /**
+   * Whether it said that it did what was asked of it, which it says when nothing else
+   * shows that it did.
+   */
+  done?: boolean;
+  outcome: SlashOutcome;
+}
+
+/** How a slash command ended, when it did not fail. */
+export type SlashOutcome =
+  | "done"
+  /** It was cancelled, and changed nothing. */
+  | "cancelled"
+  | NewerWord;
+
+/** One slash command, with what a surface needs before it runs it. */
+export interface SlashState {
+  /** The other spellings it answers to. */
+  aliases?: string[];
+  /** Whether `CancelSlash` stops it. */
+  cancellable: boolean;
+  /** What it does in full, for `/help <name>`. */
+  details?: string;
+  /** Whether the typed line is shown in the conversation. */
+  echoed: boolean;
+  /** What kind of command it is, when it is not an ordinary one. */
+  kind?: string | null;
+  /** The name, without the slash. */
+  name: string;
+  /** What it adds to `/help` besides itself. */
+  section?: HelpSection | null;
+  /** The subcommands it takes, each documented like a command of its own. */
+  subcommands?: CommandDoc[];
+  /** One line, for the listing. */
+  summary: string;
+  /** What it is for, which is where `/help` lists it. */
+  topic?: HelpTopic | null;
+  /** The arguments it takes, without the name: `[session-id]`. */
+  usage?: string;
+}
+
+/** How much one session, with everything below it, may spend. */
+export interface SpendLimits {
+  /** Millionths of a US dollar. */
+  cost_micros?: number | null;
+  /** Model requests. */
+  requests?: number | null;
+  /** Input and output tokens together. */
+  tokens?: number | null;
+}
+
+/**
+ * What requests cost, by what it went on.
+ *
+ * Every amount is in trillionths of a US dollar (`COST_UNITS_PER_USD`), which add up
+ * exactly.
+ *
+ * `COST_UNITS_PER_USD`: crate::COST_UNITS_PER_USD
+ */
+export interface SpendingCost {
+  /** The input that the provider read from its cache. */
+  cache_reads: number;
+  /** The input that the provider wrote into its cache. */
+  cache_writes: number;
+  /** What a provider that names its own charge took, without saying what it went on. */
+  charged?: number;
+  /** The input that no cache had part in. */
+  input: number;
+  output: number;
+  /**
+   * What the cached input would have cost at the plain input price, less what it did.
+   * Below zero where writing to the cache cost more than reading it saved.
+   */
+  saved: number;
+}
+
+/** What one session used of one model, for one message and one purpose. */
+export interface SpendingEntry {
+  /** Absent when the model has no known price. A price of zero is a known one. */
+  cost?: SpendingCost | null;
+  /** What of all this is an estimate. */
+  estimated?: Estimated;
+  /**
+   * The message of the person that the work was for, in the session the report is
+   * about. For an agent it is the one that the agent was working for. Absent for a
+   * request made before the first one.
+   */
+  message?: MsgId | null;
+  /** As `provider/model`. */
+  model: string;
+  /**
+   * What a request beside the conversation was for, such as `review` or `compaction`.
+   * Absent for the conversation itself.
+   */
+  purpose?: string | null;
+  /** How many were sent. The retries of one are not counted. */
+  requests: number;
+  /** The session that asked. */
+  session: SessionId;
+  /** What they used together. */
+  usage: Usage;
+}
+
+/** One limit, and how much of it is used. */
+export interface SpendingLimit {
+  kind: SpendingLimitKind;
+  limit: number;
+  /** The session it is on. */
+  session: SessionId;
+  /**
+   * In the unit of `kind`, as `limit` is. Absent when it is not known, as the cost is
+   * with a model that has no known price.
+   */
+  used?: number | null;
+}
+
+/** What a limit counts. */
+export type SpendingLimitKind =
+  | "requests"
+  /** Trillionths of a US dollar. */
+  | "cost"
+  /** Input and output tokens together. */
+  | "tokens"
+  /** The turns of the session alone. Every other kind counts what is below it too. */
+  | "turns"
+  | NewerWord;
+
+/** A message of the person's that the session worked for. */
+export interface SpendingMessage {
+  id: MsgId;
+  /** What they typed, or the beginning of it when it is long. */
+  text: string;
+}
+
+/** What a session and everything below it spent so far. */
+export interface SpendingReport {
+  entries: SpendingEntry[];
+  limits: SpendingLimit[];
+  /** The messages that the entries name, in the order they were sent. */
+  messages: SpendingMessage[];
+  /**
+   * The session the report is about, then each one below it after the one that started
+   * it.
+   */
+  sessions: SpendingSession[];
+  /** The models without a known price, as `provider/model`. */
+  unpriced_models?: string[];
+  /** The sessions whose logs could not be read, so what they used is not in here. */
+  unreadable?: SessionId[];
+}
+
+/** A session that the report counts. */
+export interface SpendingSession {
+  /** The session that started it. Absent for the one the report is about. */
+  above?: SessionId | null;
+  id: SessionId;
+  /**
+   * What listings call it. Empty for one that a plugin started without a name, and for
+   * the one the report is about.
+   */
+  label?: string;
+  /** What it was first told to do. Empty for the one the report is about. */
+  task?: string;
+}
+
+/**
+ * The sums of a `SpendingReport`, which stay small in a long session. Amounts are in
+ * trillionths of a US dollar.
+ */
+export interface SpendingTotals {
+  /**
+   * What the session and everything below it cost. Absent before the first request, with
+   * a model that has no known price, and when a log could not be read.
+   */
+  cost?: number | null;
+  /** The cost limit of the session itself. */
+  cost_limit?: number | null;
+  /**
+   * What each message of the person's cost, with everything the agents did for it. One
+   * whose cost is not known is left out, as all are when a log could not be read.
+   */
+  messages?: { [key: string]: number };
+}
+
+/** What the session and everything below it spent. */
+export interface Spent {
+  /** Absent when no plugin keeps count. */
+  report?: SpendingReport | null;
+}
+
+/** The sums of what the session and everything below it spent. */
+export interface SpentTotals {
+  /** Absent when no plugin keeps count. */
+  totals?: SpendingTotals | null;
+}
+
+/** A file the host holds for this client. */
+export interface StagedFile {
+  attachment_id: AttachmentId;
+  /** How large it is. */
+  bytes?: number;
+  /** Its media type, read from its first bytes. */
+  kind?: string;
+  /** The name as the session keeps it. */
+  name: string;
+  /** The hash of its bytes, in lower-case hex. */
+  sha256?: string;
+}
+
+/**
+ * How a session stands: whether its work is over, and whether anything is left in it.
+ *
+ * The default claims nothing, so a session that cannot say is never taken for one that
+ * is done.
+ */
+export interface Standing {
+  /**
+   * Finished, and also no job and no command of the owner's at work.
+   *
+   * The session does not see the slash commands that a surface or its host runs, so
+   * whoever acts on this has to know about those.
+   */
+  empty?: boolean;
+  /**
+   * No turn runs, no message is queued, no agent works, no wake is armed, and
+   * every agent's result has been read. A question that waits belongs to a turn or an
+   * agent, so a session with one is not finished. A job on its own does not count.
+   */
+  finished?: boolean;
+  /**
+   * The session has recorded something the owner did: a message, a command, an agent
+   * they started, a name, a reload, or a choice of model or permissions.
+   */
+  used?: boolean;
+}
+
+/** A session that is to be made. */
+export interface StartSession {
+  /** The folder it works in. */
+  cwd: string;
+  effort?: ReasoningEffort | null;
+  mode?: PermissionMode | null;
+  model?: string | null;
+  worktree?: WorktreeChoice;
+}
+
+/**
+ * What a surface shows around the conversation.
+ *
+ * The first one holds every group but `agents`, which follows as soon as they were
+ * read. After that a group is sent whole when anything in it changed, and a group that
+ * is absent has not changed.
+ */
+export interface State {
+  activity?: ActivityState | null;
+  agents?: AgentsState | null;
+  /** The slash commands `RunSlash` can run. */
+  commands?: SlashState[] | null;
+  display?: Presentation | null;
+  guard?: GuardState | null;
+  /** The ids of the background jobs that are running. */
+  jobs?: string[] | null;
+  model?: ModelState | null;
+  /** What decides the session's commands. Absent for a host that cannot say. */
+  permissions?: PermissionReport | null;
+  prompt?: PromptState | null;
+  session?: SessionState | null;
+  /** How many clients are a person's screen, this one included if it is. */
+  surfaces?: number | null;
+}
+
+/**
+ * Send a message into the turn that is running, or as a turn of its own when none
+ * can read it.
+ */
+export interface SteerInput {
+  /** As for `SendInput::attachments`. */
+  attachments?: AttachmentId[];
+  /** As for `SendInput::expand`. */
+  expand?: Range_of_uint[];
+  /** As for `SendInput::from`. */
+  from?: string | null;
+  /** As for `SendInput::send_id`. */
+  send_id?: QueueId | null;
+  text: string;
+  /** As for `SendInput::typed`. */
+  typed?: string | null;
+}
+
+/** Where a steered message went, and the turn that reads it. */
+export interface Steered {
+  delivery: DeliveryKind;
+  turn_id: TurnId;
+}
+
+/**
+ * What a stop was for, which is what a host decides by: `servo run` maps it to an
+ * exit code. An open string like `ErrorKind`, so a new kind does not break a
+ * stored log or a host that has not heard of it.
+ */
+export type StopKind = string;
+
+/** End a session that runs, whether or not this app has it open. */
+export interface StopSession {
+  id: SessionId;
+}
+
+export interface StoppedBy {
+  /** How a person can go on, in the plugin's own words. */
+  hint?: string | null;
+  /** What the stop was for, when whoever made it said. */
+  kind?: StopKind | null;
+  plugin: string;
+  reason: string;
+}
+
+/** One row of a `StorageReport`. */
+export interface StoragePart {
+  /** The space it takes, or `None` when that could not be read. */
+  bytes?: number | null;
+  /** What it is called. */
+  name: string;
+  /** What there is to say about it, such as how many sessions have some. Often empty. */
+  note: string;
+}
+
+/** What stored sessions take on disk. */
+export interface StorageReport {
+  /** The largest sessions, the largest first. */
+  largest?: StoredSize[];
+  /** The most they may take, when there is a limit. */
+  limit?: number | null;
+  /** The memory that the running parts of the host use now, which is not on the disk. */
+  memory?: StoragePart[];
+  /** What the next cleanup removes, or why it removes nothing, in a sentence. */
+  next: string;
+  /** What the host keeps that the limit does not count. */
+  outside?: StoragePart[];
+  /** What the total is made of, in the order to show it. */
+  parts?: StoragePart[];
+  /** The bytes all stored sessions take. */
+  total: number;
+}
+
+/** Why something of a session stays. */
+export interface StoredProblem {
+  id: SessionId;
+  /** What went wrong, or the work that it holds. */
+  why: string;
+}
+
+/** A request read back from the log. */
+export interface StoredRequest {
+  /** The body, absent when it could not be verified. */
+  body?: string | null;
+  /** What to do about that. */
+  hint?: string | null;
+  /** Why it could not be verified. */
+  reason?: string | null;
+  /** The `seq` of its `model.request` event. */
+  seq: number;
+  /** Whether `body` is, byte for byte, what was sent. */
+  verified: boolean;
+}
+
+/** Which stored session a command asks for. */
+export interface StoredSession {
+  /**
+   * Its id, or a prefix long enough to name it alone, resolved where the
+   * surface runs.
+   */
+  id: string;
+}
+
+/** What one session takes, with its agents. */
+export interface StoredSize {
+  /** All it takes. */
+  bytes: number;
+  /** The session. */
+  id: SessionId;
+  /** Whether the person keeps it. */
+  kept: boolean;
+  /** When it was last used, as RFC 3339. */
+  last_used: string;
+  /** The part of that which trimming it would remove, were it neither open nor kept. */
+  removable: number;
+  /** What it is called, when it has a title. */
+  title?: string | null;
+}
+
+/** A committed or transient event, in the order the session wrote it. */
+export interface StreamItemEvent {
+  type: "event";
+  /**
+   * The event itself. Boxed because an event is mostly payload: a stream
+   * carries hundreds of them and they are read one at a time.
+   */
+  event: Event;
+  /**
+   * When the session handed this to the stream, in microseconds since the
+   * Unix epoch, or `None` for one read back out of the log.
+   *
+   * A surface measures arrival to render from this, so an event that
+   * waited in a queue is timed with the wait in it. An event replayed from
+   * the log never waited anywhere, and a surface that timed one as if it
+   * had would report a number about the replay rather than the session.
+   * The wall clock can step backwards, so a reader treats a wait that
+   * comes out negative as zero.
+   */
+  queued_at_unix_us?: number | null;
+}
+
+/**
+ * The reader fell behind and this many transient events were dropped.
+ *
+ * Only events that are not in the log can be dropped: a committed event a
+ * subscriber missed is replayed from the log rather than skipped, so a
+ * frontend that reconnects with `subscribe` and
+ * a `since` loses nothing it could have recorded.
+ */
+export interface StreamItemLagged {
+  type: "lagged";
+  /** How many events never reached the reader. */
+  dropped: number;
+}
+
+/** One item from a `SessionHandle`'s event stream. */
+export type StreamItem =
+  | StreamItemEvent
+  | StreamItemLagged;
+
+/** The parameters of `METHOD_UI_SUBMIT`. */
+export interface SubmitParams {
+  session_id: SessionId;
+  text: string;
+}
+
+/**
+ * What a line sent while a turn is running does: join that turn, or wait for the
+ * next one.
+ *
+ * The surface's one setting for it. `Steer` is the default because a person who
+ * types over a running turn is usually correcting it, and the words are worth
+ * more to the model before the turn is over than after.
+ */
+export type SubmitWhileRunning =
+  /** Deliver it to the running turn (`SessionHandle::steer`). */
+  | "steer"
+  /** Hold it for the next turn (`SessionHandle::send`). */
+  | "queue"
+  | NewerWord;
+
+/** A session that is already stored. */
+export interface SwitchToStored extends StoredSession {
+  type: "stored";
+}
+
+/** A session that does not exist yet. */
+export interface SwitchToNew extends NewSession {
+  type: "new";
+}
+
+/**
+ * The session a slash command asks the surface to show next.
+ *
+ * It names the session rather than carrying one, so a command asks the same way
+ * whether the sessions are opened in its own process or by another.
+ */
+export type SwitchTo =
+  | SwitchToStored
+  | SwitchToNew;
+
+/** The session `FrontendServices::switch_to` opened. */
+export interface Switched {
+  /** Where it works, when the session says. */
+  cwd?: string | null;
+  id: SessionId;
+}
+
+/** The role an endpoint gives the instructions at the head of a request. */
+export type SystemRole =
+  /** The role every OpenAI-compatible endpoint accepts. */
+  | "system"
+  /** The role newer OpenAI models want in its place. */
+  | "developer"
+  | NewerWord;
+
+/** Take back a message nobody has read yet. */
+export interface TakeQueued {
+  queue_id: QueueId;
+}
+
+/** A message that was taken back, as it was typed. */
+export interface Taken {
+  /** Its files, held for this client so that sending it again uploads nothing. */
+  attachments?: StagedFile[];
+  /** Where in `text` its names are, as they were sent. */
+  expand?: Range_of_uint[];
+  text: string;
+}
+
+/** Ask a configured provider for its models, for free. */
+export interface TestProvider {
+  name: string;
+}
+
+/** Answer text, as one block of an assistant message. */
+export interface TextBlock {
+  /** Provider metadata for this text, returned untouched. */
+  opaque?: ProviderOpaque | null;
+  text: string;
+}
+
+/** How much of a thought the terminal surface shows while the model has it. */
+export type ThinkingVerbosity =
+  /** The start of its newest line, on one row. */
+  | "line"
+  /** All of it as it arrives, in a block of limited height. */
+  | "block"
+  | NewerWord;
+
+export interface ThoughtBlock {
+  markdown: string;
+  tokens?: number | null;
+  /**
+   * How long the model thought. Of several thoughts in one reply, the first has the time
+   * of all.
+   */
+  took_ms?: number | null;
+}
+
+/**
+ * A tool call the assistant made, with its arguments unparsed on purpose: a
+ * parse failure is reported back to the model instead of failing the turn.
+ */
+export interface ToolCall {
+  arguments_raw: string;
+  call_id: CallId;
+  name: string;
+  /** Provider metadata attached to this call, returned untouched. */
+  opaque?: ProviderOpaque | null;
+}
+
+/**
+ * One fragment of a streamed tool call. Providers send the name and arguments
+ * as deltas, so every field but the index is optional.
+ */
+export interface ToolCallDelta {
+  arguments?: string | null;
+  id?: CallId | null;
+  index: number;
+  name?: string | null;
+}
+
+/** A tool offered to the model, in the shape the Chat Completions wire uses. */
+export interface ToolDefinition {
+  function: FunctionDefinition;
+  type: ToolKind;
+}
+
+export type ToolKind =
+  | "function"
+  | NewerWord;
+
+/**
+ * How much of a session's working the terminal surface shows.
+ *
+ * `Full` draws every block on its own. `Condensed` folds contiguous pure
+ * thinking and running commands into one summary row, leaving the newest
+ * action on screen until the next one arrives.
+ */
+export type TranscriptVerbosity =
+  /** Every block is drawn on its own, as it always has been. */
+  | "full"
+  /** Contiguous thinking and command work folds into a summary row. */
+  | "condensed"
+  | NewerWord;
+
+/** What trimming removed, or would. */
+export interface TrimReport {
+  /**
+   * The sessions that are deleted whole, with their conversations. That happens only when
+   * the person has set `session.storage.over_limit` to `delete` and trimming is not enough.
+   */
+  deleted?: TrimmedSession[];
+  /** Sessions something could not be removed from, and why. */
+  failed?: StoredProblem[];
+  /** The sessions something went from. */
+  freed?: TrimmedSession[];
+  /** Sessions that would be deleted, and stay because they hold work, with what it is. */
+  holding?: StoredProblem[];
+  /** The space all stored sessions take after it. */
+  total: number;
+}
+
+/** What to trim. The default is what the host does by itself. */
+export interface TrimRequest {
+  /**
+   * The sessions that a preview named as `TrimReport::deleted` and that the person has
+   * agreed to delete. No other is deleted whole.
+   */
+  delete?: SessionId[];
+  /** What to remove, by name, in place of what the person's settings list. */
+  kinds?: string[];
+  /**
+   * Trim the sessions unused for this many days, whatever the settings say about
+   * age and size.
+   */
+  older_than_days?: number | null;
+  /** Remove nothing, and answer what would go. */
+  preview?: boolean;
+  /** Trim this session and its agents, and no other, however recent it is. */
+  session?: SessionId | null;
+}
+
+/** The files of one kind that went. */
+export interface TrimmedKind {
+  bytes: number;
+  /** Such as `outputs`, or what a session that is deleted whole is called. */
+  kind: string;
+}
+
+/** What went from one session and its agents. */
+export interface TrimmedSession {
+  /** The session. */
+  id: SessionId;
+  /** The space that was freed, by kind. */
+  kinds: TrimmedKind[];
+  /** What it is called, when it has a title. */
+  title?: string | null;
+}
+
+/** Whether the owner trusts a project as they were shown it. */
+export interface TrustAnswer {
+  accept: boolean;
+  /** The `TrustNeed::digest` that was asked about. With another one it is asked again. */
+  digest: string;
+}
+
+/** The project that the owner is asked to trust. */
+export interface TrustNeed {
+  /** What names all of it as it is now. */
+  digest: string;
+  /** The files that trust covers, from the root. */
+  files: string[];
+  /** The keys of its config that need trust. */
+  keys: string[];
+  /**
+   * Whether the session is opened without the project's config when the owner declines, as
+   * their config says. Otherwise it is not opened.
+   */
+  opens_without: boolean;
+  root: string;
+  /** Why one that seems trusted is not, such as a worktree with other files. */
+  why?: string | null;
+}
+
+/** How a turn ended. What it said is in its events. */
+export interface TurnEnd {
+  reason: TurnReason;
+  stopped_by?: StoppedBy | null;
+  turn_id: TurnId;
+}
+
+/** How a turn ended. */
+export interface TurnEndBlock {
+  /** The tokens of all its requests together. */
+  input_tokens?: number;
+  /** The messages that it read. What they cost is in the session's spending. */
+  messages?: MsgId[];
+  output_tokens?: number;
+  reason: TurnReason;
+  /** The plugin that ended it. */
+  stopped_by?: StoppedBy | null;
+  took_ms?: number | null;
+}
+
+/** Identifies a turn: one user message plus every model round it causes. */
+export type TurnId = string;
+
+/** Why a turn ended. */
+export type TurnReason =
+  | "completed"
+  | "interrupted"
+  | "error"
+  /** A plugin returned `Stop` from a hook. */
+  | "stopped"
+  | NewerWord;
+
+/**
+ * One message that waited when the session was last open, and that nobody has sent
+ * since.
+ *
+ * It stays until a person sends it, takes it back, or drops it: a session that is opened
+ * again starts nothing by itself.
+ */
+export interface UnsentInput {
+  /** The names of the files attached to it. */
+  attachments?: string[];
+  /** Where in `text` are the names that are read when it is sent, in bytes. */
+  expand?: Range_of_uint[];
+  /** The same files in the same order, with what each one is. */
+  files?: QueuedFile[];
+  id: QueueId;
+  /** What it says, redacted, as for `QueuedInput::text`. */
+  text: string;
+}
+
+/** Take one key out of the config, as `SetSetting` sets it. */
+export interface UnsetSetting {
+  cwd?: string | null;
+  key: string;
+  scope?: ConfigScope;
+}
+
+/** Why a session cannot use a model. */
+export type Unusable =
+  /** It cannot call tools, and Servo does everything through one. */
+  | "no_tools"
+  /** The conversation is longer than its window. */
+  | "window_too_small"
+  | NewerWord;
+
+/**
+ * Token counts reported by the provider.
+ *
+ * `input_tokens` is the whole prompt, whether or not any of it came from or went
+ * into the provider's prompt cache: `cached_tokens` and `cache_write_tokens` say
+ * how much of it did, and are part of it rather than added to it.
+ */
+export interface Usage {
+  /** Input tokens the provider wrote into its prompt cache, when it says. */
+  cache_write_tokens?: number | null;
+  /** Input tokens the provider read from its prompt cache, when it says. */
+  cached_tokens?: number | null;
+  /**
+   * What the provider says it charged for the reply, in billionths of a US
+   * dollar, when it says. It is the cost, whatever the token counts come to.
+   */
+  charged_nano_usd?: number | null;
+  input_tokens: number;
+  /**
+   * All output tokens the provider reports, including any of them spent
+   * reasoning or writing tool arguments.
+   */
+  output_tokens: number;
+  /** Output tokens spent reasoning, when the provider reports the split. */
+  reasoning_tokens?: number | null;
+}
+
+/** What sessions used, their agents included. */
+export interface UsageReport {
+  /** How many deleted sessions are counted beside them, from what was kept of each. */
+  deleted: number;
+  /** By day, the earliest first, and then by model. */
+  rows?: UsageRow[];
+  /** How many sessions were read. */
+  sessions: number;
+  /**
+   * How many sessions were left out because their folder is gone, so that nobody can tell
+   * which project they are of.
+   */
+  unplaced: number;
+  /** The sessions whose log could not be read, which count for nothing. */
+  unread?: Skipped[];
+}
+
+/** What was used of one model on one day. */
+export interface UsageRow {
+  /**
+   * What that cost, in trillionths of a US dollar
+   * (`COST_UNITS_PER_USD`). Absent when the model has no
+   * known price.
+   */
+  cost?: number | null;
+  /** A day of UTC, as `YYYY-MM-DD`. */
+  day: string;
+  /** What of all this is an estimate. */
+  estimated: Estimated;
+  /** As `provider/model`. */
+  model: string;
+  /** How many requests were sent. A permission review is none, though what it used counts. */
+  requests: number;
+  /** The turns that asked it for something that day. */
+  turns: number;
+  usage: Usage;
+}
+
+/** The message of a `BlockKind::User`. */
+export interface UserBlock {
+  /** The agents that it names. */
+  agents?: string[];
+  attachments?: AttachedFile[];
+  /** The files that the message names, in the order it names them. */
+  files?: NamedFile[];
+  /** What they wrote, without what the session added to it. */
+  message: string;
+  msg_id?: MsgId | null;
+  /** What it was called while it waited. */
+  queue_id?: QueueId | null;
+  /** The skills that it loaded, by name. */
+  skills?: string[];
+  /** Whether a turn that was running already read it. */
+  steered?: boolean;
+}
+
+/** The conversation at one moment. */
+export interface ViewMoment {
+  blocks: Block[];
+  /** Whether there are blocks after these. */
+  newer?: boolean;
+  /** Whether there are blocks before these. */
+  older?: boolean;
+  /** The `seq` of the last event in the log. */
+  position: number;
+  queue?: QueuedInput[];
+  /** Those that wait for a person to send them. */
+  unsent?: UnsentInput[];
+}
+
+/**
+ * Give the conversation as [blocks](crate::view), and every change to it from there on. It is
+ * apart from `Open`, which gives the events that they are made from: a client asks for the
+ * one or the other. `ReadBlocks` reads the blocks that are not in the answer.
+ */
+export interface ViewOpen {
+  /** About how many of the newest blocks, or `VIEW_LIMIT`. */
+  limit?: number | null;
+}
+
+/** The messages that wait. None of them is a block until a turn reads it. */
+export interface ViewQueue {
+  queue?: QueuedInput[];
+  /** Those that wait for a person to send them. */
+  unsent?: UnsentInput[];
+}
+
+/**
+ * A block is not part of the conversation after all, such as a reply that is asked for
+ * again.
+ */
+export interface ViewRemoved {
+  id: BlockId;
+}
+
+/** More of a block that is still being written: `add` goes at the end of `part`. */
+export interface ViewText {
+  add: string;
+  id: BlockId;
+  part: BlockPart;
+}
+
+/**
+ * What caused the harness to activate an agent turn by itself.
+ *
+ * A developer message carries the instruction the model receives; this names
+ * the event for the transcript, which says why the harness spoke without
+ * repeating the model-facing prompt.
+ */
+export interface WakeTrigger {
+}
+
+/** The parameters of `METHOD_SESSION_WARN` and `METHOD_UI_WARN`. */
+export interface WarnParams {
+  /** A specific way to resolve the warning. */
+  hint: string;
+  message: string;
+  session_id: SessionId;
+}
+
+/**
+ * Something a person should look twice at, and a specific way to resolve it.
+ *
+ * Every warning carries both parts: what happened, and what to do about it.
+ * The message never stands alone, so a surface cannot show a warning without
+ * also showing its hint.
+ */
+export interface Warning {
+  /** A specific way to resolve it. */
+  hint: string;
+  /** What happened, in one line. */
+  message: string;
+}
+
+/** What to do about the warning that `Block::text` has. */
+export interface WarningBlock {
+  code?: string | null;
+  hint?: string | null;
+}
+
+/** Be told when files of a project change. Each of these takes the place of the last. */
+export interface WatchFiles {
+  /**
+   * The folders and files, as `ListFiles::path`, at most 200. None ends the watch. A
+   * folder changes when something in it is made, removed, or renamed.
+   */
+  paths: string[];
+  /** As `ListFiles::root`. */
+  root: string;
+}
+
+/**
+ * Be told of the sessions that run, from now on: the answer is those that do, and
+ * `SessionsChanged` follows each change.
+ */
+export interface WatchSessions {
+}
+
+/**
+ * The answer to `Hello`, whatever protocol the app speaks. When it is not this one,
+ * nothing else is answered.
+ */
+export interface Welcome {
+  /** The folder of Servo's files on the machine it runs on. */
+  home: string;
+  protocol: number;
+  /** The Servo version. */
+  version: string;
+}
+
+/** Why a queued message was not sent. */
+export type Withdrawal =
+  /** Somebody took it back, to edit it or to keep it. */
+  | "taken"
+  /** Somebody dropped it. */
+  | "dropped"
+  /** A hook refused it, or a skill it names could not be loaded. */
+  | "refused"
+  /** Its turn was interrupted before the message was sent. */
+  | "interrupted"
+  | NewerWord;
+
+/** A repository or a folder with what its owner calls it. */
+export interface Workspace {
+  /** The name of a color, as for `icon`. */
+  color?: string | null;
+  /** The name of an icon that an app has. One that it does not know is the default. */
+  icon?: string | null;
+  /** Whether the folder is gone. */
+  missing?: boolean;
+  /** What its owner calls it, or the name of the folder. */
+  name: string;
+  /** The main checkout of the repository, or the folder where there is none. */
+  root: string;
+  /**
+   * Whether the owner has trusted it. What has changed there since is still asked about
+   * when a session is opened.
+   */
+  trusted?: boolean;
+}
+
+/** The projects, the one that was last worked in first. */
+export interface Workspaces {
+  warnings?: Warning[];
+  workspaces: Workspace[];
+}
+
+/** Something about the projects changed, here or in another process: list them again. */
+export interface WorkspacesChanged {
+}
+
+/**
+ * Create a worktree branched from the directory's HEAD now and work there,
+ * under the given name or a random one.
+ */
+export interface WorktreeChoiceNew {
+  new: string | null;
+}
+
+/** Whether a new session works in a git worktree of its own. */
+export type WorktreeChoice =
+  | "auto"
+  | "off"
+  | WorktreeChoiceNew;
+
+/**
+ * Write the definition of this name in the owner's folder or a trusted project's. What the
+ * file says beyond these fields stays as it is.
+ */
+export interface WriteAgent {
+  /** A folder of the project, for `ConfigScope::Project`. */
+  cwd?: string | null;
+  description: string;
+  effort?: ReasoningEffort | null;
+  /** Of the file that this changes. Left out for a new one. */
+  hash?: Sha256Hex | null;
+  instructions: string;
+  limits?: SpendLimits;
+  model?: string | null;
+  name: string;
+  read_only?: boolean;
+  scope?: ConfigScope;
+  worktree?: boolean;
+}
+
+/** What an app asks `servo rpc`. */
+export interface AppCalls {
+  "agents.delete": { params: DeleteAgent; reply: EmptyResult };
+  "agents.list": { params: ListAgents; reply: DefinedAgents };
+  "agents.read": { params: ReadAgent; reply: AgentText };
+  "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "changelog": { params: ReadChangelog; reply: Changelog };
+  "config.list": { params: ListSettings; reply: Settings };
+  "config.set": { params: SetSetting; reply: ConfigChange };
+  "config.unset": { params: UnsetSetting; reply: ConfigChange };
+  "doctor": { params: RunDoctor; reply: DoctorReport };
+  "files.find": { params: FindFiles; reply: FoundFiles };
+  "files.list": { params: ListFiles; reply: FileList };
+  "files.read": { params: ReadFile; reply: FileContent };
+  "files.watch": { params: WatchFiles; reply: EmptyResult };
+  "folders.list": { params: ListFolders; reply: FolderList };
+  "folders.open": { params: OpenFolder; reply: FolderRoot };
+  "hello": { params: Hello; reply: Welcome };
+  "models.list": { params: ListModels; reply: ModelOffers };
+  "models.set_default": { params: SetDefaultModel; reply: DefaultModelSet };
+  "prompts.add": { params: AddPrompt; reply: EmptyResult };
+  "prompts.list": { params: ListPrompts; reply: Prompts };
+  "providers.add": { params: AddProvider; reply: ProviderAdded };
+  "providers.check": { params: CheckProvider; reply: ProviderChecked };
+  "providers.list": { params: ListProviders; reply: ProviderList };
+  "providers.presets": { params: ListChoices; reply: ProviderChoices };
+  "providers.remove": { params: RemoveProvider; reply: ProviderRemoved };
+  "providers.test": { params: TestProvider; reply: ProviderTested };
+  "sessions.close": { params: CloseSession; reply: EmptyResult };
+  "sessions.list": { params: ListSessions; reply: SessionList };
+  "sessions.open": { params: OpenSession; reply: Opening };
+  "sessions.read": { params: ReadSession; reply: BlockPage };
+  "sessions.stop": { params: StopSession; reply: EmptyResult };
+  "sessions.watch": { params: WatchSessions; reply: RunningSessions };
+  "storage": { params: ReadStorage; reply: StorageReport };
+  "storage.trim": { params: TrimRequest; reply: TrimReport };
+  "usage": { params: ReadUsage; reply: UsageReport };
+  "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
+  "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
+  "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
+}
+
+/** What an app tells `servo rpc`. */
+export interface AppNotifications {
+  "bye": Bye;
+  "piece": Piece;
+}
+
+/** What `servo rpc` tells an app. */
+export interface ServoNotifications {
+  "files.changed": FilesChanged;
+  "piece": Piece;
+  "sessions.changed": SessionsChanged;
+  "sessions.ended": SessionEnded;
+  "sessions.moved": SessionMoved;
+  "workspaces.changed": WorkspacesChanged;
+}
+
+/** What an app asks a session. Sent as `session.<method>` with {@link InSession}. */
+export interface SessionCalls {
+  "answer": { params: Answer; reply: EmptyResult };
+  "apply": { params: Apply; reply: ConfigApplied };
+  "aside.close": { params: CloseAside; reply: EmptyResult };
+  "attachment": { params: Attach; reply: StagedFile };
+  "attachment.release": { params: ReleaseAttachment; reply: EmptyResult };
+  "blob.read": { params: ReadBlob; reply: BlobPart };
+  "changes": { params: ReadChanges; reply: ChangeSet };
+  "changes.file": { params: ReadFileChanges; reply: FileDiff };
+  "changes.views": { params: ReadChangeViews; reply: ChangeViews };
+  "complete": { params: Complete; reply: Completions };
+  "context.use": { params: ReadContextUse; reply: ContextUse };
+  "data": { params: ReadData; reply: Data };
+  "history": { params: History; reply: HistoryPage };
+  "interrupt": { params: Interrupt; reply: EmptyResult };
+  "open": { params: Open; reply: Moment };
+  "output.read": { params: ReadOutput; reply: OutputPart };
+  "page.act": { params: ActOnPage; reply: EmptyResult };
+  "page.detail": { params: ReadDetail; reply: DetailText };
+  "page.find": { params: FindInPage; reply: FoundRows };
+  "page.preview": { params: PreviewAnswer; reply: DetailText };
+  "permissions.check": { params: CheckPermissions; reply: PermissionCheck };
+  "place": { params: Place; reply: Settled };
+  "queue.drop": { params: DropQueued; reply: EmptyResult };
+  "queue.send": { params: SendUnsent; reply: Sent };
+  "queue.take": { params: TakeQueued; reply: Taken };
+  "reload": { params: Reload; reply: ReloadReport };
+  "send": { params: SendInput; reply: Sent };
+  "session.models": { params: ReadModels; reply: ModelOffers };
+  "session.take": { params: ForkTake; reply: EmptyResult };
+  "set": { params: Set; reply: EmptyResult };
+  "shell": { params: RunShell; reply: ShellStarted };
+  "slash.cancel": { params: CancelSlash; reply: EmptyResult };
+  "slash.run": { params: RunSlash; reply: SlashEnded };
+  "spending": { params: ReadSpending; reply: Spent };
+  "spending.totals": { params: ReadSpendingTotals; reply: SpentTotals };
+  "steer": { params: SteerInput; reply: Steered };
+  "view.history": { params: ReadBlocks; reply: BlockPage };
+  "view.open": { params: ViewOpen; reply: ViewMoment };
+}
+
+/** What an app asks about an agent of a session. Sent as `session.<method>` with {@link InSession}. */
+export interface AgentCalls {
+  "history": { params: ForAgent<History>; reply: HistoryPage };
+  "interrupt": { params: ForAgent<Interrupt>; reply: AgentInfo };
+  "open": { params: ForAgent<Open>; reply: Moment };
+  "send": { params: ForAgent<SendInput>; reply: AgentTold };
+  "steer": { params: ForAgent<SteerInput>; reply: AgentTold };
+}
+
+/** What a session tells an app. Sent as `session.<method>` with {@link InSession}. */
+export interface SessionNotifications {
+  "agent.closed": AgentClosed;
+  "event": StreamItem;
+  "state": State;
+  "ui.aside": Aside;
+  "ui.fill": FillPrompt;
+  "ui.page.say": SayOnPage;
+  "ui.page.show": ChangePage;
+  "ui.print": Print;
+  "ui.progress": Progress;
+  "ui.submit": SubmitParams;
+  "ui.warn": WarnParams;
+  "view.block": Block;
+  "view.queue": ViewQueue;
+  "view.removed": ViewRemoved;
+  "view.text": ViewText;
+}
+
+/** What a session tells about an agent. Sent as `session.<method>` with {@link InSession}. */
+export interface AgentNotifications {
+  "event": ForAgent<StreamItem>;
+}
+
+/** What a session asks an app. Sent as `session.<method>` with {@link InSession}. */
+export interface SessionQuestions {
+  "ui.ask": { params: AskParams; reply: AskResult };
+  "ui.model": { params: PickModel; reply: ModelPicked };
+  "ui.page": { params: ShowPage; reply: EmptyResult };
+  "ui.page.ask": { params: AskOnPage; reply: PageAnswered };
+  "ui.pick": { params: PickParams; reply: PickResult };
+  "ui.switch": { params: SwitchTo; reply: Switched };
+}

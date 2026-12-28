@@ -126,6 +126,18 @@ pub(crate) struct Unsettled {
     pub(crate) argv: Vec<String>,
 }
 
+/// One place on a line where a command only its own model line may use was named.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelOnlyPlace {
+    pub(crate) name: String,
+    /// The words after the program name; `None` is a word known only when the line runs.
+    pub(crate) argv: Vec<Option<String>>,
+    /// Whether every word of `argv` is known.
+    pub(crate) all_known: bool,
+    /// Whether an invocation already used this place.
+    pub(crate) used: bool,
+}
+
 /// What came of examining a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Examined {
@@ -142,6 +154,8 @@ pub(crate) struct Examined {
     /// Every command on the line, for a Servo command that is checked again when
     /// it is invoked.
     pub(crate) commands: Vec<Vec<Option<String>>>,
+    /// Places a command only its own model line may use was named.
+    pub(crate) model_only: Vec<ModelOnlyPlace>,
     /// The line runs `git` as a read-only command, which holds only with the
     /// settings that keep it from running a program the model can change.
     pub(crate) hardened_git: bool,
@@ -173,6 +187,7 @@ impl Examined {
             unsettled: Vec::new(),
             git_reads: Vec::new(),
             commands: Vec::new(),
+            model_only: Vec::new(),
             hardened_git: false,
             review: None,
             allowed: None,
@@ -263,6 +278,23 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
     let mut asked = HashSet::new();
     for command in &reading.commands {
         check.command(command, &reads, &mut asked, &mut examined);
+    }
+    if examined.unreadable.is_none() {
+        for command in &reading.commands {
+            let Some(hosted) = around.hosted.get(command.name()) else {
+                continue;
+            };
+            let argv: Vec<Option<String>> = command.argv().into_iter().skip(1).collect();
+            if hosted.model_only(&argv) {
+                let all_known = argv.iter().all(Option::is_some);
+                examined.model_only.push(ModelOnlyPlace {
+                    name: command.name().to_owned(),
+                    argv,
+                    all_known,
+                    used: false,
+                });
+            }
+        }
     }
     examined
         .items
