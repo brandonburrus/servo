@@ -282,7 +282,7 @@ settings of that pull request, and it can change them, stop, continue, and merge
 
   | Mark | Tone | Means |
   |---|---|---|
-  | `✗` | `ALERT` | A check failed, also while others run |
+  | `✕` | `ALERT` | A check failed, also while others run |
   | `◜◝◞◟` | `ACCENT` | Checks run and none has failed. It turns as [the readout's](../DESIGN.md#the-readout) does |
   | `✓` | `USER` | It is [ready](#ready), so never a draft |
   | `❝2` | `WARN` | Two review threads are open, whoever wrote them |
