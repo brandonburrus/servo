@@ -203,6 +203,8 @@ reqwest = { version = "0.12", default-features = false, features = [
 ] }
 # Scenario assertions match a tool result by pattern, which is how the spec
 # describes them. Already in the graph through `cargo deny`.
+# What `regex` itself looks for bytes with.
+memchr = "2"
 regex = "1"
 # `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
 sha2 = "0.11"
