@@ -89,7 +89,6 @@
   --landing-header-offset: var(--header-h);
   --tint: #e1e7ef;
   --edge: #c6d0dc;
-  --header: #e6ebf3;
   --sheet-shadow: 0 18px 40px -20px rgba(28, 36, 48, 0.28);
   --syntax-file: var(--steer);
 }
@@ -146,7 +145,6 @@
   --callout-archived-ink: #f0a35e;
   --tint: #28313d;
   --edge: #333d4a;
-  --header: #121821;
   --sheet-shadow: 0 22px 48px -24px rgba(0, 0, 0, 0.7);
   --syntax-file: #24adff;
 }
@@ -516,8 +514,20 @@ body:has(.docs-shell) .topography {
 
 .site-header {
   position: relative;
-  border-bottom: 1px solid var(--rule);
-  background: var(--header);
+  z-index: 1;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 88%, transparent);
+}
+
+/* The glass is its own layer: a backdrop-filter on the header itself would stop the
+   version menu inside it from blurring the page. */
+.site-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--surface-strong) 72%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  backdrop-filter: blur(20px) saturate(1.35);
 }
 
 .header-inner {
@@ -4252,7 +4262,7 @@ details[open] > summary .ft-icon--open {
   overflow-x: clip;
 }
 
-.header-root {
+.liquid-root--header {
   position: fixed;
   inset: 0 0 auto;
   z-index: 30;
@@ -4299,6 +4309,7 @@ details[open] > summary .ft-icon--open {
   pointer-events: none;
 }
 
+html.has-liquid-glass .site-header::before,
 html.has-liquid-glass .site-footer,
 html.has-liquid-glass .search-dialog,
 html.has-liquid-glass .area-card {
@@ -4316,10 +4327,15 @@ html.has-liquid-glass .area-card {
 html.has-liquid-glass .site-footer {
   position: relative;
   z-index: 1;
+}
+
+html.has-liquid-glass .site-header::before,
+html.has-liquid-glass .site-footer {
   -webkit-backdrop-filter: blur(8px) saturate(1.2);
   backdrop-filter: blur(8px) saturate(1.2);
 }
 
+html.has-liquid-glass .liquid-root--header .liquid-canvas,
 html.has-liquid-glass .liquid-root--footer .liquid-canvas {
   opacity: 0.65;
 }
@@ -4343,6 +4359,7 @@ html.has-liquid-glass .area-card {
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .site-header::before,
   .site-footer,
   .search-dialog,
   .glass-chrome,
@@ -4372,6 +4389,7 @@ html.has-liquid-glass .area-card {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .site-header::before,
   .site-footer,
   .search-dialog,
   .glass-chrome,
