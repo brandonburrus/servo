@@ -109,12 +109,21 @@ Every open feature, by priority, with deferred ones last:
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
 | [F193](roadmap/open/e10-release.md) | Releases without the owner's machine | P2 |  | `F75` |
+| [F198](roadmap/open/e05-plugins.md) | Remove `agent run` | P2 |  |  |
+| [F201](roadmap/open/e03-tui.md) | Title row branch stays current | P2 |  |  |
 | [F189](roadmap/open/e01-core.md) | Usage outlives its session | P2 | M10 | `F188`, `F23`, `F135` |
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
+| [F195](roadmap/open/e05-plugins.md) | User-level context files | P3 |  |  |
+| [F196](roadmap/open/e05-plugins.md) | Project `.mcp.json` interoperability | P3 |  |  |
+| [F197](roadmap/open/e05-plugins.md) | Agent help on first mention | P3 |  |  |
+| [F199](roadmap/open/e01-core.md) | Shared user config `~/.agents/servo.json` | P3 |  |  |
+| [F200](roadmap/open/e02-cli.md) | Home-relative paths in human-facing text | P3 |  |  |
+| [F202](roadmap/open/e03-tui.md) | Mac key symbols in the terminal | P3 |  |  |
+| [F203](roadmap/open/e03-tui.md) | Markdown highlighting in the prompt field | P3 |  |  |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M14 | `F95` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75`, `F95` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
@@ -164,11 +173,11 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [32](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [3](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [2](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
+| E1 | Core Agent Harness | [7](roadmap/open/e01-core.md) | [32](roadmap/delivered/e01-core.md) |
+| E2 | CLI | [4](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
+| E3 | TUI | [5](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [11](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [19](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [16](roadmap/open/e05-plugins.md) | [19](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |

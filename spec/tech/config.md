@@ -20,11 +20,14 @@ Config is loaded in layers. Each layer overrides the ones before it:
 
 | Order | Source | Notes |
 |---|---|---|
-| 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
-| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
-| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`, `SERVO_THEME` for `theme`) | See environment overrides below |
-| 4 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`, `-c theme` over `SERVO_THEME`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
-| 5 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always`, `--permissions all\|auto\|manual` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+| 1 (lowest) | Shared user config: `~/.agents/servo.json` | Planned (`S944`, [ADR-0126](../adr/0126-shared-user-config.md)). Optional and read from the user's home directory (`HOME`), not moved by `SERVO_HOME` or `SERVO_CONFIG`, and skipped with no home. Checked as a user layer and never written by Servo |
+| 2 | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
+| 3 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
+| 4 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` (and `SERVO_LOG_LEVEL` for `logging.level`, `SERVO_THEME` for `theme`) | See environment overrides below |
+| 5 | `-c <key>=<value>`, global and repeatable before the command | One invocation only: every config read in the process (the surface, a run, an in-process child, `/reload`) sees it, nothing writes it, and a command the session spawns does not inherit it. It is the person's command line, so it may set user-only keys and is not narrowed as a project is. A `SERVO_*` variable yields to a `-c` of the same key (`-c model.default` over `SERVO_MODEL`, `-c providers.<resolved>.base_url` over `SERVO_BASE_URL`, `-c providers.<resolved>.api_key_env`/`api_key_secret` over `SERVO_API_KEY_ENV`, `-c logging.level` over `SERVO_LOG_LEVEL`, `-c theme` over `SERVO_THEME`). It is checked as a user layer, and an error names `-c` as its source. Refused under `SERVO_BASH`. Key and value grammar as `servo config` below. |
+| 6 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL`, `--approve never\|always`, `--permissions all\|auto\|manual` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
+
+`~/.agents/servo.json` is read from the user's home directory only: `SERVO_CONFIG` and `SERVO_HOME` move the Servo home config file and leave this path where it is. The layer is merged key by key and named by provenance and errors like any other; a value of it counts as a user layer, never a project one, and no Servo command or slash command writes it. `servo config ls` lists only the user file Servo owns, and `--resolved` includes this layer.
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. A top-level `$schema` string is taken in every config layer for editors: Servo never reads it, no plugin is handed it, and a project's needs no trust (`S604`). The same strict dialect reads the dedicated keybinds file (`keybinds.json`, shipped; see Dedicated user files) and the user theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -948,9 +951,13 @@ Future domains, owned by existing roadmap slices, are:
   (integers of at least 1; the per-file read limits, defaults 3500 and 200),
   `context_files.rule_files`, and `context_files.instruction_files` (`F48`; unknown
   keys are refused, `directories` replaces its default list, each directory is
-  scanned recursively, and a missing directory is not an error), and
-  external plugins declared directly with `command` and `args` (`F53`, deferred;
-  both are rejected).
+  scanned recursively, and a missing directory is not an error). The context files
+  plugin also reads the Servo home's `AGENTS.md` and `CONTEXT.md` as user-level
+  context files (planned: `S940`, [ADR-0125](../adr/0125-user-level-context-files.md)):
+  `AGENTS.md` over `CONTEXT.md`, both ahead of the workspace root's files,
+  neither replaced by `context_files.files`, and no context file read outside the
+  workspace but these two. External plugins declared directly with `command` and
+  `args` (`F53`, deferred; both are rejected).
 - **Agent Plugins** (`F183`, planned): the user-only `packages.auto_update` (default `false`), `packages.min_age_days` (default 7),
   and `packages.overrides.<package>` ([Agent Plugins](agent-plugins.md#updates)).
 - **Updates**: the user-only `update.check`, on by default
