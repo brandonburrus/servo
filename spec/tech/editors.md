@@ -199,7 +199,7 @@ tell them from the owner's, and the program runs outside the sandbox.
 
 | Addition | For |
 |---|---|
-| [`mcp_servers`](rpc.md#sessions) in `sessions.open` | The editor's servers, for a new, a stored, and a running session |
+| [`mcp_servers`](rpc.md#about-sessions) in `sessions.open` | The editor's servers, for a new, a stored, and a running session |
 | An option of `sessions.stop` to end a session only when no other surface has it open | `session/close`. The host decides, so nobody can arrive in between |
 | An answer to `ask-user` that says nobody can answer it | An editor without forms |
 | Whether a slash command opens a page, a list, or another session | Which commands to offer |
