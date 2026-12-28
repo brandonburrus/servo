@@ -1,7 +1,7 @@
 //! Wire types for every boundary servo speaks across: the canonical transcript,
 //! the session event log, the provider seam, the dispatcher JSON-RPC protocol
-//! plugin commands arrive on, and the [`connection`] a surface in another process
-//! drives a session over.
+//! plugin commands arrive on, the [`connection`] a surface in another process
+//! drives a session over, and the [`rpc`] an app speaks with `servo rpc`.
 //!
 //! The types are MIT like the crate that holds them, so a plugin author can
 //! vendor them without inheriting the harness license (see
@@ -33,6 +33,8 @@ mod plugin_host;
 mod prompt;
 mod question;
 mod queue;
+#[cfg(feature = "plugin")]
+pub mod rpc;
 mod run;
 mod session;
 mod snapshot;
