@@ -65,6 +65,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing, through `gh`, sending one that cannot be reached as typed with a warning.
   - [x] **S314** — Treat fetched issue and PR text as untrusted data that cannot authorize actions.
   - [ ] **S882** — Sign in to GitHub from an app with read-only access and no `gh`, keep the sign-in in the keychain, and use it before `gh` for everything the plugin reads. Offer the sign-in and the pull request of each branch to an app, once `F157` is there ([ADR-0110](../../adr/0110-servo-signs-in-to-github.md)).
+  - [ ] **S977** — Read the open pull requests of a repository, and one with its checks, reviews, comments, and files, for an app, and write nothing ([spec](../../tech/github.md#one-pull-request)).
   - [x] **S813** — Complete a typed `#<number>` from the repository's issues and PRs, open before closed, through `gh` cached in memory, without holding up the field, and put the kind and whether it is closed on each row.
 - [ ] **F57 — Language-server integration (deferred)**
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
