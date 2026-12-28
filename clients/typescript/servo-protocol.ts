@@ -4554,6 +4554,8 @@ export type PageKey =
 /** What is being read, drawn exactly as given. */
 export interface PagePartText {
   type: "text";
+  /** The language that it is code in, such as `python`, for a surface that colors code. */
+  language?: string | null;
   /**
    * What the part is called, drawn at the right of its first line and again
    * at the top while it is scrolled through.
@@ -5515,6 +5517,8 @@ export interface QuestionLineField {
 /** Text exactly as it is, of any number of lines. */
 export interface QuestionLineText {
   type: "text";
+  /** The language that it is code in, such as `python`, for a surface that colors code. */
+  language?: string | null;
   text: string;
 }
 

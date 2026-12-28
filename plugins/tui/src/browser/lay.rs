@@ -11,10 +11,11 @@ use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PageAct, PagePart, Sheet};
 
-use crate::changed::Body;
+use crate::changed::{Body, MOST_COLORED};
+use crate::highlight::{self, Styled};
 use crate::list::{cells, fit, mid};
 use crate::markdown::{self, Chrome};
-use crate::pager::{UNKNOWN, one_line, spell, wrap};
+use crate::pager::{TAB, UNKNOWN, one_line, spell, wrap};
 
 /// The least a name has beside what it names, so that a short list of them does not
 /// stand closer than a long one.
@@ -101,13 +102,18 @@ pub(crate) struct Read {
     pub(super) parts: Vec<PagePart>,
     /// The changed lines of the files among them, by their place.
     bodies: HashMap<Vec<usize>, Arc<Body>>,
+    /// The lines of the code among them, by its place.
+    code: HashMap<Vec<usize>, Arc<Vec<Code>>>,
 }
+
+/// A line of code, and its colors where it has any.
+type Code = (String, Option<Vec<Styled>>);
 
 impl Read {
     pub(crate) fn of(parts: Vec<PagePart>) -> Self {
-        let mut bodies = HashMap::new();
-        let parts = ready(parts, &mut Vec::new(), &mut bodies);
-        Self { parts, bodies }
+        let mut read = Self::default();
+        read.parts = ready(parts, &mut Vec::new(), &mut read);
+        read
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -116,18 +122,15 @@ impl Read {
 }
 
 /// `parts` with everything a terminal would act on spelled out, and the files among them
-/// taken into `bodies`.
-fn ready(
-    parts: Vec<PagePart>,
-    path: &mut Vec<usize>,
-    bodies: &mut HashMap<Vec<usize>, Arc<Body>>,
-) -> Vec<PagePart> {
+/// taken into the bodies of `read`, and the code into its code.
+fn ready(parts: Vec<PagePart>, path: &mut Vec<usize>, read: &mut Read) -> Vec<PagePart> {
     let mut made = Vec::with_capacity(parts.len());
     for (at, part) in parts.into_iter().enumerate() {
         path.push(at);
         made.push(match part {
             PagePart::Diff { path: file, diff } => {
-                bodies.insert(path.clone(), Arc::new(Body::of(&file, diff)));
+                read.bodies
+                    .insert(path.clone(), Arc::new(Body::of(&file, diff)));
                 // The lines are in the body now.
                 let diff = FileDiff::Hunks { hunks: Vec::new() };
                 PagePart::Diff { path: file, diff }
@@ -145,13 +148,38 @@ fn ready(
                 size,
                 new,
                 open,
-                parts: ready(parts, path, bodies),
+                parts: ready(parts, path, read),
             },
+            PagePart::Text {
+                text,
+                marker,
+                language: Some(language),
+            } => {
+                read.code
+                    .insert(path.clone(), Arc::new(colored(&spell(&text), &language)));
+                // The text is in the code now.
+                spelled(PagePart::Text {
+                    text: String::new(),
+                    marker,
+                    language: Some(language),
+                })
+            }
             other => spelled(other),
         });
         path.pop();
     }
     made
+}
+
+/// The lines of `text`, with the colors of `language` unless it is too long to be read by them.
+fn colored(text: &str, language: &str) -> Vec<Code> {
+    let lines = text.lines().map(|line| line.replace('\t', TAB));
+    let lines: Vec<_> = lines.collect();
+    let colors = match lines.len() <= MOST_COLORED {
+        true => highlight::lines(markdown::syntaxes(), language, &lines),
+        false => vec![None; lines.len()],
+    };
+    lines.into_iter().zip(colors).collect()
 }
 
 /// Where a field stands.
@@ -230,11 +258,16 @@ impl Layout {
                 self.blank();
             }
             match part {
-                PagePart::Text { text, marker } => {
+                PagePart::Text { text, marker, .. } => {
                     if let Some(marker) = marker {
                         self.push(vec![(fit(marker, width), ink(Role::Dim))]);
                     }
-                    self.prose(text, width, ink(Role::Prose));
+                    path.push(at);
+                    match way.read.code.get(path) {
+                        Some(code) => self.code(code, width, way.chrome),
+                        None => self.prose(text, width, ink(Role::Prose)),
+                    }
+                    path.pop();
                 }
                 PagePart::Note { text } => self.prose(text, width, ink(Role::Faint)),
                 PagePart::Markdown { text } => self.markdown(text, width, way.chrome),
@@ -414,6 +447,42 @@ impl Layout {
     fn prose(&mut self, text: &str, width: usize, ink: Ink) {
         for line in wrap(text, width) {
             self.push(vec![(line, ink)]);
+        }
+    }
+
+    /// Code, broken where other text is, each line of it in its colors.
+    fn code(&mut self, code: &[Code], width: usize, chrome: Chrome) {
+        for (line, colors) in code {
+            let Some(colors) = colors else {
+                self.prose(line, width, ink(Role::Prose));
+                continue;
+            };
+            let spans = markdown::styled_spans(colors, chrome);
+            let mut spans = spans.into_iter().map(|span| {
+                let drawn = Some(chrome.prose.patch(span.style));
+                let ink = Ink {
+                    drawn,
+                    ..ink(Role::Prose)
+                };
+                (span.content.into_owned(), ink)
+            });
+            let mut left = spans.next();
+            for piece in wrap(line, width) {
+                let mut strip = Strip::new();
+                let mut room = piece.len();
+                while room > 0 {
+                    let Some((mut text, ink)) = left.take() else {
+                        break;
+                    };
+                    match text.len() > room {
+                        true => left = Some((text.split_off(room), ink)),
+                        false => left = spans.next(),
+                    }
+                    room -= text.len();
+                    strip.push((text, ink));
+                }
+                self.push(strip);
+            }
         }
     }
 
@@ -742,9 +811,14 @@ fn uncoloured(text: &str) -> String {
 /// they are drawn.
 fn spelled(part: PagePart) -> PagePart {
     match part {
-        PagePart::Text { text, marker } => PagePart::Text {
+        PagePart::Text {
+            text,
+            marker,
+            language,
+        } => PagePart::Text {
             text: spell(&text),
             marker: marker.map(|marker| one_line(&marker)),
+            language,
         },
         PagePart::Note { text } => PagePart::Note { text: spell(&text) },
         PagePart::Markdown { text } => PagePart::Markdown { text: spell(&text) },

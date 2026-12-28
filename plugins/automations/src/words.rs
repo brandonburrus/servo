@@ -361,12 +361,7 @@ pub(crate) fn sections(
 
     let mut sections = vec![
         QuestionSection::new("When", starts),
-        QuestionSection::new(
-            "Task",
-            vec![QuestionLine::Text {
-                text: automation.task.clone(),
-            }],
-        ),
+        QuestionSection::new("Task", vec![QuestionLine::text(&automation.task)]),
     ];
     for script in automation.checks.iter().filter_map(Check::script) {
         let shown = scripts.iter().find(|shown| shown.file == script.file);
@@ -375,7 +370,7 @@ pub(crate) fn sections(
         let title = format!("Script: {}", script.file);
         sections.push(QuestionSection::new(
             title,
-            vec![QuestionLine::Text { text }],
+            vec![QuestionLine::code(text, script.language())],
         ));
         let reach = reach(script, runner, home);
         sections.push(QuestionSection::new("What the script may do", reach));
@@ -527,7 +522,7 @@ pub(crate) fn printed(sections: &[QuestionSection], paint: Paint<'_>) -> String 
                     };
                     (Some(name), role, value.clone())
                 }
-                QuestionLine::Text { text } => (None, Role::Prose, text.clone()),
+                QuestionLine::Text { text, .. } => (None, Role::Prose, text.clone()),
                 QuestionLine::Note { text } => (None, Role::Dim, text.clone()),
                 QuestionLine::Added { text } => (None, Role::User, format!("+ {text}")),
                 QuestionLine::Removed { text } => (None, Role::Alert, format!("- {text}")),

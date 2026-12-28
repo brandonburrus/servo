@@ -309,12 +309,7 @@ impl Automations {
                 true => format!("This is your first automation. {FIRST}"),
                 false => FIRST.to_owned(),
             };
-            let said = vec![
-                QuestionLine::Text {
-                    text: String::new(),
-                },
-                note(first),
-            ];
+            let said = vec![QuestionLine::text(""), note(first)];
             parts.push(QuestionSection::new("", said));
         }
         let path = vec![what.to_owned(), name.to_owned()];

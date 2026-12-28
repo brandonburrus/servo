@@ -599,10 +599,12 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
         PagePart::Text {
             text: "words".into(),
             marker: Some("[core.base]".into()),
+            language: None,
         },
         PagePart::Text {
             text: "more".into(),
             marker: None,
+            language: Some("python".into()),
         },
     ];
     called(

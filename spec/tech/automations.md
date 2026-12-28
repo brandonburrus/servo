@@ -306,7 +306,8 @@ turns the new one on.
 The owner then sees one page:
 
 - when it runs, in words, with the next three times
-- the task and the script, whole, with long lines wrapped and hidden characters spelled out
+- the task and the script, whole, with long lines wrapped and hidden characters spelled out, and the
+  script in the colors that code has in a reply
 - **every setting**, with those that differ from the default first: the folder, what it may reach
   and read, which secrets it is given, `by: anyone`, the agent it runs as, a session it goes on in,
   whether it waits, and whether it tells

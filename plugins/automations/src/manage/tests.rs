@@ -380,7 +380,11 @@ impl Owner {
 async fn a_script_is_on_the_page_with_what_it_may_do() {
     let owner = Owner::new();
     let proposal = owner.with_script(&checks("api.shop.example"), SCRIPT).await;
-    let page = proposal.expect("a proposal").text(&uncolored);
+    let proposal = proposal.expect("a proposal");
+    let mut lines = proposal.page.sections.iter().flat_map(|part| &part.lines);
+    let script = servo_agent_sdk::QuestionLine::code(SCRIPT, "python");
+    assert!(lines.any(|line| *line == script), "a terminal colors it");
+    let page = proposal.text(&uncolored);
     insta::assert_snapshot!("a_script", page);
 
     *owner.office.host.runner.lock().expect("runner") =

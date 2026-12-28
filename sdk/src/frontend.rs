@@ -928,6 +928,9 @@ pub enum PagePart {
         /// at the top while it is scrolled through.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         marker: Option<String>,
+        /// The language that it is code in, such as `python`, for a surface that colors code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
     },
     /// Words about what is being read, drawn dimmed so they are not taken for it.
     Note { text: String },
@@ -1052,6 +1055,17 @@ impl PagePart {
         Self::Text {
             text: text.into(),
             marker: None,
+            language: None,
+        }
+    }
+
+    /// Code in `language`, such as `python`.
+    #[must_use]
+    pub fn code(text: impl Into<String>, language: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            marker: None,
+            language: Some(language.into()),
         }
     }
 

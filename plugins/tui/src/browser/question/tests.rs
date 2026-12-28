@@ -505,9 +505,7 @@ fn every_size_draws() {
 /// A question with a page to read is that page, which is answered once it was read.
 #[test]
 fn a_page_is_read_before_it_is_answered() {
-    let lines = (0..40).map(|n| QuestionLine::Text {
-        text: format!("line {n}"),
-    });
+    let lines = (0..40).map(|n| QuestionLine::text(format!("line {n}")));
     let sections = vec![QuestionSection::new("Task", lines.collect())];
     let path = vec!["Proposed change".to_owned(), "news".to_owned()];
     let page = QuestionPage::new(path, "Say what needs me", sections);

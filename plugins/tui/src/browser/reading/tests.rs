@@ -16,9 +16,7 @@ fn field(name: &str, value: &str, warns: bool) -> QuestionLine {
 }
 
 fn text(text: &str) -> QuestionLine {
-    QuestionLine::Text {
-        text: text.to_owned(),
-    }
+    QuestionLine::text(text)
 }
 
 /// A page of `lines` lines of a task, with an end to look for.
@@ -200,4 +198,52 @@ fn nothing_on_the_page_can_hide() {
     assert!(rows.contains("one\\u{1b}[2K"), "{rows}");
     assert!(rows.contains("two\\u{202e}"), "{rows}");
     assert!(rows.contains("Not shown"), "{rows}");
+}
+
+/// Code has the colors that it has in a reply, and it is all there: broken over two lines,
+/// and with what cannot be seen spelled out.
+#[test]
+fn code_is_colored_and_all_of_it_is_there() {
+    use servo_agent_sdk::Code;
+
+    let long = format!("name = \"{}\"", "word ".repeat(20));
+    let code = format!("import json\n\n    return 1\n{long}\n# a\u{202e}b");
+    let lines = vec![QuestionLine::code(&code, "python")];
+    let reading = asking(vec![QuestionSection::new("Script: a.py", lines)]);
+    let palette = Palette::new(Theme::dark(), true, false);
+    let drawn = reading.lines(40, &palette);
+    let texts: Vec<String> = drawn
+        .iter()
+        .map(|line| line.iter().map(|span| span.content.as_ref()).collect())
+        .collect();
+    assert!(texts.iter().all(|line| cells(line) <= 40), "{texts:?}");
+    let from = texts.iter().position(|line| line == "import json");
+    let from = from.expect("the code");
+    assert_eq!(texts[from + 1..from + 3], ["", "    return 1"]);
+    let end = texts.len() - 1;
+    assert_eq!(texts[from + 3..end].concat(), long);
+    assert!(!texts[end].contains('\u{202e}') && texts[end].contains("202e"));
+
+    let style = |line: usize, text: &str| {
+        let span = drawn[line].iter().find(|span| span.content.contains(text));
+        span.unwrap_or_else(|| panic!("{text} on {:?}", texts[line]))
+            .style
+            .fg
+    };
+    let color = |code| palette.code_style(code).fg;
+    assert_eq!(style(from, "import"), color(Code::Keyword));
+    // Both lines that the string takes have its color.
+    assert_eq!(style(from + 3, "word"), color(Code::String));
+    assert_eq!(style(from + 4, "word"), color(Code::String));
+    assert_eq!(style(end, "202e"), color(Code::Comment));
+
+    // Without a language it is one color, as a task is.
+    let plain = asking(vec![QuestionSection::new("Task", vec![text(&code)])]);
+    let plain = plain.lines(40, &palette);
+    let prose = palette.style(Role::Prose);
+    let import = plain
+        .iter()
+        .flatten()
+        .find(|span| span.content.contains("import"));
+    assert_eq!(import.expect("the text").style, prose);
 }

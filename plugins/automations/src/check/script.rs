@@ -43,6 +43,21 @@ pub(crate) struct Script {
     pub(crate) secrets: Vec<String>,
 }
 
+impl Script {
+    /// The language it is in, as a surface that colors code knows it.
+    pub(crate) fn language(&self) -> &'static str {
+        language(&self.file)
+    }
+}
+
+/// The language of the script `file`.
+pub(crate) fn language(file: &str) -> &'static str {
+    match file.ends_with(".py") {
+        true => "python",
+        false => "javascript",
+    }
+}
+
 /// The scripts of an automation by the names of their files, as the owner approved them.
 pub(crate) type Scripts = BTreeMap<String, Approved>;
 

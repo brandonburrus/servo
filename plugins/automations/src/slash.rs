@@ -15,6 +15,7 @@ use servo_agent_sdk::{
 use tokio::time::MissedTickBehavior;
 
 use crate::check::Check;
+use crate::check::script::language;
 use crate::desk::Standing;
 use crate::file::Automation;
 use crate::limits::dollars;
@@ -331,7 +332,10 @@ impl Shown {
         parts.push(PagePart::text(self.redacted(&automation.task)));
         for script in &listed.scripts {
             parts.push(PagePart::heading(format!("Script: {}", script.file)));
-            parts.push(PagePart::text(self.redacted(&script.text)));
+            parts.push(PagePart::code(
+                self.redacted(&script.text),
+                language(&script.file),
+            ));
         }
         parts.push(PagePart::heading("Settings"));
         let known = self.outlooks.get(&listed.name);

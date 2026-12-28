@@ -188,7 +188,7 @@ pub(crate) fn log(job: &Listed, redact: &Redact) -> Vec<PagePart> {
         }
         _ => text,
     };
-    parts.push(PagePart::Text { text, marker: None });
+    parts.push(PagePart::text(text));
     if job.record.truncated {
         parts.push(PagePart::note(
             "The log reached its size limit, so later output was not kept.",
