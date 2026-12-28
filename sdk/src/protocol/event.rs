@@ -13,9 +13,9 @@ use crate::protocol::{
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
     ForkWorkspace, ForkedFrom, HookPoint, ModelRef, OutputAnnotation, PermissionAccess,
     PermissionDecision, PermissionId, PermissionItem, PermissionKind, PermissionMode,
-    ProviderOpaque, QuestionId, QuestionOutcome, QueueId, QueuedInput, ReasoningEffort,
-    ReasoningField, ReviewAnswer, ReviewContext, ReviewResult, RunTerms, ServedBy, ToolCall,
-    UnsentInput, Usage, Withdrawal, display_safe, id_type,
+    ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage, QueueId, QueuedInput,
+    ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext, ReviewResult, RunTerms, ServedBy,
+    ToolCall, UnsentInput, Usage, Withdrawal, display_safe, id_type,
 };
 
 id_type! {
@@ -2047,6 +2047,8 @@ event_payload! {
         /// Whether a free-form answer may be empty or whitespace-only.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         allow_blank: bool,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        page: Option<Box<QuestionPage>>,
     },
     /// The pending question was answered, declined, or cancelled.
     QuestionResolved("question.resolved") {

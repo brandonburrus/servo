@@ -42,6 +42,7 @@ use crate::app::{
 };
 use crate::aside::Aside;
 use crate::browser::Browser;
+use crate::browser::reading::ReadFirst;
 use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
@@ -897,6 +898,22 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         };
         crate::pager::draw(frame, band, open, view.palette);
     }
+    if let Some(question) = view.question.filter(|_| questioning)
+        && view.permission.is_none()
+        && let Some(reading) = &question.reading
+    {
+        let band = Rect {
+            height: layout[7].y.saturating_sub(layout[1].y),
+            ..band
+        };
+        crate::browser::reading::draw(
+            frame,
+            band,
+            reading,
+            question.standing.settled(),
+            view.palette,
+        );
+    }
     settled
 }
 
@@ -1478,6 +1495,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(question) = view.question
         && view.startup.is_none()
     {
+        if question.reading.is_some() {
+            let moves = ReadFirst::KEYS.map(|(keys, verb)| Hint {
+                keys: vec![keys.to_owned()],
+                verb: verb.into(),
+            });
+            let answers = [
+                hint(KeyAction::QuestionSubmit, "Answer"),
+                hint(KeyAction::QuestionDecline, "No"),
+            ];
+            return moves
+                .into_iter()
+                .chain(answers.into_iter().flatten())
+                .collect();
+        }
         if question.is_choice() {
             let decline = hint(KeyAction::QuestionDecline, "Decline");
             if question.context_focused {
@@ -3261,7 +3292,10 @@ pub(crate) fn draw_preview(
         layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
     } else {
         let whole = |ask| permission::fits(&view, ask, width, most);
-        view.permission.is_none_or(whole)
+        let paged = view
+            .question
+            .is_some_and(|question| question.reading.is_some());
+        view.permission.map_or(!paged, whole)
     };
     let rows = if !fits {
         2.min(most)
@@ -3842,6 +3876,10 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     } else {
         question_input(&question.answer, inner).lines.len().max(1)
     };
+    // Its page covers it.
+    if question.reading.is_some() {
+        return 1;
+    }
     let desired = q_rows.max(1) + 1 + body;
     desired.min(most.max(1)).max(1)
 }

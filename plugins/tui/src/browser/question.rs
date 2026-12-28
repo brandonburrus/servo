@@ -635,7 +635,7 @@ pub(crate) fn draw(
 }
 
 /// The way to a step, the last of it standing out.
-fn way(path: &[String], width: usize, palette: &Palette) -> Vec<Span<'static>> {
+pub(super) fn way(path: &[String], width: usize, palette: &Palette) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let mut room = width;
     for (at, step) in path.iter().enumerate() {

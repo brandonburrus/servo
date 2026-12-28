@@ -25,6 +25,7 @@ use crate::pager::{Control, one_line};
 mod draw;
 mod lay;
 mod question;
+pub(crate) mod reading;
 
 pub(crate) use draw::draw;
 pub(crate) use lay::Read;

@@ -790,6 +790,7 @@ impl Conversation {
                 question,
                 title,
                 choices,
+                // The page spells out what a terminal would act on, and does not take it out.
                 ..
             } => {
                 Self::safe(question);
@@ -1279,6 +1280,7 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                page,
             } => self.question_requested(
                 &call_id,
                 WaitingQuestion {
@@ -1288,6 +1290,7 @@ impl Conversation {
                     choices,
                     multiple,
                     allow_blank,
+                    page,
                 },
             ),
             EventPayload::QuestionResolved { question_id, .. } => {
@@ -2008,36 +2011,14 @@ impl Conversation {
 
     /// Ask the owner now, or queue the question behind what is on screen.
     fn question_requested(&mut self, call_id: &CallId, asked: WaitingQuestion) -> bool {
-        let WaitingQuestion {
-            id: question_id,
-            text: question,
-            title,
-            choices,
-            multiple,
-            allow_blank,
-        } = asked;
         let counted = self.count_question(call_id);
         if self.replaying {
             return counted;
         }
         if self.question.is_none() && self.approval.is_none() {
-            self.question = Some(Question::new(
-                question_id,
-                question,
-                title,
-                choices,
-                multiple,
-                allow_blank,
-            ));
+            self.question = Some(asked.into());
         } else {
-            self.questions.push_back(WaitingQuestion {
-                id: question_id,
-                text: question,
-                title,
-                choices,
-                multiple,
-                allow_blank,
-            });
+            self.questions.push_back(asked);
         }
         true
     }
@@ -2088,14 +2069,7 @@ impl Conversation {
             return;
         }
         if let Some(next) = self.questions.pop_front() {
-            self.question = Some(Question::new(
-                next.id,
-                next.text,
-                next.title,
-                next.choices,
-                next.multiple,
-                next.allow_blank,
-            ));
+            self.question = Some(next.into());
         }
     }
 

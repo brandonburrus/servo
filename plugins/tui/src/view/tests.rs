@@ -5044,6 +5044,55 @@ fn a_force_stop_question_that_does_not_fit_is_not_shown() {
     }
 }
 
+/// The page of a question is over the conversation, down to the status row, which says the
+/// keys that it takes.
+#[test]
+fn a_question_with_a_page_has_the_screen_until_it_is_answered() {
+    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+
+    let field = |name: &str, value: &str, warns| QuestionLine::Field {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        warns,
+    };
+    let when = vec![
+        field("Runs", "Monday to Friday at 09:00", false),
+        field(
+            "Next",
+            "Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00",
+            false,
+        ),
+    ];
+    let text = "Look at the issues that were opened since yesterday.".to_owned();
+    let may = vec![
+        field("Folder", "~/servo", false),
+        field("Commands", "Runs every command without asking", true),
+    ];
+    let page = QuestionPage::new(
+        vec!["Proposed automation".to_owned(), "triage".to_owned()],
+        "Tell me which new issues need me",
+        vec![
+            QuestionSection::new("When", when),
+            QuestionSection::new("Task", vec![QuestionLine::Text { text }]),
+            QuestionSection::new("What it may do", may),
+        ],
+    );
+    let choices = ["Save and turn on", "Save", "No"].map(str::to_owned);
+    let mut question = crate::app::Question::new(
+        servo_agent_sdk::QuestionId::from("q1".to_owned()),
+        "Save this automation?".to_owned(),
+        None,
+        choices.to_vec(),
+        false,
+        false,
+    );
+    question.reading = Some(ReadFirst::of(page, choices.to_vec()));
+    let blocks = vec![turn("every weekday, tell me what needs me")];
+    let mut view = view(&blocks, &Status::Thinking);
+    view.question = Some(&question);
+    insta::assert_snapshot!(drawn_at(&view, 80, 24));
+}
+
 /// Every mark on the surface sits in one column, on every block type: a fourth
 /// kind of block cannot hang its mark off the left edge, and no body starts in a
 /// column of its own.
