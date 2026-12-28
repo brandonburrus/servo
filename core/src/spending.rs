@@ -45,6 +45,10 @@ impl Spending for SessionSpending {
         count_limited(&self.tree, &self.session).await
     }
 
+    fn cost_micros(&self) -> Option<u64> {
+        self.tree.used(&self.session).cost_micros
+    }
+
     fn reached(&self) -> Option<LimitReached> {
         self.tree.limit_reached(&self.session)
     }

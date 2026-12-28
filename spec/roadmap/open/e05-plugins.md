@@ -24,10 +24,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F183 — Agent Plugins** (M19) (P3) (after `F49`, `F50`, `F54`, `F184`) ([ADR-0103](../../adr/0103-packages-in-the-formats-of-other-agents.md), [spec](../../tech/agent-plugins.md))
   - [x] **S842** — Install, list, and remove packages in the Agent Plugins format and in Claude Code's with `servo plugin add <source> [<name>]`, `ls`, and `rm`, from a git repository, a branch, a tag, a whole commit SHA, a folder, or a plugin list, after an approval that shows what runs and what is skipped. npm and Bun packages are fetched after a yes of their own. A changed copy is off until it is approved again.
   - [x] **S843** — Load a package's skills, agents, MCP servers, and `bin/` programs under its name, with the variables that the owner granted and no others.
-  - [ ] **S844** — Run a package's hooks by the rules of its format, where they can refuse and never approve, and name at approval the ones that can never fire.
+  - [x] **S844** — Run a package's hooks by the rules of its format, where they can refuse and never approve, and name at approval the ones that can never fire.
   - [x] **S845** — Load a package's commands as `/<package>:<command>`, with their arguments filled in. Only packages have commands.
   - [ ] **S846** — Install, update, and remove packages in a session with `/plugin add`, `update`, and `rm`, applied when no turn runs (after `S842`).
-  - [ ] **S847** — Update packages with `servo plugin update [<name>] [--latest]`, and by themselves with `packages.auto_update`, off by default, once a version has been known for `packages.min_age_days`. One that changes what runs waits for the owner.
+  - [x] **S847** — Update packages with `servo plugin update [<name>] [--latest]`, and by themselves with `packages.auto_update`, off by default, once a version has been known for `packages.min_age_days`. One that changes what runs waits for the owner.
 - [ ] **F56 — Web search and fetch** (M20) (P3) (after `F38`) ([ADR-0129](../../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md), [spec](../../tech/web-search.md))
   - [ ] **S150** — Return a bounded set of search results with source URLs through `search`, with keyless Exa as a trial that the owner agrees to before the first query is sent.
   - [ ] **S151** — Hold `search` to its network and credential boundary: one host, no redirects, no query with a known secret, a user-only config, and results marked as data.
@@ -58,14 +58,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
 - [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0122](../../adr/0122-servo-pushes-and-merges-for-the-owner.md), [spec](../../tech/auto-merge.md))
-  - [ ] **S916** — Show the session's pull requests under the prompt field with their marks, and on `/auto-merge status [PR#]`, from a removable `auto_merge` plugin that only reads GitHub.
-  - [ ] **S159** — Ship `/auto-merge`: the settings, the form that saves the owner's defaults, the words and numbers for one time, which of the session's pull requests it follows, and the offer of one opened later.
-  - [ ] **S912** — Have the model prepare a pull request where there is none, and push and open it from outside the sandbox.
-  - [ ] **S913** — Fix failed checks and conflicts in turns of the session, and push each fix from a repository of Servo's own.
-  - [ ] **S160** — Let the owner review each fix with its cause, stop at any moment, and continue after a limit.
-  - [ ] **S161** — Merge never or after a question, only the commit that the owner's yes covers, and record the outcome.
-  - [ ] **S914** — Fix review comments from people who can write to the repository and from installed apps, and resolve or answer them as the owner set it.
-  - [ ] **S917** — Merge by itself with `auto`, and ask after all where Servo resolved a person's comment, once `ask` has been used on real pull requests for a while.
+  - [x] **S916** — Show the session's pull requests under the prompt field with their marks, and on `/auto-merge status [PR#]`, from a removable `auto_merge` plugin.
+  - [x] **S159** — Ship `/auto-merge`: the settings, the form that saves the owner's defaults, the words and numbers for one time, which of the session's pull requests it follows, and the offer of one opened later.
+  - [x] **S912** — Have the model prepare a pull request where there is none, and push and open it from outside the sandbox.
+  - [x] **S913** — Fix failed checks and conflicts in turns of the session, and push each fix from a repository of Servo's own.
+  - [x] **S160** — Let the owner review each fix with its cause, stop at any moment, and continue after a limit.
+  - [x] **S161** — Merge never or after a question, only the commit that the owner's yes covers, and record the outcome.
+  - [x] **S914** — Fix review comments from people who can write to the repository and from installed apps, and resolve or answer them as the owner set it.
+  - [x] **S917** — Merge by itself with `auto`, and ask after all where Servo resolved a person's comment.
   - [ ] **S915** — Offer the same to an app over `servo rpc`, once `F157` is there.
 - [ ] **F95 — GitHub issue and PR mentions** (M14) (P3) (after `F45`, `F23`, `F124`) ([ADR-0099](../../adr/0099-github-references-resolve-through-gh.md), [spec](../../tech/github.md))
   - [x] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.

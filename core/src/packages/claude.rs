@@ -12,8 +12,8 @@ use serde_json::{Map, Value};
 use super::contents::{
     self, CommandText, Contents, Format, Http, SKILL_FILE, Stdio, Transport, unreadable,
 };
-use super::standard::{self, NO_HOOKS, texts};
-use super::{PackageError, files, names};
+use super::standard::{self, texts};
+use super::{PackageError, files, hooks, names};
 
 pub(super) const MANIFEST: &str = ".claude-plugin/plugin.json";
 const SERVERS: &str = ".mcp.json";
@@ -105,7 +105,7 @@ fn has_layout(root: &Path) -> bool {
     ["skills", "commands", "agents"]
         .iter()
         .any(|folder| root.join(folder).is_dir())
-        || [SKILL_FILE, SERVERS]
+        || [SKILL_FILE, SERVERS, HOOKS]
             .iter()
             .any(|file| root.join(file).is_file())
 }
@@ -390,13 +390,12 @@ impl Reader<'_> {
     }
 
     fn hooks(&self, contents: &mut Contents) {
-        let mut events = BTreeSet::new();
         match contents::read_object(self.root, HOOKS) {
             Ok(Some(file)) => {
                 if file.contains_key("modules") {
                     contents.skip("the mods", "Servo does not have them");
                 }
-                events.extend(events_of(&file));
+                hooks::add_claude(contents, &file);
             }
             Ok(None) => {}
             Err(problem) => contents.skip(HOOKS, problem),
@@ -408,21 +407,22 @@ impl Reader<'_> {
             };
             for entry in entries {
                 match entry {
-                    Value::Object(inline) => events.extend(events_of(inline)),
+                    Value::Object(inline) => hooks::add_claude(contents, inline),
                     Value::String(path) => {
-                        let file = files::path_within(path)
-                            .and_then(|path| contents::read_object(self.root, &path));
+                        // The usual file may be named too, and has been read.
+                        let file = files::path_within(path).and_then(|path| match &*path {
+                            HOOKS => Ok(Some(Map::new())),
+                            path => contents::read_object(self.root, path),
+                        });
                         match file {
-                            Ok(file) => events.extend(events_of(&file.unwrap_or_default())),
+                            Ok(Some(file)) => hooks::add_claude(contents, &file),
+                            Ok(None) => contents.skip(path.clone(), "it is not in the package"),
                             Err(problem) => contents.skip(path.clone(), problem),
                         }
                     }
-                    _ => {}
+                    _ => contents.skip("hooks in the manifest", "it is not a path or an object"),
                 }
             }
-        }
-        for event in events {
-            contents.skip(format!("the {event} hooks"), NO_HOOKS);
         }
     }
 
@@ -472,19 +472,6 @@ fn unwrapped(mut file: Map<String, Value>) -> Map<String, Value> {
         Some(_) => Map::new(),
         None => file,
     }
-}
-
-fn events_of(file: &Map<String, Value>) -> Vec<String> {
-    let events = match file.get("hooks") {
-        Some(Value::Object(events)) => events,
-        _ => file,
-    };
-    events
-        .iter()
-        .filter(|(_, handlers)| handlers.as_array().is_some_and(|it| !it.is_empty()))
-        .map(|(event, _)| event.clone())
-        .filter(|event| event != "modules")
-        .collect()
 }
 
 fn is_bundle(path: &str) -> bool {

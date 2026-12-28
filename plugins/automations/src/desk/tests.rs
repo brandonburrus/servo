@@ -1,0 +1,505 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use jiff::ZonedDateTime;
+use servo_agent_sdk::{
+    Error, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest, RunState,
+    RunStatus, RunTells, SessionId, Sha256Hex, StartRun,
+};
+
+use super::{Desk, Kept, Standing, start_of};
+use crate::log::{By, Outcome};
+use crate::state::{Approved, Entry, State, Store};
+
+/// A host whose sessions do what a test says.
+#[derive(Default)]
+pub(crate) struct FakeHost {
+    /// Whether it does not know where Servo's home is.
+    pub(crate) homeless: bool,
+    pub(crate) home: PathBuf,
+    pub(crate) started: Mutex<Vec<StartRun>>,
+    pub(crate) status: Mutex<BTreeMap<String, RunStatus>>,
+    pub(crate) stopped: Mutex<Vec<String>>,
+    pub(crate) told: Mutex<Vec<String>>,
+    /// Why no session starts.
+    pub(crate) refuses: Mutex<Option<String>>,
+    pub(crate) unpriced: Mutex<bool>,
+    pub(crate) agent: Mutex<Option<Sha256Hex>>,
+    /// The service, and why it cannot be had.
+    pub(crate) service: Mutex<bool>,
+    pub(crate) no_service: Mutex<Option<String>>,
+}
+
+impl FakeHost {
+    pub(crate) fn told(&self) -> Vec<String> {
+        std::mem::take(&mut *self.told.lock().expect("told"))
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.started.lock().expect("started").len()
+    }
+
+    /// Say how the run that was started as the `nth` one stands.
+    pub(crate) fn is(&self, nth: usize, status: RunStatus) {
+        let mut held = self.status.lock().expect("status");
+        held.insert(format!("sess_{nth}"), status);
+    }
+}
+
+#[async_trait]
+impl RunHost for FakeHost {
+    fn servo_home(&self) -> Result<PathBuf> {
+        match self.homeless {
+            true => Err(Error::Invalid("the home folder is not known".to_owned())),
+            false => Ok(self.home.join(".servo")),
+        }
+    }
+
+    fn user_home(&self) -> Option<PathBuf> {
+        Some(self.home.clone())
+    }
+
+    async fn outlook(&self, run: &RunRequest) -> Result<RunOutlook> {
+        let mode = run.permissions.unwrap_or(PermissionMode::Manual);
+        Ok(RunOutlook::new(mode, "test/model")
+            .with_priced(!*self.unpriced.lock().expect("unpriced"))
+            .with_agent_sha256(self.agent.lock().expect("agent").clone()))
+    }
+
+    async fn start(&self, run: StartRun) -> Result<SessionId> {
+        if let Some(why) = &*self.refuses.lock().expect("refuses") {
+            return Err(Error::Other(why.clone()));
+        }
+        let mut started = self.started.lock().expect("started");
+        started.push(run);
+        let id = format!("sess_{}", started.len());
+        let mut status = self.status.lock().expect("status");
+        status.insert(id.clone(), RunStatus::new(RunState::Working));
+        Ok(SessionId::from(id))
+    }
+
+    async fn status(&self, session: &SessionId) -> Result<RunStatus> {
+        let status = self.status.lock().expect("status");
+        let status = status.get(session.as_str()).cloned();
+        status.ok_or_else(|| Error::Other("its session is gone".to_owned()))
+    }
+
+    fn glance(&self, session: &SessionId) -> RunGlance {
+        let status = self.status.lock().expect("status");
+        match status.get(session.as_str()).map(|status| &status.state) {
+            Some(RunState::Working) => RunGlance::Working,
+            Some(RunState::NeedsYou) => RunGlance::NeedsYou,
+            _ => RunGlance::Over,
+        }
+    }
+
+    async fn stop(&self, session: &SessionId) -> Result<()> {
+        let mut stopped = self.stopped.lock().expect("stopped");
+        stopped.push(session.to_string());
+        Ok(())
+    }
+
+    async fn tell(&self, title: &str, line: &str) {
+        let mut told = self.told.lock().expect("told");
+        told.push(format!("{title}: {line}"));
+    }
+
+    async fn install_service(&self) -> Result<()> {
+        if let Some(why) = &*self.no_service.lock().expect("no service") {
+            return Err(Error::Other(why.clone()));
+        }
+        *self.service.lock().expect("service") = true;
+        Ok(())
+    }
+
+    async fn remove_service(&self) -> Result<()> {
+        *self.service.lock().expect("service") = false;
+        Ok(())
+    }
+}
+
+/// A desk with a home of its own.
+pub(crate) struct Office {
+    pub(crate) desk: Desk,
+    pub(crate) host: Arc<FakeHost>,
+    _home: tempfile::TempDir,
+}
+
+impl Office {
+    pub(crate) fn new() -> Self {
+        let home = tempfile::tempdir().expect("a home");
+        fs::create_dir_all(home.path().join("news")).expect("a folder to work in");
+        let host = Arc::new(FakeHost {
+            home: home.path().to_path_buf(),
+            ..FakeHost::default()
+        });
+        let desk = Desk {
+            store: Store::new(home.path().join(".servo")),
+            host: Arc::clone(&host) as _,
+            day_cost_micros: 25_000_000,
+        };
+        Self {
+            desk,
+            host,
+            _home: home,
+        }
+    }
+
+    /// Write the file of `news`, with these lines more in its settings.
+    pub(crate) fn write(&self, on: &str, more: &str) -> String {
+        let text = format!(
+            "---\ndescription: Read the news\ncwd: ~/news\non:\n  - {on}\n{more}---\nRead it.\n"
+        );
+        let store = &self.desk.store;
+        store
+            .write(&store.file("news"), text.as_bytes())
+            .expect("written");
+        text
+    }
+
+    fn turn_on(&self, on: &str, more: &str, at: &str) {
+        let approved = Approved {
+            text: self.write(on, more),
+            agent_sha256: None,
+        };
+        let on = self.desk.turn_on("news", approved, &clock(at));
+        on.expect("turned on");
+    }
+
+    async fn tick(&self, at: &str) -> Option<String> {
+        let next = self.desk.tick(&clock(at)).await.expect("a look");
+        next.map(|at| at.strftime("%d %H:%M").to_string())
+    }
+
+    pub(crate) fn state(&self) -> State {
+        self.desk.store.read().expect("a state")
+    }
+
+    pub(crate) fn entry(&self) -> Entry {
+        self.state().automations["news"].clone()
+    }
+
+    /// The log, as `outcome: why`.
+    fn log(&self) -> Vec<String> {
+        let log = self.desk.store.read_log("news").expect("a log");
+        log.iter()
+            .map(|line| {
+                format!(
+                    "{}: {}",
+                    line.outcome.as_str(),
+                    line.why.as_deref().unwrap_or("")
+                )
+            })
+            .collect()
+    }
+}
+
+/// `28 09:00` as a time in December 2026, or a whole one such as `2027-01-04T09:00`.
+pub(crate) fn clock(at: &str) -> ZonedDateTime {
+    let at = match at.split_once(' ') {
+        Some((day, time)) => format!("2026-12-{day}T{time}"),
+        None => at.to_owned(),
+    };
+    format!("{at}:00+00:00[UTC]").parse().expect("a time")
+}
+
+const DAILY: &str = "cron: \"0 9 * * *\"";
+const HOURLY: &str = "every: 1h";
+
+fn done(answer: &str, cost: u64) -> RunStatus {
+    RunStatus::new(RunState::Completed(Some(answer.to_owned()))).with_cost_micros(cost)
+}
+
+#[tokio::test]
+async fn a_run_starts_at_its_time_and_is_logged_when_it_ends() {
+    let office = Office::new();
+    office.turn_on(DAILY, "on_ask: 2h\nlimits: { cost: 1 }\n", "28 08:00");
+    assert_eq!(office.tick("28 08:59").await.as_deref(), Some("28 09:00"));
+    assert_eq!(office.host.count(), 0);
+
+    assert_eq!(office.tick("28 09:00").await.as_deref(), Some("29 09:00"));
+    let run = office.host.started.lock().expect("started")[0].clone();
+    assert_eq!(
+        (run.title.as_str(), run.task.as_str()),
+        ("news: Read the news", "Read it.")
+    );
+    assert_eq!(run.automation.name, "news");
+    assert_eq!(run.terms.limits.cost_micros, Some(1_000_000));
+    assert_eq!(run.terms.on_ask, Some(OnAsk::Wait));
+    assert_eq!(run.terms.ask_timeout_ms, Some(7_200_000));
+    assert_eq!(run.terms.max_active_ms, Some(3_600_000));
+    assert_eq!((run.last_answer, run.tells), (None, RunTells::Problems));
+
+    office.host.is(1, done("Nothing new.", 40_000));
+    office.tick("28 09:05").await;
+    let log = office.desk.store.read_log("news").expect("a log");
+    assert_eq!(log.len(), 1);
+    assert_eq!((log[0].by, log[0].outcome), (By::Time, Outcome::Completed));
+    assert_eq!(
+        (log[0].cost_micros, log[0].ended),
+        (40_000, Some(clock("28 09:05").timestamp()))
+    );
+    assert!(office.entry().runs.is_empty());
+    assert_eq!(office.state().day.spent.cost_micros, 40_000);
+
+    // The next one is told what this one said.
+    office.tick("29 09:00").await;
+    let run = office.host.started.lock().expect("started")[1].clone();
+    assert_eq!(run.last_answer.as_deref(), Some("Nothing new."));
+    assert!(office.host.told().is_empty());
+}
+
+#[tokio::test]
+async fn times_that_were_missed_run_once_or_not_at_all() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "", "25 08:00");
+    office.tick("28 08:30").await;
+    office.host.is(1, done("", 0));
+    office.tick("28 08:31").await;
+    assert_eq!(office.host.count(), 1);
+
+    let office = Office::new();
+    office.turn_on(HOURLY, "missed: skip\n", "25 08:00");
+    office.tick("28 08:30").await;
+    assert_eq!(office.host.count(), 0);
+    assert_eq!(
+        office.log(),
+        ["skipped: the machine was off or asleep at that time"]
+    );
+    office.tick("28 09:00").await;
+    assert_eq!(office.host.count(), 1);
+}
+
+#[tokio::test]
+async fn one_run_works_at_a_time_and_ten_wait_in_line() {
+    let office = Office::new();
+    office.turn_on("every: 5m", "", "28 08:00");
+    for minute in (5..=55).step_by(5) {
+        office.tick(&format!("28 08:{minute:02}")).await;
+    }
+    office.tick("28 09:00").await;
+    assert_eq!(office.host.count(), 1);
+    assert_eq!(office.entry().line.len(), 10);
+    assert_eq!(office.log(), ["skipped: 10 others were already waiting"]);
+
+    // One that only waits for the owner lets the next one start, up to five.
+    for nth in 1..=5 {
+        office.host.is(nth, RunStatus::new(RunState::NeedsYou));
+        office.tick("28 09:01").await;
+    }
+    assert_eq!(office.host.count(), 5);
+    office.host.is(3, done("", 0));
+    office.tick("28 09:02").await;
+    assert_eq!(office.host.count(), 6);
+}
+
+#[tokio::test]
+async fn a_day_that_is_full_starts_nothing_and_tells_once() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "limits: { cost: 2, day_cost: 3 }\n", "28 08:00");
+    office.tick("28 09:00").await;
+    office.host.is(1, done("", 1_500_000));
+    office.tick("28 10:00").await;
+    office.tick("28 11:00").await;
+    assert_eq!(office.host.count(), 1);
+    let told = office.host.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("its limit of $3.00 for a day"), "{told:?}");
+    assert_eq!(office.log().len(), 3);
+
+    office.tick("29 00:00").await;
+    assert_eq!(office.host.count(), 2);
+}
+
+#[tokio::test]
+async fn the_limit_of_all_automations_holds() {
+    let mut office = Office::new();
+    office.desk.day_cost_micros = 1_000_000;
+    office.turn_on(HOURLY, "", "28 08:00");
+    office.tick("28 09:00").await;
+    assert_eq!(office.host.count(), 0);
+    let told = office.host.told();
+    assert!(
+        told[0].contains("the limit of $1.00 for all automations"),
+        "{told:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_changed_turns_the_automation_off() {
+    let office = Office::new();
+    office.turn_on(DAILY, "", "28 08:00");
+    office.write(DAILY, "tell: never\n");
+    let entry = office.entry();
+    let standing = office.desk.standing("news", Some(&entry));
+    assert!(matches!(standing, Some(Standing::Changed(_))));
+    office.tick("28 09:00").await;
+    assert_eq!(office.host.count(), 0);
+    assert!(!office.entry().on);
+    let told = office.host.told();
+    assert!(
+        told[0].contains("Turned off: its file has changed"),
+        "{told:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_is_gone_or_broken_turns_the_automation_off() {
+    let office = Office::new();
+    office.turn_on(DAILY, "", "28 08:00");
+    fs::remove_file(office.desk.store.file("news")).expect("removed");
+    office.tick("28 09:00").await;
+    assert_eq!(office.entry().off_why.as_deref(), Some("its file is gone"));
+
+    office.turn_on(DAILY, "colour: red\n", "28 08:00");
+    let entry = office.entry();
+    let standing = office.desk.standing("news", Some(&entry)).expect("a file");
+    assert_eq!(standing.automation(), None);
+    office.tick("28 09:00").await;
+    let why = office.entry().off_why.expect("a reason");
+    assert!(why.contains("colour is not a setting"), "{why}");
+}
+
+#[tokio::test]
+async fn an_agent_that_changed_turns_the_automation_off() {
+    let office = Office::new();
+    office.turn_on(DAILY, "agent: reader\n", "28 08:00");
+    *office.host.agent.lock().expect("agent") = Some(Sha256Hex::new("ab".repeat(32)));
+    office.tick("28 09:00").await;
+    assert_eq!(office.host.count(), 0);
+    assert!(!office.entry().on);
+    assert_eq!(office.host.told().len(), 1);
+}
+
+#[tokio::test]
+async fn a_run_that_cannot_start_is_told_once_for_each_reason() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "", "28 08:00");
+    *office.host.refuses.lock().expect("refuses") = Some("the project is not trusted".to_owned());
+    office.tick("28 09:00").await;
+    office.tick("28 10:00").await;
+    assert_eq!(
+        office.host.told(),
+        ["Automation news: Did not run: the project is not trusted"]
+    );
+    assert_eq!(office.log().len(), 2);
+    assert_eq!(office.state().day.runs, 2);
+    assert!(office.entry().runs.is_empty(), "its share is given back");
+
+    *office.host.refuses.lock().expect("refuses") = None;
+    *office.host.unpriced.lock().expect("unpriced") = true;
+    office.tick("28 11:00").await;
+    let told = office.host.told();
+    assert!(
+        told[0].contains("limits needs tokens and day_tokens"),
+        "{told:?}"
+    );
+
+    fs::remove_dir(office.host.home.join("news")).expect("removed");
+    office.tick("28 12:00").await;
+    assert!(office.host.told()[0].contains("is not there"));
+}
+
+#[tokio::test]
+async fn what_a_run_left_at_work_is_stopped_with_it() {
+    let office = Office::new();
+    office.turn_on(DAILY, "", "28 08:00");
+    office.tick("28 09:00").await;
+    let limit = RunState::Stopped(Some("time limit reached".to_owned()));
+    office.host.is(1, RunStatus::new(limit).with_busy(true));
+    office.tick("28 10:00").await;
+    assert_eq!(*office.host.stopped.lock().expect("stopped"), ["sess_1"]);
+    assert_eq!(office.log(), ["stopped: time limit reached"]);
+}
+
+#[tokio::test]
+async fn a_run_whose_session_or_start_was_lost_has_failed() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "", "28 08:00");
+    office.tick("28 09:00").await;
+    office.host.status.lock().expect("status").clear();
+    office.tick("28 09:01").await;
+    assert_eq!(office.log(), ["failed: its session is gone"]);
+
+    // As a crash in the middle of a start leaves it.
+    office.tick("28 10:00").await;
+    office
+        .desk
+        .store
+        .change(|state| {
+            let entry = state.automations.get_mut("news").expect("it");
+            entry.runs[0].session = None;
+        })
+        .expect("changed");
+    office.tick("28 10:05").await;
+    assert_eq!(office.entry().runs.len(), 1);
+    office.tick("28 10:11").await;
+    assert_eq!(office.log()[1], "failed: Servo was stopped while it began");
+}
+
+#[tokio::test]
+async fn one_that_has_no_time_left_is_off_after_its_run() {
+    let office = Office::new();
+    office.turn_on("once: 2026-12-28T09:00", "", "28 08:00");
+    office.tick("28 09:00").await;
+    assert!(office.entry().on, "it runs");
+    office.host.is(1, done("", 0));
+    assert_eq!(office.tick("28 09:01").await, None);
+    let entry = office.entry();
+    assert!(!entry.on);
+    assert!(entry.off_why.expect("a reason").contains("no other time"));
+    assert!(office.host.told().is_empty());
+}
+
+#[tokio::test]
+async fn a_person_starts_one_inside_the_limits() {
+    let office = Office::new();
+    office.turn_on(DAILY, "limits: { day_runs: 2 }\n", "28 08:00");
+    let entry = office.entry();
+    let standing = office.desk.standing("news", Some(&entry)).expect("a file");
+    let news = standing.automation().expect("it can be read");
+    let now = clock("28 08:30");
+    let start = async || {
+        office
+            .desk
+            .start(news, super::Start::ByOwner, &now)
+            .await
+            .expect("a state")
+    };
+    start().await.expect("a run");
+    assert_eq!(start().await, Err(Kept::Busy));
+    office.host.is(1, done("", 0));
+    office.desk.settle(&now).await.expect("settled");
+    let log = office.desk.store.read_log("news").expect("a log");
+    assert_eq!(log[0].by, By::Owner);
+    start().await.expect("a run");
+    office.host.is(2, done("", 0));
+    office.desk.settle(&now).await.expect("settled");
+    let kept = start().await.expect_err("the day is full").to_string();
+    assert!(kept.contains("its limit of 2 runs"), "{kept}");
+}
+
+#[tokio::test]
+async fn a_removed_automation_is_kept_until_its_run_ends() {
+    let office = Office::new();
+    office.turn_on(DAILY, "", "28 08:00");
+    office.tick("28 09:00").await;
+    office.desk.turn_off("news", "", false).await.expect("off");
+    fs::remove_file(office.desk.store.file("news")).expect("removed");
+    office.tick("28 09:01").await;
+    assert_eq!(office.state().automations.len(), 1);
+    office.host.is(1, done("", 5));
+    office.tick("28 09:02").await;
+    assert!(office.state().automations.is_empty());
+    assert_eq!(office.state().day.spent.cost_micros, 5);
+    assert!(office.log().is_empty());
+}
+
+#[test]
+fn an_answer_is_cut_at_a_whole_character() {
+    assert_eq!(start_of("aé", 2), "a");
+    assert_eq!(start_of("aé", 9), "aé");
+}

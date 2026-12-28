@@ -62,6 +62,7 @@ pub(crate) enum Command {
     Session(SessionArgs),
     Secret(SecretArgs),
     Trust(TrustArgs),
+    Automation(AutomationArgs),
     Worktree(WorktreeArgs),
     Permissions(PermissionsArgs),
     Provider(ProviderArgs),
@@ -644,6 +645,44 @@ pub(crate) enum WorktreeArgs {
     },
 }
 
+/// `servo automation`: the owner's automations.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutomationArgs {
+    Ls {
+        json: bool,
+    },
+    Show {
+        name: String,
+        json: bool,
+    },
+    Add {
+        name: String,
+    },
+    Enable {
+        name: String,
+    },
+    Disable {
+        name: String,
+    },
+    /// Start a run now.
+    Run {
+        name: String,
+    },
+    Log {
+        name: String,
+        /// `--limit`: only this many of the newest.
+        limit: Option<usize>,
+        json: bool,
+    },
+    Rm {
+        name: String,
+        /// Do not ask.
+        yes: bool,
+    },
+    /// Be the service.
+    Serve,
+}
+
 /// `servo permissions check`: what would decide a command here.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PermissionsArgs {
@@ -706,7 +745,21 @@ pub(crate) enum PluginArgs {
     Enable { name: String, json: bool },
     Disable { name: String, json: bool },
     Add(AddPackage),
+    Update(UpdatePackages),
     Rm { name: String, yes: bool },
+}
+
+/// `servo plugin update [<name>]`: Agent Plugins to bring to another version.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct UpdatePackages {
+    /// Every one without it.
+    pub(crate) name: Option<String>,
+    /// `--latest`: the newest version, however young.
+    pub(crate) latest: bool,
+    /// `--yes`: update without asking.
+    pub(crate) yes: bool,
+    /// `--install-packages`: fetch the npm packages it needs without asking.
+    pub(crate) install_packages: bool,
 }
 
 /// `servo plugin add <source> [<name>]`: an Agent Plugin to install.
@@ -921,6 +974,16 @@ pub(crate) enum HelpTopic {
     Worktree,
     WorktreeLs,
     WorktreeRm,
+    Automation,
+    AutomationLs,
+    AutomationShow,
+    AutomationAdd,
+    AutomationEnable,
+    AutomationDisable,
+    AutomationRun,
+    AutomationLog,
+    AutomationRm,
+    AutomationServe,
     Permissions,
     PermissionsCheck,
     Provider,
@@ -934,6 +997,7 @@ pub(crate) enum HelpTopic {
     PluginEnable,
     PluginDisable,
     PluginAdd,
+    PluginUpdate,
     PluginRm,
     Sandbox,
     SandboxStatus,
@@ -1695,6 +1759,81 @@ pub(crate) fn worktree_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
         )
     })?;
     Ok(Command::Worktree(WorktreeArgs::Rm { name, yes }))
+}
+
+/// `servo automation <cmd> <name>`, where `command` takes nothing but the name.
+pub(crate) fn automation_named(
+    line: &mut Line<'_>,
+    command: fn(String) -> AutomationArgs,
+) -> Result<Command, Fail> {
+    automation(line, &[], |name, _| command(name))
+}
+
+/// What may follow the name of an automation.
+#[derive(Debug, Default)]
+pub(crate) struct AutomationFlags {
+    json: bool,
+    yes: bool,
+    limit: Option<usize>,
+}
+
+pub(crate) fn automation_show(line: &mut Line<'_>) -> Result<Command, Fail> {
+    automation(line, &["json"], |name, AutomationFlags { json, .. }| {
+        AutomationArgs::Show { name, json }
+    })
+}
+
+pub(crate) fn automation_log(line: &mut Line<'_>) -> Result<Command, Fail> {
+    automation(line, &["json", "limit"], |name, flags| {
+        let AutomationFlags { json, limit, .. } = flags;
+        AutomationArgs::Log { name, limit, json }
+    })
+}
+
+pub(crate) fn automation_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
+    automation(line, &["yes"], |name, AutomationFlags { yes, .. }| {
+        AutomationArgs::Rm { name, yes }
+    })
+}
+
+/// The name of an automation, with those of the flags that are in `takes`.
+fn automation(
+    line: &mut Line<'_>,
+    takes: &[&str],
+    command: impl FnOnce(String, AutomationFlags) -> AutomationArgs,
+) -> Result<Command, Fail> {
+    let verb = line.verb.name;
+    let mut name = None;
+    let mut flags = AutomationFlags::default();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Short('j') | Long("json") if takes.contains(&"json") => flags.json = true,
+            Short('y') | Long("yes") if takes.contains(&"yes") => flags.yes = true,
+            Short('l') | Long("limit") if takes.contains(&"limit") => {
+                session_limit(&mut flags.limit, line.parser)?;
+            }
+            Value(value) if name.is_none() => {
+                name = Some(value.into_string().map_err(|_| {
+                    Fail::new(
+                        "an automation's name has to be text",
+                        "see servo automation ls",
+                    )
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.filter(|name| !name.is_empty()).ok_or_else(|| {
+        Fail::new(
+            format!("automation {verb} needs an automation's name"),
+            match verb {
+                "add" => "such as servo automation add morning-issues",
+                _ => "servo automation ls lists them",
+            },
+        )
+    })?;
+    Ok(Command::Automation(command(name, flags)))
 }
 
 /// `servo permissions check "<command>" [--mode all|auto|manual] [--json]`.
@@ -2522,7 +2661,7 @@ fn since_day(since: &mut Option<Day>, parser: &mut lexopt::Parser) -> Result<(),
 
 /// Read the number after `--limit`, which is given once.
 fn session_limit(limit: &mut Option<usize>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
-    const HINT: &str = "pass how many sessions to list, such as --limit 10";
+    const HINT: &str = "pass how many to list, such as --limit 10";
     let value = parser
         .value()
         .map_err(|_| Fail::new("--limit takes a number", HINT))?;
@@ -3656,6 +3795,35 @@ pub(crate) fn plugin_add(line: &mut Line<'_>) -> Result<Command, Fail> {
     })))
 }
 
+/// `servo plugin update [<name>]`.
+pub(crate) fn plugin_update(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut asked = UpdatePackages::default();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("latest") => asked.latest = true,
+            Short('y') | Long("yes") => asked.yes = true,
+            Long("install-packages") => asked.install_packages = true,
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new(
+                        "a plugin name has to be text",
+                        "see servo plugin update --help",
+                    )
+                })?;
+                if asked.name.replace(text).is_some() {
+                    return Err(Fail::new(
+                        "only one plugin name is accepted",
+                        "pass one Agent Plugin from servo plugin ls, or none for all of them",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Plugin(PluginArgs::Update(asked)))
+}
+
 /// `servo plugin rm <name>`.
 pub(crate) fn plugin_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
     let (parser, topic) = (&mut *line.parser, line.verb.topic);
@@ -4091,6 +4259,7 @@ Commands:
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
+  automation <cmd>       List, write, or change the tasks that start by themselves
   worktree <cmd>         List or remove git worktrees
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
@@ -5067,6 +5236,104 @@ Options:
   -y, --yes    Do not ask. Refused when uncommitted work or commits would be lost
 ";
 
+pub(crate) const AUTOMATION_HELP: &str = "\
+Usage: servo automation <cmd>
+
+Tasks that Servo starts by itself at set times. Without a command, list them. Each is
+one file in ~/.servo/automations, and it runs only once you have seen all of it and
+turned it on.
+
+Sub-commands:
+  ls [options]               List them, with when each runs next (alias: list)
+  show <name> [options]      Print one: its settings, its task, and its last runs
+  add <name>                 Write a new one in your editor, then turn it on
+  enable <name>              Show all of it, and turn it on when you say so
+  disable <name>             Turn it off
+  run <name>                 Start a run now, and print the ID of its session
+  log <name> [options]       List what it did
+  rm <name> [options]        Delete it. Its sessions stay (aliases: remove, delete)
+  serve                      Start the runs that are due, as the background service does
+";
+
+pub(crate) const AUTOMATION_LS_HELP: &str = "\
+Usage: servo automation ls [options]
+
+List your automations: whether each is on, when it runs next, how its last run ended,
+and what it cost today.
+Aliases: `list`.
+
+Options:
+  -j, --json    Print one JSON object
+";
+
+pub(crate) const AUTOMATION_SHOW_HELP: &str = "\
+Usage: servo automation show <name> [options]
+
+Print an automation: its settings, its task, when it runs next, and its last runs.
+
+Options:
+  -j, --json    Print one JSON object
+";
+
+pub(crate) const AUTOMATION_ADD_HELP: &str = "\
+Usage: servo automation add <name>
+
+Open a new automation in $VISUAL or $EDITOR, starting from a template that works in
+this folder. Once you save it, Servo shows what it will do and asks whether to turn it
+on. A name has small letters, digits, and hyphens.
+";
+
+pub(crate) const AUTOMATION_ENABLE_HELP: &str = "\
+Usage: servo automation enable <name>
+
+Show all of an automation, or what is different since you approved it, and turn it on
+when you say so. The first one that is on installs a small background service, which
+starts the runs while you are logged in.
+";
+
+pub(crate) const AUTOMATION_DISABLE_HELP: &str = "\
+Usage: servo automation disable <name>
+
+Turn an automation off. A run that is at work goes on. The background service goes with
+the last one that is on.
+";
+
+pub(crate) const AUTOMATION_RUN_HELP: &str = "\
+Usage: servo automation run <name>
+
+Start a run of an automation now, inside its limits, and print the ID of its session.
+You must have turned it on once, and its file must be as you approved it.
+";
+
+pub(crate) const AUTOMATION_LOG_HELP: &str = "\
+Usage: servo automation log <name> [options]
+
+List what an automation did, oldest first: its runs, how each ended and what it cost,
+and the times at which it did not start and why.
+
+Options:
+  -l, --limit <n>    Only the newest <n> entries (default: 20)
+  -j, --json         Print one JSON object on each line
+";
+
+pub(crate) const AUTOMATION_RM_HELP: &str = "\
+Usage: servo automation rm <name> [options]
+
+Delete an automation and its log, after asking. The sessions of its runs stay.
+Aliases: `remove`, `delete`.
+
+Options:
+  -y, --yes    Do not ask
+";
+
+pub(crate) const AUTOMATION_SERVE_HELP: &str = "\
+Usage: servo automation serve
+
+Start the runs of your automations when they are due, until none is on. This is what
+the background service runs, so you need it only where Servo cannot install one. A
+second one ends at once.
+";
+
 pub(crate) const PERMISSIONS_HELP: &str = "\
 Usage: servo permissions <cmd>
 
@@ -5181,12 +5448,14 @@ pub(crate) const PLUGIN_HELP: &str = "\
 Usage: servo plugin <cmd>
 
 The plugins that are part of Servo, and the Agent Plugins you installed. An Agent
-Plugin is a folder of skills, commands, agents, and MCP servers, in the format of
+Plugin is a folder of skills, commands, agents, hooks, and MCP servers, in the format of
 Claude Code or of the Agent Plugins specification. Without a command, list them.
 
 Sub-commands:
   ls [options]             List every plugin, whether it is on, and what it adds (alias: list)
   add <source> [<name>]    Install an Agent Plugin
+  update [<name>] [options]
+                           Bring Agent Plugins to a newer version
   rm <name> [options]      Remove an Agent Plugin (aliases: remove, delete)
   enable <name> [options]  Turn a plugin on in the user config
   disable <name> [options] Turn a plugin off in the user config
@@ -5227,6 +5496,27 @@ names, and about fetching the npm packages it needs.
 
 Options:
   -y, --yes             Install without asking. It gives the plugin no variable and
+                        fetches no npm packages
+  --install-packages    Fetch the npm packages the plugin needs without asking
+";
+
+pub(crate) const PLUGIN_UPDATE_HELP: &str = "\
+Usage: servo plugin update [<name>] [options]
+
+Bring an Agent Plugin, or all of them, to a newer version. Servo shows what changes,
+with what runs outside the sandbox first, and asks before it installs anything.
+
+Servo takes a new version only once it has known it for `packages.min_age_days`,
+which is 7 unless you change it. That leaves time for a harmful one to be found. A
+plugin that you added at a tag or a commit stays there. One from a folder is copied
+from it again.
+
+If the files of a plugin were changed after you approved it, this gets the approved
+ones back.
+
+Options:
+  --latest              Take the newest version, however young it is
+  -y, --yes             Update without asking. It gives the plugin no variable and
                         fetches no npm packages
   --install-packages    Fetch the npm packages the plugin needs without asking
 ";

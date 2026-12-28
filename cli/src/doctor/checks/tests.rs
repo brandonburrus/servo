@@ -1092,3 +1092,37 @@ fn storage_warns_when_the_limit_cannot_be_met_or_the_disk_is_nearly_full() {
     let unread = storage_check(Some(Err(Fail::new("no store", "make one"))));
     assert_eq!(unread.status, Status::Warn);
 }
+
+#[test]
+fn the_service_of_the_automations_is_looked_at_when_there_should_be_one() {
+    let said = |on, program: Option<bool>, runs| {
+        automations_check(Some(AutomationsProbe {
+            on,
+            program: program.map(|there| ("/opt/servo".into(), there)),
+            runs,
+        }))
+    };
+    assert_eq!(automations_check(None), None);
+    assert_eq!(said(Ok(false), None, None), None);
+    let fine = said(Ok(true), Some(true), Some(true)).expect("it is said");
+    assert_eq!(fine.status, Status::Pass);
+    assert_eq!(fine.data["running"], true);
+    for (check, expected) in [
+        (said(Ok(true), None, None), "is not installed"),
+        (
+            said(Ok(true), Some(false), Some(true)),
+            "/opt/servo, which is gone",
+        ),
+        (
+            said(Ok(false), Some(false), None),
+            "/opt/servo, which is gone",
+        ),
+        (said(Ok(true), Some(true), Some(false)), "does not run"),
+        (said(Ok(true), Some(true), None), "it is not known"),
+        (said(Err("no home".to_owned()), None, None), "no home"),
+    ] {
+        let check = check.expect("it is said");
+        assert_eq!(check.status, Status::Warn, "{expected}");
+        assert!(check.summary.contains(expected), "{}", check.summary);
+    }
+}

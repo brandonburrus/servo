@@ -134,6 +134,10 @@ impl Call<'_> {
                 "a servo run that a command started cannot change memories; put what should be \
                  remembered in your answer"
             }
+            Some(WorkOrigin::Automation) => {
+                "a run of an automation cannot change memories; put what should be remembered in \
+                 your answer"
+            }
             Some(WorkOrigin::Outside) => {
                 "a message from outside is part of this turn, so memories cannot change in it; \
                  the owner can ask for it in a message of their own"

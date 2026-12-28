@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter, EndReason,
-    Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
-    SessionRef, Spawned, SummarizerReply, SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
+    Error, EventStream, ModelInfo, OwnTurn, QuestionReply, QuestionRequest, ReasoningInfo, Result,
+    SessionDriver, SessionError, SessionOps, SessionRef, Spawned, StayOpen, SummarizerReply,
+    SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -28,6 +29,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::actor::OwnWork;
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
 use crate::metering::Meter;
@@ -83,6 +85,8 @@ pub struct Place {
     pub agent: Option<AskingAgent>,
     /// Whether the running turn read text that came from somewhere else than the owner.
     pub outside: Arc<AtomicBool>,
+    /// What it does for a plugin rather than for a person or the model.
+    pub(crate) own: OwnWork,
 }
 
 /// An agent's session to open, for the first time or again.
@@ -949,11 +953,13 @@ impl Hosting {
     }
 
     /// Whose work the running turn is.
-    fn work_origin(&self) -> WorkOrigin {
+    pub(crate) fn work_origin(&self) -> WorkOrigin {
         if self.depth > 0 {
             WorkOrigin::Agent
         } else if self.permissions.is_nested() {
             WorkOrigin::Nested
+        } else if self.identity.automation().is_some() {
+            WorkOrigin::Automation
         } else if self.place.outside.load(Ordering::SeqCst) {
             WorkOrigin::Outside
         } else {
@@ -1283,6 +1289,10 @@ impl SessionRef for CurrentSession {
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.lineage.hosting.identity.automation()
+    }
 }
 
 #[async_trait]
@@ -1303,6 +1313,10 @@ impl SessionOps for CurrentSession {
             }
             None => servo_agent_sdk::HookOutcome::Continue,
         }
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
     }
 
     async fn elicit(
@@ -1434,6 +1448,28 @@ impl SessionOps for CurrentSession {
             ))),
             None => Ok(()),
         }
+    }
+
+    async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId> {
+        let hosting = &self.lineage.hosting;
+        hosting.place.own.start(turn, &hosting.redaction())
+    }
+
+    async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {
+        let hosting = &self.lineage.hosting;
+        // A log opens with the session's own record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        let redaction = hosting.redaction();
+        let own = &hosting.place.own;
+        own.ask(question, &self.lineage.emitter, &redaction).await
+    }
+
+    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+        self.lineage.hosting.place.own.tell_owner(news);
+    }
+
+    fn stay_open(&self) -> Option<StayOpen> {
+        self.lineage.hosting.place.own.stay_open()
     }
 
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
@@ -1591,6 +1627,10 @@ impl SessionOps for ChildSession {
             }
             None => servo_agent_sdk::HookOutcome::Continue,
         }
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
     }
 
     async fn elicit(
@@ -1905,6 +1945,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         max_depth: above.max_depth,
         agent: None,
         outside: Arc::default(),
+        own: OwnWork::default(),
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;
     above

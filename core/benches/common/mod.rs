@@ -41,6 +41,7 @@ pub(crate) fn created(id: &SessionId) -> Event {
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: None,
             forked_from: None,
+            automation: None,
         },
     )
 }
@@ -133,6 +134,7 @@ fn settings(id: &SessionId) -> SessionSettings {
         session_id: id.clone(),
         parent_id: None,
         depth: 0,
+        automation: None,
         cwd: "/work".to_owned(),
         model: "m".to_owned(),
         provider: "p".to_owned(),

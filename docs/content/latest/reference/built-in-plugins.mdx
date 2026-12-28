@@ -4,11 +4,11 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links twenty-one:
+Servo ships its core behavior as plugins. The default build links twenty-four:
 `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
 `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`memory`, `github`, `mcp`, `budgeting`, and `hooks`. A build can leave out the terminal interface, and another surface can
-link its own frontend in its place.
+`memory`, `github`, `auto_merge`, `mcp`, `budgeting`, `hooks`, and `automations`. A build can leave out the
+terminal interface, and another surface can link its own frontend in its place.
 
 ## Load order
 
@@ -35,9 +35,11 @@ explicit priority arrive predictably:
 17. `skills`
 18. `memory` (linked in every build)
 19. `github` (linked in every build)
-20. `mcp` (linked in every build)
-21. `budgeting`
-22. `hooks`
+20. `auto_merge` (linked in every build)
+21. `mcp` (linked in every build)
+22. `budgeting`
+23. `hooks`
+24. `automations` (linked in every build)
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -68,10 +70,12 @@ To turn any other plugin off, set `<plugin>.disabled` to `true`:
 | [`context_files`](/reference/built-in-plugins/context-files/) | Repository context files and rule files, in the prompt and in command output. |
 | [`skills`](/reference/built-in-plugins/skills/) | The `skill` command, the skills in the prompt, and the slash command of each skill. `servo skill` reports the plugin off. |
 | [`memory`](/reference/built-in-plugins/memory/) | The `memory` command, the notes a session starts with, and `/memory`. `servo memory` reports the plugin off. The notes stay on disk. |
-| [`github`](/reference/built-in-plugins/github/) | Issues and pull requests in a prompt. A `#` is an ordinary character, and Servo no longer runs `gh`. |
+| [`github`](/reference/built-in-plugins/github/) | Issues and pull requests in a prompt. A `#` is an ordinary character, and Servo no longer runs `gh`. `/auto-merge` can start nothing. |
+| [`auto_merge`](/reference/built-in-plugins/auto-merge/) | `/auto-merge`, and the pull requests under the prompt. |
 | [`mcp`](/reference/built-in-plugins/mcp/) | The `mcp-<server>` commands, the lifecycle hooks, and `/mcp`. No MCP server starts. `servo mcp` still works, because it edits configuration. |
 | [`budgeting`](/reference/built-in-plugins/budgeting/) | Limits and `servo usage`, which reports the plugin off. |
 | [`hooks`](/reference/built-in-plugins/hooks/) | The handlers in `hooks.handlers`, and `hook.completed` events. Hooks of Rust plugins stay active. |
+| [`automations`](/reference/built-in-plugins/automations/) | The `automation` command, `/automation`, and `servo automation`. No automation starts. |
 
 Two of them need another step:
 
@@ -116,9 +120,11 @@ These plugins have settings of their own. Any other key in their blocks is an er
 | [`skills`](/reference/built-in-plugins/skills/#configuration) | `global_dirs`, `project_dirs` |
 | [`memory`](/reference/configuration/plugin-settings/#memory) | `approve` |
 | [`github`](/reference/configuration/plugin-settings/#github) | `repo`, `include_body` |
+| [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge) | `conflicts`, `ci`, `comments`, `resolve`, `reply`, `merge`, `limits` |
 | [`mcp`](/reference/configuration/plugin-settings/#mcp) | `servers` |
 | [`budgeting`](/reference/configuration/plugin-settings/#budgeting) | `limits`, `predictive_stopping` |
 | [`hooks`](/reference/configuration/plugin-settings/#hooks) | `handlers` |
+| [`automations`](/reference/configuration/plugin-settings/#automations) | `day_cost` |
 
 The rest have none:
 
@@ -140,6 +146,7 @@ The rest have none:
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
 | [Memory](/reference/built-in-plugins/memory/) | Short notes that outlast a session: the `memory` command, the list a session starts with, `/memory`, and `servo memory` |
 | [GitHub](/reference/built-in-plugins/github/) | Issues and pull requests named with `#` in a prompt, read through `gh` |
+| [Auto-Merge](/reference/built-in-plugins/auto-merge/) | Follows pull requests of the session: has them fixed, pushes, and merges as you allowed; `/auto-merge` |
 | [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
 | [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
 | [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
@@ -154,6 +161,7 @@ The rest have none:
 | [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
 | [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
 | [Agents](/reference/built-in-plugins/agents/) | The `agent` command, `/agents`, and definition files, for sessions that work on a task for this one |
+| [Automations](/reference/built-in-plugins/automations/) | Tasks that Servo starts at set times: the `automation` command, `/automation`, `servo automation`, and the background service |
 | [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants |
 | [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 
@@ -167,6 +175,7 @@ The rest have none:
 - [Budgeting concept](/docs/use/budgets/)
 - [Background jobs concept](/docs/use/background-jobs/)
 - [Agents concept](/docs/use/agents/)
+- [Automations concept](/docs/use/automations/)
 - [Custom agents concept](/docs/customize/agents/)
 - [Harness Built-ins concept](/docs/customize/plugins/)
 - [Secrets concept](/docs/customize/secrets/)

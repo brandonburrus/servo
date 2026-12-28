@@ -14,8 +14,8 @@ use crate::mention::{GithubState, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
     CallId, ContentPart, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint, MsgId,
-    PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionOutcome, QueueId,
-    QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
+    PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook, QuestionOutcome,
+    QuestionPage, QueueId, QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use crate::protocol::{MemoryCounts, MemoryTouch};
 
@@ -639,6 +639,12 @@ pub struct QuestionBlock {
     pub multiple: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_blank: bool,
+    #[serde(flatten)]
+    pub look: QuestionLook,
+    /// What has to be read before it can be answered. The last of `choices` then changes
+    /// nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<QuestionPage>,
     /// Absent while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<QuestionOutcome>,
@@ -656,6 +662,8 @@ impl QuestionBlock {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            look: QuestionLook::default(),
+            page: None,
             outcome: None,
         }
     }

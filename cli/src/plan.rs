@@ -19,9 +19,9 @@ use servo_agent_core::{
     Shell, SpendingSources, StoredLog,
 };
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, CommandFilter, ContextPolicy, Error, FileRule, Provider,
-    ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook, Result as PluginResult,
-    SessionId, SessionOps, Warning,
+    ApprovalPolicy, ApprovalReport, AutomationRun, CommandFilter, ContextPolicy, Error, FileRule,
+    Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
+    Result as PluginResult, SessionId, SessionOps, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
@@ -207,6 +207,8 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) effort: Option<ReasoningEffort>,
     pub(crate) parent_id: Option<SessionId>,
     pub(crate) depth: u8,
+    /// The automation that starts the session, when one does.
+    pub(crate) automation: Option<AutomationRun>,
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
     pub(crate) asks: bool,
@@ -367,6 +369,7 @@ impl SessionPlan {
             effort,
             parent_id,
             depth,
+            automation,
             approval,
             parent_redaction,
             asks,
@@ -529,6 +532,7 @@ impl SessionPlan {
             session_id: open.meta().id.clone(),
             parent_id,
             depth,
+            automation,
             cwd: workspace.clone(),
             model: prepared.config.model.id.clone(),
             provider: prepared.config.model.provider.clone(),

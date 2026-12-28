@@ -69,6 +69,7 @@ fn created() -> CommittedPayload {
         system_prompt_blob: BlobRef::new("sha256:abc"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }
 }
 
@@ -86,6 +87,8 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
         choices: vec!["Staging".to_owned(), "Production".to_owned()],
         multiple: true,
         allow_blank: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     };
     let resolved = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_1"),
@@ -1146,6 +1149,8 @@ fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
                 choices: vec!["\u{202e}No".to_owned(), "Yes\u{1b}[31m".to_owned()],
                 multiple: false,
                 allow_blank: false,
+                look: servo_agent_sdk::QuestionLook::default(),
+                page: None,
             },
         ),
     ]);

@@ -5,7 +5,6 @@
 //! about a failure is read for its kind and never shown.
 
 use std::ffi::OsString;
-use std::fmt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -15,36 +14,14 @@ use tokio::process::Command;
 
 use crate::repository::Repository;
 
+pub(crate) use servo_agent_sdk::GitHubProblem as Problem;
+
 /// The most that is read of an answer, in bytes.
 const ANSWER_MAX: u64 = 1024 * 1024;
 /// The most that is read of what went wrong.
 const PROBLEM_MAX: u64 = 64 * 1024;
 /// What `gh` exits with when it has no login for a host.
 const NOT_SIGNED_IN: i32 = 4;
-
-/// Why GitHub did not answer, in the words the owner is told.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Problem {
-    NoSuch,
-    RateLimit,
-    NotInstalled,
-    NotSignedIn(String),
-    Unreachable,
-    TimedOut,
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
-            Self::RateLimit => f.write_str("GitHub rate limit reached"),
-            Self::NotInstalled => f.write_str("gh is not installed"),
-            Self::NotSignedIn(host) => write!(f, "gh is not signed in to {host}"),
-            Self::Unreachable => f.write_str("couldn't reach GitHub"),
-            Self::TimedOut => f.write_str("timed out"),
-        }
-    }
-}
 
 /// The `gh` program.
 #[derive(Clone, Debug)]
@@ -92,6 +69,55 @@ impl Gh {
         self.run(folder, host, &args, limit).await
     }
 
+    /// The answer to the GraphQL `query` about `repository`, which is `$owner` and `$name`
+    /// in it, and `number`, which is `$number`.
+    pub(crate) async fn query(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+        query: &str,
+        number: Option<u64>,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let Repository { host, owner, name } = repository;
+        let query = format!("query={query}");
+        let owner = format!("owner={owner}");
+        let name = format!("name={name}");
+        let mut args = vec![
+            "api",
+            "graphql",
+            "--hostname",
+            host,
+            "-f",
+            &query,
+            "-f",
+            &owner,
+            "-f",
+            &name,
+        ];
+        let number = number.map(|number| format!("number={number}"));
+        if let Some(number) = &number {
+            args.extend(["-F", number]);
+        }
+        self.run(folder, host, &args, limit).await
+    }
+
+    /// The last `most` bytes of the log of an Actions job.
+    pub(crate) async fn job_log(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+        job: u64,
+        most: usize,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let Repository { host, owner, name } = repository;
+        let path = format!("repos/{owner}/{name}/actions/jobs/{job}/logs");
+        let args = ["api", "--method", "GET", "--hostname", host, &path];
+        self.run_for(folder, host, &args, limit, Wanted::End(most))
+            .await
+    }
+
     /// Whether `gh` has a login for `host`, which makes it one of GitHub's.
     pub(crate) async fn knows(&self, folder: &Path, host: &str, limit: Duration) -> bool {
         let args = [
@@ -116,6 +142,17 @@ impl Gh {
         host: &str,
         args: &[&str],
         limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        self.run_for(folder, host, args, limit, Wanted::All).await
+    }
+
+    async fn run_for(
+        &self,
+        folder: &Path,
+        host: &str,
+        args: &[&str],
+        limit: Duration,
+        wanted: Wanted,
     ) -> Result<Vec<u8>, Problem> {
         let mut command = Command::new(&self.program);
         command
@@ -142,10 +179,14 @@ impl Gh {
                 std::io::ErrorKind::NotFound => Problem::NotInstalled,
                 _ => Problem::Unreachable,
             })?;
-            let (said, problem) = tokio::join!(
-                bounded(child.stdout.take(), ANSWER_MAX),
-                bounded(child.stderr.take(), PROBLEM_MAX)
-            );
+            let out = child.stdout.take();
+            let said = async {
+                match wanted {
+                    Wanted::All => bounded(out, ANSWER_MAX).await,
+                    Wanted::End(most) => end_of(out, most).await,
+                }
+            };
+            let (said, problem) = tokio::join!(said, bounded(child.stderr.take(), PROBLEM_MAX));
             let ended = child.wait().await.map_err(|_| Problem::Unreachable)?;
             match (ended.success(), said) {
                 (true, Some(said)) => Ok(said),
@@ -162,6 +203,34 @@ impl Gh {
             Err(_) => Err(Problem::TimedOut),
         }
     }
+}
+
+/// How much of an answer is wanted.
+#[derive(Clone, Copy)]
+enum Wanted {
+    /// All of it, or nothing when it is longer than [`ANSWER_MAX`].
+    All,
+    /// Its last bytes, whatever its length.
+    End(usize),
+}
+
+/// The last `most` bytes of what `from` holds.
+async fn end_of(from: Option<impl AsyncRead + Unpin>, most: usize) -> Option<Vec<u8>> {
+    let mut from = from?;
+    let mut end = Vec::new();
+    let mut read = vec![0; 64 * 1024];
+    loop {
+        match from.read(&mut read).await.ok()? {
+            0 => break,
+            some => end.extend_from_slice(&read[..some]),
+        }
+        // Not for each piece, which would move all of it each time.
+        if end.len() > most.saturating_mul(2).max(256 * 1024) {
+            end.drain(..end.len() - most);
+        }
+    }
+    end.drain(..end.len().saturating_sub(most));
+    Some(end)
 }
 
 /// All that `from` holds, or `None` when that is more than `most` or cannot be read. It stops

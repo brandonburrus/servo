@@ -1,0 +1,28 @@
+---
+source: plugins/automations/src/words/tests.rs
+expression: "page(\"\", Some(&outlook(PermissionMode::Manual)))"
+---
+When
+  Runs       Monday to Friday at 09:00
+  Next       Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00
+  If missed  Runs once, when the computer is awake again
+
+Task
+  Read it.
+
+  Then tell me.
+
+What it may do
+  Folder    ~/news
+  Commands  Asks you first, unless a rule allows it. Waits up to 24 hours for your answer, then takes it as no
+  Project   Its AGENTS.md, skills, config, and hooks apply, as they are at the time
+
+What it can cost
+  One run  At most $2.00, then it stops
+  One day  At most $10.00, and at most 20 runs
+  Time     At most 1 hour, without the time it waits for you
+
+Left at the default
+  Session    A new one for each run, without a worktree
+  Model      Yours: test/model
+  Tells you  About problems and questions

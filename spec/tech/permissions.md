@@ -501,8 +501,8 @@ nobody, and what would ask is refused in it.
 The `permission_request` hook runs for a command question as it does for a sandbox rerun,
 with a new kind and the parsed commands. It can answer `deny`, `allow` once, or leave it to
 the owner. It runs only when the result is `ask`, so it cannot override a `deny`. `allow`
-counts only from a handler in the user's config, because a project may not loosen anything. From
-a project's handler it leaves the question to the owner.
+counts only from a handler in the user's config, for a rerun too, because a project may not loosen anything.
+From a project's handler it leaves the question to the owner.
 A hook that fails leaves the question to the owner.
 
 ## Records

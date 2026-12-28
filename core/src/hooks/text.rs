@@ -37,13 +37,13 @@ impl HookText {
         })
     }
 
-    /// What the plugin text `name` gives a conversation to begin with.
-    pub(crate) fn opening(name: &str, text: &str) -> Option<Self> {
+    /// What the plugin `plugin` says at `event`.
+    pub(crate) fn of_plugin(event: HookPoint, plugin: &str, text: &str) -> Option<Self> {
         let text = text.trim();
         (!text.is_empty()).then(|| Self {
-            event: HookPoint::SessionStart,
-            handler: name.to_owned(),
-            name: plain_name(name),
+            event,
+            handler: plugin.to_owned(),
+            name: plain_name(plugin),
             text: cut(text),
         })
     }

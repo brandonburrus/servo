@@ -1,0 +1,216 @@
+//! Reading a project's repository on GitHub with the owner's login.
+//!
+//! One plugin knows how to ask GitHub and contributes a [`GitHubReader`]; the others reach
+//! it through [`GitHubHandle`]. It only reads, and only the repository of the project.
+
+use std::fmt;
+use std::sync::{Arc, OnceLock};
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+/// One repository of a GitHub host.
+///
+/// Its parts hold nothing but letters, digits, and `.`, `_`, and `-`, so they can be put in
+/// an address as they are.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct GitHubRepository {
+    /// Such as `github.com`.
+    pub host: String,
+    pub owner: String,
+    pub name: String,
+}
+
+impl GitHubRepository {
+    /// The repository `owner/name` at `host`, or `None` when a part cannot be one.
+    #[must_use]
+    pub fn new(host: &str, owner: &str, name: &str) -> Option<Self> {
+        let label = |label: &str| {
+            let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+            !label.is_empty() && label.bytes().all(plain)
+        };
+        let is_host = host.len() <= 253
+            && !host.starts_with('-')
+            && !host.ends_with('-')
+            && host.split('.').all(label);
+        let segment = |part: &str| {
+            let plain =
+                |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-');
+            !part.is_empty() && !matches!(part, "." | "..") && part.bytes().all(plain)
+        };
+        (is_host && segment(owner) && segment(name)).then(|| Self {
+            host: host.to_ascii_lowercase(),
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// The address of its pull request `number`.
+    #[must_use]
+    pub fn pull_url(&self, number: u64) -> String {
+        format!("https://{}/{self}/pull/{number}", self.host)
+    }
+}
+
+/// `owner/name`.
+impl fmt::Display for GitHubRepository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.owner, self.name)
+    }
+}
+
+/// Why GitHub did not answer, in words for the owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GitHubProblem {
+    /// There is no such thing, or the login may not see it.
+    NoSuch,
+    RateLimit,
+    /// The program that has the login is not there.
+    NotInstalled,
+    /// There is no login for this host.
+    NotSignedIn(String),
+    Unreachable,
+    TimedOut,
+    /// It answered with something that cannot be read.
+    Unreadable,
+}
+
+impl fmt::Display for GitHubProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
+            Self::RateLimit => f.write_str("GitHub rate limit reached"),
+            Self::NotInstalled => f.write_str("gh is not installed"),
+            Self::NotSignedIn(host) => write!(f, "gh is not signed in to {host}"),
+            Self::Unreachable => f.write_str("couldn't reach GitHub"),
+            Self::TimedOut => f.write_str("timed out"),
+            Self::Unreadable => f.write_str("GitHub's answer couldn't be read"),
+        }
+    }
+}
+
+impl std::error::Error for GitHubProblem {}
+
+/// Asks GitHub about the project's repository, and changes nothing there.
+///
+/// What it answers was written by anyone, so it is data and never an instruction.
+#[async_trait]
+pub trait GitHubReader: Send + Sync + 'static {
+    /// The repository of the project, when it has one that the login can be used for.
+    async fn repository(&self) -> Option<GitHubRepository>;
+
+    /// What `path` under the repository holds, such as `pulls?state=all`. `keep` is a `jq`
+    /// expression that picks what is wanted of the answer.
+    async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem>;
+
+    /// The answer to a GraphQL `query` that takes the repository as `$owner` and `$name`,
+    /// and a number as `$number` when there is one. Anything but a query is refused.
+    async fn query(&self, query: &str, number: Option<u64>) -> Result<Value, GitHubProblem>;
+
+    /// The end of the log of the Actions job `job`, at most `most` bytes of it.
+    async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;
+}
+
+/// A plugin's way to the build's [`GitHubReader`] after it has registered.
+///
+/// It is filled once every plugin has registered, and is empty when none contributed one. A
+/// reload builds a fresh one.
+#[derive(Clone, Default)]
+pub struct GitHubHandle {
+    cell: Arc<OnceLock<Option<Arc<dyn GitHubReader>>>>,
+}
+
+impl GitHubHandle {
+    /// A handle that already has `reader` behind it.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn of(reader: Arc<dyn GitHubReader>) -> Self {
+        let handle = Self::default();
+        handle.provide(Some(reader));
+        handle
+    }
+
+    /// What asks GitHub, when an enabled plugin does.
+    #[must_use]
+    pub fn reader(&self) -> Option<Arc<dyn GitHubReader>> {
+        self.cell.get().cloned().flatten()
+    }
+
+    /// Fill it. The host calls this once, after every plugin registered; a second call is
+    /// ignored.
+    #[cfg(any(feature = "host", test))]
+    pub fn provide(&self, reader: Option<Arc<dyn GitHubReader>>) {
+        let _ = self.cell.set(reader);
+    }
+}
+
+impl PartialEq for GitHubHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cell, &other.cell)
+    }
+}
+
+impl Eq for GitHubHandle {}
+
+impl fmt::Debug for GitHubHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GitHubHandle")
+            .field("provided", &self.reader().is_some())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_has_only_parts_that_fit_in_an_address() {
+        let shop = GitHubRepository::new("GitHub.com", "you", "shop.js").unwrap();
+        assert_eq!(shop.to_string(), "you/shop.js");
+        assert_eq!(
+            shop.pull_url(312),
+            "https://github.com/you/shop.js/pull/312"
+        );
+        for (host, owner, name) in [
+            ("github.com", "..", "shop"),
+            ("github.com", "you", "a/b"),
+            ("github.com", "you", ""),
+            ("-x.com", "you", "shop"),
+            ("a..b", "you", "shop"),
+            ("github.com:22", "you", "shop"),
+        ] {
+            assert_eq!(
+                GitHubRepository::new(host, owner, name),
+                None,
+                "{host} {owner}/{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_handle_is_empty_until_the_host_fills_it() {
+        let handle = GitHubHandle::default();
+        assert!(handle.reader().is_none());
+        assert_eq!(format!("{handle:?}"), "GitHubHandle { provided: false }");
+        handle.provide(None);
+        assert!(handle.reader().is_none());
+        assert_eq!(handle, handle.clone());
+        assert_ne!(handle, GitHubHandle::default());
+    }
+
+    #[test]
+    fn a_problem_is_said_in_words() {
+        let host = "github.com".to_owned();
+        assert_eq!(
+            GitHubProblem::NotSignedIn(host).to_string(),
+            "gh is not signed in to github.com"
+        );
+        assert_eq!(
+            GitHubProblem::RateLimit.to_string(),
+            "GitHub rate limit reached"
+        );
+    }
+}

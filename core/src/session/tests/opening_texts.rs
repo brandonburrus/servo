@@ -2,8 +2,11 @@
 
 use super::hook_texts::{last_asked, resumed, sent};
 use super::*;
+use crate::child::Hosting;
+use crate::session::Identity;
 use servo_agent_sdk::{
-    ContextEdit, ContextOp, EventPayload, OpeningText, SessionOps, TurnReason, WorkOrigin,
+    AutomationRun, ContextEdit, ContextOp, EventPayload, OpeningText, SessionOps, TurnReason,
+    WorkOrigin,
 };
 
 /// Says whatever it holds now, and what it was asked in.
@@ -46,6 +49,26 @@ fn opened(keeps: &Keeps, plays: &Arc<Plays>, notes: &Arc<Notes>) -> Session {
     let provider = Arc::clone(plays) as Arc<dyn Provider>;
     let session = session_with_settings(&cwd, keeps, settings(&cwd), provider);
     given(session, notes)
+}
+
+/// A run of an automation has nobody who could see what it saves.
+#[tokio::test]
+async fn a_run_of_an_automation_is_not_the_owners_work() {
+    let cwd = std::env::temp_dir();
+    for (automation, origin) in [
+        (None, WorkOrigin::Owner),
+        (Some(AutomationRun::new("news")), WorkOrigin::Automation),
+    ] {
+        let mut settings = settings(&cwd);
+        settings.automation = automation;
+        let provider = plays(["one"]) as Arc<dyn Provider>;
+        let mut session = session_with_settings(&cwd, &Keeps::default(), settings, provider);
+        let identity = Identity::pending();
+        session.share_identity(&identity);
+        sent(&mut session, "go").await;
+        let hosting = Hosting::new("sess_1".into(), 0, &cwd).with_identity(identity);
+        assert_eq!(hosting.work_origin(), origin);
+    }
 }
 
 struct Here;

@@ -19,6 +19,7 @@ pub(in crate::host) fn record(session: &str) -> HostRecord {
         line: None,
         agents: 0,
         surfaces: 0,
+        automation: false,
         news: None,
     }
 }

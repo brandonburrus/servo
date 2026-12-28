@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Message, OpeningText, TranscriptEntry, hook_words, removed_ids};
+use servo_agent_sdk::{HookPoint, Message, OpeningText, TranscriptEntry, hook_words, removed_ids};
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
@@ -52,7 +52,9 @@ impl Session {
                 words = text.text(Arc::clone(&session)) => words,
             };
             let words = words.map(|words| self.redaction.redact_text(&words));
-            let said = words.and_then(|words| HookText::opening(text.name(), &words));
+            let said = words.and_then(|words| {
+                HookText::of_plugin(HookPoint::SessionStart, text.name(), &words)
+            });
             if let Some(said) = said {
                 self.record_hook_text(&said);
             }

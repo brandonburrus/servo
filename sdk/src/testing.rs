@@ -650,6 +650,7 @@ impl FakeSession {
                 system_prompt_blob: BlobRef::new(""),
                 reasoning_effort: None,
                 forked_from: None,
+                automation: None,
             },
         );
         events.push(event.clone());

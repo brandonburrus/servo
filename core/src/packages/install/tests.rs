@@ -110,6 +110,14 @@ fn a_package_is_installed_loaded_and_removed() {
     assert!(world.home().join("packages-data/demo/login").exists());
     // This process has loaded it, so the copy stays for its sessions.
     assert!(world.home().join("packages/demo").exists());
+    // The same version again takes that copy.
+    world.candidate(&source, None).install().unwrap();
+    remove(&world.home(), "demo", false).unwrap();
+    let copy = world
+        .home()
+        .join("packages/demo")
+        .join(done.digest.as_str());
+    write(&copy, &[("new", "")]);
     let error = world.candidate(&source, None).install().unwrap_err();
     assert!(error.problem().contains("still uses"), "{error}");
     let error = remove(&world.home(), "demo", true).unwrap_err();
@@ -224,6 +232,7 @@ fn a_list_gives_its_names_and_each_kind_of_entry() {
         places: Places::new(&world.home()),
         scratch: Scratch(world.home().join("packages/.new-x")),
         name: Some("o"),
+        held: None,
     };
     git::scratch(&finding.scratch.0).unwrap();
     let fetched = git::fetch(

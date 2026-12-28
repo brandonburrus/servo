@@ -294,6 +294,7 @@ async fn only_a_turn_of_the_owner_changes_a_note() {
     for (origin, told) in [
         (Some(WorkOrigin::Agent), "for the session that started you"),
         (Some(WorkOrigin::Nested), "a command started"),
+        (Some(WorkOrigin::Automation), "a run of an automation"),
         (Some(WorkOrigin::Outside), "a message from outside"),
         (None, "only the owner's own session"),
     ] {
