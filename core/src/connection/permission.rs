@@ -58,7 +58,7 @@ pub(super) async fn answer(
 
 /// Whether the glob covers what the question asks about, or why no answer takes it.
 pub(super) async fn check_glob(session: &dyn SessionDriver, asked: CheckGlob) -> Result<GlobCheck> {
-    if let Err(error) = taken(&asked.glob) {
+    if let Err(error) = short(&asked.glob).and_then(|()| visible(&asked.glob)) {
         return Ok(GlobCheck::invalid(error.to_string()));
     }
     let item = usize::try_from(asked.item).unwrap_or(usize::MAX);
@@ -67,15 +67,17 @@ pub(super) async fn check_glob(session: &dyn SessionDriver, asked: CheckGlob) ->
         .await
 }
 
-/// Refuse a glob for its text alone.
-fn taken(glob: &str) -> Result<()> {
+fn short(glob: &str) -> Result<()> {
     if glob.len() > GLOB_MOST {
         return Err(Error::Invalid(format!(
             "a glob cannot be longer than {GLOB_MOST} bytes"
         )));
     }
-    // The terminal takes none either: whoever reads the entry later would read
-    // another one.
+    Ok(())
+}
+
+/// The terminal takes no other either: whoever reads the entry later would read another one.
+fn visible(glob: &str) -> Result<()> {
     if glob.contains(is_hidden) {
         return Err(Error::Invalid(format!(
             "the glob {glob:?} has a character in it that cannot be seen"
@@ -87,8 +89,11 @@ fn taken(glob: &str) -> Result<()> {
 /// `patterns` as they are remembered and written, with one space between two words.
 fn read(patterns: &[PermissionPattern]) -> Result<Vec<PermissionPattern>> {
     let read = |pattern: &PermissionPattern| {
-        taken(&pattern.pattern)?;
-        Ok(Allowed::read(pattern)?.pattern())
+        short(&pattern.pattern)?;
+        // Its own problem comes first: it says more of a line break than that it is hidden.
+        let allowed = Allowed::read(pattern)?;
+        visible(&pattern.pattern)?;
+        Ok(allowed.pattern())
     };
     patterns.iter().map(read).collect()
 }
