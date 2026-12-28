@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- A switch says nothing of a session that is [left at rest](tech/detached-sessions.md#leaving-and-coming-back), by owner decision. One that
+  still has something going is named with it, as before.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

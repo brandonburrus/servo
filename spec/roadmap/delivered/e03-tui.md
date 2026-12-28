@@ -100,7 +100,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S78** — Handle paste as pasted bytes, collapse large pastes behind one purple placeholder, and never treat pasted text as commands. ([surfaces](../../tech/surfaces.md#evaluated-and-not-adopted))
   - [x] **S79** — Decline tabs in favour of one session per process and limit mouse control to wheel scrolling. ([surfaces](../../tech/surfaces.md#evaluated-and-not-adopted), [ADR-0005](../../adr/0005-process-per-session.md))
   - [x] **S230** — `/copy [n]` copies an earlier model reply as Markdown through the platform clipboard or OSC 52, reporting failures. ([spec](../../tech/surfaces.md))
-  - [x] **S231** — Make `/clear` alias `/new`, retaining the previous session and reporting how to resume it.
+  - [x] **S231** — Make `/clear` alias `/new`, retaining the previous session.
   - [x] **S293** — Expand `@path` file mentions when the surface sends a line, sandboxed, escaped, redacted, and reported inline. ([spec](../../tech/surfaces.md))
   - [x] **S294** — Run leading `!` lines through `SessionHandle::run_shell` outside turns and record them for the model. ([ADR-0030](../../adr/0030-person-run-shell-commands.md))
   - [x] **S295** — Complete file mentions, slash commands, and skills from one popup with stated sources and clear states.
