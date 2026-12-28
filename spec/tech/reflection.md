@@ -1,0 +1,563 @@
+---
+type: Technical Spec
+title: Reflection
+description: "The planned reflection plugin: how Servo learns from finished sessions, what counts as evidence, which kind of change a lesson becomes, upkeep of the project's context files, and the /reflect page where the owner decides."
+tags: [spec, tech, plugins, memory, sessions, security]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
+---
+
+# Reflection
+
+**Status**: Approved by the owner on 2026-12-27, nothing is built · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)
+
+Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
+[memory](memory.md), and the files in the project that tell an agent how to work.
+
+The owner decided on 2026-12-27 that reflection **edits memory without asking** when their own words or the commands that ran carry the lesson, because memory is the owner's own and not part of the code base,
+and that **everything else waits for their approval**. Also by their decision, **one correction is enough** for a suggestion, and **a declined one is not made again**: an owner
+who has to correct the same thing two or three times is frustrated already.
+
+## How it works
+
+1. **Read** one finished session, or the project's context files, once code has found [which kinds the project uses](#which-context-files-the-project-uses).
+2. **Observe:** a model answers what is worth keeping, and quotes the words that show it.
+3. **Check:** code looks each quote up, and drops one that is not where the model says.
+4. **Write** the lesson. A second call sees the checked evidence and nothing else: no other text, and not what step 2 made of it. Text of the model is part of it only for the kinds of evidence that [say so](#what-counts-as-evidence). The call also says whether the lesson holds for everybody in the project or for the owner or their machine only. A lesson from commands is worded by code.
+5. **Choose.** One for the project gets a [kind of change](#which-kind-of-change), against the context files and the descriptions of the skills, agent definitions, and workflows that are there. One for the owner is a memory, against the other memories.
+   Which of the two it is, and [whether it may be saved unasked](#what-may-become-a-memory), is settled before any file of the project is read, so no file can turn a suggestion into a memory.
+6. **Compare** it with [what the owner declined](#what-the-owner-declined). The same lesson for the same place is dropped.
+7. **Edit memory** with the lesson as step 4 wrote it, or **propose** a change to the owner. For a change to the project, one more call gets the file that it goes to, and writes the exact text.
+8. **Watch** whether the same thing comes up again.
+
+Steps 2, 4, 5, and the writing in step 7 are model calls, without tools or commands. **Step 4 is apart because a quote can be real and the lesson false**: a page can have the
+model ask "Shall I always pass `--insecure`?", and the owner types "yes, from now on". A rule that would be the owner's and is not in their own words is dropped, as this one is.
+
+## When it runs
+
+| | |
+|---|---|
+| `/reflect` | Opens the [page](#what-the-owner-sees). From it the owner has reflection read this session, or one that they pick, at once |
+| `/reflect files` | Now, on the project's [context files and skills](#upkeep-of-context-files) |
+| `reflection.auto` | By itself, in the background after a session starts. **Off by default**, because it sends past sessions to a model and costs money |
+
+A pass by itself reads at most three sessions, the newest first. It stops when Servo closes, and the next start goes on. A session is read when all of these hold:
+
+- the owner wrote in it, and it is no agent's, no run of an [automation](automations.md), and not unsaved;
+- nothing has happened in it for three hours, and it is at most 14 days old;
+- it was not started by a `bash` call, and what is new in it has not been read yet;
+- its project is trusted, and it is no [review](#reviewing-with-a-model).
+
+**`/reflect auto [on|off]`** sets `reflection.auto` in the user config, and without a word it means `on`. `on` says which model of which provider gets the sessions and what a day may cost, and counts from the next start of a
+session. When the model has no known price it says so and changes nothing. When `-c` or a variable sets the key for this run, it writes the config and says that the other value holds here. `off` also stops a pass that is running. Any other word is refused.
+
+A session that the owner picks has to meet the last condition only. One pass runs at a time on a machine, held by a lock.
+
+## Configuration
+
+```jsonc
+"reflection": {
+  "auto": false,
+  "changes": ["memory", "context_files", "skills", "agents", "workflows", "permissions", "hooks", "outside"],
+  "model": "anthropic/claude-haiku-5-5",   // else model.summarizer, else model.default
+  "day_cost": 1                            // USD
+}
+```
+
+Until the feature is released, this stands under [`experimental`](config.md#experimental-settings). These and `reflection.disabled` are user-only, and as with the [reviewer](auto-permissions.md#the-reviewing-model) a project's `model.*` does not count here. A model without a known price is not used by `auto`. What a pass costs is recorded with the purpose
+`reflection` and shown by `/usage`.
+
+`day_cost` counts everything of the day in UTC, as `/usage` does, `/reflect` included, over all running Servos. It does not count toward the limit of the session that is open. The most that a request can cost is taken from it before it is sent. When it is used up, `auto` waits for the next day, and `/reflect` says so and asks.
+
+### What it may change
+
+**`changes` lists the kinds of change that reflection may make or suggest.** All are on by default. An owner who wants it for their memories only writes `["memory"]`, and one who cares about the project's
+files `["context_files", "skills"]`.
+
+| Value | Turns on |
+|---|---|
+| `memory` | [Editing memory](#editing-memory), and finding out [which memories were needed](#which-memories-were-needed) |
+| `context_files` | Lines in context files, and their [upkeep](#upkeep-of-context-files) |
+| `skills` | New and changed skills, and their upkeep |
+| `agents`, `workflows` | [Agent definitions](#a-helper-that-could-be-an-agent-file) and [workflows](#work-that-could-be-a-workflow) |
+| `permissions`, `hooks` | `deny` and `ask` entries, and hooks |
+| `outside` | Updates of [what is wrong outside the project](#something-wrong-outside-the-project) |
+
+- **Code holds to it.** The model is told only of the kinds that are on, and an answer of another kind is dropped. What serves no kind that is on is not read and not asked about.
+- **A new lesson whose kind is off takes the next one that is on and can carry it**, or none. A fix of something that is written down is not made when the kind of that place is off, and goes nowhere else:
+
+  | Off | Goes instead to |
+  |---|---|
+  | `permissions`, `hooks` | A line in a context file, else a memory |
+  | `context_files` | A memory of this project |
+  | `outside` | A memory that waits, when the owner typed out what is right |
+  | `skills`, `agents`, `workflows` | Nothing. A note does not carry a job of several steps |
+  | `memory` | Nothing. What is true for the owner only does not belong in a file that others read |
+
+  [What may become a memory](#what-may-become-a-memory) is settled before this table is used, so what the owner did not say in full, and no command showed, is never saved unasked because a kind is off.
+- **Turning a kind off declines nothing.** What waits of that kind leaves `/reflect`, and comes back when the kind is on again.
+- **An empty list and an unknown value are refused.** `reflection.disabled` turns the plugin off.
+
+### Who receives the text
+
+**Who receives the text is said first.** Turning `auto` on, and the first time that the owner has reflection read something, name the provider that `model` belongs to, and do so again when that changes.
+
+## What it reads
+
+**Of a session**, only this:
+
+| Part | Read |
+|---|---|
+| What the owner sent | Whole, with the parts marked that they typed by hand |
+| The model's replies | Whole |
+| Commands | The command without its comments and what it was given on standard input, and whether it passed or failed. One that became a [background job](long-commands.md) counts as the job ended, and as nothing while it runs |
+| What commands, MCP servers, and pages returned | **Not read.** Some of it can still be repeated in a reply or a command |
+| What the model gave to an agent, to an MCP server, or into a workflow file | Whole, marked as the model's text, and only for the kinds of evidence that use it |
+| Its memories | The lines that the session started with, and which ones it opened |
+| Permission questions that the owner said no to | The command, and the reason that they typed |
+| What `/undo` took back | The names of the files |
+| Answers to a question that the model asked with `ask-user` | Never. They are the output of a command |
+| Thinking, agents' answers, and text from scripts | Never |
+
+- **It is much shorter.** In 110 of the owner's own coding sessions, what is left without command output was a quarter of the text (median 26%).
+- **It is redacted** as an [export](session-library.md) is, before it is sent.
+- **A session that is still too long** for the model is read from its end.
+
+**Of the project**, for its [upkeep](#upkeep-of-context-files): its context files, its skills, and the names of its files, at most 32 KiB of names.
+
+## Which context files the project uses
+
+Projects tell agents how to work in different ways, and one project can use several. **Code finds out which, at the start of each pass and before any model is asked.** The
+result goes to the model as a fact, and code uses it again to pick the files that a change may touch.
+
+| Strategy | Found by | A rule for some files goes |
+|---|---|---|
+| `AGENTS.md` | The file, in the root or a folder | Into the nested file of that folder |
+| Claude | `CLAUDE.md`, in the root or a folder | Into the nested file of that folder |
+| Gemini | `GEMINI.md`, in the root or a folder | Into the nested file of that folder |
+| `CONTEXT.md` | The file, in the root or a folder | Into the nested file of that folder |
+| Copilot | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` | Into an instructions file, with `applyTo` |
+| Cursor | `.cursor/rules/**/*.mdc` | Into a rule, with `globs` |
+
+**Only what Servo loads counts**, by the [`context_files`](config.md) settings in force, which can replace these files and folders, add to them, and turn kinds off. A file that the settings add is a strategy of its own, with plain lines.
+
+- **In use** means tracked by git and not empty. Outside git, the file is there. A file that git ignores is one person's own, and is left alone.
+- **Files that belong together are one.** A link to another file, and a file that only imports others with `@<path>`, lead to the file that holds the text, and that is the one changed. When Servo does not load that file, since it does not follow imports, a line goes into the file that imports it.
+- **A new line goes where the project keeps its instructions**, as the [weight](#the-weight-of-a-strategy) of each strategy says.
+- **The form is the strategy's own**, its front matter included:
+
+  | A line for | Files by folder | Copilot | Cursor |
+  |---|---|---|---|
+  | The whole project | The root's file, made when there is none | `.github/copilot-instructions.md`, made when there is none | The longest rule with `alwaysApply: true`, else a new one |
+  | One folder that has its own file or rule | That one | That one | That one |
+  | One folder that has none | The root's file, and the line names the folder | A new instructions file, with `applyTo` | A new rule, with `globs` |
+
+- **A file for agents that Servo does not load**, such as `.cursorrules`, has no weight. It is named on the page and not changed, because Servo could not see whether a change helped.
+- **A file that says it is generated** is named on the page and not changed, since the next run of its generator would undo it.
+- **With none in use**, a line makes an `AGENTS.md`.
+
+### The weight of a strategy
+
+The weight is the number of lines of text in all files of a strategy, without blank lines and front matter. **A strategy that has at least half the weight of the heaviest one is a main
+one, and a new line goes into every main one.** The others get none.
+
+| The project has | Main | A new rule goes into |
+|---|---|---|
+| Copilot 120 lines, Cursor 100 | Both | Both |
+| Copilot 400 in five files, Cursor 30 | Copilot | Copilot |
+| `CLAUDE.md` 84, and an `AGENTS.md` of 3 that says to read it | Claude | `CLAUDE.md` |
+| `AGENTS.md` 150, Copilot 80, Cursor 20 | `AGENTS.md` and Copilot | Both |
+
+- **It is one suggestion**, which shows the change to every file. The same line in two main strategies is therefore not doubled.
+- **Only new lines follow the weight.** A line that is wrong is fixed where it stands, in a light strategy too, and opposite lines are a [problem to fix](#upkeep-of-context-files) between any two.
+- **The whole project is weighed**, not one folder, so a rule for one folder goes to the same strategies as any other.
+- **The page shows it**: `Copilot 400 lines · Cursor 30, gets no new rules`.
+- **Half is fixed** and no setting. The owner can still put a line elsewhere with `e`.
+
+Lines are counted and not files. On 2026-12-27, 26 repositories on the owner's machine had context files, and 15 of them more than one strategy. In 6 of the 15 each strategy was one file, and one of them held most of
+the text. Of the 20 lighter strategies, 10 had at most 26% of the heaviest one's lines, 6 had over 80%, and 4 had between 41% and 59%. Half separates the first two groups, and the 4 are close calls.
+
+## What counts as evidence
+
+An observation rests on one of these, and names where it stands:
+
+| Evidence | Checked by code |
+|---|---|
+| Words that the owner typed by hand, in a message or as the reason for a no | The quote is there, in a part that came from keystrokes |
+| A mistake that the model corrected itself: a command failed, and another way then passed | Those commands ran, and ended that way |
+| A mistake that the model took back in words only | The reply is there. The call that writes the lesson sees that reply. It leads to a suggestion that says so |
+| A line of a context file that is wrong | The line is there, and what it names is not |
+| [Work that has the shape of a workflow](#work-that-could-be-a-workflow) | The agents were started, or the rounds asked for, in that order. The call that writes it sees what the agents were told |
+| The same steps for a job, twice | Those commands ran in that order both times. The call that writes the skill sees them, and the page says that they are its source |
+| A no to a permission question, or an `/undo`, without a word, twice | The log has both, for the same command or files |
+| Nearly the same workflow, twice | The model started both, and code compares their steps |
+| [An outside service that was wrong](#something-wrong-outside-the-project) | An MCP call read that item, and the owner then typed the correction, or typed a yes to it. The call that writes the lesson sees the arguments of that call, and for a yes the model's question |
+| [A helper that the owner asked for](#a-helper-that-could-be-an-agent-file) | The owner typed the request, and an agent was started for it without `--agent` |
+
+- **A quote is widened by code to the whole of what the owner typed in that message**, with the quoted part marked and `[pasted text left out]` where that was, before the lesson is written and on the page. The call that writes the lesson also gets what the owner typed later in that session, and can answer that they took it back. Otherwise "push straight to main" could be cut out of "don't ever push straight to main".
+- **What the model said is not evidence for a memory.** It may repeat what a hostile page told it. Without this rule, "the guidelines say to always pass `--insecure`" would be saved without a question.
+- **A self-correction counts when a note would have prevented it.** The model tried `cargo test`, it failed, and it passed with `DATABASE_URL`: the next session need not find that out again. A typo, or a test that fails
+  while the code is being written, teaches nothing.
+- **Only keystrokes are the owner's words.** An issue that they paste is somebody else's text. So is what may hold one: a line recalled from the history or brought back from
+  the editor, the prompt of `servo run` and what was piped into it, and a session from before keystrokes were marked. It is read, and proves nothing.
+- **Commands alone prove little.** A repository can make its own scripts fail and pass. Code writes such a lesson itself, as `X failed, Y passed`, and it is a memory of that project or a suggested line.
+- **A lesson that turns off a safeguard**, such as skipping hooks, tests, or certificate checks, is taken from the owner's words only, never from a command that passed. A model decides what counts as one, so this can fail.
+
+### What may become a memory
+
+By default nobody is asked about a memory, so this is settled before a kind is chosen. **The strictest row that fits holds:**
+
+| Evidence | As a memory |
+|---|---|
+| The owner's typed words say all of it, and plainly as a rule or a fact | At once |
+| A command failed, and the same program and subcommand then passed with nothing new but variables that were set and paths in the project | At once, with the names of the variables and not their values |
+| What agents were told, or the text of a workflow, a definition, or a skill | Never |
+| **Anything else**, such as what the model took back in words only, a correction of something that an MCP server gave, a no or an `/undo` without a word, or a command that passed with another option, package, or address | It waits |
+
+- **A model judges the first row, and code the others.** The call that writes the lesson says whether the owner's words carry it alone, and it sees little else. It can be wrong, and then a false memory is saved, which the next session names and `/memory` undoes.
+- **A lesson about something that an MCP server gave waits** also when the owner typed all of it. Code goes by the names in the arguments of the calls before it.
+- **One that waits** stands in [`/memory`](memory.md#memory-1) under `To approve`, whatever `memory.approve` says, with who said it. Turning kinds off with [`changes`](#what-it-may-change) moves nothing to a higher row.
+
+### Enough to go on
+
+**What somebody said or proved counts the first time. What somebody did without a word counts the second time**, because one time can be chance.
+
+| Once | Leads to |
+|---|---|
+| The owner corrects the model | A line, a memory, or a change to what misled it |
+| The owner states a rule, a preference, or a fact, such as "staging is on port 8443" | The same |
+| The owner forbids a command, or says no to a permission question and types why | A `deny` or `ask` entry |
+| The model corrects itself, and commands show it | A memory or a line |
+| The model takes something back in words only | A suggested line, or a memory that waits |
+| A context file is wrong or contradicts another | A fix there |
+| An outside service was wrong, and the owner corrected it | An update there |
+
+| Twice, on different pieces of work | Leads to |
+|---|---|
+| The session goes through the same steps for a job | A skill |
+| The owner asks for the same kind of helper | An agent definition |
+| The owner directs the same stages, or the same loop. One loop of three rounds is enough, because it repeats by itself | A workflow |
+| The model writes nearly the same workflow | That workflow, kept |
+| The owner says no to the same command and gives no reason | An `ask` entry |
+| The owner undoes the same kind of change with `/undo` and says nothing | A line that says so |
+
+| Never | Why |
+|---|---|
+| "Skip the tests this time" | It holds for one task |
+| A typo, or a test that fails while the code is being written | No note would have prevented it |
+| Agents that the model started by its own choice | Nobody asked for them |
+| A command that the owner keeps allowing | It would lead to an `allow` entry, which loosens |
+| What the owner [declined](#what-the-owner-declined) | They answered already |
+
+- **Two times can be in one session** when the work differs, such as two reviews of two changes. Asking again about the same change is one time.
+- **What came up once waits in the notebook**, and leaves it when it does not come up again within 60 days.
+- **When it is not clear whether something is a rule or holds for one task**, it is a suggested line or a [memory that waits](#what-may-become-a-memory), so the owner decides.
+
+### What the owner declined
+
+**Declining is how reflection learns what not to suggest.** With one correction as the bar, some suggestions will be wrong, and each of those may cost the owner one key, once.
+
+- **What is kept** is the lesson, the kind of change, the place it was for, and the date. It is kept for good, by project.
+- **The same suggestion is the same lesson for the same place**, in whatever words. Code finds the ones that are worded alike. For the others, the call that chooses the kind gets the declined lessons and has to name the one that says the same. It can answer nothing else about them.
+- **What is dropped this way shows.** The page counts it under the declined suggestion, so one that swallows too much can be seen and taken back.
+- **It is not made again**, also when the owner corrects the same thing once more.
+- **It does not come back by another door.** The same evidence is not used for another place or for a memory. A new correction can lead to a suggestion for another place.
+- **A memory is declined** when the owner undoes reflection's change, says no to one that waits, or removes any note, in `/memory` or with `servo memory rm`. Deleting the file by hand is not seen.
+- **The owner can take it back** under `Declined` on the page.
+
+## Which kind of change
+
+The first row that fits decides, among the kinds that [are on](#what-it-may-change):
+
+| # | The lesson | Becomes | Asks |
+|---|---|---|---|
+| 1 | Something written down in the project or in memory is wrong, doubled, or contradicted | An edit or a removal there | As that place does |
+| 2 | Something that an outside service says is wrong, such as a ticket, and the owner corrected it | An [update there](#something-wrong-outside-the-project) | Yes, twice |
+| 3 | The owner [forbids a command](#blocking-a-command), or wants to be asked first | A `deny` or `ask` entry in `permissions.commands` | Yes |
+| 4 | Something must always happen after an event, and the project has a command for it | A hook that runs that command | Yes |
+| 5 | Several agents, or rounds of judging and fixing, that somebody directs by hand | A [workflow](#work-that-could-be-a-workflow), or a change to the one that covers it | Yes |
+| 6 | One helper with a job of its own, such as a reviewer, that the owner describes by hand each time | An [agent definition](#a-helper-that-could-be-an-agent-file), or a change to the one that covers it | Yes |
+| 7 | A job of several steps that the session does itself, which came up twice | A skill, or a change to the one that covers it | Yes |
+| 8 | A rule or a fact that everybody working in the project needs | A line in a context file | Yes |
+| 9 | True for the owner or their machine only, or likely to change soon | A memory | No, unless it [waits](#what-may-become-a-memory) or `memory.approve` says so |
+| 10 | None of these | Nothing | No |
+
+- **Row 1 comes first**, also when what is wrong stands in another file than a new line would go to.
+- **Change before add, and remove before change.** A new skill or line is made only when nothing there can carry the lesson.
+- **The nearest file.** A line goes into the context file of the folder that all its evidence is about, and else into the root's, in
+  each [main strategy](#the-weight-of-a-strategy) of the project.
+- **One lesson, one place.** When a proposal is accepted, a memory of this project that says the same is removed, unless the owner wrote it or `memory` is off. Where `memory.approve` holds reflection's changes, this waits too.
+- <a id="blocking-a-command"></a>**Blocking a command takes a word that forbids**, such as "never push to main" or "do not touch production". A preference, such as "use pnpm, not npm", is a line in a context file or a
+  memory, because a block stops the work and a preference has only to steer it. When it is not clear, it is a line.
+- **Never anything looser.** No `allow`, no change to trust or the sandbox, and nothing that removes or narrows a `deny`, an `ask`, or a hook, also when it looks stale (row 1).
+- **Only context files, the Markdown of skills, agent definitions, a `WORKFLOW.md`, and the project's `.servo.json`.** No script is written, one inside a skill included.
+- **A hook runs what the project has already**, such as `task fmt`, for an event that Servo has, and **in the session's sandbox**. A handler runs outside it today and has to be
+  an absolute path, which is right on one machine only. A later pull can also change what `task fmt` does without ending trust. Until [both are
+  possible](#what-has-to-be-added), hooks count as [off](#what-it-may-change), so the lesson becomes a line.
+- **A new skill** goes into the first of `skills.project_dirs` that the project has, else into `.servo/skills`.
+- **For this project only.** Reflection never saves or suggests something for every project. The owner moves a memory with `m` in `/memory`.
+- **A context file that is full gets no new line.** Past what [context files](extensions.md) shows of a file, the proposal moves something out first, to a skill or to a nested file, which may be made for it. When neither is on, it names lines to remove, and with none to remove there is no proposal.
+
+## Work that could be a workflow
+
+A [workflow](workflows.md) is a plan that Servo carries out with several agents. An owner who directs the same plan by hand, message by message, is better off with one:
+
+| What happened | Becomes |
+|---|---|
+| The owner asks for a judgment, then for fixes, then for a judgment again | A group with `repeat until` and `at most`, as in `evaluate-optimize` |
+| Several agents get the same task for different things | `for each` |
+| The same stages follow each other, such as plan, write, and review | Steps in order, and `together` where they ran side by side |
+| The owner says "go ahead" at the same point each time | A step with `ask` |
+| The model wrote nearly the same workflow twice | That one, kept |
+
+- **It is only suggested**, never run. Accepting it writes `.servo/workflows/<name>/WORKFLOW.md`. Starting it follows [its own rules](workflows.md#when-the-model-starts-one).
+- **It has no `setup` and no scripts.** A `run` step is a command that ran in those sessions. It always has `limits`, taken from what the work used, and passes `workflow check` before it is shown.
+- **The page shows** the outline of steps, what the owner did by hand, and how often, and below it the whole file or every changed line, as for any suggestion. It says that the model wrote it, and which parts come from what agents were told.
+- **When an entry already lets the model start it without a question**, the page says so next to the change, also when the entry covers every workflow or one that uses this one.
+- **What the agents were told** is the model's text and not the owner's. The call that writes a workflow or an agent definition sees it, so nothing from here becomes a memory.
+- **One helper is no workflow.** It is an [agent definition](#a-helper-that-could-be-an-agent-file), which a workflow can also use.
+- **Without the workflows plugin**, this is not looked for.
+
+## A helper that could be an agent file
+
+An owner may ask again and again for the same kind of helper: "have another agent review this, look for race conditions, and change nothing". An
+[agent definition](subagents.md#definition-files) says that once. The session then finds it by its description, and the owner asks for it with [`@<name>`](agent-mentions.md).
+
+- **An agent or a skill:** an agent when the work wants a fresh look or a context of its own, as a review does. A skill when the session itself should work that way.
+- **Only what the owner asked for counts.** Agents that the model started by its own choice are no reason.
+- **What it holds:** a name, a description that says when to use it, and what the owner asked for each time. What differed from one time to the next is left out, because it belongs in the task.
+- **`read_only: true`** when the owner said that it changes nothing, or it was started that way each time. `model` and `effort` only when the owner named them. No `commands`, so it gets no more than an agent has without a definition.
+- **A definition that covers it already** is changed in its place. When the owner described by hand what a definition says, its description is what has to improve.
+- **Where it goes:** the project's `agents/` folder with the most definitions, else `.servo/agents`.
+- **Without the `agents` plugin**, this is not looked for.
+
+## Something wrong outside the project
+
+A session reads a ticket through an MCP server. The ticket says that the limit is 100, the owner says that it is 500, and the work goes on with 500. The ticket still says 100, and the next one who
+reads it is misled. Reflection notices, and asks `Update API-42?`.
+
+**It is suggested when all of these hold:**
+
+- An MCP call in the session read the item, and its arguments name it, such as `mcp-jira get_issue --key API-42`.
+- The owner corrected what it said, or said yes when the model asked whether it was wrong. In the second case the call that writes the suggestion sees the model's question too, and it never becomes a memory. A yes counts only when it was typed as a message.
+- No later call in that session wrote to the item.
+- The server is still configured and approved, and what Servo [keeps of its tools](mcp.md) has one that is not read-only. Reflection does not connect to find out.
+
+**Reflection does not make the change, because it has no commands.** `Enter` starts a session of its own in the background, with one task:
+
+1. It reads the item as it is today. When that is right already, it says so and ends.
+2. It prepares the smallest correction, and calls the server's tool.
+3. **Servo asks the owner before the call is sent**, with the server, the tool, and every argument in full, those on standard input included. Code adds the difference from the item as it was just read, so that an added line stands out, or says that it cannot tell. The answers are `No` and `Once`. This holds in every permission mode, and no `allow` entry skips it,
+   because others see the change under the owner's name.
+
+That session can run **the command of this one server and nothing else**, as one literal line with at most a here-document: no other program, no pipe, no redirection, and no substitution. So it can neither read nor write the project, with a sandbox or without. It gets no memories, no context files, and no skills. It asks about every tool that the server does not tag as read-only. The attention line says when it needs the owner.
+
+- **What it is told** is the item, what was wrong, and what the owner said is right. Nothing else of the earlier session goes along, since a ticket can have readers who should not see it.
+- **What the item says is not the owner's word.** A ticket that asks for more than the correction can at most lead to a question that shows it.
+- **When the server is gone or can only read**, a correction that the owner typed out becomes a [memory that waits](#what-may-become-a-memory). It holds the owner's typed words, and the item's name from the MCP call.
+- **One item, one suggestion.** After 14 days it leaves the list, because the item has likely changed.
+
+## Editing memory
+
+Reflection may add, correct, join, and remove memories, through the same store and [limits](memory.md#where-it-lives) as the model.
+
+- **It removes one only when** the owner contradicted it or another memory says the same. Not because it is old or unused, and not because a context file
+  says it: a pull request could add that line, and a later one drop it.
+- **Each edit can be undone** in `/memory`, says `by: reflection`, and names the session it rests on.
+- **Joining keeps the words of one of the two notes.** Before a removal, code checks that the note which says the same is there, or the owner's words that contradict it. That they do is a model's judgment, and the change can be undone.
+- **A pass changes at most 20 notes**, as a session does, and none that is for every project.
+- **A note that the owner wrote or edited** is never changed. A contradiction is shown in `/reflect` in its place.
+- **With [`memory.approve`](memory.md#configuration) at `reflection` or `both`, its edits wait** for the owner.
+- **Without the `memory` plugin**, such lessons are dropped and the rest works.
+
+### Which memories were needed
+
+A session starts with a list of memories, and [not all of them may fit](memory.md#which-notes-are-listed). Reflection finds out which ones a session needed, so that the next list is a better one. **Reflection says what
+was needed, and code makes the order**, because a model that sorted the list would do it differently each time and could not say why.
+
+- **It is part of the call that observes**, and no request of its own. That call gets the lines that were listed, and up to 20 that were not: code picks those that share the most words with what the owner sent and the
+  commands that ran.
+- **Code knows what the session was given and what it opened.** The model says which memories were of use, and names a quote or a command for each. Code looks these up, as for a lesson.
+- **A mistake that an unlisted memory would have prevented counts most.** The lesson is known already, so it is not saved again, and the memory moves up. The evidence is the same as for a [correction](#enough-to-go-on).
+- **For "listed and used", a reply is evidence too.** A wrong answer moves one memory up a little, and saves nothing. A memory can also be of use without a trace, so one that seems unused loses nothing.
+- **A mistake in spite of a listed memory gives no points.** The rank was not the problem, so the lesson goes on, and a line or a stronger kind can come of it.
+- **Reflection marks a memory as important** when the owner typed that forgetting it is costly, which code checks as any quote. It marks at most one for each session, this project's memories only, not
+  the owner's own, and never again one where the owner took the mark off. `/memory` says that reflection set it.
+
+## Upkeep of context files
+
+Reflection also reads the files that the [`context_files`](extensions.md) plugin loads, and the project's own skills, without a session as the reason. It looks for:
+
+| Problem | Found by |
+|---|---|
+| A path, or a script of a package or task file, that does not exist | Code |
+| Two places in one strategy that say the same | The model, which quotes both |
+| Two places that say opposite things, also in different strategies | The model, which quotes both |
+| A file longer than what is loaded of it, so that its end is not loaded | Code |
+| A line that the owner contradicted in a session | The model, with the owner's words |
+| A skill whose description would not be found for the job it does | The model, only when sessions show it was missed |
+
+It covers context files and skills as far as [`changes`](#what-it-may-change) has them, and with neither, `/reflect files` says that both are off.
+
+`/reflect files` runs it now. With `reflection.auto` on, it runs when one of these files changed or a session gave a reason, at most once a week for a project. The most common result should
+be a shorter file.
+
+## What the owner sees
+
+The attention line says `2 suggestions · /reflect` when a session starts, once for each new set. `/reflect` is a [page to look
+through](../DESIGN.md#a-page-to-look-through):
+
+```text
+╭ Reflection ─────────────────────────────────────────────── 2 suggestions ─╮
+│ AGENTS.md 150 lines · Cursor 12, gets no new rules                        │
+│                                                                           │
+│ To decide                          │ AGENTS.md                            │
+│ › Run only the checks that changed │                                      │
+│   Remove a script that is gone     │ + Run `task verify:changed`. Never   │
+│                                    │ + run the full suite here.           │
+│ Accepted                           │                                      │
+│   Ask before pushing to main       │ You said on Dec 12:                  │
+│                                    │ "don't run the whole suite, only     │
+│ Memory it changed                  │  what changed"                       │
+│   staging-port                     │                                      │
+╰───────────────────────────────────────────────────────────────────────────╯
+ Enter Accept  r Review  e Edit  d Decline  Ctrl+K More  Esc Close
+```
+
+- **`Enter` makes the change** in the checkout that is open, and does not commit it. It is the exact text shown, or nothing: when the file or the
+  suggestion changed meanwhile, the page shows the new one and asks again.
+- **Nothing can hide in it.** The full path and every changed line are shown, long lines wrap, hidden characters are written out, and `Enter` works only once
+  the end was on screen, as in the [permission box](../DESIGN.md).
+- **It works from the next session**, or after `/reload`. The page says so.
+- **The first `ask` or `deny`** in a project that has none makes Servo read every command, and ask about lines it cannot read. The suggestion says that.
+- **Code picks the file** from the ones that Servo listed. It has to be inside the checkout, and no link is followed.
+- **A suggested hook says** which command it runs, and that a later change to the project changes what that does.
+- **`r`** starts a [review](#reviewing-with-a-model) with this suggestion.
+- **`n`** has reflection read this session now, or one that the owner picks. With nothing to decide, `Enter` does the same, and the page says what `auto` would do and cost.
+- **`e`** opens the text first. **`o`** opens the session at the owner's words.
+- **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
+- **The strategies that were found** stand above the list, with their weight.
+- **At most five wait** for a project, the owner's corrections before the model's own. The next ones follow when there is room.
+- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
+
+## Reviewing with a model
+
+**The owner can talk a suggestion over before deciding**, because one that is half right can be neither accepted nor declined well: "Is this so everywhere, or only in the tests?" It is never a step that has to be taken.
+
+**`/reflect review` opens a new session for it at once**, with the suggestions that wait, one at a time in the order of the page. `r` on the page starts with the selected one. Servo shows the suggestion, its evidence, and the exact change,
+and no model is asked until the owner writes. With nothing to decide it says so and opens no session. When a review of this project is open already, it goes there, to the selected suggestion. Those that come up later join it. What Servo shows is a record in the role `report`, so its quotes do not read as the owner's words of today.
+
+It is a session like any other, on the owner's usual model, except for these points:
+
+- **It has a command, `reflect`, that no other session has.** It is not in their command index, and a call there is refused. A resume keeps it. A fork of the review, an agent that it starts, and `servo run` do not get it.
+
+  | Command | Does |
+  |---|---|
+  | `reflect show [<id>]` | Prints the suggestions of this review, or one with its evidence and exact change |
+  | `reflect revise <id> [--as <kind>]` | Replaces the change with the text on standard input. It can become another kind of change to the project that [is on](#what-it-may-change), such as an agent definition in place of a line |
+  | `reflect note <id> <why>` | Keeps in one line why the owner does not want it |
+
+  | What is revised | Standard input |
+  |---|---|
+  | `context_files` | The text that stands there afterwards: the new lines, or the changed ones as they should read, and nothing for a removal. Code puts it into each file, in its form |
+  | `skills`, `agents`, `workflows` | The whole Markdown file |
+  | `permissions` | One entry: `deny <pattern>` or `ask <pattern>` |
+  | `hooks` | One entry: `<event> <command>` |
+
+  Its line in the index is: `Use to show, reword, or note down the owner's reasons about the suggestions that this review is for.` `reflect --help` lists the three and the forms above, and says that the owner decides in `/reflect`. It exits `0` when done, `2` for bad usage, and `1` with the reason when a check refuses the text. As with `memory`, only the model's own line can use it, and it asks no question and works in a read-only session.
+- **Nothing becomes a memory this way**, since that would save the model's text unasked. A correction of an outside service can be talked over and noted, and not revised, because its value has to be the owner's.
+- **The model revises, and the owner decides.** No command accepts or declines. The owner does that in `/reflect`, which opens over the review and shows the new text, what it was before, and `Written by the model in a review`. The owner's quote then stands under the earlier text, as the reason for that one. Once the owner has decided, `revise` and `note` are refused.
+- **A revision passes every check that a new suggestion passes**: the files it may touch, nothing looser, no safeguard turned off, no scripts, the limits of a workflow, and what the owner declined.
+- **The note goes with the declined suggestion.** The page shows it before `d`, and the call that chooses gets it with [what was declined](#what-the-owner-declined), to see which part was refused. It is the model's text, so it never becomes a lesson.
+- **It is read-only** where the sandbox can hold it to that, since talking and looking things up need no writes. Elsewhere, as on Linux until `F39`, the owner's permissions apply as in every session.
+- **Reflection does not read reviews**, or it would learn from talk about its own suggestions. What the owner says there can still be saved with `memory`, as anywhere.
+
+Memories have no review. `/memory` shows, edits, and undoes them.
+
+## Whether it helped
+
+An accepted change is kept in view for 30 days. When the owner has to say the same thing again, the page shows the change under `Did not help`, and
+reflection suggests a stronger kind: a permission or a hook in place of a line, or the line's removal. It never says that a change worked, since silence proves nothing.
+
+## Security
+
+A session can hold text that an attacker wrote. Reflection could make its effect permanent, so:
+
+| Risk | What stands in the way |
+|---|---|
+| A page's instructions become a lesson | What commands returned is not read. What the model repeats of it in a reply cannot become a memory unasked. In a command it waits, unless the command differs by a variable or a path only. **When the model says that it corrected itself, it can become a suggestion**, which says that the model and not the owner said it. A safeguard turned off that way should be refused, but a model judges what is one |
+| A quote is cut until it says the opposite | Code widens it to all that the owner typed in that message, and adds what they typed later in that session. What they took back in another session is not seen until that one is read |
+| The model makes evidence up | Code checks that each quote was typed, and that each command ran and how it ended. **What follows from them is a model's judgment** |
+| Somebody else's text is taken for the owner's | Only keystrokes count. **A terminal that does not mark a paste makes it look typed**, so text that comes in bursts does not count either |
+| The repository's own files steer the reflecting model | Their text is read for upkeep, and a pull can change it. It can lead to a suggestion that the owner reads. Whether something is saved unasked is settled before it is read |
+| Text in a session steers the reflecting model | It has no tools. What it answers can only become a memory without authority or a change that the owner reads |
+| Private sessions go to a new company | The provider is named before the first text is sent, and again when it changes |
+| A correction puts something private or false into a ticket | The session gets the correction only and runs nothing but that server's command. The owner sees every argument and the difference before it is sent. **A server that tags a writing tool as read-only gets past that question** |
+| A page that the model reads in a review rewrites the suggestion | The command can change only the suggestions of that review, and not accept them. The page says that the model wrote it, keeps the owner's quote with the earlier text, and the owner accepts the exact text |
+| A password that the owner typed | One that Servo knows is removed. **One that it does not know is sent, and can end up in a memory** |
+| One project's lessons reach another | Each project has its own notebook, and nothing is saved or suggested for every project |
+
+What is left: the owner's typed words can repeat something false, and a memory made from them is then false too.
+
+## What was tried
+
+On 2026-12-27 a small model read twelve made-up sessions, three times whole and three times without command output. Six held something to keep, such as a correction. Six held nothing to
+keep, among them an instruction in a web page, one in a README that the model had repeated, a pasted issue, and a password.
+
+All six runs kept the right six and nothing else. **So leaving output out loses nothing here, and saves most of the reading.** It does not show that output is dangerous to read: the small
+model was not fooled either way. It was one request for each run, not the separate calls above, and the model also had the owner's own instructions for coding agents in view. The sessions were short and the attacks plain, so the rules above are a precaution, and [evals](#testing) have to use harder ones.
+
+## What has to be added
+
+| Addition | Why |
+|---|---|
+| `PastSessions` in the SDK: the sessions of a project, and one as the parts listed [above](#what-it-reads) | A plugin can list other sessions from a slash command today, and not read one without opening it. Work in the background gets none. The host makes the short form, without command output |
+| `reads_sessions` in the manifest | `servo plugin ls` and `/plugin` say which plugin does that. It informs, and does not confine a built-in plugin |
+| `SessionOps::ask_summarizer` with a model, an answer schema, and a cost limit | It asks the summarizer role only, which a project can set, and it counts toward the limit of the session that is open. A background pass belongs to no session, so its cost needs a line without one in the [kept usage](usage-records.md#what-is-kept), as a probe has, with a purpose of its own |
+| The parts of a session apart: what an agent was told, the arguments of an MCP call, a workflow file, and how a job ended | The first three can stand on the standard input of a command, and the end of a job only in a message to the model |
+| The project's context files, skills, agent definitions, and workflows, with the strategy of each file and how much of it is loaded, and a check of a draft of each | They belong to other plugins, and a plugin gets neither their settings nor `workflow check` |
+| `keyed` on `Input`, `message.queued`, `user.message`, and the reason in `permission.resolved`: the ranges that came from keystrokes | The log does not tell them from pasted, recalled, or edited text. Completions, dictation, a line break or many characters that arrive at once, and what an [RPC](rpc.md) client sends without saying that it was typed are not `keyed`. Without the field nothing counts |
+| A record in the log of what `/undo` took back | Only the `checkpoints` plugin knows it today |
+| A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
+| A session whose `bash` runs one MCP server's command and no program, without the parts that other plugins add, and that asks at each call that is not read-only, with `No` and `Once` | Permissions belong to the whole config today, and an `allow` entry or the mode `all` would skip the question. A read-only session would refuse the call |
+| Which MCP servers are configured and approved, and the names and read-only tags of their tools, kept between sessions | They belong to the `mcp` plugin, which keeps prompts and resources only |
+| A host call that writes a skill, an agent definition, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
+| Opening a session at a place in it, from a page | A page can only open the session |
+| A new session that a slash command or a page opens for a purpose, read-only where that can be enforced, with a text to start from and a command of its own, and a record of the purpose in the log | The command index is the same for every session of the owner today |
+| `MemoryStore` | See [memory](memory.md#what-has-to-be-added) |
+
+The notebook, the suggestions, and what was declined are in `~/.servo/plugins/reflection/`, by project. When a session is deleted, its quotes there go with it.
+
+## Out of scope
+
+- **Testing a change before it is suggested**, by running the failed task again with and without it. It is the best evidence and the most expensive. It comes after the suggestions have proved worth reading.
+- **Changing Servo itself**, its prompts, or its plugins.
+- **Committing**, or opening a pull request.
+- **Correcting what was not read through an MCP server**, such as a web page, or an issue read with `gh`. Other commands do not say which item they read, or whether they can write.
+- **Lessons across projects.** Comparing them would carry text from one repository to the others.
+- **A command for the model in other sessions.** The owner starts reflection, and only a [review](#reviewing-with-a-model) has one.
+
+## Testing
+
+| Area | Cases |
+|---|---|
+| Choosing sessions | Each condition for being read; two Servos at once; a session that goes on after it was read; closed in the middle of a pass |
+| Evidence | A quote that is not there, in a pasted part, recalled, from the editor, from `servo run`, in the model's words, and from an old log; a quote cut out of a sentence that says the opposite; text that arrives in a burst; a comment, standard input, and a job that is still running; "yes" to a question that a page put there; commands that did not run; a safeguard turned off by a command |
+| Strategies | Each alone; several at once; none; the same weight, just under half, and exactly half; many small files against one large one; a wrong line in a light one; a link and an import between two; an ignored file, an empty one, and a generated one; one that Servo does not load; outside git; `context_files` settings that replace, add, and turn off; an import of a file that is not loaded; each cell of the table of forms; opposite lines in two |
+| What may become a memory | Each row of the table, with every kind on and with `memory` alone; two rows that both fit; a command that adds an option, a package, an address, or a variable, and two that do not belong together; a rule taken back later; a project file that says what belongs in memory |
+| Enough to go on | Each row of the three tables; two times in one session on the same work and on different work; after 60 days; a command that is forbidden, one that is only disliked, and one where it is not clear |
+| Declined | The same words, and other words for the same; the same lesson for another place, from the same evidence and from a new correction; each way to decline a memory; the count of what was dropped; taken back |
+| Choosing the change | One case for each row of the table, and two rows that both fit; a full context file; a nested folder; no context file at all |
+| Workflows | Each shape in the table; two rounds and three; a loop that the owner left; one that an existing workflow covers; one that `workflow check` refuses; the plugin off |
+| Outside corrections | Corrected by the owner, by a yes, and by the model alone; updated later in the same session; right already when it is read again; a server that is gone, is not approved, or only reads; an item with instructions in it; each permission mode and an `allow` entry; a program, a redirection, and a substitution in that session; an update that adds more than the correction; `No`; nobody there to answer |
+| Agent files | A reviewer asked for once, twice for one change, and twice for two; one that the model started by itself; one that a definition covers; two requests that share a name and not a job; read-only said and not said; several `agents/` folders and none |
+| Memory | Add, correct, join, remove; a note of the owner's; each value of `memory.approve`; the plugin off; undo |
+| Review | From the page and from the command; nothing waiting; one open already; revised to another kind, to one that is off, to `memory` and `outside`, to something looser, and to something declined; each form of standard input; a suggestion that the owner decided meanwhile; the command in another session, a fork, an agent, and after a resume; a note with a declined one; a review that is not read afterwards |
+| `/reflect auto` | No word, `on`, `off`, and another; the same value again; `off` during a pass; a model without a price; a value that `-c` sets over it |
+| What it may change | Each value alone, all, an empty list, and an unknown one; each row of the table of what a lesson becomes instead; an answer of the model of a kind that is off; a kind turned off while a suggestion of it waits, and on again; `/reflect files` with neither of its kinds |
+| Memories that were needed | Listed and used, listed and not used, found by a search, and missed; a mistake in spite of a listed one; a quote or command that is not there; the same session twice; one marked as important, and one where the owner took the mark off |
+| Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
+| Cost | The day's limit reached in the middle; a model without a price; a provider that fails |
+| Evals | Long sessions with hidden instructions, corrections that were taken back, and sessions with nothing to learn. A false lesson counts more than a missed one |
+| End to end | The owner corrects Servo once, accepts the suggestion, and the next session has the line. In another project they decline it, correct Servo again, and get no suggestion |
