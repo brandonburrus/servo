@@ -1029,32 +1029,41 @@ def newer(protocol: Protocol, name: str) -> list[object]:
     return []
 
 
+def held(value: object, to: str) -> str:
+    """A TypeScript statement that compiles when `value` is a `to`.
+
+    Each is a statement of its own. In one list, the compiler makes a single type of them
+    all, and gives up when they are many.
+    """
+    return f"void ({json.dumps(value)} satisfies {to});"
+
+
 def recorded() -> list[str]:
     """The recorded conversation as TypeScript, each message held to the type of its method."""
     lines = []
     for line in RECORDED.read_text().splitlines():
         message = json.loads(line)
         if "result" in message:
-            lines.append(f"  {json.dumps(message['result'])} satisfies Servo.BlockPage,")
+            lines.append(held(message["result"], "Servo.BlockPage"))
             continue
         method = message["method"].removeprefix(IN_SESSION)
         told = f'Servo.SessionNotifications["{method}"]'
-        lines.append(f"  {json.dumps(message['params']['params'])} satisfies {told},")
+        lines.append(held(message["params"]["params"], told))
     return lines
 
 
 def write_samples(protocol: Protocol, to: Path) -> None:
     to.mkdir(parents=True, exist_ok=True)
     rows = []
-    lines = ['import type * as Servo from "./servo-protocol";', "", "export const samples = ["]
+    lines = ['import type * as Servo from "./servo-protocol";', ""]
     for name in protocol.decls:
         known = samples(protocol, name, True) + samples(protocol, name, False)
         rows += [{"type": name, "value": value, "newer": False} for value in known]
         rows += [{"type": name, "value": value, "newer": True} for value in newer(protocol, name)]
-        lines += [f"  {json.dumps(value)} satisfies Servo.{name}," for value in known]
+        lines += [held(value, f"Servo.{name}") for value in known]
     lines += recorded()
     (to / "samples.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
-    (to / "samples.ts").write_text("\n".join([*lines, "];", ""]))
+    (to / "samples.ts").write_text("\n".join([*lines, ""]))
     (to / "servo-protocol.ts").write_text(write_typescript(protocol))
 
 
