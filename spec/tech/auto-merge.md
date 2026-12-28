@@ -87,7 +87,7 @@ what a command printed.
 | The session has | `/auto-merge` does |
 |---|---|
 | One | Follows it |
-| Several | Asks which ones to follow. Several can be chosen, and the current branch's is ticked |
+| Several | Asks which ones to follow. Several can be chosen, and the current branch's is ticked. The settings are [beside the list](#what-the-owner-sees) |
 | None, but work that `main` does not have | [Has the model prepare one](#opening-one), then follows it |
 | None, and nothing changed | Says that there is nothing to open |
 
@@ -273,6 +273,12 @@ In review: [the mock](https://claude.ai/artifact/9bLLJFKsJhj7Tk1mV9sHHi) has the
 one waits for, the progress page, and the question. The progress page shows what is in the way, each fix with its cause and changes, and the
 settings of that pull request, and it can change them, stop, continue, and merge.
 
+- **Settings beside the list.** Where the owner chooses between pull requests, the settings stand to the right of them, and `→` goes into them. A change there holds for the pull
+  requests chosen this time, all of them alike, and leaves the defaults. In a narrow terminal the settings take the place of the list, which then sums them up in one line.
+- **A turn that Servo starts begins like a [wake](wakes.md)**, since the owner didn't send it: the [activation note](../DESIGN.md) with `↵`, as in
+  `Servo activated from a failed check on #312: macOS`, `Servo activated from a comment by @sam on #312: upload.rs, line 88`, or, with several causes,
+  `Servo activated from 2 failed checks and a comment on #312`. Names from GitHub in it are cut to one line.
+
 The owner is [notified](visibility.md#notifications) of the question, a pause, and a merge. The Mac app has the same settings as switches and the same list of fixes, by the
 messages below. Its design needs a mock of its own.
 
@@ -291,7 +297,7 @@ The state is in the plugin's folder of the session. The log has these events, wh
 ## What the SDK and the protocol need
 
 - **`GitHubReader`**, which the `github` plugin contributes: questions about one repository that only read, with its login and limits.
-- **A turn that a plugin starts later, in the background**, with a note of its own and text from outside in one message. A slash command can send a
+- **A turn that a plugin starts later, in the background**, with a note of its own and text from outside in one message, and a `WakeTrigger` that says what the activation note does. A slash command can send a
   message today, with one or the other, while it runs.
 - **A question to the owner outside a turn.** Today a question belongs to a command that runs in one. It keeps a [detached session](detached-sessions.md#what-counts-as-running)
   from being finished, as any other does.
