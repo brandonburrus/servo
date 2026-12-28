@@ -687,7 +687,7 @@ pub(crate) enum Does {
 #[derive(Clone, Debug)]
 pub(crate) enum Seen {
     Page(Page),
-    Asked(PageQuestion),
+    Asked(Box<PageQuestion>),
     Said(String),
 }
 
@@ -726,7 +726,7 @@ impl OpenPage for Opened {
     }
 
     async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
-        self.saw(Seen::Asked(question.clone()));
+        self.saw(Seen::Asked(Box::new(question.clone())));
         match self.does() {
             Some(Does::Answer(answer)) => answer,
             Some(Does::Act(act)) => panic!("{question:?} was still asked at {act:?}"),
@@ -773,7 +773,7 @@ pub(crate) fn shown(page: &Page) -> (String, Vec<String>, Vec<Vec<String>>) {
 }
 
 /// `part` as a line of text.
-fn line(part: &PagePart) -> String {
+pub(crate) fn line(part: &PagePart) -> String {
     match part {
         PagePart::Text { text, .. }
         | PagePart::Note { text }
@@ -882,7 +882,7 @@ impl Said {
     pub(crate) fn asked(&self) -> Vec<PageQuestion> {
         let seen = self.seen.lock().expect("the record is not poisoned");
         let picked = seen.iter().filter_map(|seen| match seen {
-            Seen::Asked(it) => Some(it.clone()),
+            Seen::Asked(it) => Some((**it).clone()),
             _ => None,
         });
         picked.collect()

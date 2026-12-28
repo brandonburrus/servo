@@ -11,12 +11,13 @@ use std::time::Duration;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     OpenPage, Page, PageAct, PageAction, PageAnswer, PageChoice, PageKey, PagePart, PageQuestion,
-    Result, Role, Sheet,
+    Result, Role, Sheet, WakeTimer,
 };
 use tokio::time::{Interval, MissedTickBehavior};
 
 use crate::manager::{self, Host, JobStatus, Listed, LogSelection, Record, now_ms, read_log};
 use crate::render::{cell, format_age};
+use crate::timer;
 
 /// The lines of a log that stand beside the list.
 const LAST_LINES: usize = 6;
@@ -224,26 +225,34 @@ pub(crate) fn says(job: &Listed, text: &str, redact: &Redact) -> bool {
 #[derive(Clone)]
 pub(crate) struct Jobs {
     listed: Vec<Listed>,
+    timer: Option<WakeTimer>,
     now: u64,
     redact: Arc<Redact>,
     rows: Vec<BrowserRow>,
-    /// The job of each row. A heading has none.
+    /// The job of each row. A heading has none, and neither has the timed wake.
     of: Vec<Option<usize>>,
 }
 
 impl Jobs {
     pub(crate) async fn read(host: &Host, redact: Arc<Redact>) -> Result<Self> {
-        Ok(Self::new(manager::list(host).await?, now_ms(), redact))
+        let timer = host.background().and_then(|background| background.timer());
+        Ok(Self::new(
+            manager::list(host).await?,
+            timer,
+            now_ms(),
+            redact,
+        ))
     }
 
-    fn new(listed: Vec<Listed>, now: u64, redact: Arc<Redact>) -> Self {
+    fn new(listed: Vec<Listed>, timer: Option<WakeTimer>, now: u64, redact: Arc<Redact>) -> Self {
         let listed = in_order(listed);
         let mut rows = Vec::new();
         let mut of = Vec::new();
         for (runs, title) in [(true, "Running"), (false, "Ended")] {
             let jobs = listed.iter().enumerate();
             let mut jobs = jobs.filter(|(_, job)| is_running(job) == runs).peekable();
-            if jobs.peek().is_none() {
+            let timer = timer.filter(|_| runs);
+            if jobs.peek().is_none() && timer.is_none() {
                 continue;
             }
             let label = rows.len();
@@ -252,8 +261,18 @@ impl Jobs {
                     .with_kind(BrowserRowKind::Label),
             );
             of.push(None);
+            let stop = PageAction::new(STOP, Some(PageKey::Letter('x')), "Stop");
+            if let Some(timer) = timer {
+                rows.push(
+                    timer::row(&timer, now)
+                        .with_under(Some(label))
+                        .with_sheets(vec![Sheet::Details])
+                        .with_actions(vec![stop.clone()]),
+                );
+                of.push(None);
+            }
             for (at, job) in jobs {
-                let stop = PageAction::new(STOP, Some(PageKey::Letter('x')), "Stop");
+                let stop = stop.clone();
                 rows.push(
                     row(job, now, &*redact)
                         .with_id(job.record.id.clone())
@@ -267,6 +286,7 @@ impl Jobs {
         }
         Self {
             listed,
+            timer,
             now,
             redact,
             rows,
@@ -295,6 +315,11 @@ impl Jobs {
         self.listed.get((*self.of.get(row)?)?)
     }
 
+    fn is_timer(&self, row: usize) -> bool {
+        let row = self.rows.get(row);
+        row.is_some_and(|row| row.id == timer::ID)
+    }
+
     /// Whether the page would say something else of `other`.
     fn differs(&self, other: &Self) -> bool {
         // An age that is said differently is the only thing the clock changes.
@@ -309,7 +334,10 @@ impl Jobs {
 impl BrowserSource for Jobs {
     fn read(&self, row: usize, sheet: Sheet) -> Vec<PagePart> {
         match (self.job(row), sheet) {
-            (None, _) => Vec::new(),
+            (None, _) => match self.timer.filter(|_| self.is_timer(row)) {
+                Some(timer) => timer::details(&timer, self.now),
+                None => Vec::new(),
+            },
             (Some(job), Sheet::Whole) => log(job, &*self.redact),
             (Some(job), _) => details(job, self.now, &*self.redact),
         }
@@ -320,6 +348,7 @@ impl BrowserSource for Jobs {
         let says = |row: &usize| {
             let job = self.job(*row);
             job.is_some_and(|job| says(job, &text, &*self.redact))
+                || (self.is_timer(*row) && timer::NAME.to_lowercase().contains(&text))
         };
         (0..self.rows.len()).filter(says).collect()
     }
@@ -373,8 +402,22 @@ impl Up<'_> {
         }
     }
 
+    /// Nothing is lost with it that could not be asked for again, so it goes at once.
+    async fn stop_timer(&mut self) {
+        let background = self.host.background();
+        let stopped = background.is_some_and(|background| background.stop_timer());
+        self.refresh().await;
+        self.page.say(match stopped {
+            true => "Stopped the timed wake",
+            false => "The timed wake has fired already",
+        });
+    }
+
     async fn stop(&mut self, act: &PageAct) {
         let id = act.row().unwrap_or_default().to_owned();
+        if id == timer::ID {
+            return self.stop_timer().await;
+        }
         let Some(job) = self.jobs.listed.iter().find(|job| job.record.id == id) else {
             return;
         };

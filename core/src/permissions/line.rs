@@ -83,6 +83,34 @@ pub(crate) struct LineCommand {
     pub(crate) quiet: bool,
     /// A `SERVO_` variable is changed or missing for it.
     pub(crate) servo_env: bool,
+    /// What the line itself gives it to read.
+    pub(crate) input: LineInput,
+}
+
+/// What a command of a line reads from its standard input, as far as the line says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum LineInput {
+    /// The line writes none out for it. A pipe or a file may still have some.
+    #[default]
+    Unwritten,
+    /// A here-document or here-string with nothing left to expand.
+    Written(String),
+    /// One with something in it that is known only when the line runs.
+    Unknown,
+}
+
+impl LineInput {
+    /// Whether a command that was given `stdin` read nothing but what this says.
+    pub(crate) fn is(&self, stdin: &[u8]) -> bool {
+        // Bash ends a here-string with a line break of its own.
+        fn body(bytes: &[u8]) -> &[u8] {
+            bytes.strip_suffix(b"\n").unwrap_or(bytes)
+        }
+        match self {
+            Self::Written(text) => body(text.as_bytes()) == body(stdin),
+            Self::Unwritten | Self::Unknown => stdin.is_empty(),
+        }
+    }
 }
 
 impl LineCommand {

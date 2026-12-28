@@ -1,3 +1,4 @@
+use servo_agent_sdk::packages::PackageAdmin;
 use servo_agent_sdk::{
     CreateOpts, EndReason, ListFilter, PageAnswer, PluginAdmin, PluginToggle, PriceTable,
     ResumeOpts, SessionSurfaces, Sessions,
@@ -7,8 +8,10 @@ use super::*;
 use crate::builtins;
 use crate::testing::{Fake, Said, named};
 
-struct PluginManager {
-    rows: Vec<PluginListing>,
+#[derive(Default)]
+pub(super) struct PluginManager {
+    pub(super) rows: Vec<PluginListing>,
+    pub(super) packages: Option<Arc<dyn PackageAdmin>>,
 }
 
 #[async_trait]
@@ -41,6 +44,10 @@ impl SessionSurfaces for PluginManager {}
 
 #[async_trait]
 impl PluginAdmin for PluginManager {
+    fn packages(&self) -> Option<Arc<dyn PackageAdmin>> {
+        self.packages.clone()
+    }
+
     async fn plugins(&self) -> Result<Vec<PluginListing>> {
         Ok(self.rows.clone())
     }
@@ -129,6 +136,7 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
             plugin_row("alpha", true, contributions.clone()),
             plugin_row("beta", false, PluginContributionsListing::default()),
         ],
+        ..PluginManager::default()
     });
     let surface = Said::plugins(manager);
     let commands = builtins(PriceTable::default());
@@ -187,7 +195,10 @@ async fn plugin_lists_contributions_and_toggles_through_the_manager() {
 #[tokio::test]
 async fn a_plugin_turned_off_during_a_turn_goes_when_it_ends() {
     let row = plugin_row("btw", true, PluginContributionsListing::default());
-    let surface = Said::plugins(Arc::new(PluginManager { rows: vec![row] }));
+    let surface = Said::plugins(Arc::new(PluginManager {
+        rows: vec![row],
+        ..PluginManager::default()
+    }));
     let commands = builtins(PriceTable::default());
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
 
@@ -206,6 +217,7 @@ async fn plugin_list_prints_what_plugin_ls_prints() {
             true,
             PluginContributionsListing::default(),
         )],
+        ..PluginManager::default()
     });
     let commands = builtins(PriceTable::default());
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
@@ -224,7 +236,10 @@ async fn plugin_list_prints_what_plugin_ls_prints() {
 
 #[tokio::test]
 async fn plugin_refuses_bad_usage_and_an_unknown_plugin() {
-    let surface = Said::plugins(Arc::new(PluginManager { rows: Vec::new() }));
+    let surface = Said::plugins(Arc::new(PluginManager {
+        rows: Vec::new(),
+        ..PluginManager::default()
+    }));
     let commands = builtins(PriceTable::default());
     let plugin = named(&commands, "plugin").expect("`/plugin` is a command");
     let error = plugin
@@ -248,6 +263,7 @@ async fn page(acts: &[Option<(&str, &str)>], answers: Vec<PageAnswer>) -> Said {
     let row = |id, on| plugin_row(id, on, PluginContributionsListing::default());
     let surface = Said::plugins(Arc::new(PluginManager {
         rows: vec![row("voice", false), row("btw", true), row("stuck", false)],
+        ..PluginManager::default()
     }));
     let surface = surface.acting(acts).answering(answers);
     let commands = builtins(PriceTable::default());

@@ -208,7 +208,16 @@ async fn an_answer_that_was_first_is_kept_when_the_agent_is_stopped() {
                 assert_eq!(tree.answers().len(), 1);
                 go.notify_one();
             } else {
-                let (stopped, ()) = tokio::join!(stop, async { go.notify_one() });
+                let write = async {
+                    // While the clock stands still, a sleep is over only once nothing else
+                    // can go on. The agent knows by then that it was stopped, and without
+                    // that the command may run first.
+                    tokio::time::pause();
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    tokio::time::resume();
+                    go.notify_one();
+                };
+                let (stopped, ()) = tokio::join!(stop, write);
                 stopped.expect("it stops");
             }
         };

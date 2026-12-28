@@ -12,8 +12,9 @@ use std::ffi::OsString;
 use servo_agent_core::ProjectConfigPolicy;
 
 use crate::args::{
-    self, Access, AutomationArgs, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs,
-    ProviderArgs, SandboxArgs, SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
+    self, Access, AutomationArgs, Command, ConfigArgs, Fail, HelpTopic, McpArgs, MemoryArgs,
+    PluginArgs, ProviderArgs, SandboxArgs, SecretArgs, SecretSub, SkillArgs, TrustArgs,
+    WorktreeArgs,
 };
 use crate::completions;
 use crate::takes::{
@@ -59,6 +60,7 @@ pub(crate) enum Denial {
     PluginToggle,
     McpAdmin,
     Voice,
+    Memory,
     Completions,
     Rpc,
     Acp,
@@ -200,6 +202,10 @@ impl Denial {
             Self::Voice => Fail::new(
                 "voice input is not available from a bash tool call",
                 "ask a person to use it, or to remove its model",
+            ),
+            Self::Memory => Fail::new(
+                "servo memory is not available from a bash tool call",
+                "the memory command is: memory --help",
             ),
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
@@ -410,6 +416,10 @@ const SECRETS: Option<Owner> = Some(Owner {
 const SKILLS: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_skills::PLUGIN_ID,
     off: Some("the skills plugin is off, so there are no skills to list or load"),
+});
+const MEMORY: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_memory::ID,
+    off: Some("the memory plugin is off, so there are no memories"),
 });
 pub(crate) const BUDGETING: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_budgeting::PLUGIN_ID,
@@ -922,6 +932,18 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SKILL_HELP,
         needs: SKILL_COMMAND,
         plugin: SKILLS,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "memory",
+        aliases: &[],
+        topic: HelpTopic::Memory,
+        access: denied(Denial::Memory),
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::MEMORY_HELP,
+        needs: PLUGIN_ADMIN,
+        plugin: MEMORY,
         takes: ONLY_JSON,
     },
     Verb {
@@ -1740,6 +1762,66 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: SKILL_COMMAND,
         plugin: SKILLS,
         takes: takes(&[Value::Skill], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Memory,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::MemoryLs,
+        access: denied(Denial::Memory),
+        parse: |line| args::json_only(line, |json| Command::Memory(MemoryArgs::Ls { json })),
+        help: args::MEMORY_LS_HELP,
+        needs: PLUGIN_ADMIN,
+        plugin: MEMORY,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Memory,
+        name: "show",
+        aliases: &[],
+        topic: HelpTopic::MemoryShow,
+        access: denied(Denial::Memory),
+        parse: |line| {
+            args::memory_named(line, |name, everywhere, json| MemoryArgs::Show {
+                name,
+                everywhere,
+                json,
+            })
+        },
+        help: args::MEMORY_SHOW_HELP,
+        needs: PLUGIN_ADMIN,
+        plugin: MEMORY,
+        takes: takes(&[Value::Memory], &[switch(&["--everywhere"]), JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Memory,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::MemoryRm,
+        access: denied(Denial::Memory),
+        parse: |line| {
+            args::memory_named(line, |name, everywhere, json| MemoryArgs::Rm {
+                name,
+                everywhere,
+                json,
+            })
+        },
+        help: args::MEMORY_RM_HELP,
+        needs: PLUGIN_ADMIN,
+        plugin: MEMORY,
+        takes: takes(&[Value::Memory], &[switch(&["--everywhere"]), JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Memory,
+        name: "search",
+        aliases: &[],
+        topic: HelpTopic::MemorySearch,
+        access: denied(Denial::Memory),
+        parse: args::memory_search,
+        help: args::MEMORY_SEARCH_HELP,
+        needs: PLUGIN_ADMIN,
+        plugin: MEMORY,
+        takes: takes(&[Value::Text], &[JSON]),
     },
     Verb {
         parent: HelpTopic::Config,

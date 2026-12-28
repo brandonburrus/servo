@@ -15,8 +15,8 @@ use std::time::Duration;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
     GrantDecision, GrantId, OnAsk, OwnerNeed, OwnerNews, PermissionAnswer, PermissionId,
-    PermissionItem, PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, Result,
-    RunTerms, display_safe,
+    PermissionItem, PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
+    Result, RunTerms, display_safe,
 };
 use tokio::sync::oneshot;
 
@@ -152,6 +152,7 @@ pub(crate) struct PendingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+    own_words: bool,
     answer: oneshot::Sender<Answer<QuestionReply>>,
     /// The outcome the owner resolved with, recorded before the waiter wakes so
     /// a waiter that disappears just after a resolution still records it.
@@ -411,6 +412,20 @@ impl OwnerRequests {
         self.give(id, answer, None)
     }
 
+    /// Item `at` of what permission question `id` asks about.
+    pub(crate) fn permission_item(&self, id: &PermissionId, at: usize) -> Result<PermissionItem> {
+        let pending = self.permissions();
+        let request = pending
+            .get(id)
+            .ok_or_else(|| Error::Invalid(format!("no permission {id} is pending")))?;
+        request.items.get(at).cloned().ok_or_else(|| {
+            Error::Invalid(format!(
+                "permission {id} asks about {} things, and none is number {at} from 0",
+                request.items.len()
+            ))
+        })
+    }
+
     /// Answer it with "always" before the entries for `patterns` are in the config, so
     /// that nobody writes one for a question that has another answer. `entries` says
     /// when they are.
@@ -490,18 +505,16 @@ impl OwnerRequests {
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(oneshot::Receiver<Answer<QuestionReply>>, QuestionAttempt)> {
-        self.begin_question_with_choices(id, call_id, Vec::new(), false, false, emitter, release)
+        let asked = QuestionRequest::new("question");
+        self.begin_question_with_choices(id, call_id, &asked, emitter, release)
     }
 
-    /// Register a question whose answer is restricted to the offered choices.
-    #[allow(clippy::too_many_arguments)]
+    /// Register a question whose answer has to fit what `asked` offers.
     pub(crate) fn begin_question_with_choices(
         self: &Arc<Self>,
         id: QuestionId,
         call_id: CallId,
-        choices: Vec<String>,
-        multiple: bool,
-        allow_blank: bool,
+        asked: &QuestionRequest,
         emitter: Emitter,
         release: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(oneshot::Receiver<Answer<QuestionReply>>, QuestionAttempt)> {
@@ -518,9 +531,10 @@ impl OwnerRequests {
         }
         let request = PendingQuestion {
             call_id,
-            choices,
-            multiple,
-            allow_blank,
+            choices: asked.choices.clone(),
+            multiple: asked.multiple,
+            allow_blank: asked.allow_blank,
+            own_words: asked.own_words,
             answer,
             outcome: Arc::clone(&outcome),
         };
@@ -582,7 +596,8 @@ impl OwnerRequests {
                             "a free-form question takes a free-form answer".to_owned(),
                         ));
                     }
-                    if choices.is_empty() {
+                    let in_words = choices.is_empty() && request.own_words && context.is_some();
+                    if choices.is_empty() && !in_words {
                         return Err(Error::Invalid(
                             "a choice answer needs at least one choice".to_owned(),
                         ));
@@ -600,7 +615,7 @@ impl OwnerRequests {
                             ));
                         }
                     }
-                    if !request.multiple && choices.len() != 1 {
+                    if !request.multiple && choices.len() > 1 {
                         return Err(Error::Invalid(
                             "a single-select question takes exactly one choice".to_owned(),
                         ));

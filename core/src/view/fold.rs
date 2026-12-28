@@ -10,13 +10,14 @@ use servo_agent_sdk::view::{
     ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
 };
 use servo_agent_sdk::{
-    AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, Event, EventPayload,
-    ExecOutcome, FinishReason, GrantId, InvocationId, ModelNames, MsgId, NoticeKind,
-    PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId, QuestionOutcome,
-    ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall, ToolCallDelta,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers, display_safe,
-    ended_caption, hook_caption, hook_words, is_skill_name, model_error_hint, outside_words,
-    skill_turns, split_mentions, wake_caption,
+    AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
+    EventPayload, ExecOutcome, FinishReason, GrantId, InvocationId, MemoryCounts, ModelNames,
+    MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId,
+    QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall,
+    ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers,
+    display_safe, ended_caption, hook_caption, hook_words, is_memory_alone, is_opening_text,
+    is_skill_name, memory_sentence, memory_touches, model_error_hint, outside_words, skill_turns,
+    split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -91,6 +92,8 @@ pub(crate) struct Fold {
     /// The model in use, and the event that last said which one the owner chose.
     model: String,
     main: Option<(u32, String)>,
+    /// The event that said last which provider and model are asked, and which.
+    asked: Option<(u32, String, String)>,
     /// Whether anybody has said anything. What is set before that is how the session starts.
     begun: bool,
     /// The call that the reviewer held back, until the owner is asked about it.
@@ -403,12 +406,17 @@ impl Fold {
         match payload {
             EventPayload::SessionCreated {
                 provider, model, ..
-            } => self.chosen(format!("{provider}/{model}")),
+            } => {
+                self.asks(provider, model);
+                self.chosen(format!("{provider}/{model}"));
+            }
             EventPayload::SessionResumed {
                 model: Some(model),
                 provider,
                 ..
             } => {
+                let known = self.asked.as_ref().map(|(_, provider, _)| provider.clone());
+                self.asks(&provider.clone().or(known).unwrap_or_default(), model);
                 let model = match provider {
                     Some(provider) => format!("{provider}/{model}"),
                     None => model.clone(),
@@ -429,6 +437,7 @@ impl Fold {
                 from,
                 ..
             } => {
+                self.asks(provider, model);
                 let model = format!("{provider}/{model}");
                 if reason.is_owner() {
                     self.set(
@@ -512,6 +521,8 @@ impl Fold {
                 steered,
                 ..
             } => self.told_by_servo(content, trigger.as_ref(), *steered),
+            EventPayload::HookContext { quiet: true, .. } => {}
+            EventPayload::HookContext { handler, .. } if is_opening_text(handler) => {}
             EventPayload::HookContext {
                 event,
                 name,
@@ -553,7 +564,13 @@ impl Fold {
                 reason,
                 stopped_by,
             } => self.turn_finished(turn_id, *reason, stopped_by.as_ref()),
-            EventPayload::ModelRequest { req_id, .. } => {
+            EventPayload::ModelRequest {
+                req_id,
+                provider,
+                model,
+                ..
+            } => {
+                self.asks(provider, model);
                 self.unwritten();
                 self.request = Some(Request {
                     seq: self.now,
@@ -590,11 +607,24 @@ impl Fold {
                 let mut failure = FailureBlock::default();
                 failure.hint = Some(model_error_hint(error_kind, *status).to_owned());
                 failure.retryable = passes(error_kind.as_str(), *status);
+                failure.cause = Some(ErrorKind::new(safe(error_kind.as_str())));
+                let mut said_by = 0;
+                if let Some((seq, provider, model)) = &self.asked {
+                    said_by = *seq;
+                    failure.provider = Some(safe(provider));
+                    failure.model = Some(safe(model));
+                }
                 let text = format!("the model failed: {}", safe(message));
-                self.add(BlockKind::Failure(failure), text);
+                let order = self.here(0);
+                self.put(order, BlockKind::Failure(failure), text, &[said_by]);
             }
             _ => self.done(payload),
         }
+    }
+
+    /// From this event on, `model` of `provider` is asked.
+    fn asks(&mut self, provider: &str, model: &str) {
+        self.asked = Some((self.now, provider.to_owned(), model.to_owned()));
     }
 
     /// The commands, and what was asked and said about them.
@@ -632,6 +662,7 @@ impl Fold {
                 call_id,
                 outcome,
                 cwd,
+                annotations,
                 ..
             } => {
                 self.sequences.remove(call_id);
@@ -640,8 +671,14 @@ impl Fold {
                 };
                 let dir = cwd.as_deref().map(safe);
                 let now = self.now;
+                let mut memories = memory_touches(annotations);
+                for touch in &mut memories {
+                    touch.name = safe(&touch.name);
+                    touch.about = safe(&touch.about);
+                }
                 self.command(order, |block, it| {
                     it.dir = dir;
+                    it.memories = memories;
                     ended(block, it, outcome, now);
                 });
                 self.loaded_skill(order);
@@ -713,6 +750,7 @@ impl Fold {
                 choices,
                 multiple,
                 allow_blank,
+                own_words,
                 look,
                 page,
             } => {
@@ -726,6 +764,7 @@ impl Fold {
                 asked.choices = choices.iter().map(|choice| safe(choice)).collect();
                 asked.multiple = *multiple;
                 asked.allow_blank = *allow_blank;
+                asked.own_words = *own_words;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
                 // As it is written: a surface has to show what would mislead the owner.
@@ -936,6 +975,11 @@ impl Fold {
                 note.models.clone_from(models);
                 self.add(BlockKind::Note(note), safe(message));
             }
+            EventPayload::Notice {
+                kind: NoticeKind::Goal(_),
+                message,
+                ..
+            } => self.note(NoteAbout::Other, safe(message)),
             _ => {}
         }
     }
@@ -1670,10 +1714,17 @@ fn complete(block: &mut Block, fact: Option<&Fact>) {
         }
         BlockKind::Command(it) => {
             block.counts = Counts::default();
+            // One that failed after it saved a memory saved it all the same.
+            block.counts.memories = MemoryCounts::of(&it.memories);
             if matches!(it.ran, CommandState::Ok | CommandState::Job) {
+                let memories = block.counts.memories;
                 block.counts = fact.inside;
+                block.counts.memories = memories;
                 block.counts.jobs += u64::from(it.ran == CommandState::Job);
-                if block.counts.is_empty() {
+                let more = it.memories.is_empty() || !is_memory_alone(&it.command);
+                let mut others = block.counts;
+                others.memories = MemoryCounts::default();
+                if more && others.is_empty() {
                     block.counts.commands = 1;
                 }
             }
@@ -1735,6 +1786,11 @@ fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome, seq: u
 }
 
 fn said_of(it: &CommandBlock) -> String {
+    if it.ran == CommandState::Ok
+        && let Some(said) = memory_sentence(&it.command, &it.memories)
+    {
+        return line(&said);
+    }
     match (&it.description, it.command.trim().is_empty()) {
         (Some(description), _) => line(description),
         (None, false) => line(&it.command),
@@ -1786,6 +1842,7 @@ fn passes(kind: &str, status: Option<u16>) -> bool {
         ErrorKind::QUOTA
         | ErrorKind::INVALID_KEY
         | ErrorKind::INVALID_REQUEST
+        | ErrorKind::NO_MODEL
         | ErrorKind::CONTEXT_LENGTH => false,
         ErrorKind::HTTP_STATUS => status.is_some_and(|it| it == 408 || it == 429 || it >= 500),
         _ => true,

@@ -118,6 +118,8 @@ pub enum OwnerNews {
     AutoMergePaused,
     /// Auto-Merge merged a pull request.
     AutoMerged,
+    /// The session's goal is not worked on until the owner has answered.
+    GoalNeedsYou,
 }
 
 impl OwnerNews {
@@ -127,6 +129,7 @@ impl OwnerNews {
         match self {
             Self::AutoMergePaused => "Needs you: Auto-Merge is paused",
             Self::AutoMerged => "Auto-Merge merged a pull request",
+            Self::GoalNeedsYou => "Needs you: the goal needs input",
         }
     }
 
@@ -134,7 +137,7 @@ impl OwnerNews {
     #[must_use]
     pub fn kind(self) -> AttentionKind {
         match self {
-            Self::AutoMergePaused => AttentionKind::NeedsYou,
+            Self::AutoMergePaused | Self::GoalNeedsYou => AttentionKind::NeedsYou,
             Self::AutoMerged => AttentionKind::Finished,
         }
     }

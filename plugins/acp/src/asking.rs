@@ -415,7 +415,8 @@ pub(crate) fn question(asked: &QuestionBlock) -> Form {
             .collect();
         let field = match asked.multiple {
             true => json!({
-                "type": "array", "title": "Choices", "minItems": 1, "items": {"anyOf": offered},
+                "type": "array", "title": "Choices", "minItems": usize::from(!takes_words(asked)),
+                "items": {"anyOf": offered},
             }),
             false => json!({"type": "string", "title": "Choice", "oneOf": offered}),
         };
@@ -423,15 +424,25 @@ pub(crate) fn question(asked: &QuestionBlock) -> Form {
         if !asked.look.only_choices {
             fields.insert(
                 ANSWER.to_owned(),
-                json!({"type": "string", "title": "Anything to add"}),
+                json!({"type": "string", "title": match asked.own_words {
+                    true => "Anything to add, or an answer in your own words",
+                    false => "Anything to add",
+                }}),
             );
         }
-        required.push(CHOICE);
+        if !takes_words(asked) {
+            required.push(CHOICE);
+        }
     }
     Form {
         message,
         schema: json!({"type": "object", "properties": fields, "required": required}),
     }
+}
+
+/// Whether an answer needs none of the choices.
+fn takes_words(asked: &QuestionBlock) -> bool {
+    asked.own_words && !asked.look.only_choices
 }
 
 /// The owner's reply. A form that is closed, or that does not say enough, is a no.
@@ -460,10 +471,10 @@ pub(crate) fn replied(asked: &QuestionBlock, answer: Option<FormAnswer>) -> Ques
     if !asked.multiple {
         choices.truncate(1);
     }
-    if choices.is_empty() {
+    let context = typed.filter(|text| !asked.look.only_choices && !text.trim().is_empty());
+    if choices.is_empty() && !(takes_words(asked) && context.is_some()) {
         return QuestionReply::Declined;
     }
-    let context = typed.filter(|text| !asked.look.only_choices && !text.trim().is_empty());
     QuestionReply::AnsweredChoices {
         choices,
         context: context.map(str::to_owned),

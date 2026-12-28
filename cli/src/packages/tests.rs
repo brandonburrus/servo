@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::fs;
+use std::path::Path;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -9,15 +10,16 @@ use super::*;
 use crate::args::UpdatePackages;
 
 /// A servo home, and a folder `demo` that is a package.
-struct World {
+pub(super) struct World {
     dir: TempDir,
-    env: Vec<(&'static str, &'static str)>,
+    pub(super) env: Vec<(&'static str, &'static str)>,
 }
 
-const MANIFEST: &str = r#"{"name":"demo","version":"1.0","description":"Does \u001b[2J things"}"#;
+pub(super) const MANIFEST: &str =
+    r#"{"name":"demo","version":"1.0","description":"Does \u001b[2J things"}"#;
 
 impl World {
-    fn new(files: &[(&str, &str)]) -> Self {
+    pub(super) fn new(files: &[(&str, &str)]) -> Self {
         let world = Self {
             dir: tempfile::tempdir().unwrap(),
             env: Vec::new(),
@@ -30,13 +32,17 @@ impl World {
         world
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub(super) fn write(&self, path: &str, text: &str) {
         let path = self.dir.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn context(&self) -> Context {
+    pub(super) fn context(&self) -> Context {
         let root = self.dir.path();
         let mut sources = Sources::new(root);
         sources.user_config = Some(root.join("home/config.json"));
@@ -85,7 +91,7 @@ impl World {
             .is_empty()
     }
 
-    fn config(&self) -> Value {
+    pub(super) fn config(&self) -> Value {
         let text = fs::read_to_string(self.dir.path().join("home/config.json"));
         text.map_or(Value::Null, |text| serde_json::from_str(&text).unwrap())
     }
@@ -100,8 +106,8 @@ fn request(source: &str) -> AddPackage {
     }
 }
 
-const SKILL: (&str, &str) = ("skills/a/SKILL.md", "a");
-const SERVERS: (&str, &str) = (
+pub(super) const SKILL: (&str, &str) = ("skills/a/SKILL.md", "a");
+pub(super) const SERVERS: (&str, &str) = (
     ".mcp.json",
     r#"{"db":{"command":"npx","args":["-y","db","a b","${TOKEN}","${MODE:-x}"],"env":{"K":"${GONE}"},"cwd":"sub"},
         "far":{"type":"http","url":"https://x.org/mcp","headers":{"X-A":"b"}}}"#,

@@ -7,6 +7,7 @@ fn with_news(id: &str, at: &str) -> HostRecord {
     HostRecord {
         title: Some("Billing export".to_owned()),
         surfaces: 0,
+        attended: false,
         news: Some(HostNews {
             at: at.to_owned(),
             kind: NewsKind::NeedsYou,

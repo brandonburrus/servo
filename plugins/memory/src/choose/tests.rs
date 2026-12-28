@@ -1,0 +1,136 @@
+use super::*;
+use crate::note::{Important, Note};
+use crate::store::{Key, Used};
+
+const NOW: i64 = 1_000_000_000;
+const DAY: i64 = 24 * 60 * 60;
+
+/// A note whose line has 150 characters, changed `days` ago.
+fn entry(name: &str, days: i64) -> Entry {
+    Entry {
+        key: Key::new(Scope::Project, name),
+        note: Note::new(&"x".repeat(150), "", By::Model),
+        changed: NOW - days * DAY,
+    }
+}
+
+fn many(count: usize) -> Vec<Entry> {
+    (0..count)
+        .map(|n| entry(&format!("n{n:03}"), 100 + n as i64))
+        .collect()
+}
+
+fn why(entries: &[Entry], uses: &Uses, name: &str) -> Why {
+    let whys = choose(entries, uses, NOW);
+    let at = entries.iter().position(|entry| entry.key.name == name);
+    whys[at.expect("the note")]
+}
+
+#[test]
+fn all_of_them_are_listed_when_they_fit() {
+    assert!(opening(&[], &Uses::new(), NOW).is_none());
+    let mut global = entry("wide", 1);
+    global.key.scope = Scope::Everywhere;
+    global.note = Note {
+        project: Some("shop".into()),
+        ..Note::new("Likes short replies", "with details", By::Model)
+    };
+    let mut near = entry("near", 1);
+    near.note.about = "Staging is on port 8443".into();
+    let entries = [near, global];
+    let (text, listed) = opening(&entries, &Uses::new(), NOW).unwrap();
+    assert_eq!(listed.len(), 2);
+    let list = text.strip_prefix(INTRO).unwrap();
+    assert_eq!(
+        list,
+        "\nThis project:\n- near: Staging is on port 8443\n\
+         \nIn every project:\n- wide (saved in shop): Likes short replies\n"
+    );
+    assert_eq!(choose(&entries, &Uses::new(), NOW), [Why::AllFit; 2]);
+}
+
+#[test]
+fn the_text_keeps_to_its_room_and_says_what_is_left_out() {
+    let entries = many(200);
+    let (text, listed) = opening(&entries, &Uses::new(), NOW).unwrap();
+    assert!(text.len() <= ROOM, "{}", text.len());
+    assert!(text.len() > ROOM - 400, "{}", text.len());
+    let left = 200 - listed.len();
+    assert!(text.ends_with(&format!(
+        "\n{left} more are not listed: memory search <text>\n"
+    )));
+    assert_eq!(opening(&entries, &Uses::new(), NOW).unwrap().0, text);
+}
+
+#[test]
+fn the_owners_and_the_important_come_before_the_latest() {
+    let mut entries = many(100);
+    entries[90].note.by = By::Owner;
+    entries[91].note.important = Important::Reflection;
+    entries[92].note.important = Important::No;
+    let mut uses = Uses::new();
+    let read = Used {
+        read: Some(NOW - DAY),
+        listed: None,
+    };
+    uses.insert("n093".into(), read);
+    assert_eq!(why(&entries, &uses, "n090"), Why::Yours);
+    assert_eq!(why(&entries, &uses, "n091"), Why::Important);
+    assert_eq!(why(&entries, &uses, "n092"), Why::NotListed);
+    let (at, changed) = (NOW - DAY, entries[0].changed);
+    assert_eq!(why(&entries, &uses, "n093"), Why::Lately { read: true, at });
+    let first = Why::Lately {
+        read: false,
+        at: changed,
+    };
+    assert_eq!(why(&entries, &uses, "n000"), first);
+}
+
+#[test]
+fn important_ones_leave_room_for_others() {
+    let mut entries = many(100);
+    for entry in &mut entries {
+        entry.note.important = Important::Reflection;
+    }
+    entries[99].note.important = Important::Owner;
+    assert_eq!(why(&entries, &Uses::new(), "n099"), Why::Important);
+    let whys = choose(&entries, &Uses::new(), NOW);
+    let important = whys.iter().filter(|why| **why == Why::Important).count();
+    let lately = whys
+        .iter()
+        .filter(|why| matches!(why, Why::Lately { .. }))
+        .count();
+    assert!((20..30).contains(&important), "{important}");
+    assert!(lately > 5, "{lately}");
+}
+
+#[test]
+fn a_note_that_was_not_listed_for_long_gets_its_turn() {
+    let entries = many(100);
+    let mut uses = Uses::new();
+    for entry in &entries {
+        let listed = match entry.key.name.as_str() {
+            "n080" => Some(NOW - 50 * DAY),
+            _ => Some(NOW - DAY),
+        };
+        uses.insert(entry.key.id(), Used { read: None, listed });
+    }
+    assert_eq!(why(&entries, &uses, "n080"), Why::Unseen);
+    uses.remove("n081");
+    assert_eq!(why(&entries, &uses, "n081"), Why::Unseen);
+}
+
+#[test]
+fn a_new_note_is_listed_although_others_were_read_later() {
+    let mut entries = many(100);
+    let mut uses = Uses::new();
+    for entry in &entries {
+        let read = Used {
+            read: Some(NOW - DAY),
+            listed: Some(NOW - DAY),
+        };
+        uses.insert(entry.key.id(), read);
+    }
+    entries.push(entry("fresh", 3));
+    assert_eq!(why(&entries, &uses, "fresh"), Why::New);
+}

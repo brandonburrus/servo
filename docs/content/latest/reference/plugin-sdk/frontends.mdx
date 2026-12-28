@@ -135,6 +135,7 @@ written to the shell.
 | `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
 | `fill_prompt` | Put text in the field the person types in once the command returns, with the cursor at its end. The default refuses, and so does a field that has something in it. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
+| `submit_as` | The same, and the conversation shows the `line` you give in place of the command's own. The default calls `submit`. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. Nothing is added to the transcript or the log. See [An answer beside the conversation](#an-answer-beside-the-conversation). |
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
@@ -663,6 +664,13 @@ applicability), and `edit_plugin_setting`. `plugins_for_session` lists them for
 one session: each `PluginListing` then has `needed`, a sentence that says why the
 session can't do without the plugin.
 
+`PluginAdmin::packages` answers a `PackageAdmin` for the person's
+[Agent Plugins](/docs/customize/agent-plugins/), or `None` where they can't be changed.
+`find_package` and `find_update` fetch and describe one without installing it. What they
+answer holds a `PackageOffer`, and only its `install` changes anything, with the variables
+and the npm answer that the person gave. `change_package` writes one setting, and
+`remove_package` takes the plugin away.
+
 `ConfigAdmin` reads and writes the user config file with `config_list`, `config_get`,
 `config_set`, `config_unset`, and the `_for_session` forms of the last two.
 `config_settings` lists every setting the build reads as a `ConfigSetting`: its `key`,
@@ -756,6 +764,7 @@ pub trait SessionOps: SessionRef {
     async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>>;
     fn tell_owner(&self, news: OwnerNews);
     fn stay_open(&self) -> Option<StayOpen>;
+    fn goes_on(&self) -> bool;
 }
 
 #[async_trait]
@@ -815,6 +824,7 @@ The last five of `SessionOps` are for a plugin that sees to something in the bac
 | `ask_owner` | Asks the person something outside of any command. `None` means that nobody was there. Dropping the future takes the question back. |
 | `tell_owner` | Sends a notification with a fixed line. |
 | `stay_open` | Keeps a session that nobody has open from ending, until the returned value is dropped. |
+| `goes_on` | Whether something will start another turn once the one that runs is over, such as a job, an agent, or a message that waits. Ask it before `start_turn`, so that you start none too many. |
 
 `send` takes an `Input`: the message `text` and any `attachments`. Each
 attachment is a file read with `Attachment::new`; `Input::new(text)` is a
@@ -1268,7 +1278,8 @@ A free-form question accepts only `Answered(String)`, and the answer must be
 non-blank unless the question's `allow_blank` is set. A choice question accepts
 only `AnsweredChoices { choices, context }`, with exactly one offered choice for
 single-select or one or more distinct offered choices for multi-select, plus
-optional non-blank context. Unknown, already-resolved, wrong-surface question
+optional non-blank context. When the question's `own_words` is set, `choices` can be
+empty and the context is the whole answer. Unknown, already-resolved, wrong-surface question
 IDs, and invalid answers are refused.
 
 Only the handle a frontend drives on an owner-capable surface implements it; the

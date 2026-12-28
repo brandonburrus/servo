@@ -11,9 +11,13 @@ use crate::host::tests::{STORED, at_home, files, hold, posing, program};
 use crate::tests::store_session;
 
 mod agents;
+mod inspecting;
+mod keeping;
 mod passing;
 mod providing;
 mod settings;
+#[cfg(feature = "voice")]
+mod voicing;
 mod workspaces;
 
 /// How long anything here may take.

@@ -301,6 +301,22 @@ fn a_question_can_warn_and_take_nothing_but_a_choice() {
 }
 
 #[test]
+fn a_question_that_takes_own_words_needs_no_choice() {
+    let mut asked = QuestionBlock::new("q".into(), "c".into(), "Which one?");
+    asked.choices = vec!["A".to_owned(), "B".to_owned()];
+    asked.own_words = true;
+    assert_eq!(question(&asked).schema["required"], json!([]));
+    let reply = replied(&asked, filled(json!({"answer": "Neither"})));
+    let neither = QuestionReply::AnsweredChoices {
+        choices: Vec::new(),
+        context: Some("Neither".to_owned()),
+    };
+    assert_eq!(reply, neither);
+    let blank = replied(&asked, filled(json!({"answer": " "})));
+    assert_eq!(blank, QuestionReply::Declined);
+}
+
+#[test]
 fn a_question_with_choices_takes_only_those() {
     let mut asked = QuestionBlock::new("q".into(), "c".into(), "Which?");
     asked.choices = vec!["red".to_owned(), "blue".to_owned()];

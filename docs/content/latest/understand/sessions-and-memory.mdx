@@ -120,6 +120,15 @@ that moment. The two sessions can then work side by side.
 You can fork only sessions you started, not one that Servo created for an agent or a
 nested run.
 
+## What one session passes to the next
+
+Sessions do not read each other's conversations. What a new session starts with is the
+project's [context files](/docs/customize/instructions/), your configuration, and the notes in
+[Memory](/docs/use/memory/): one line for each fact that an earlier session, or you, wrote down.
+
+Those lines are added once, before your first message, and become part of that session's
+conversation. A note that changes later shows in the sessions you start after that.
+
 ## Checkpoints are not conversation history
 
 A checkpoint is a snapshot of files in your workspace, saved after each change

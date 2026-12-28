@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::Sources;
 use super::edit::{set_user_key_if, unset_user_key_if};
 use super::error::ConfigError;
-use super::experimental::{ROOT, UNRELEASED};
+use super::experimental::{ROOT, placed_path};
 use super::extract::extract_packages;
 use super::files::{self, ConfigEdit, Origins};
 use super::load::insert_at;
@@ -23,14 +23,7 @@ pub fn packages_key() -> String {
 }
 
 fn key(below: &[&str]) -> Vec<String> {
-    let unreleased = UNRELEASED.contains(&&[PACKAGES][..]);
-    unreleased
-        .then_some(ROOT)
-        .into_iter()
-        .chain([PACKAGES])
-        .chain(below.iter().copied())
-        .map(str::to_owned)
-        .collect()
+    placed_path(&[&[PACKAGES], below].concat())
 }
 
 /// The `packages` settings of the owner.
@@ -73,10 +66,27 @@ pub fn set_package_disabled(
     name: &str,
     disabled: bool,
 ) -> Result<ConfigEdit, ConfigError> {
-    let key = key(&["overrides", name, "disabled"]);
-    match disabled {
-        true => set_user_key_if(sources, &key, &Value::Bool(true), |_| Ok(())),
-        false => unset_user_key_if(sources, &key, |_| Ok(())),
+    let value = disabled.then_some(Value::Bool(true));
+    change_package(sources, name, &["disabled"], value.as_ref())
+}
+
+/// Set the key `below` the settings of the package `name` to `value`, or take it out.
+///
+/// # Errors
+///
+/// The file cannot be read or written, or the setting cannot have that value.
+pub fn change_package(
+    sources: &Sources,
+    name: &str,
+    below: &[&str],
+    value: Option<&Value>,
+) -> Result<ConfigEdit, ConfigError> {
+    let key = key(&[&["overrides", name], below].concat());
+    match value {
+        Some(value) => set_user_key_if(sources, &key, value, |config| {
+            extract_packages(&json!({ PACKAGES: settings_of(config) }), &Origins::new()).map(drop)
+        }),
+        None => unset_user_key_if(sources, &key, |_| Ok(())),
     }
 }
 
@@ -90,8 +100,8 @@ pub fn grant_to_package(
     name: &str,
     variable: &str,
 ) -> Result<ConfigEdit, ConfigError> {
-    let key = key(&["overrides", name, "env", variable]);
-    set_user_key_if(sources, &key, &json!({ "env": variable }), |_| Ok(()))
+    let value = json!({ "env": variable });
+    change_package(sources, name, &["env", variable], Some(&value))
 }
 
 /// Take the settings of the package `name` out of the user config, so that another one of
@@ -101,7 +111,15 @@ pub fn grant_to_package(
 ///
 /// The file cannot be read or written.
 pub fn forget_package(sources: &Sources, name: &str) -> Result<ConfigEdit, ConfigError> {
-    unset_user_key_if(sources, &key(&["overrides", name]), |_| Ok(()))
+    // Both places apply, so what is left in either would be the next one's.
+    let released = [PACKAGES, "overrides", name].map(str::to_owned).to_vec();
+    let below_experimental = [&[ROOT.to_owned()], &released[..]].concat();
+    let other = unset_user_key_if(sources, &below_experimental, |_| Ok(()))?;
+    let edit = unset_user_key_if(sources, &released, |_| Ok(()))?;
+    Ok(ConfigEdit {
+        changed: edit.changed || other.changed,
+        ..edit
+    })
 }
 
 #[cfg(test)]
@@ -143,7 +161,14 @@ mod tests {
         );
         super::super::LoadedConfig::read(&sources).expect("what is written is a config");
 
-        forget_package(&sources, "a.b").unwrap();
+        change_package(&sources, "a.b", &["auto_update"], Some(&json!(true))).unwrap();
+        change_package(&sources, "a.b", &["min_age_days"], Some(&json!(3))).unwrap();
+        let config = load_packages_config(&sources).unwrap();
+        assert!(config.updates_by_itself("a.b"));
+        assert_eq!(config.min_age_days("a.b"), 3);
+        super::super::LoadedConfig::read(&sources).expect("each is written where it works");
+
+        assert!(forget_package(&sources, "a.b").unwrap().changed);
         assert!(load_packages_config(&sources).unwrap().overrides.is_empty());
     }
 

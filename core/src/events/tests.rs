@@ -1516,6 +1516,7 @@ async fn a_fanout_goes_on_from_a_moment_of_another() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
     });

@@ -6,6 +6,7 @@
 
 use std::io::{self, IsTerminal as _};
 use std::path::Path;
+use std::sync::Arc;
 
 use servo_agent_core::host::HostFiles;
 use servo_agent_core::{OpenSession, SessionStore, StoreError, TurnLock};
@@ -13,14 +14,15 @@ use servo_agent_plugin_worktree::git::take::{self, Changes, Since};
 use servo_agent_plugin_worktree::taken::{self, Note};
 use servo_agent_sdk::protocol::EventPayload;
 use servo_agent_sdk::{
-    ChangeStatus, ChangedFile, Event, FileDiff, ForkChanges, ForkTake, JOBS_DIR, SESSION_RUN_DIR,
-    SessionId, Taken,
+    ChangeStatus, ChangedFile, Error, Event, FileDiff, ForkChanges, ForkTake, JOBS_DIR,
+    SESSION_RUN_DIR, SessionHandle, SessionId, Taken,
 };
 
 use super::{Own, state};
 use crate::agent::Ground;
 use crate::app::Given;
 use crate::args::{Fail, TakeHow};
+use crate::manager::failed;
 use crate::out::Out;
 use crate::sessions::{self, moving};
 use crate::style;
@@ -509,6 +511,45 @@ impl<'a> Fork<'a> {
         }
         told(&self.take(log, Some(&changes.tree))?, say)
     }
+}
+
+/// Do `work` with the fork `id`, whose log it adds to. The fork can be open as `here`, in
+/// another process, or nowhere.
+pub(crate) async fn with(
+    given: &Given,
+    id: &SessionId,
+    here: Option<Arc<dyn SessionHandle>>,
+    work: impl FnOnce(&Fork<'_>, Log<'_>) -> Result<Taken, Fail> + Send + 'static,
+) -> servo_agent_sdk::Result<Taken> {
+    let (given, id) = (given.clone(), id.clone());
+    let mut away = None;
+    if here.is_none() {
+        let hosts = crate::host::for_script().map_err(failed)?;
+        away = hosts.running(&id).await?;
+    }
+    let open = here.or_else(|| away.clone().map(|away| away as Arc<dyn SessionHandle>));
+    let runtime = tokio::runtime::Handle::current();
+    let done = tokio::task::spawn_blocking(move || {
+        let (store, _) = sessions::store()?;
+        let Some(open) = open else {
+            let (fork, log) = Fork::closed(&store, &id, &given)?;
+            return work(&fork, log);
+        };
+        let write = |take| {
+            let written = runtime.block_on(open.record_take(take));
+            written.map_err(|error| Fail::new(error.message(), "try again"))
+        };
+        // No turn can add to what is read from here on.
+        let log = Log::running(&store, &id, &write)?;
+        let fork = Fork::stored(&store, &id, &given)?;
+        work(&fork, log)
+    });
+    let done = done.await;
+    if let Some(away) = away {
+        let _ = away.leave().await;
+    }
+    done.map_err(|error| Error::Other(format!("the files of the fork: {error}")))?
+        .map_err(failed)
 }
 
 /// What session `id` runs besides a turn, when it is open.

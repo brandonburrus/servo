@@ -246,3 +246,51 @@ async fn a_page_of_blocks_stands_among_the_changes_to_them() {
     );
     assert_eq!(told[at("4")].1["blocks"][0]["kind"], "thought");
 }
+
+fn as_raw(value: &serde_json::Value) -> Box<RawValue> {
+    RawValue::from_string(value.to_string()).expect("JSON")
+}
+
+#[tokio::test]
+async fn a_client_counts_as_what_it_last_said_it_is() {
+    let mut served = behind();
+    served.arriving = None;
+    let register = served.shared.register.clone();
+    let mut present = |params: serde_json::Value| {
+        let done = served.call(1, Present::METHOD, &as_raw(&params));
+        assert!(done.expect("it is done at once").answer.is_ok());
+        register.now()
+    };
+
+    let now = present(serde_json::json!({"as": "surface", "in_view": true}));
+    assert_eq!((now.surfaces, now.in_view, now.left), (1, 1, None));
+    let now = present(serde_json::json!({"as": "surface", "in_view": false}));
+    assert_eq!((now.surfaces, now.in_view, now.left), (1, 0, None));
+    // Going on as a preview is leaving on purpose.
+    let now = present(serde_json::json!({"as": "preview", "in_view": true}));
+    assert_eq!((now.surfaces, now.in_view, now.previews), (0, 0, 1));
+    assert_eq!(now.left, Some(Left::Deliberately));
+    let now = present(serde_json::json!({"as": "surface", "in_view": true}));
+    assert_eq!((now.surfaces, now.in_view, now.previews), (1, 1, 0));
+}
+
+#[tokio::test]
+async fn what_the_loss_of_a_client_means_is_what_it_said() {
+    for (on_lost, left) in [
+        (serde_json::json!(null), Left::Lost),
+        (serde_json::json!("detach"), Left::Deliberately),
+    ] {
+        let mut served = behind();
+        served.events = None;
+        served.arriving = None;
+        let register = served.shared.register.clone();
+        let params = serde_json::json!({"as": "surface", "in_view": true, "on_lost": on_lost});
+        let done = served.call(1, Present::METHOD, &as_raw(&params));
+        assert!(done.expect("it is done at once").answer.is_ok());
+        // Its connection ends without a word.
+        let gone = Reader::new(tokio::io::empty(), MESSAGE_MOST);
+        assert_eq!(served.serve(gone).await, left);
+        assert_eq!(register.now().left, Some(left));
+        assert_eq!((register.now().surfaces, register.now().in_view), (0, 0));
+    }
+}

@@ -261,7 +261,7 @@ async fn an_error_is_logged_as_the_kind_its_code_says_it_is() {
         ("500 Internal Server Error", "api_error", "server"),
         ("504 Gateway Timeout", "deadline_exceeded", "server"),
         ("400 Bad Request", "invalid_request", "invalid_request"),
-        ("404 Not Found", "model_not_found", "invalid_request"),
+        ("404 Not Found", "model_not_found", "no_model"),
     ] {
         let error = json!({"code": sent, "message": "no"});
         let body = json!({ "error": error }).to_string();
