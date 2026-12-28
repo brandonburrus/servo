@@ -6,7 +6,7 @@
 //! `servo voice rm`.
 
 #[cfg(feature = "voice")]
-pub(crate) use linked::{is_helper, listen, rm};
+pub(crate) use linked::{is_helper, listen, remove, rm};
 #[cfg(not(feature = "voice"))]
 pub(crate) use unlinked::{is_helper, listen, rm};
 
@@ -64,22 +64,23 @@ mod linked {
         }
     }
 
+    /// Delete what was downloaded to `home`, and say how many bytes that was.
+    pub(crate) fn remove(home: &std::path::Path) -> Result<u64, Fail> {
+        servo_agent_plugin_voice::remove(home).map_err(|error| match error.kind() {
+            std::io::ErrorKind::WouldBlock => Fail::new(
+                "the voice model is being downloaded",
+                "wait for the download to end, or close the terminal that runs it",
+            ),
+            _ => Fail::new(
+                format!("the voice model could not be removed: {error}"),
+                "check the permissions of the models folder in Servo's home",
+            ),
+        })
+    }
+
     /// `servo voice rm`: delete the downloaded model and the program that runs it.
     pub(crate) fn rm() -> Result<String, Fail> {
-        let removed =
-            servo_agent_plugin_voice::remove(&servo_home()?).map_err(|error| {
-                match error.kind() {
-                    std::io::ErrorKind::WouldBlock => Fail::new(
-                        "the voice model is being downloaded",
-                        "wait for the download to end, or close the terminal that runs it",
-                    ),
-                    _ => Fail::new(
-                        format!("the voice model could not be removed: {error}"),
-                        "check the permissions of the models folder in Servo's home",
-                    ),
-                }
-            })?;
-        Ok(match removed {
+        Ok(match remove(&servo_home()?)? {
             0 => "No voice model is downloaded.".to_owned(),
             bytes => format!(
                 "Removed the voice model, {} MB. /voice downloads it again.",

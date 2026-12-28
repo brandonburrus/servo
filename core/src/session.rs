@@ -5706,7 +5706,9 @@ fn cache_reset_note(causes: &[String]) -> Option<String> {
 /// while the reply is on its way, so where the reply stands in the log does not say;
 /// a request that is not there counts as having carried none, which makes the
 /// reading a stale one as soon as the log holds an edit.
-fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk::Usage, usize)> {
+pub(crate) fn standing_usage(
+    events: &[servo_agent_sdk::Event],
+) -> Option<(servo_agent_sdk::Usage, usize)> {
     let (req_id, usage) = events
         .iter()
         .rev()

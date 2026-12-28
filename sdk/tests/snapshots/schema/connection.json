@@ -7995,6 +7995,16 @@
         }
       ]
     },
+    "OnLost": {
+      "description": "What the end of a connection means when nobody said that it would end.",
+      "oneOf": [
+        {
+          "const": "detach",
+          "description": "The same as [`Leave`].",
+          "type": "string"
+        }
+      ]
+    },
     "Open": {
       "description": "Join the session: the answer is one moment of it, and [`StreamItem`]s follow\nfrom exactly there.",
       "properties": {
@@ -9503,6 +9513,45 @@
       },
       "required": [
         "text"
+      ],
+      "type": "object"
+    },
+    "Present": {
+      "description": "Say how much it counts from here on that this client is connected. One that goes from a\nsurface to something else leaves, as with [`Leave`], and stays connected.",
+      "properties": {
+        "as": {
+          "$ref": "#/$defs/ClientKind"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurfaceEnv"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As in [`Hello`], for a client that becomes a surface."
+        },
+        "in_view": {
+          "description": "Whether its owner has the session in view, which only a surface can say. A surface\nthat never said has it in view.",
+          "type": "boolean"
+        },
+        "on_lost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnLost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it means when the connection ends without a word. `session.on_disconnect` says\nso when this does not."
+        }
+      },
+      "required": [
+        "as",
+        "in_view"
       ],
       "type": "object"
     },
@@ -13579,6 +13628,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Settled"
+      }
+    },
+    "present": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/Present"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "queue.drop": {

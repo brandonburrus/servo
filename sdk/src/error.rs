@@ -359,6 +359,10 @@ pub enum ErrorCode {
     Changed,
     /// It takes a project that its owner trusts as it is.
     Untrusted,
+    /// Something is under way that this would get in the way of.
+    Busy,
+    /// It is off, not installed, or not for whoever asked.
+    NotAvailable,
     /// Unclassified failure, including codes from a newer peer.
     #[serde(other)]
     Other,
@@ -401,6 +405,8 @@ impl ErrorCode {
             Self::Denied => "denied",
             Self::Changed => "changed",
             Self::Untrusted => "untrusted",
+            Self::Busy => "busy",
+            Self::NotAvailable => "not_available",
             Self::Other => "other",
         }
     }

@@ -197,6 +197,7 @@ methods! {
         ReadModels => "session.models" -> ModelOffers,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
+        Present => "present" -> EmptyResult,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
     }
@@ -1547,6 +1548,53 @@ impl StoredRequest {
             hint: Some(hint.into()),
         }
     }
+}
+
+/// Say how much it counts from here on that this client is connected. One that goes from a
+/// surface to something else leaves, as with [`Leave`], and stays connected.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Present {
+    #[serde(rename = "as")]
+    pub client: ClientKind,
+    /// Whether its owner has the session in view, which only a surface can say. A surface
+    /// that never said has it in view.
+    pub in_view: bool,
+    /// What it means when the connection ends without a word. `session.on_disconnect` says
+    /// so when this does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_lost: Option<OnLost>,
+    /// As in [`Hello`], for a client that becomes a surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<SurfaceEnv>,
+}
+
+impl Present {
+    #[must_use]
+    pub fn new(client: ClientKind, in_view: bool) -> Self {
+        Self {
+            client,
+            in_view,
+            on_lost: None,
+            env: None,
+        }
+    }
+
+    with_fields!(
+        with_on_lost => on_lost: Option<OnLost>,
+        with_env => env: Option<SurfaceEnv>,
+    );
+}
+
+/// What the end of a connection means when nobody said that it would end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OnLost {
+    /// The same as [`Leave`].
+    Detach,
 }
 
 /// Leave on purpose. A connection that ends without it is a lost terminal.

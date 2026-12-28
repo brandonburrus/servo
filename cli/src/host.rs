@@ -31,7 +31,7 @@ use servo_agent_core::host::{
     HostFile, HostFiles, HostRecord, HostState, ProgramCopies, ProgramCopy,
 };
 use servo_agent_core::{NotifyDetached, SessionStore};
-use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL};
+use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Input, OpenOptions, Opened, OwnerNeed, SessionHandle,
@@ -49,7 +49,7 @@ use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 pub(crate) use hosted::Own;
 use keep::{Beside, Kept};
-pub(crate) use library::Library;
+pub(crate) use library::{Library, unseen};
 use moving::{Mover, Next};
 pub(crate) use notify::by_name as notify_by_name;
 use notify::{Notify, Program, Telling};
@@ -240,6 +240,11 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     }
 }
 
+/// What a person's screen that is this process lends to the commands of a session.
+pub(crate) fn surface_env() -> SurfaceEnv {
+    SurfaceEnv::of(|name| std::env::var(name).ok())
+}
+
 /// Open the session `start` asks for, with the task it has for it, or `None` when another
 /// process has it.
 async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
@@ -425,6 +430,7 @@ impl Host {
             line: None,
             agents: 0,
             surfaces: 0,
+            attended: false,
             news: None,
         };
         let file = {
@@ -468,7 +474,7 @@ impl Host {
         }
         self.manager.log_panics(session.id());
         let attendance = listener.server().attendance();
-        let counted = attendance.clone();
+        let (counted, seen) = (attendance.clone(), attendance.clone());
         let (manager, of) = (Arc::clone(&self.manager), Arc::clone(&session));
         let (statuses, whose) = (Arc::clone(&manager), Arc::clone(&of));
         let (store, whom) = (SessionStore::new(&self.home), session.id());
@@ -477,6 +483,7 @@ impl Host {
                 let _ = store.note_ended(&whom, &ended);
             }),
             surfaces: Box::new(move || counted.borrow().surfaces),
+            attended: Box::new(move || seen.borrow().in_view > 0),
             closing: Box::new(move || manager.is_closing(&of)),
             needs: Box::new(move || need_of(&statuses.statuses(&whose).unwrap_or_default())),
         };

@@ -18,6 +18,9 @@ use crate::recognizer::{Given, Heard, Recipe, Recognizer, Speech};
 use crate::settings::Language;
 use crate::wire::{Order, Report};
 
+/// The lock that a helper holds, for there is one microphone.
+pub(crate) const IN_USE: &str = ".in-use";
+
 /// How long it stays without a recording.
 const IDLE: Duration = Duration::from_mins(5);
 
@@ -26,6 +29,9 @@ pub(crate) const PULSE: Duration = Duration::from_secs(1);
 
 /// How long to wait for a helper that is about to end.
 const TURN: Duration = Duration::from_secs(3);
+
+/// How long at least between two times it says how loud it is.
+const METER: Duration = Duration::from_millis(50);
 
 /// How long every sample may be zero before the person is told.
 const SILENCE_S: f64 = 3.0;
@@ -88,7 +94,7 @@ impl Engine for Installed {
 pub(crate) async fn run(dir: &Path) -> std::io::Result<()> {
     let store = Store::new(dir.to_owned());
     // Held until the process ends, however it does.
-    let alone = tokio::time::timeout(TURN, store.lock(".in-use"))
+    let alone = tokio::time::timeout(TURN, store.lock(IN_USE))
         .await
         .ok()
         .and_then(Result::ok);
@@ -177,6 +183,7 @@ impl<E: Engine> Helper<'_, E> {
                 recording,
                 language,
                 limit_s,
+                levels,
             }) = serde_json::from_str(&line)
             else {
                 continue;
@@ -186,6 +193,7 @@ impl<E: Engine> Helper<'_, E> {
                 recording,
                 language: Language::parse(&language).unwrap_or_default(),
                 limit: Duration::from_secs(limit_s),
+                levels,
                 say: &say,
             };
             let record = self.record(wanted, ended);
@@ -247,6 +255,7 @@ impl<E: Engine> Helper<'_, E> {
             recording,
             language,
             limit,
+            levels,
             say,
         } = wanted;
         if !self.alone {
@@ -271,6 +280,7 @@ impl<E: Engine> Helper<'_, E> {
         tokio::pin!(recognize);
 
         let mut progress = Progress::new(rate);
+        let mut loudness = levels.then(Loudness::default);
         let limit = tokio::time::sleep(limit);
         tokio::pin!(limit);
         let mut check = tokio::time::interval(Duration::from_millis(250));
@@ -314,6 +324,9 @@ impl<E: Engine> Helper<'_, E> {
                         if progress.took(&chunk) {
                             let (message, hint) = silent();
                             warn(message, hint);
+                        }
+                        if let Some(level) = loudness.as_mut().and_then(|it| it.took(&chunk)) {
+                            let _ = say.send(Report::Level { recording, level });
                         }
                         let _ = give.send(Given::Samples(chunk));
                     }
@@ -366,7 +379,45 @@ struct Wanted<'a> {
     recording: u64,
     language: Language,
     limit: Duration,
+    levels: bool,
     say: &'a UnboundedSender<Report>,
+}
+
+/// How loud it is, for a meter that somebody looks at.
+#[derive(Default)]
+struct Loudness {
+    /// The loudest since it was last said.
+    peak: u8,
+    said: Option<Instant>,
+}
+
+impl Loudness {
+    /// Hear `chunk`, and give back the level when it is time to say it.
+    fn took(&mut self, chunk: &[i16]) -> Option<u8> {
+        self.peak = self.peak.max(level(chunk));
+        if self.said.is_some_and(|said| said.elapsed() < METER) {
+            return None;
+        }
+        self.said = Some(Instant::now());
+        Some(std::mem::take(&mut self.peak))
+    }
+}
+
+/// How loud `samples` are: 0 for 60 dB below the loudest there can be, and 100 for that.
+fn level(samples: &[i16]) -> u8 {
+    let Ok(count) = u32::try_from(samples.len()) else {
+        return 0;
+    };
+    let squares: f64 = samples.iter().map(|&one| f64::from(one).powi(2)).sum();
+    let power = squares / f64::from(count.max(1)) / f64::from(i16::MIN).powi(2);
+    let above = (power.log10() * 10.0 + 60.0).clamp(0.0, 60.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "it is from 0 to 100"
+    )]
+    let level = (above / 0.6).round() as u8;
+    level
 }
 
 /// How much was heard, and how much of that was recognized.

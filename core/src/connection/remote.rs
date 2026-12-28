@@ -17,11 +17,11 @@ use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, Complete, Data, DeliveryKind,
-    DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase, Place, ReadBlob,
-    ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadFileChanges, ReadModels,
-    ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RunShell, SendInput, SendUnsent, Set,
-    Settled, State, SteerInput, Stop, TakeQueued,
+    Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, ClientKind, Complete, Data,
+    DeliveryKind, DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase, Place,
+    Present, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadFileChanges,
+    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RunShell, SendInput,
+    SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
@@ -914,6 +914,12 @@ impl SessionDriver for RemoteSession {
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
         self.log.watch(&self.client, from, |asked| asked).await
+    }
+
+    fn set_in_view(&self, in_view: bool) {
+        let present = Present::new(ClientKind::Surface, in_view);
+        // Nobody waits for the answer, and a host that cannot be told is gone.
+        let _ = self.client.begin(present, lane_of::<Present>());
     }
 
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {

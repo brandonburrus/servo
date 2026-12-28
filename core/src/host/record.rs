@@ -50,6 +50,9 @@ pub struct HostRecord {
     pub agents: u32,
     /// How many surfaces are attached.
     pub surfaces: u32,
+    /// Whether any of them has the session in view.
+    #[serde(default)]
+    pub attended: bool,
     /// The last thing the owner should hear of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub news: Option<HostNews>,

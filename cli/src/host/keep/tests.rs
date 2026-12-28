@@ -21,6 +21,7 @@ struct Told {
     title: Option<String>,
     agents: usize,
     surfaces: usize,
+    attended: bool,
     closing: bool,
     waiting: Vec<Event>,
     need: Option<OwnerNeed>,
@@ -171,6 +172,7 @@ fn record() -> HostRecord {
         line: None,
         agents: 0,
         surfaces: 0,
+        attended: false,
         news: None,
     }
 }
@@ -215,9 +217,10 @@ async fn looks(session: &Still) {
 
 /// What the host knows beside its session.
 fn beside(session: &Arc<Still>) -> Beside {
-    let [first, second, third, fourth] = [(); 4].map(|()| Arc::clone(session));
+    let [first, second, third, fourth, fifth] = [(); 5].map(|()| Arc::clone(session));
     Beside {
         surfaces: Box::new(move || first.told(|told| told.surfaces)),
+        attended: Box::new(move || fifth.told(|told| told.attended)),
         closing: Box::new(move || second.told(|told| told.closing)),
         ended: Arc::new(move |ended| fourth.set(|told| told.kept.push(ended))),
         needs: Box::new(move || third.told(|told| told.need)),
@@ -246,6 +249,7 @@ async fn the_file_says_what_the_session_does_now() {
         told.busy = true;
         told.agents = 2;
         told.surfaces = 1;
+        told.attended = true;
         told.title = Some("Use hunter2".to_owned());
     });
     looks(&session).await;
@@ -253,6 +257,7 @@ async fn the_file_says_what_the_session_does_now() {
     assert_eq!(working.state, HostState::Working);
     assert_eq!(working.agents, 2);
     assert_eq!(working.surfaces, 1);
+    assert!(working.attended);
     assert_eq!(working.title.as_deref(), Some("Use [redacted]"));
     assert_ne!(working.since, record().since);
 

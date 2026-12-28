@@ -2,6 +2,16 @@
 
 ## 2026-12-28
 
+- [`sessions.card` and `sessions.pin`](tech/rpc.md#about-sessions) are built. A card has no changes of a session that does not run, since only its host
+  can compare files.
+- An app says with [`sessions.present`](tech/rpc.md#about-sessions) whether its owner is at a session and has it in view, and with `on_lost` that losing
+  the app is only a detach. The terminal reports its focus the same way, and a row of the listing has `attended`.
+- An app can [search, name, keep, archive, delete, export, and fork](tech/rpc.md#about-sessions) stored sessions over `servo rpc`, and bring a fork's changes
+  over. Deleting takes back what `sessions.deletion` showed, in place of a token, `archived` and `kept` are values and not calls of their own, and a
+  fork's changes are read with `sessions.fork_changes` before `sessions.take`.
+- An app can [read the records of a session](tech/rpc.md#about-a-sessions-records) over `servo rpc`, as `/inspect` shows them, without starting it.
+- An app on the same machine can [record speech](tech/rpc.md#voice) over `servo rpc` and hears how loud it is. New beside what was specified: the states
+  `installing` and `unsupported`, `voice.warning`, and `voice.cancel` for a download.
 - The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps

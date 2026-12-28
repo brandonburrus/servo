@@ -764,6 +764,9 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot read its history".to_owned(),
         ))
     }
+    /// The person at this surface has the session in view from here on, or has not. A surface
+    /// that never says is taken to have it in view.
+    fn set_in_view(&self, _in_view: bool) {}
     /// The conversation as blocks that a surface can draw as they are: about `limit` of the
     /// newest, and what changes after that.
     async fn view(&self, _limit: usize) -> Result<Viewed> {

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState};
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, SessionStore, StoreError};
-use servo_agent_sdk::protocol::connection::{ClientKind, Hello, SurfaceEnv};
+use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
 use servo_agent_sdk::{
     Error, PermissionMode, ReasoningEffort, Result, SessionDriver as _, SessionId, SessionRef as _,
     Warning, WorktreeChoice,
@@ -359,8 +359,7 @@ impl Hosts {
             Err(error) => return Ok(Err(error)),
         };
         // Only a person's screen has something to lend.
-        let env = (self.client == ClientKind::Surface)
-            .then(|| SurfaceEnv::of(|name| std::env::var(name).ok()));
+        let env = (self.client == ClientKind::Surface).then(super::surface_env);
         let hello = Hello::new(self.client, SERVO_VERSION).with_env(env);
         match timeout(PATIENCE, J::greet(stream, hello, id)).await {
             Ok(Ok(Err(Error::Timeout(_)))) | Err(_) => Err(silent(id, pid)),
