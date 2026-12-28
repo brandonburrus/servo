@@ -34,6 +34,7 @@ struct AskCard: View {
                     }
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.dim)
                     .focused(focus).disabled(!isReady)
+                    .padding(.leading, count > 1 ? 8 : 0)
                     .help("Tell the model that you don't answer")
                 }
             }
@@ -81,7 +82,7 @@ struct AskCard: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .font(.system(size: 13)).foregroundStyle(Color.dim).padding(.horizontal, 4)
+        .font(.system(size: 13)).foregroundStyle(Color.dim)
     }
 
     private var buttons: some View {

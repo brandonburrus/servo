@@ -18,7 +18,6 @@ struct SidebarView: View {
                 ForEach(desk.lists.waiting) { item in
                     ItemRow(item: item, workspace: desk.name(ofWorkspace: item.root)).tag(item.id)
                 }
-                Color.clear.frame(height: 6).selectionDisabled().accessibilityHidden(true)
             }
             ForEach(desk.groups) { group in
                 GroupHead(group: group, isOpen: isOpen(group.id)) {
@@ -26,6 +25,10 @@ struct SidebarView: View {
                 } add: {
                     place.new(in: group.id)
                 }
+                // Room below what waits. A row of its own would be as high as any other.
+                .padding(
+                    .top, !desk.lists.waiting.isEmpty && group.id == desk.groups.first?.id ? 16 : 0
+                )
                 .selectionDisabled()
                 if isOpen(group.id) {
                     ForEach(group.items) { item in

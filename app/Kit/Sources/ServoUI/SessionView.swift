@@ -11,7 +11,6 @@ struct SessionView: View {
 
     @State private var fieldHeight: CGFloat = 34
     @State private var foot: CGFloat = 120
-    /// A question is there, and the owner writes an ordinary message all the same.
     @State private var pick = Int.random(in: 0..<1000)
     @State private var offers: Servo.ModelOffers?
     @FocusState private var isOnCard: Bool
