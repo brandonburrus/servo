@@ -37,8 +37,8 @@ function initPage() {
       footerTicking = false;
       const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
       const atBottom = window.scrollY >= maxScroll - 1;
+      const gap = parseFloat(getComputedStyle(root).getPropertyValue('--footer-gap')) || 0;
       if (atBottom) {
-        const gap = parseFloat(getComputedStyle(root).getPropertyValue('--footer-gap')) || 0;
         const height = Math.ceil(footer.getBoundingClientRect().height);
         document.body.style.setProperty('--footer-dock-space', `${height + gap}px`);
         document.body.classList.add('has-footer-docked');
@@ -48,6 +48,9 @@ function initPage() {
         document.body.style.removeProperty('--footer-dock-space');
         delete footer.dataset.docked;
       }
+      /* The sidebar gives up the part of the screen that the footer takes. */
+      const visible = Math.max(0, window.innerHeight - footer.getBoundingClientRect().top + gap);
+      document.body.style.setProperty('--footer-visible', `${visible}px`);
     };
     const onFooterScroll = () => {
       if (!footerTicking) {
@@ -431,7 +434,7 @@ function initPage() {
   /* Keep the current page visible in the section index. */
   const currentPageLink = document.querySelector('.docs-sidebar [aria-current="page"]');
   if (currentPageLink) {
-    revealInContainer(currentPageLink, currentPageLink.closest('.docs-sidebar'), 'auto');
+    revealInContainer(currentPageLink, currentPageLink.closest('.sidebar-body'), 'auto');
   }
 
   /* ---------- Search ---------- */

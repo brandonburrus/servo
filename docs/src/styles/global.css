@@ -1425,15 +1425,25 @@ body.has-no-chrome {
   grid-template-columns: 218px minmax(0, 1fr) 184px;
   gap: 26px;
   align-items: start;
+  /* Keeps the footer below the first screen, so a short page never puts it over the sidebar. */
+  min-height: calc(100vh - var(--header-h));
 }
 
+/* A track down to the footer for the sticky list. `contain: size` keeps the list from
+   setting the page's height, which would change as the list shrinks. */
 .docs-sidebar {
+  align-self: stretch;
+  contain: size;
+  margin-bottom: -56px;
+  min-width: 0;
+}
+
+.sidebar-body {
   position: sticky;
   top: calc(var(--header-h) + 28px);
-  max-height: calc(100vh - var(--header-h) - 28px);
+  max-height: calc(100vh - var(--header-h) - 28px - var(--footer-visible, 0px));
   overflow-y: auto;
   padding-bottom: 28px;
-  min-width: 0;
 }
 
 .sidebar-group + .sidebar-group {
@@ -1589,6 +1599,8 @@ body.has-no-chrome {
 }
 
 .sidebar-children > ul {
+  /* Clips the screen-reader text of a collapsed list, which is absolutely positioned. */
+  position: relative;
   min-height: 0;
   margin-top: 1px;
   padding-left: 20px;
