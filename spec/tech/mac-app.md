@@ -246,7 +246,9 @@ opens the session there. The arrows and
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
 - **The colors have the terminal's hues** ([DESIGN](../DESIGN.md)), adjusted for a window, which has large areas and small icons that a terminal has not. In dark they are
-  a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The theme is
+  a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The main
+  button, a switch that is on, and a ticked box are a deeper teal than the accent, with light text. The button and the switch have a soft gradient,
+  and the button a lit top edge, like the docs' `Get Started` but quieter. Over the button it gets a little lighter, and pressed it sinks in. The theme is
   light, dark, or the system's. How solid the sidebar and menus are can be set, and `Reduce transparency` makes
   them solid.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
