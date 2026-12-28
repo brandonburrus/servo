@@ -1,6 +1,7 @@
 //! What the terminal surface sets providers up through.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -20,6 +21,7 @@ use crate::app::Given;
 use crate::args::Fail;
 use crate::assemble::due;
 use crate::manager::{Manager, facts, failed, finished};
+use crate::projects::Projects;
 use crate::verbs::Load;
 use crate::{app, provider_cmd};
 
@@ -47,6 +49,22 @@ impl Admin {
             added: Arc::new(move || {
                 opens.take_startup();
             }),
+        }
+    }
+
+    /// One that reads the config as a session in `dir` does, and has no session to tell.
+    pub(crate) fn in_folder(dir: Option<PathBuf>, projects: &Projects) -> Self {
+        let read = projects.clone();
+        Self {
+            sources: Arc::new(move || {
+                let policy = match &dir {
+                    Some(dir) => read.policy_in(dir),
+                    None => read.policy(),
+                };
+                app::sources_at(dir.as_deref(), policy, read.given())
+            }),
+            given: projects.given().clone(),
+            added: Arc::new(|| ()),
         }
     }
 

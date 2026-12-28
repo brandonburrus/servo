@@ -424,6 +424,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::StorageTrim,
         HelpTopic::Docs,
         HelpTopic::Completions,
+        HelpTopic::Rpc,
         HelpTopic::Update,
         HelpTopic::Uninstall,
         HelpTopic::Config,
@@ -507,6 +508,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::StorageTrim => "storage trim",
             HelpTopic::Docs => "docs",
             HelpTopic::Completions => "completions",
+            HelpTopic::Rpc => "rpc",
             HelpTopic::Update => "update",
             HelpTopic::Uninstall => "uninstall",
             HelpTopic::Config => "config",
@@ -837,6 +839,7 @@ fn a_verb_without_a_page_or_with_contradicting_needs_is_reported() {
 /// One command line per verb, so a verb added without one fails here.
 const LINES: &[&str] = &[
     "run task",
+    "rpc",
     "session ls",
     "session search a",
     "session resume",
@@ -1084,6 +1087,7 @@ fn a_command_can_neither_send_to_a_session_nor_wait_for_one() {
             "session send a b",
             "servo session send is not available from a bash tool call",
         ),
+        ("rpc", "servo rpc is not available from a bash tool call"),
         (
             "session wait a",
             "servo session wait is not available from a bash tool call",

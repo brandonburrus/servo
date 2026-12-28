@@ -1,0 +1,177 @@
+use std::io::{BufRead as _, BufReader as Lines, Write as _};
+
+use serde_json::{Value, json};
+use servo_agent_core::host::HostFile;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf};
+use tokio::io::{WriteHalf, split};
+
+use super::*;
+use crate::host::tests::{STORED, at_home, hold, posing, program};
+use crate::tests::store_session;
+
+/// The app at the other end of what `servo rpc` serves.
+struct Other {
+    lines: tokio::io::Lines<BufReader<ReadHalf<DuplexStream>>>,
+    input: WriteHalf<DuplexStream>,
+    last: u64,
+}
+
+impl Other {
+    async fn greeting(app: &Arc<App>) -> Self {
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        let (input, output) = split(far);
+        let app = Arc::clone(app);
+        tokio::spawn(async move { app.serve(input, output).await });
+        let (lines, input) = split(near);
+        let mut other = Self {
+            lines: BufReader::new(lines).lines(),
+            input,
+            last: 0,
+        };
+        let client = json!({"name": "test", "version": "0"});
+        let hello = json!({"protocol": PROTOCOL, "client": client});
+        other.call("hello", hello).await;
+        other
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.last += 1;
+        let call = json!({"jsonrpc": "2.0", "id": self.last, "method": method, "params": params});
+        let line = format!("{call}\n");
+        self.input
+            .write_all(line.as_bytes())
+            .await
+            .expect("written");
+        loop {
+            let line = self.lines.next_line().await.expect("a line");
+            let said: Value = serde_json::from_str(&line.expect("it goes on")).expect("JSON");
+            if said["id"] == self.last && said.get("method").is_none() {
+                return said;
+            }
+        }
+    }
+}
+
+fn app(root: &std::path::Path) -> Arc<App> {
+    let home = root.join("home/.servo");
+    let hosts = Hosts::new(home.clone(), program(root));
+    Arc::new(App::new(home, hosts, Given::default()))
+}
+
+/// Be a host of protocol 0 until it is stopped, and give back what it was asked.
+fn old_host(
+    root: &std::path::Path,
+    file: HostFile,
+    listener: std::os::unix::net::UnixListener,
+) -> Vec<String> {
+    let held = hold(root);
+    let mut asked = Vec::new();
+    for stream in listener.incoming() {
+        let mut stream = stream.expect("somebody connects");
+        for line in Lines::new(stream.try_clone().expect("cloned")).lines() {
+            // Whoever left without reading everything has reset it.
+            let Ok(line) = line else { break };
+            let call: Value = serde_json::from_str(&line).expect("JSON");
+            let method = call["method"].as_str().expect("a method").to_owned();
+            let result = match method.as_str() {
+                "hello" => json!({
+                    "protocol": 0, "version": "0.0.9", "session_id": STORED,
+                    "running": {"turn": true, "queued": 0, "jobs": 2},
+                }),
+                _ => json!({}),
+            };
+            let answer = json!({"jsonrpc": "2.0", "id": call["id"], "result": result});
+            let stops = method == "stop";
+            asked.push(method);
+            if stops {
+                file.remove().expect("removed");
+                drop(held);
+                let _ = writeln!(stream, "{answer}");
+                return asked;
+            }
+            // Whoever leaves does not wait for this.
+            let _ = writeln!(stream, "{answer}");
+        }
+    }
+    unreachable!("a listener goes on");
+}
+
+#[test]
+fn a_host_too_old_to_talk_to_is_ended_once_the_owner_says_so() {
+    at_home(
+        "rpc::tests::a_host_too_old_to_talk_to_is_ended_once_the_owner_says_so",
+        |root| async move {
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            let (file, listener) = posing(&root, std::process::id());
+            let place = root.clone();
+            let host = std::thread::spawn(move || old_host(&place, file, listener));
+            let mut other = Other::greeting(&app(&root)).await;
+
+            let asked = other.call("sessions.open", json!({"id": STORED})).await;
+            let need = &asked["result"]["needs"];
+            assert_eq!(need["kind"], "stop_old", "{asked}");
+            assert_eq!(need["version"], "0.0.9", "{asked}");
+            assert_eq!(need["running"]["jobs"], 2, "{asked}");
+
+            let answers = json!({"stop_old": true});
+            let opened = json!({"id": STORED, "answers": answers});
+            let opened = other.call("sessions.open", opened).await;
+            assert_eq!(opened["result"]["opened"]["id"], STORED, "{opened}");
+            let heard = host.join().expect("it ended");
+            let polite = ["hello", "leave", "hello", "leave", "hello", "stop"];
+            assert_eq!(heard, polite);
+            let stopped = other.call("sessions.stop", json!({"id": STORED})).await;
+            assert_eq!(stopped["result"], json!({}), "{stopped}");
+        },
+    );
+}
+
+#[test]
+fn an_app_has_so_many_sessions_open_and_no_more() {
+    at_home(
+        "rpc::tests::an_app_has_so_many_sessions_open_and_no_more",
+        |root| async move {
+            let app = app(&root);
+            app.open().opening = SESSIONS_MOST;
+            let mut other = Other::greeting(&app).await;
+            let folder = json!({"cwd": root.join("project")});
+            let new = json!({"new": folder});
+            let refused = other.call("sessions.open", new.clone()).await;
+            assert_eq!(refused["error"]["data"]["code"], "too_many", "{refused}");
+            app.open().opening -= 1;
+            let asked = other.call("sessions.open", new).await;
+            let digest = &asked["result"]["needs"]["digest"];
+            let trust = json!({"accept": true, "digest": digest});
+            let trusted = json!({"new": folder, "answers": {"trust": trust}});
+            let answer = other.call("sessions.open", trusted).await;
+            let opened = &answer["result"]["opened"];
+            assert_eq!(opened["handle"], "s1", "{answer}");
+            assert_eq!(
+                app.open().opening,
+                SESSIONS_MOST - 1,
+                "its room is free again"
+            );
+            other
+                .call("sessions.stop", json!({"id": opened["id"]}))
+                .await;
+        },
+    );
+}
+
+#[test]
+fn a_file_that_is_no_folder_opens_no_session() {
+    at_home(
+        "rpc::tests::a_file_that_is_no_folder_opens_no_session",
+        |root| async move {
+            let mut other = Other::greeting(&app(&root)).await;
+            std::fs::write(root.join("file"), "").expect("written");
+            for cwd in [root.join("file"), PathBuf::from("project")] {
+                let refused = other
+                    .call("sessions.open", json!({"new": {"cwd": cwd}}))
+                    .await;
+                let code = &refused["error"]["data"]["code"];
+                assert_eq!(code, "invalid", "{refused}");
+            }
+        },
+    );
+}

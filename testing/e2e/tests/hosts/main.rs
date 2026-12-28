@@ -19,6 +19,7 @@ mod paging;
 mod previewing;
 mod relay;
 mod resuming;
+mod rpc;
 mod searching;
 mod sending;
 mod several;
