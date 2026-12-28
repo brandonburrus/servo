@@ -48,10 +48,19 @@ async fn it_refuses_what_leaves_the_repository_or_changes_something() {
         "query { a } mutation { b }",
         "subscription { a }",
         "{ viewer }",
+        "query { a(b: \"\"\"x\"\"\") } mutation { b }",
+        "query { a(b: \"\\\") } mutation { b } query { a(b: \"\") }",
+        "query { a # \"\n } mutation { b } # \"",
+        "query { a(b: \"no end) }",
     ] {
         let asked = reader.query(query, None).await;
         assert_eq!(asked, Err(GitHubProblem::NoSuch), "{query}");
     }
+}
+
+#[test]
+fn a_text_in_a_query_may_hold_any_word() {
+    assert!(only_reads(r##"query { a(b: "mutation/#1 \" subscription") { c } }"##));
 }
 
 #[tokio::test]

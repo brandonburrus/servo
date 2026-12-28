@@ -1350,6 +1350,10 @@ impl ToolAfterInput {
 #[non_exhaustive]
 pub struct UserMessagePatch {
     pub input: String,
+    /// What the model reads after the message, as the plugin's own words and not as the
+    /// owner's. It is there only when the message is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 impl UserMessagePatch {
@@ -1357,8 +1361,11 @@ impl UserMessagePatch {
     pub fn new(input: impl Into<String>) -> Self {
         Self {
             input: input.into(),
+            context: None,
         }
     }
+
+    with_fields!(with_context => context: Option<String>);
 }
 
 /// A change a hook returns for the request about to be sent.

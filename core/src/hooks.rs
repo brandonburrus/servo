@@ -114,6 +114,10 @@ pub(crate) trait ElicitationHandler: Send + Sync {
 /// Writes down what a session's log opens with, unless that is there.
 type Begins = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
+fn lock_all(said: &Mutex<Vec<HookText>>) -> std::sync::MutexGuard<'_, Vec<HookText>> {
+    said.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A plugin can have something to say before the first turn.
 fn begun(begins: &Begins) {
     if let Some(begin) = begins.get() {
@@ -804,15 +808,39 @@ impl HookChain {
         input: UserMessageInput,
         cancel: Option<&CancellationToken>,
     ) -> (UserMessageInput, Verdict) {
-        self.drive(
+        let (input, verdict, _) = self.run_user_message_for_model(input, cancel).await;
+        (input, verdict)
+    }
+
+    /// [`run_user_message`](Self::run_user_message), with what the hooks have the model read
+    /// after the message.
+    pub(crate) async fn run_user_message_for_model(
+        &self,
+        input: UserMessageInput,
+        cancel: Option<&CancellationToken>,
+    ) -> (UserMessageInput, Verdict, Vec<HookText>) {
+        let said: Arc<Mutex<Vec<HookText>>> = Arc::default();
+        let hears = Arc::clone(&said);
+        let asked = self.drive(
             HookPoint::UserMessage,
             input,
             cancel,
-            |hook, input, ctx| {
+            move |hook, input, ctx| {
                 let hook = hook
                     .user_message_hook()
                     .expect("a UserMessage entry holds a UserMessage hook");
-                Box::pin(async move { hook.call(input, &ctx).await })
+                let hears = Arc::clone(&hears);
+                Box::pin(async move {
+                    let answer = hook.call(input, &ctx).await?;
+                    if let UserMessageAnswer::Continue { patch: Some(patch) } = &answer
+                        && let Some(text) = &patch.context
+                    {
+                        let text = ctx.redact(text);
+                        let text = HookText::of_plugin(HookPoint::UserMessage, ctx.plugin(), &text);
+                        lock_all(&hears).extend(text);
+                    }
+                    Ok(answer)
+                })
             },
             |input, answer| match answer {
                 UserMessageAnswer::Continue { patch } => {
@@ -829,8 +857,10 @@ impl HookChain {
                 }
                 _ => Step::Continue,
             },
-        )
-        .await
+        );
+        let (input, verdict) = asked.await;
+        let said = std::mem::take(&mut *lock_all(&said));
+        (input, verdict, said)
     }
 
     /// Ask every hook at [`HookPoint::ModelRequest`], in order.

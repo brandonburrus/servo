@@ -104,10 +104,30 @@ fn stays_inside(path: &str) -> bool {
 }
 
 /// Whether `query` is one GraphQL query. An operation of another kind has to be named by its
-/// kind, wherever it stands.
+/// kind, wherever it stands. A text in the query may hold any word.
 fn only_reads(query: &str) -> bool {
-    let mut words = query.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-    query.starts_with("query") && words.all(|word| !matches!(word, "mutation" | "subscription"))
+    let mut outside = String::with_capacity(query.len());
+    let mut chars = query.chars();
+    while let Some(c) = chars.next() {
+        outside.push(c);
+        if c != '"' {
+            continue;
+        }
+        loop {
+            match chars.next() {
+                Some('\\') => drop(chars.next()),
+                Some('"') => break,
+                Some('\n') | None => return false,
+                Some(_) => {}
+            }
+        }
+    }
+    // A text of several lines, or a comment, could hide where the next text begins.
+    let plain = !outside.contains("\"\"") && !outside.contains('#');
+    let mut words = outside.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+    plain
+        && query.starts_with("query")
+        && words.all(|word| !matches!(word, "mutation" | "subscription"))
 }
 
 #[cfg(test)]

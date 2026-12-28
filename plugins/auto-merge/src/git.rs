@@ -1,0 +1,768 @@
+//! Moving commits between the project and GitHub.
+//!
+//! The session's commands can write in the project's repository, and git runs what is written
+//! there: hooks, filters, helpers. So git runs in it only inside the sandbox, which has no
+//! network, and git with the network only in a repository of Servo's own, which the sandbox
+//! can't write. Commits cross over as bundles, which are data.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use servo_agent_sdk::{
+    FileAccess, FileRule, GitHubRepository, PathGlob, PermissionAccess, PermissionVerdict,
+    SandboxPosture, SessionCtx, Signal, SpawnSpec,
+};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::process::Command;
+
+/// How long git may take in the project.
+const HERE: Duration = Duration::from_secs(60);
+/// How long git may take with GitHub. A first time reads the whole history.
+const AWAY: Duration = Duration::from_secs(900);
+/// The most that is read of what git prints, in bytes.
+const PRINTED: usize = 32 * 1024 * 1024;
+
+/// The remote of the own repository.
+const REMOTE: &str = "github";
+
+/// Something that git could not do, in words for the owner.
+pub(crate) type Failed = String;
+
+/// The commits of a branch that GitHub does not have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct New {
+    /// The last of them.
+    pub(crate) tip: String,
+    /// Each with its short ID and the first line of its message, the last one first.
+    pub(crate) commits: Vec<(String, String)>,
+    /// The files they change, those of a merge only where it settles something.
+    pub(crate) files: Vec<String>,
+    /// What they add: messages, names, and lines. `None` when it is too much to look through.
+    pub(crate) adds: Option<String>,
+}
+
+impl New {
+    /// The files that decide what GitHub's checks do.
+    pub(crate) fn workflows(&self) -> impl Iterator<Item = &String> {
+        self.files.iter().filter(|file| file.starts_with(".github/"))
+    }
+
+    pub(crate) fn has_lfs(&self) -> bool {
+        let adds = self.adds.as_deref().unwrap_or_default();
+        adds.contains("version https://git-lfs.github.com/spec/")
+    }
+}
+
+/// How the project's branch and GitHub's compare.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Compared {
+    /// GitHub has all that the project has.
+    Same,
+    /// GitHub has more.
+    Behind,
+    New(New),
+    /// Each has commits that the other lacks.
+    Apart,
+    /// The project has no such branch.
+    Gone,
+}
+
+/// The own repository of a session, and the way to GitHub from it.
+#[derive(Clone, Debug)]
+pub(crate) struct Store {
+    git: PathBuf,
+    /// The folder of the plugin in the session.
+    home: PathBuf,
+    url: String,
+    /// The ways that git may take to reach the address.
+    ways: &'static str,
+    /// Whether the owner has no way of their own to start `ssh`.
+    plain_ssh: bool,
+}
+
+impl Store {
+    /// The repository in `home`, which is there already, for `repository` on GitHub.
+    pub(crate) async fn open(
+        git: PathBuf,
+        home: &Path,
+        repository: &GitHubRepository,
+        over_ssh: bool,
+    ) -> Result<Self, Failed> {
+        let GitHubRepository {
+            host, owner, name, ..
+        } = repository;
+        let url = if over_ssh {
+            format!("git@{host}:{owner}/{name}.git")
+        } else {
+            format!("https://{host}/{owner}/{name}.git")
+        };
+        Self::at(git, home, url, "https:ssh").await
+    }
+
+    /// The repository in `home`, for the one at `url`.
+    pub(crate) async fn at(
+        git: PathBuf,
+        home: &Path,
+        url: String,
+        ways: &'static str,
+    ) -> Result<Self, Failed> {
+        let home = home.canonicalize().map_err(|error| error.to_string())?;
+        let own = ["GIT_SSH", "GIT_SSH_COMMAND"];
+        let mut store = Self {
+            git,
+            home,
+            url,
+            ways,
+            plain_ssh: own.iter().all(|name| std::env::var_os(name).is_none()),
+        };
+        let dir = store.dir();
+        if !dir.join("HEAD").is_file() {
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            store.run(&["init", "--quiet", "--bare"], HERE).await?;
+        }
+        for (key, value) in [
+            ("url", store.url.as_str()),
+            ("promisor", "true"),
+            // Only what is looked at is fetched of a file.
+            ("partialclonefilter", "blob:none"),
+        ] {
+            let key = format!("remote.{REMOTE}.{key}");
+            store.run(&["config", &key, value], HERE).await?;
+        }
+        let set = store.run(&["config", "--get", "core.sshCommand"], HERE);
+        store.plain_ssh &= set.await.is_err();
+        Ok(store)
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.home.join("repository")
+    }
+
+    /// Refuse to go on when a program or a file that git goes by is where the session's
+    /// commands can write.
+    pub(crate) async fn check(&self, posture: Option<&SandboxPosture>) -> Result<(), Failed> {
+        let Some(posture) = posture.filter(|posture| posture.sandboxed) else {
+            return Ok(());
+        };
+        let said = self.run(
+            &["config", "--list", "--show-origin", "--null"],
+            HERE,
+        );
+        let said = said.await?;
+        let mut files: Vec<PathBuf> = vec![self.git.clone()];
+        files.extend(crate::write::program("ssh"));
+        let mut fields = said.split('\0');
+        while let (Some(origin), Some(setting)) = (fields.next(), fields.next()) {
+            if let Some(file) = origin.strip_prefix("file:") {
+                files.push(self.dir().join(file));
+            }
+            let (key, value) = setting.split_once('\n').unwrap_or((setting, ""));
+            let runs = matches!(key, "core.sshcommand" | "core.askpass" | "core.gitproxy")
+                || (key.starts_with("credential.") && key.ends_with("helper"));
+            if runs {
+                files.extend(programs(key, value));
+            }
+        }
+        for file in files {
+            if let Some(place) = is_writable(&file, posture) {
+                return Err(format!(
+                    "{} can be written by the session's commands, so nothing is pushed with \
+                     your login",
+                    place.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Get what GitHub has of `branches`.
+    pub(crate) async fn fetch(&self, branches: &[&str]) -> Result<(), Failed> {
+        let refs: Vec<String> = branches
+            .iter()
+            .map(|branch| format!("+refs/heads/{branch}:{}", there(branch)))
+            .collect();
+        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", REMOTE];
+        args.extend(refs.iter().map(String::as_str));
+        self.run(&args, AWAY).await.map(drop)
+    }
+
+    /// The commit that GitHub's `branch` ended with when it was fetched.
+    pub(crate) async fn tip(&self, branch: &str) -> Result<String, Failed> {
+        let named = format!("{}^{{commit}}", there(branch));
+        let said = self
+            .run(&["rev-parse", "--verify", "--quiet", &named], HERE)
+            .await?;
+        Ok(said.trim().to_owned())
+    }
+
+    /// Whether `branch` is on GitHub now.
+    pub(crate) async fn is_there(&self, branch: &str) -> Result<bool, Failed> {
+        let named = format!("refs/heads/{branch}");
+        let said = self.run(&["ls-remote", REMOTE, &named], AWAY).await?;
+        Ok(!said.trim().is_empty())
+    }
+
+    /// Take in what the project has of `branch` beyond `onto` and `base`, which were fetched.
+    /// A branch that is not on GitHub has no `onto`.
+    pub(crate) async fn compare(
+        &self,
+        ctx: &SessionCtx,
+        branch: &str,
+        onto: Option<&str>,
+        base: &str,
+    ) -> Result<Compared, Failed> {
+        let exchange = Exchange::new(&self.home)?;
+        let base = self.tip(base).await?;
+        let known: Vec<&str> = onto.into_iter().chain([base.as_str()]).collect();
+        let mut args = vec![branch];
+        args.extend(&known);
+        let said = exchange.run(ctx, OUT, &args).await?;
+        let mut words = said.split_whitespace();
+        let (tip, how) = match (words.next(), words.next()) {
+            (Some("gone"), _) => return Ok(Compared::Gone),
+            (Some(tip), Some(how)) if is_id(tip) => (tip.to_owned(), how),
+            _ => return Err("the project's branch couldn't be read".to_owned()),
+        };
+        if Some(tip.as_str()) == onto {
+            return Ok(Compared::Same);
+        }
+        if how == "bundle" {
+            self.unpack(&exchange.dir.join("out"), branch, &tip).await?;
+        } else if !self.has(&tip).await {
+            return Err("the project's commits couldn't be read".to_owned());
+        }
+        if let Some(onto) = onto {
+            if self.is_within(&tip, onto).await {
+                return Ok(Compared::Behind);
+            }
+            if !self.is_within(onto, &tip).await {
+                return Ok(Compared::Apart);
+            }
+        }
+        self.new(tip, &known).await.map(Compared::New)
+    }
+
+    /// Give the project the commits that GitHub has of `branches`, each as the ref that
+    /// comes with it.
+    pub(crate) async fn hand_in(
+        &self,
+        ctx: &SessionCtx,
+        branches: &[(&str, &str)],
+    ) -> Result<(), Failed> {
+        let exchange = Exchange::new(&self.home)?;
+        let mut wanted = Vec::new();
+        for (branch, name) in branches {
+            wanted.push((there(branch), self.tip(branch).await?, *name));
+        }
+        let mut args: Vec<&str> = Vec::new();
+        for (_, tip, name) in &wanted {
+            args.extend([tip.as_str(), name]);
+        }
+        let said = exchange.run(ctx, HAS, &args).await?;
+        let mut lines = said.lines();
+        if lines.next() == Some("all") {
+            return Ok(());
+        }
+        let file = exchange.dir.join("in");
+        let file = file.to_string_lossy().into_owned();
+        let mut args = vec!["bundle", "create", "--quiet", &file];
+        args.extend(wanted.iter().map(|(there, ..)| there.as_str()));
+        let mut known = Vec::new();
+        for tip in lines.filter(|line| is_id(line)) {
+            if self.has(tip).await {
+                known.push(format!("^{tip}"));
+            }
+        }
+        args.extend(known.iter().map(String::as_str));
+        self.run(&args, AWAY).await?;
+        let refs: Vec<String> = wanted
+            .iter()
+            .map(|(there, _, name)| format!("+{there}:{name}"))
+            .collect();
+        let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+        exchange.run(ctx, IN, &refs).await.map(drop)
+    }
+
+    /// Have GitHub's `branch` end with `tip`. It is refused when that would take a commit away.
+    pub(crate) async fn push(&self, tip: &str, branch: &str) -> Result<(), Failed> {
+        let to = format!("{tip}:refs/heads/{branch}");
+        let args = ["push", "--quiet", "--no-verify", "--no-signed", REMOTE, &to];
+        self.run(&args, AWAY).await.map(drop)
+    }
+
+    /// Whether `commit` is what a merge of `one` and `other` without a conflict comes to, and
+    /// has both for its parents.
+    pub(crate) async fn is_merge_of(&self, commit: &str, one: &str, other: &str) -> bool {
+        let made = format!("{commit}^{{tree}}");
+        let parents = self.run(&["rev-list", "--parents", "--max-count=1", commit], HERE);
+        let Ok(parents) = parents.await else {
+            return false;
+        };
+        if parents.split_whitespace().skip(1).ne([one, other]) {
+            return false;
+        }
+        let made = self.run(&["rev-parse", "--verify", &made], HERE).await;
+        let merged = self
+            .run(&["merge-tree", "--write-tree", one, other], AWAY)
+            .await;
+        matches!((made, merged), (Ok(made), Ok(merged))
+            if merged.lines().next() == Some(made.trim()))
+    }
+
+    /// The files that a merge of `one` and `other` cannot settle by itself.
+    pub(crate) async fn conflicts(&self, one: &str, other: &str) -> Vec<String> {
+        let args = [
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            one,
+            other,
+        ];
+        // It says so by failing, and prints them all the same.
+        let printed = match self.ran(&args, AWAY).await {
+            Ok((_, printed, _)) => printed,
+            Err(_) => return Vec::new(),
+        };
+        printed.lines().skip(1).map(str::to_owned).collect()
+    }
+
+    /// What `branch` changes against `base`, as they are on GitHub.
+    pub(crate) async fn changes(&self, branch: &str, base: &str) -> Result<String, Failed> {
+        let between = format!("{}...{}", there(base), there(branch));
+        self.run(&["diff", "--stat=100", "--no-ext-diff", &between], AWAY)
+            .await
+    }
+
+    async fn new(&self, tip: String, known: &[&str]) -> Result<New, Failed> {
+        let mut not = vec!["--not"];
+        not.extend(known);
+        let log = |options: &[&'static str]| {
+            let mut args = vec!["log", tip.as_str()];
+            args.splice(1..1, options.iter().copied());
+            args.extend(&not);
+            args.into_iter().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let run = async |options: &[&'static str]| {
+            let args = log(options);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            self.ran(&args, AWAY).await
+        };
+        let (commits, _) = worked(run(&["--format=%h %s"]).await?)?;
+        let (files, _) = worked(run(&["--format=", "--name-only", "--cc", "-z"]).await?)?;
+        let (patch, cut) = worked(
+            run(&[
+                "--format=%n%an %ae%n%B",
+                "--patch",
+                "--cc",
+                "--unified=0",
+                "--text",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+            ])
+            .await?,
+        )?;
+        let mut files: Vec<String> = files
+            .split('\0')
+            .map(|file| file.trim_start_matches('\n').to_owned())
+            .filter(|file| !file.is_empty())
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        Ok(New {
+            commits: commits
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .map(|(id, says)| (id.to_owned(), crate::pull::line(says, 100)))
+                .collect(),
+            adds: (!cut).then(|| added(&patch, &files)),
+            files,
+            tip,
+        })
+    }
+
+    /// Take the commits in the bundle `file`, which has to end with `tip`.
+    async fn unpack(&self, file: &Path, branch: &str, tip: &str) -> Result<(), Failed> {
+        let broken = || "the project's commits couldn't be read".to_owned();
+        let held = std::fs::symlink_metadata(file).map_err(|_| broken())?;
+        if !held.is_file() {
+            return Err(broken());
+        }
+        let file = tokio::fs::File::open(file).await.map_err(|_| broken())?;
+        let mut file = BufReader::new(file);
+        let mut line = Vec::new();
+        let mut names = false;
+        for at in 0..1000 {
+            line.clear();
+            let mut limited = (&mut file).take(64 * 1024);
+            let read = limited.read_until(b'\n', &mut line).await;
+            read.map_err(|_| broken())?;
+            let said = String::from_utf8_lossy(&line);
+            let said = said.trim_end_matches('\n');
+            match at {
+                0 if said != "# v2 git bundle" => return Err(broken()),
+                0 => {}
+                _ if said.is_empty() => break,
+                _ => names |= said == format!("{tip} refs/heads/{branch}"),
+            }
+        }
+        if !names {
+            return Err(broken());
+        }
+        let mut child = self
+            .command(&["index-pack", "--stdin", "--fix-thin", "--fsck-objects"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("git could not be started: {error}"))?;
+        let mut input = child.stdin.take().ok_or_else(broken)?;
+        let unpacked = tokio::time::timeout(AWAY, async {
+            // One that stops reading says why with how it ends.
+            let _ = tokio::io::copy(&mut file, &mut input).await;
+            let _ = input.shutdown().await;
+            drop(input);
+            child.wait().await
+        });
+        match unpacked.await {
+            Ok(Ok(ended)) if ended.success() && self.has(tip).await => Ok(()),
+            _ => Err(broken()),
+        }
+    }
+
+    async fn has(&self, commit: &str) -> bool {
+        // Without asking GitHub for one that is missing.
+        let named = format!("{commit}^{{commit}}");
+        let mut asked = self.command(&["cat-file", "-e", &named]);
+        asked.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
+        let asked = asked.stdout(Stdio::null()).stderr(Stdio::null()).status();
+        matches!(tokio::time::timeout(HERE, asked).await, Ok(Ok(ended)) if ended.success())
+    }
+
+    /// Whether `one` is `other` or comes before it.
+    async fn is_within(&self, one: &str, other: &str) -> bool {
+        let args = ["merge-base", "--is-ancestor", one, other];
+        self.run(&args, HERE).await.is_ok()
+    }
+
+    async fn run(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
+        worked(self.ran(args, limit).await?).map(|(printed, _)| printed)
+    }
+
+    /// Run git: how it ended with what it said of that, what it printed, and whether that was
+    /// too much and is cut.
+    async fn ran(
+        &self,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<(Result<(), Failed>, String, bool), Failed> {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("git could not be started: {error}"))?;
+        let (out, errors) = (child.stdout.take(), child.stderr.take());
+        let ended = tokio::time::timeout(limit, async {
+            let (out, errors) = tokio::join!(read(out, PRINTED), read(errors, 64 * 1024));
+            child.wait().await.map(|ended| (ended, out, errors))
+        });
+        let (ended, (out, cut), (errors, _)) = match ended.await {
+            Ok(ended) => ended.map_err(|error| error.to_string())?,
+            Err(_) => return Err("git took too long".to_owned()),
+        };
+        let printed = String::from_utf8_lossy(&out).into_owned();
+        let how = if ended.success() {
+            Ok(())
+        } else {
+            Err(why(&String::from_utf8_lossy(&errors)))
+        };
+        Ok((how, printed, cut))
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.git);
+        for (name, _) in std::env::vars_os() {
+            // The owner's own settings are read from where they always are.
+            let name = name.to_string_lossy();
+            let kept = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"];
+            let kept = kept.contains(&name.as_ref()) || name.starts_with("GIT_SSH");
+            if name.starts_with("GIT_") && !kept {
+                command.env_remove(name.as_ref());
+            }
+        }
+        command
+            .current_dir(&self.home)
+            .arg("--git-dir")
+            .arg(self.dir())
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(["-c", "core.fsmonitor=false"])
+            .args(["-c", "gc.auto=0"])
+            .args(["-c", "maintenance.auto=false"])
+            .args(["-c", "submodule.recurse=false"])
+            .args(["-c", "push.recurseSubmodules=no"])
+            .args(["-c", "push.followTags=false"])
+            .args(["-c", "log.showSignature=false"])
+            .args(["-c", "color.ui=false"])
+            .args(["-c", "core.quotePath=false"])
+            .args(args)
+            .env("GIT_ALLOW_PROTOCOL", self.ways)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_PAGER", "cat")
+            .env("LC_ALL", "C")
+            .kill_on_drop(true);
+        if self.plain_ssh {
+            // Nobody may be there to type a password.
+            command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+        }
+        command
+    }
+}
+
+/// What git printed, and whether that is cut, when it did what it was to do.
+fn worked(ran: (Result<(), Failed>, String, bool)) -> Result<(String, bool), Failed> {
+    let (how, printed, cut) = ran;
+    how.map(|()| (printed, cut))
+}
+
+/// Where GitHub's `branch` is kept in the own repository.
+fn there(branch: &str) -> String {
+    format!("refs/github/{branch}")
+}
+
+fn is_id(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// What a patch adds, without the signs before each line, and the names of `files`.
+fn added(patch: &str, files: &[String]) -> String {
+    let mut adds = files.join("\n");
+    let mut in_patch = false;
+    for line in patch.lines() {
+        if line.starts_with("diff --") {
+            in_patch = true;
+        } else if line.is_empty() {
+            in_patch = false;
+        }
+        let kept = match line.strip_prefix('+') {
+            _ if !in_patch => Some(line),
+            Some(added) => Some(added.trim_start_matches(['+', ' '])),
+            // A line that one side of a merge has too.
+            None if line.starts_with(" +") => Some(&line[2..]),
+            None => None,
+        };
+        if let Some(kept) = kept {
+            adds.push('\n');
+            adds.push_str(kept);
+        }
+    }
+    adds
+}
+
+/// What git said about a failure, in one line.
+fn why(errors: &str) -> String {
+    let said = errors
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("fatal: ")
+                .or_else(|| line.strip_prefix("error: "))
+                .or_else(|| line.strip_prefix("remote: "))
+        })
+        .find(|line| !line.is_empty())
+        .or_else(|| errors.lines().map(str::trim).find(|line| !line.is_empty()));
+    crate::pull::line(said.unwrap_or("git failed"), 200)
+}
+
+async fn read(from: Option<impl tokio::io::AsyncRead + Unpin>, most: usize) -> (Vec<u8>, bool) {
+    let mut read = Vec::new();
+    let Some(mut from) = from else {
+        return (read, false);
+    };
+    let _ = (&mut from).take(most as u64).read_to_end(&mut read).await;
+    let rest = tokio::io::copy(&mut from, &mut tokio::io::sink()).await;
+    (read, rest.is_ok_and(|rest| rest > 0))
+}
+
+/// The programs that the value of a setting runs, as far as it names them.
+fn programs(key: &str, value: &str) -> Vec<PathBuf> {
+    let (shell, line) = match value.strip_prefix('!') {
+        Some(line) => (true, line),
+        None => (!key.starts_with("credential."), value),
+    };
+    let first = line.trim_start();
+    let first = match first.chars().next() {
+        Some(quote @ ('"' | '\'')) => first[1..].split(quote).next(),
+        _ => first.split_whitespace().next(),
+    };
+    let Some(first) = first.filter(|first| !first.is_empty()) else {
+        return Vec::new();
+    };
+    if first.contains('/') {
+        return vec![PathBuf::from(first)];
+    }
+    let name = if shell {
+        first.to_owned()
+    } else {
+        format!("git-credential-{first}")
+    };
+    crate::write::program(&name).into_iter().collect()
+}
+
+/// The file itself, or what it is a link to, when the session's commands can write it.
+fn is_writable(file: &Path, posture: &SandboxPosture) -> Option<PathBuf> {
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+    let real_of = |path: &PathBuf| path.canonicalize().unwrap_or_else(|_| path.clone());
+    let places: Vec<PathBuf> = posture
+        .writable_paths
+        .iter()
+        .chain(posture.workspace.as_ref())
+        .map(real_of)
+        .collect();
+    [file, real.as_path()]
+        .into_iter()
+        .find(|path| places.iter().any(|place| path.starts_with(place)))
+        .map(Path::to_owned)
+}
+
+/// Whether `file`, a program that has the owner's login, can be written by the session.
+pub(crate) fn is_exposed(file: &Path, posture: Option<&SandboxPosture>) -> bool {
+    posture
+        .filter(|posture| posture.sandboxed)
+        .is_some_and(|posture| is_writable(file, posture).is_some())
+}
+
+/// Writes the commits of branch `$1` that none of the others has to a bundle.
+const OUT: &str = r#"
+set -eu
+tip=$(git rev-parse --verify --quiet "refs/heads/$1^{commit}") || { echo gone; exit 0; }
+branch=$1; shift
+not=()
+for known; do
+  if git cat-file -e "$known^{commit}" 2>/dev/null; then not+=("^$known"); fi
+done
+if [ "$(git rev-list --count "$tip" ${not[@]+"${not[@]}"} --)" = 0 ]; then echo "$tip known"; exit 0; fi
+git bundle create --quiet --version=2 "$EXCHANGE/out" "refs/heads/$branch" ${not[@]+"${not[@]}"}
+echo "$tip bundle"
+"#;
+
+/// Names each commit as asked, or says which commits there are.
+const HAS: &str = r#"
+set -eu
+all=yes
+for ((at = 1; at < $#; at += 2)); do
+  name=$((at + 1))
+  if git cat-file -e "${!at}^{commit}" 2>/dev/null; then
+    git update-ref "${!name}" "${!at}"
+  else
+    all=
+  fi
+done
+if [ -n "$all" ]; then echo all; exit 0; fi
+echo some
+git for-each-ref --count=200 --sort=-committerdate --format='%(objectname)' refs/heads refs/remotes
+"#;
+
+const IN: &str = r#"
+set -eu
+git fetch --quiet --no-tags --no-write-fetch-head "$EXCHANGE/in" "$@"
+"#;
+
+/// Prints the addresses of the project's remotes.
+const REMOTES: &str = r"git config --get-regexp '^remote\..*\.(push)?url$' || true";
+
+/// Whether the project reaches `repository` over SSH, as far as its remotes say. That only
+/// chooses between two addresses that Servo makes itself.
+pub(crate) async fn over_ssh(ctx: &SessionCtx, home: &Path, repository: &GitHubRepository) -> bool {
+    let Ok(exchange) = Exchange::new(home) else {
+        return false;
+    };
+    let said = exchange.run(ctx, REMOTES, &[]).await.unwrap_or_default();
+    let of = repository.to_string().to_ascii_lowercase();
+    said.lines().any(|line| {
+        let url = line.split_whitespace().nth(1).unwrap_or_default();
+        let url = url.to_ascii_lowercase();
+        let named = url.strip_suffix(".git").unwrap_or(&url).ends_with(&of);
+        named && (url.starts_with("git@") || url.starts_with("ssh://"))
+    })
+}
+
+/// A folder that one command in the sandbox can write.
+struct Exchange {
+    dir: PathBuf,
+}
+
+impl Exchange {
+    fn new(home: &Path) -> Result<Self, Failed> {
+        let make = || -> io::Result<PathBuf> {
+            let home = home.canonicalize()?.join("exchange");
+            std::fs::create_dir_all(&home)?;
+            for at in 0..1000 {
+                let dir = home.join(at.to_string());
+                match std::fs::create_dir(&dir) {
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    made => return made.map(|()| dir),
+                }
+            }
+            Err(io::Error::other("too many are left"))
+        };
+        make()
+            .map(|dir| Self { dir })
+            .map_err(|error| format!("the session's folder can't be written: {error}"))
+    }
+
+    /// Run `script` with `args` in the project, where the session's commands run.
+    async fn run(&self, ctx: &SessionCtx, script: &str, args: &[&str]) -> Result<String, Failed> {
+        let mut words = vec!["-c".to_owned(), script.to_owned(), "auto-merge".to_owned()];
+        words.extend(args.iter().map(|arg| (*arg).to_owned()));
+        let exchange = self.dir.to_string_lossy().into_owned();
+        let env = vec![
+            ("LC_ALL".to_owned(), "C".to_owned()),
+            ("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned()),
+            ("EXCHANGE".to_owned(), exchange),
+        ];
+        let own = FileRule::new(
+            PathGlob::literal(&self.dir),
+            PermissionAccess::Write,
+            PermissionVerdict::Allow,
+        );
+        let spec = SpawnSpec::new("bash", ctx.cwd())
+            .with_args(words)
+            .with_env(env)
+            .with_files(FileAccess::enforced(vec![own]))
+            .with_own_state(Some(self.dir.clone()));
+        let mut child = ctx.spawn(spec).await.map_err(|error| error.to_string())?;
+        let mut output = child.output();
+        let mut printed = Vec::new();
+        let ended = tokio::time::timeout(HERE, async {
+            (&mut output).take(1024 * 1024).read_to_end(&mut printed).await?;
+            tokio::io::copy(&mut output, &mut tokio::io::sink()).await?;
+            child.wait().await.map_err(io::Error::other)
+        })
+        .await;
+        // With whatever git left running.
+        let _ = child.signal_group(Signal::Kill);
+        let Ok(ended) = ended else {
+            let _ = child.wait().await;
+            return Err("git took too long in the project".to_owned());
+        };
+        let printed = String::from_utf8_lossy(&printed).into_owned();
+        match ended.map_err(|error| error.to_string())?.success() {
+            true => Ok(printed),
+            false => Err(why(&printed)),
+        }
+    }
+}
+
+impl Drop for Exchange {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[cfg(test)]
+mod tests;
