@@ -115,8 +115,8 @@ A project's own configuration needs [trust](config.md) in an editor as in a term
   `checkpoints` plugin and a Git checkout, as `/diff` does. A file that is binary or too large is only named. Servo changes files with commands, so there is
   no diff to show before one runs, and the editor's buttons to accept or reject an edit have nothing to hold back.
 - **Text cannot be taken back in ACP.** When a reply breaks off and is asked for again, a line says so, and the new one follows.
-- **Menus**: the model, the effort, and the permission mode (`all`, `manual`, `auto`), under Servo's own names. A model that its provider lists as a
-  [decision model](auto-permissions.md#two-kinds-of-model) is left out, since it holds no conversation. A change made on another surface shows too.
+- **Menus**: the model, the effort, and the permission mode (`all`, `manual`, `auto`), under Servo's own names. The models are those that `/model`
+  lists. A change made on another surface shows too.
 - **The title and how full the context is** follow the session.
 - **Output is cut** as in a block, to its first and last lines. The whole of it stays in the session.
 

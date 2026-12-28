@@ -15,7 +15,9 @@ use servo_agent_sdk::{
 };
 
 use super::ConfiguredProviders;
-use crate::config::{Endpoint, KeySource, ModelFacts, ModelListing, Part, ResolvedModel};
+use crate::config::{
+    Endpoint, KeySource, ModelFacts, ModelListing, Part, ResolvedModel, SYSTEMONE_API,
+};
 use crate::session::OffersAsked;
 
 /// How many of a provider's models are shown before anything is searched for.
@@ -166,7 +168,8 @@ impl ConfiguredProviders {
         default: &str,
         prices: &PriceTable,
     ) -> ProviderOffers {
-        let entry = self.config.provider(provider);
+        let entry = self.config.provider(provider).into_owned();
+        let entry = entry.with_listed_decisions(listing);
         let catalog_name = entry.catalog_name(provider);
         let catalog = &self.config.catalog;
         let mut ids: Vec<String> = match listing.and_then(ModelListing::models) {
@@ -206,7 +209,8 @@ impl ConfiguredProviders {
                     provider: provider.to_owned(),
                     id,
                 };
-                if self.decides(&model) {
+                let api = entry.api_for(&model.id);
+                if api == SYSTEMONE_API || self.decision_factories.contains_key(api) {
                     return None;
                 }
                 let facts = catalog.facts(catalog_name, &model.id);
@@ -311,7 +315,6 @@ impl ConfiguredProviders {
             .with_effort(effort)
             .with_inputs(inputs)
             .with_unusable(unusable)
-            .with_decides(listed.decides)
     }
 }
 

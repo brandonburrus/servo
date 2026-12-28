@@ -139,9 +139,6 @@ pub struct OfferedModel {
     /// Why this session cannot use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unusable: Option<Unusable>,
-    /// Whether its provider lists it as a decision model, which holds no conversation.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub decides: bool,
 }
 
 impl OfferedModel {
@@ -169,7 +166,6 @@ impl OfferedModel {
         with_inputs => inputs: Option<Vec<String>>,
         with_featured => featured: bool,
         with_unusable => unusable: Option<Unusable>,
-        with_decides => decides: bool,
     );
 }
 

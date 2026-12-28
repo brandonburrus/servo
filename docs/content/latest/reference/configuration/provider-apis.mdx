@@ -343,12 +343,14 @@ a probability. Servo sends `model`, `state`, and `questions` to `<base_url>/syst
   | `openrouter` | `typesafe/jev-1.16` |
   | `opencode`, `opencode-go` | `jev-1.16` |
 
+- OpenCode marks its decision models in its model list, such as `gemini-decision-1`. Once Servo has
+  read the list, it uses this API for them without any setting.
 - For any other gateway, name its decision models in
   [`api_by_model`](/reference/configuration/models/#an-api-for-each-model), such as `{ "acme/judge-*": "systemone" }`. For
   a server that has only decision models, set `"api": "systemone"` and its `base_url`.
 - Use it for `model.permissions` or `model.decision`. A decision model cannot hold a
-  conversation, so naming one as `model.default`, `model.summarizer`, or with `-m` or
-  `/model` is an error.
+  conversation, so naming one as `model.default`, `model.summarizer`, a backup of either, or
+  with `-m` or `/model` is an error. The list of `/model` leaves them out.
 - `flag_above` is the probability from which an answer counts as a risk, above `0` and
   at most `0.5`. A lower number flags more commands. The default is `0.22` for a Jev
   model and `0.2` for any other. Both are estimates.

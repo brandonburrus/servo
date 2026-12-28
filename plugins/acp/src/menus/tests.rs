@@ -14,7 +14,6 @@ fn offers() -> ModelOffers {
             {"name": "a", "display_name": "Alpha", "state": {"is": "listed"}, "models": [
                 {"id": "one", "display_name": "One"},
                 {"id": "off", "unusable": "no_tools"},
-                {"id": "judge", "decides": true},
             ]},
             {"name": "b", "state": {"is": "listed"}, "models": [{"id": "two"}]},
             {"name": "c", "state": {"is": "listed"}, "models": []},

@@ -97,9 +97,7 @@ impl Menus {
                     .models
                     .iter()
                     .map(|model| (format!("{}/{}", provider.name, model.id), model))
-                    .filter(|(name, model)| {
-                        name == current || (model.unusable.is_none() && !model.decides)
-                    })
+                    .filter(|(name, model)| name == current || model.unusable.is_none())
                     .map(|(value, model)| Choice {
                         name: model.called().to_owned(),
                         description: (model.called() != model.id).then(|| value.clone()),

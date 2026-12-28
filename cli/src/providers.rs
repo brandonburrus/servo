@@ -99,6 +99,13 @@ pub(crate) fn decides(provider: &NewProvider, model: &str) -> bool {
         .map_or_else(by_default, |api| api == SYSTEMONE_API)
 }
 
+fn no_conversation(model: &str) -> Fail {
+    Fail::new(
+        format!("{model} is a decision model, which cannot hold a conversation"),
+        "leave out --default, and set model.permissions to have it review commands",
+    )
+}
+
 /// Refuse what could not be added, before anyone is asked for a key or a provider for
 /// its models. The answer is where the provider will be asked.
 pub(crate) fn refuse(
@@ -124,10 +131,7 @@ pub(crate) fn refuse(
     }
     let default = provider.model.as_deref().filter(|_| provider.default);
     if let Some(model) = default.filter(|model| decides(provider, model)) {
-        return Err(Fail::new(
-            format!("{model} is a decision model, which cannot hold a conversation"),
-            "leave out --default, and set model.permissions to have it review commands",
-        ));
+        return Err(no_conversation(model));
     }
     let endpoint = provider.endpoint()?;
     let factories = factories(plugins);
@@ -172,6 +176,13 @@ pub(crate) fn add(
 ) -> Result<Added, Fail> {
     let Adding { provider, key } = adding;
     let endpoint = refuse(sources, plugins, provider)?;
+    if let Some(model) = provider.model.as_deref().filter(|_| provider.default)
+        && listing
+            .and_then(|listing| listing.model(model))
+            .is_some_and(|listed| listed.decides)
+    {
+        return Err(no_conversation(model));
+    }
     let mut undo = None;
     if let (Some(key), KeySource::Secret(name)) = (key, &endpoint.key) {
         let store = secrets::store_of(plugins)?;

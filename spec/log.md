@@ -4,8 +4,9 @@
 
 - [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
   `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
-  The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models, which OpenCode's
-  model list marks. Trying it in a JetBrains IDE is left (`S197`).
+  The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models. Trying it in a JetBrains IDE is left (`S197`).
+- A [decision model](tech/auto-permissions.md#systemone) can't be chosen for a conversation anywhere, by owner decision. OpenCode's model list marks them, and
+  Servo goes by that mark, not only by Jev's name. The marked ones can review commands.
 - The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
   [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
   [failed turn](tech/mac-app.md#when-a-turn-fails) has buttons that help, only what floats is glass, the panel stays closed until a file changed, and a workspace has
