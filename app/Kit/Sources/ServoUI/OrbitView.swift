@@ -207,6 +207,9 @@ final class OrbitView: NSView {
     }
 
     private func paint() {
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        // The same light stands out far more on a pale ground.
+        rim.opacity = isDark ? 1 : 0.62
         effectiveAppearance.performAsCurrentDrawingAppearance {
             for (index, light) in lights.enumerated() {
                 let part = index % OrbitView.trail

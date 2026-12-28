@@ -248,6 +248,7 @@ Two cyan lights are on the rim of the message field, half a turn apart, and say 
 | Servo works | Go around in about 4 seconds, bright, each with a faint tail in teal, blue, purple, pink, and amber |
 
 - **Servo's work counts most**, then typing, then the text. While Servo waits for an answer, it does not work.
+- **In light mode all of it is fainter**, because it stands out more on a pale ground.
 - **Nothing jumps.** Speed and brightness ease from state to state. When all is quiet again, the lights roll on to the next middle and dim.
 - **With `Reduce motion` they stay in the middle**, and only their brightness and color change.
 - **A draft that waits in a window without the keyboard does not move them**, so it costs no power.
