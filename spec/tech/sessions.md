@@ -101,6 +101,7 @@ How later features map onto the API (validation of "zero loop changes"):
   programs/<version>-<key>/       # the copies of the program that hosts run from,
                                   # removed once nothing uses them
   deleted/<ulid>/                 # a session on its way out, which nothing lists
+  usage/kept.jsonl                # what deleted sessions used (usage-records.md)
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, forked_from, status, servo_version

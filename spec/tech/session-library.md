@@ -177,7 +177,7 @@ session ls --archived` lists them.
 ```
 Delete "Rate limiter for the API"?
 
-  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost leaves servo usage.
+  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost stays in servo usage.
   Stays: its worktree, with uncommitted work   ~/.servo/worktrees/api/rate-limiter
   Stays: the branch agents/parser, not merged
 
@@ -194,7 +194,7 @@ Delete "Rate limiter for the API"?
 | Servo's own refs for it, under `refs/servo/forks/` and `refs/servo/agents/` | Branches that are not merged, its agents' included |
 | An empty worktree that Servo made, with its trust entry | |
 
-- Its cost leaves `servo usage` too. Planned: [what it used stays](usage-records.md#usage-that-outlives-its-session).
+- **Its cost stays in `servo usage`**: [what it used is kept](usage-records.md#usage-that-outlives-its-session), and none of what was said.
 - **The starting point of a fork or an agent can be the only copy of uncommitted work.** It is one when
   no branch, tag, or other ref outside the session's own contains it. The box then says so in its first line.
   A repository that cannot be read counts as that case.

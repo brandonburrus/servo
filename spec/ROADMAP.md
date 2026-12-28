@@ -108,13 +108,20 @@ Every open feature, by priority, with deferred ones last:
 <!-- generated:open -->
 | ID | Feature | Priority | Milestone | After |
 |---|---|---|---|---|
-| [F193](roadmap/open/e10-release.md) | Releases without the owner's machine | P2 |  | `F75` |
-| [F189](roadmap/open/e01-core.md) | Usage outlives its session | P2 | M10 | `F188`, `F23`, `F135` |
+| [F198](roadmap/open/e05-plugins.md) | Remove `agent run` | P2 |  |  |
+| [F201](roadmap/open/e03-tui.md) | Title row branch stays current | P2 |  |  |
 | [F185](roadmap/open/e01-core.md) | GitHub Copilot and Copilot Fusion | P2 | M11 | `F103` |
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
 | [F166](roadmap/open/e04-execution.md) | Local servers in the sandbox | P2 | M17 |  |
+| [F195](roadmap/open/e05-plugins.md) | User-level context files | P3 |  |  |
+| [F196](roadmap/open/e05-plugins.md) | Project `.mcp.json` interoperability | P3 |  |  |
+| [F197](roadmap/open/e05-plugins.md) | Agent help on first mention | P3 |  |  |
+| [F199](roadmap/open/e01-core.md) | Shared user config `~/.agents/servo.json` | P3 |  |  |
+| [F200](roadmap/open/e02-cli.md) | Home-relative paths in human-facing text | P3 |  |  |
+| [F202](roadmap/open/e03-tui.md) | Mac key symbols in the terminal | P3 |  |  |
+| [F203](roadmap/open/e03-tui.md) | Markdown highlighting in the prompt field | P3 |  |  |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M14 | `F95` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75`, `F95` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
@@ -135,7 +142,7 @@ Every open feature, by priority, with deferred ones last:
 | [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
-| [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
+| [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F131](roadmap/open/e05-plugins.md) | Memory | P4 | M19 | `F166`, `F184` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
@@ -164,16 +171,16 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [32](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [3](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [2](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
+| E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [33](roadmap/delivered/e01-core.md) |
+| E2 | CLI | [4](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
+| E3 | TUI | [5](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [11](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [12](roadmap/open/e05-plugins.md) | [19](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [16](roadmap/open/e05-plugins.md) | [19](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [7](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [2](roadmap/open/e10-release.md) | [8](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->

@@ -116,8 +116,9 @@ are all empty is left out with its text.
 `{name:color}` sets the color: `bright`, `dim`, `faint`, `green`, `red`, `amber`, `blue`,
 or `cyan`, each in the tone of the [theme](/reference/configuration/themes/).
 
-On a narrow terminal, entries are left out whole: the center first, then the right from its
-first entry, then the left from its last.
+When a line has too little room, entries are left out whole: the center first, then the
+right from its first entry, then the left from its last. The title line first shortens the
+last entry on its left, down to 40 cells, before it leaves out anything on the right.
 
 #### A program on a line
 

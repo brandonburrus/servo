@@ -13,6 +13,7 @@ use crate::config::{Resolved, ServerDef, Transport};
 use crate::connection::{Connections, Status, Transports};
 use crate::error::{Kind, McpError};
 use crate::oauth::LoginPlan;
+use crate::packaged;
 
 /// How long a listing waits for one server before reporting it as failed.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -269,6 +270,7 @@ fn defined_in(
     name: &str,
     scope: ConfigScope,
 ) -> Result<(PathBuf, bool), McpError> {
+    packaged::refuse_change(resolved, name)?;
     let winner = resolved
         .servers
         .get(name)

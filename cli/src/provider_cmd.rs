@@ -634,6 +634,11 @@ async fn probe(
         Err(error) => return failed(&model.provider, key, error),
     };
     out.text(said_of_probe(&report))?;
+    if let Some(why) = &report.unkept {
+        crate::style::say(crate::style::stderr(format_args!(
+            "warning: what the probe used could not be kept, so servo usage leaves it out: {why}"
+        )));
+    }
     match report.stopped {
         Some(error) => failed(&model.provider, key, error),
         None => Ok(0),

@@ -5,7 +5,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::protocol::{MsgId, Routed, TransientPayload, TurnReason};
+use servo_agent_sdk::protocol::{ContextUse, MsgId, Routed, TransientPayload, TurnReason};
 use servo_agent_sdk::{
     CommittedPayload, ContentPart, Event, ModelNames, Presentation, ReqId, Row, RowEntry,
     RowTemplate, Rows, StreamItem, ThinkingVerbosity, TurnId,
@@ -164,6 +164,40 @@ fn a_line_with_too_little_room_keeps_its_ends() {
     );
     assert_eq!(title(20), "left one  left two");
     assert_eq!(title(14), "left one");
+}
+
+/// The folder of an agent's worktree says its branch again, and the two together are as wide
+/// as the line gets. They give way to the figures, which nothing else on the screen says.
+#[test]
+fn a_long_folder_and_branch_leave_room_for_the_figures() {
+    let mut app = plain();
+    app.cwd = "~/.servo/worktrees/servo/agents/f166-local-server-in-sandboxes".to_owned();
+    app.branch = Some("agents/f166-local-server-in-sandboxes".to_owned());
+    app.context = Some(
+        ContextUse::default()
+            .with_used(Some(226_255))
+            .with_window(Some(1_000_000)),
+    );
+    app.figures.cost = Some(1_840_000_000_000);
+    let mut title = |width| frame(&mut app, width, 12)[0].trim().to_owned();
+    let whole = "~/.servo/worktrees/servo/agents/f166-local-server-in-sandboxes \
+                 ⤷ agents/f166-local-server-in-sand…  22% context  $1.84";
+    assert_eq!(title(120), whole);
+    assert_eq!(title(200), whole, "a wide terminal has no wider line");
+    assert_eq!(
+        title(80),
+        "~/.servo/worktrees/servo/agents/f166-local-server-in-sand…  22% context  $1.84"
+    );
+    // The least that it is cut to, and then the figures go as they did.
+    assert_eq!(
+        title(62),
+        "~/.servo/worktrees/servo/agents/f166-lo…  22% context  $1.84"
+    );
+    assert_eq!(
+        title(61),
+        "~/.servo/worktrees/servo/agents/f166-local-server-i…  $1.84"
+    );
+    assert_eq!(title(42), "~/.servo/worktrees/servo/agents/f166-lo…");
 }
 
 fn over(reason: TurnReason) -> TurnEnd {

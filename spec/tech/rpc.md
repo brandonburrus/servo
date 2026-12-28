@@ -28,10 +28,11 @@ The owner approved the command, its methods, and the form of a block, as below. 
 
 ## What is built
 
-`hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
-call that the session connection has, and the three `sessions.*` notifications. `sessions.open` does not take `on_lost`
+`hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, and the three `sessions.*` notifications. `sessions.open` does not take `on_lost`
 or `chat` yet, a row has no `attended`, `root`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
-planned. So is the rest of this page. The types are in `sdk/src/protocol/rpc.rs`.
+planned. So is the rest of this page. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+`sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
 
 ## The process
 
@@ -94,7 +95,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 |---|---|---|
 | `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
-| `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | Blocks of a stored session, from its log. It starts no host, asks no trust, and runs nothing |
+| `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The folders inside one, and which are repositories. Without a path, the projects of stored sessions and the home folder. It lists no files. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
@@ -310,39 +311,50 @@ shows the same conversation.
 
 | Method or notification | Holds |
 |---|---|
-| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, `more`, the `queue` with each message's `queue_id`, and a `position` |
-| `session.view.history` | `before`, `after`, or `around`, as in `sessions.read`, and `limit?` |
-| `view.block` | One block, whole. A block with an ID that is known replaces it |
-| `view.text` | A block's ID, the `part` it adds to (`text`, `command`, or `output`), and what to add, while something is being written |
+| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, whether there are `older` and `newer` ones, the messages that wait in `queue` and `unsent`, and a `position`, the last event |
+| `session.view.history` | One of `before`, `after`, or `around`, as in `sessions.read`, or none for the newest, and `limit?`, at most 1,000. Refused before `session.view.open` |
+| `session.view.block` | One block, whole. A block with an ID that is known replaces it |
+| `session.view.text` | A block's `id`, the `part` it adds to (`markdown`, `command`, or the `output`'s `end`), and what to `add`, while something is being written |
+| `session.view.removed` | The `id` of a block that is not part of the conversation after all: a reply that is asked for again, or a command that never started |
+| `session.view.queue` | The messages that wait now, as in the answer to `session.view.open` |
 
 | Field of every block | Meaning |
 |---|---|
-| `id` | Made from the event that starts it: the message's ID, or the request's ID with the place in its reply. It is the same live, after a resume, and when read from the log |
+| `id` | `<seq>.<place>`: the event that starts it, and its place among the blocks that this event starts. For a reply, a thought, and a command that event is the request. It is the same live, after a resume, and when read from the log. `around` also takes a `seq` alone |
 | `order` | A number that says where it stands. It never changes. Numbers can have gaps |
 | `kind`, `turn`, `at` | What it is, its turn, and when it began |
-| `state` | `live` or `done` |
+| `state` | `live` or `done`. A `done` one can still change, such as the `counts` of a command |
 | `seq` | The first and last event it was made from, once they are in the log. An inspector finds the events with it |
 | `text` | A plain line that says what it is. A surface that does not know a `kind` shows this |
-| `folds`, `counts` | Whether it may be folded together with its neighbors, and what it adds to their one line, such as 1 command or 1 file read |
+| `folds`, `counts` | Whether it may be folded together with its neighbors, and what it adds to their one line, such as 1 command |
 
 | Kind | Holds |
 |---|---|
-| `user` | What the owner sent: its text, files, skills by name, whether it steered, and where it came from |
-| `skill` | A skill that was loaded, by name |
-| `reply` | Markdown, and how it ended when that was not the ordinary way |
+| `user` | What the owner sent: its `message`, files, skills and agents by name, and whether it steered |
+| `outside` | A message that is not the owner's, and who sent it. It is never drawn as the owner's words |
+| `skill` | A skill that the agent loaded, by name |
+| `reply` | Markdown, and in `cut` why it stops short, when it does |
 | `thought` | Markdown, the time it took, and its tokens |
-| `command` | The description, the command, its folder and shell, its state (`writing`, `running`, `ok`, `failed`, `stopped`, or `refused`), exit code, time, the first and last lines of its output, and whether there is more. An MCP call has the server and tool, and a Servo command its name |
+| `command` | The description, the command, its folder and shell, its state in `ran` (`writing`, `waiting`, `running`, `ok`, `failed`, `stopped`, `refused`, or `job` when it goes on in the background), exit code, time, the first and last lines of its output, whether there is more, and the Servo commands it ran. `problem` says why it was refused or could not start |
 | `shell` | A `!` command, as `command` |
-| `agents` | Agents that started or ended, with how each ended and what it said |
-| `question` | The request's ID, what is asked, the agent behind it, the choices, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
-| `permission`, `sandbox` | The request's ID, what is asked, its folder, the agent and rule behind it, the choices, and later the answer. Who gave it is `user`, `policy`, or `hook`, and other clients are told the name of the surface |
+| `agent` | An agent that ended, how, and what it said. One that starts is in the `counts` of the command that started it |
+| `hook` | What a hook gave the model, and which hook |
+| `question` | The request's ID, what is asked, the choices, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
+| `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
 | `warning`, `failure` | The text, its hint, and whether it can be tried again |
-| `turn_end` | How the turn ended, its time, tokens, and cost |
+| `turn_end` | How the turn ended and what stopped it, its time and tokens, and the messages it answered. The cost is that of those messages in `spending` |
 
-- **The host folds the whole log once** and keeps an index of the blocks, not the blocks, because
+- **The host goes through the whole log when a client opens the view** and keeps an index of the blocks, not the blocks, because
   how an agent ended or what a call was can be far back. A page is made from the log when it is
-  asked for. The index is at most 100 bytes for each block.
+  asked for, by the same rules. The index is at most 100 bytes for each block, and is gone when the client leaves. A session
+  that nobody views as blocks keeps none.
+- **An answer to `session.view.history` stands among the changes**: it has all that was told before it, and
+  what is told after it applies to it.
+- **A client that falls behind** is told each block that changed meanwhile, whole. It loses nothing and has nothing to ask for.
+- **How much a running command printed** (`bytes` and `lines`) is as of the last whole block. The pieces do not
+  say it.
+- **An agent's own conversation** is still only given as events, with `open`.
 - **A change to a block that a client has not loaded is ignored** by the client: its `order` is
   before the oldest it has. The block arrives as it is then when the client pages back.
 - **Folding is the surface's.** Neighbors that say `folds` become one line, made from their
@@ -358,9 +370,9 @@ shows the same conversation.
 - **Changes are sent as hunks**: each file with its status and its lines, each line with its kind
   and its old and new number. [`/diff`](visibility.md) uses the same form for every view.
 - **The raw events stay available** with `session.open`, for the inspector and for scripts.
-- **The terminal uses blocks too**, through a `view` method of the session's handle in the SDK,
+- **The terminal will use blocks too**, through the `view` method of the session's handle in the SDK,
   which a session in the same process has as well. So `/btw` is covered. Until the terminal has
-  moved, both ways exist, and one set of recorded sessions is run through both and has to agree.
+  moved, both ways exist, and they share the lines of text that say what something was (`sdk/src/telling.rs`).
 
 ## What the session connection gains
 
@@ -373,7 +385,6 @@ shows the same conversation.
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
-| `view.*` | The blocks above |
 
 It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
@@ -417,7 +428,8 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
 | Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB in all, and past that no host is read | End-to-end test |
 
-Only the listing of stored sessions is measured so far, with the bench `sessions/5k_list` in `core/benches/sessions.rs`.
+Measured so far, with the benches in `core/benches/sessions.rs`: listing stored sessions (`sessions/5k_list`), and reading one.
+On Linux, a session of 10,000 messages in 2,500 turns takes 185 ms the first time (`sessions/10k_messages_read`) and 3 ms for each page after that (`sessions/10k_messages_page`).
 On Linux, 5,000 sessions take 87 ms the first time and 30 ms after that (`sessions/5k_list_again`), without what runs. A
 process that lists again keeps an index in memory and reads only the sessions whose files changed. On macOS, where 1,000
 sessions took 132 ms, neither is measured yet.
@@ -454,6 +466,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Files are read by this process, not by an app | One set of rules for what may be read, on this machine and over SSH |
 | Folding is left to each surface | A group that Servo made would split and change its ID whenever a member failed |
 | A stored session is read without starting it | A click should not start a process or ask about trust |
+| A client that views blocks has an index of its own | There is hardly ever more than one, and a shared one would be kept for sessions that nobody views |
 | Blocks are made in the host | The rules were in the terminal only, and three more surfaces would each have their own version |
 | Blocks carry a plain line of text | A new kind does not break an app that is a version behind |
 | The block rules live in core and their types in the SDK | The SDK is MIT and holds what plugins need. The rules are Servo's own |

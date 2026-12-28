@@ -23,18 +23,18 @@ use crate::settings::Settings;
 const SETTINGS: [(&str, &str); 9] = [
     ("core.bare", "false"),
     ("core.logAllRefUpdates", "false"),
-    ("gc.auto", "0"),
     ("core.hooksPath", "/dev/null"),
     ("core.fsmonitor", "false"),
     ("core.autocrlf", "false"),
     ("core.safecrlf", "false"),
     ("core.symlinks", "true"),
     ("core.filemode", "true"),
+    ("gc.auto", "0"),
 ];
 
-/// The key written last in the shadow's config, so a repository whose settings
-/// were interrupted halfway is configured again rather than trusted.
-const CONFIGURED: &str = "servo.configured";
+/// The line of the shadow's config that what Servo sets follows. What `git init` wrote is
+/// above it, and everything below it is replaced as one.
+const KEPT_BELOW: &str = "# Servo writes everything below this line.\n";
 
 /// The attributes the shadow applies to every path, in place of the checkout's:
 /// none of the conversions git can make between a file and its blob, and nothing that
@@ -86,23 +86,104 @@ fn write_if_changed(path: &Path, contents: &[u8]) -> Result<bool, Refusal> {
     Ok(true)
 }
 
-/// Keep `settings` in the shadow's own config.
-fn record_settings(repo: &Repo, settings: &Settings) -> Result<(), Refusal> {
-    repo.run(&["config", MAX_HISTORY_KEY, &settings.max_history.to_string()])?;
-    repo.run(&[
-        "config",
-        MAX_FILE_SIZE_KEY,
-        &settings.max_file_size.to_string(),
-    ])?;
-    // Exits non-zero when there is no such key, which is as good as cleared.
-    repo.output(&["config", "--unset-all", EXCLUDE_KEY], b"")?;
-    for pattern in &settings.exclude {
-        repo.run(&["config", "--add", "--", EXCLUDE_KEY, pattern])?;
+/// Pin [`SETTINGS`] in the shadow's own config, and keep `settings` there when there are any.
+///
+/// The file is written here and not by `git config`, which takes a process for each key: a
+/// session's first message waits for all of them.
+fn configure(repo: &Repo, git_dir: &Path, settings: Option<&Settings>) -> Result<(), Refusal> {
+    let path = git_dir.join("config");
+    let read = || match fs::read(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        read => read.map_err(|error| io_refusal("read", &path, &error)),
+    };
+    let mut config = read()?;
+    match position(&config, KEPT_BELOW) {
+        // The opener has no settings of its own, and all the rest is there.
+        Some(_) if settings.is_none() => return Ok(()),
+        Some(kept) => config.truncate(kept),
+        None if position(&config, "[servo]").is_some() => {
+            // Set key by key by a Servo before this one. A later value replaces an earlier
+            // one, except for the patterns, which would add up.
+            if settings.is_none() {
+                return Ok(());
+            }
+            repo.output(&["config", "--unset-all", EXCLUDE_KEY], b"")?;
+            config = read()?;
+        }
+        None => {}
     }
-    Ok(())
+    if !config.is_empty() && !config.ends_with(b"\n") {
+        config.push(b'\n');
+    }
+    config.extend_from_slice(KEPT_BELOW.as_bytes());
+    config.extend_from_slice(config_text(settings).as_bytes());
+    replace_if_changed(&path, &config)
 }
 
-/// What `record_settings` last kept, or the defaults where it kept nothing.
+/// Where `text` begins in `bytes`.
+fn position(bytes: &[u8], text: &str) -> Option<usize> {
+    bytes
+        .windows(text.len())
+        .position(|window| window == text.as_bytes())
+}
+
+/// [`SETTINGS`] and `settings` as a git config file has them.
+fn config_text(settings: Option<&Settings>) -> String {
+    let mut set: Vec<(&str, String)> = SETTINGS
+        .iter()
+        .map(|(key, value)| (*key, (*value).to_owned()))
+        .collect();
+    if let Some(settings) = settings {
+        set.push((MAX_HISTORY_KEY, settings.max_history.to_string()));
+        set.push((MAX_FILE_SIZE_KEY, settings.max_file_size.to_string()));
+        let patterns = settings.exclude.iter();
+        set.extend(patterns.map(|pattern| (EXCLUDE_KEY, quoted(pattern))));
+    }
+    let mut text = String::new();
+    let mut within = "";
+    for (key, value) in &set {
+        let (section, name) = key.split_once('.').unwrap_or(("servo", key));
+        if section != within {
+            text.push_str(&format!("[{section}]\n"));
+            within = section;
+        }
+        text.push_str(&format!("\t{name} = {value}\n"));
+    }
+    text
+}
+
+/// `value` as a git config file quotes one, so that no character in it ends the value or
+/// starts a comment.
+fn quoted(value: &str) -> String {
+    let mut text = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '"' => text.push_str("\\\""),
+            '\\' => text.push_str("\\\\"),
+            '\n' => text.push_str("\\n"),
+            character => text.push(character),
+        }
+    }
+    text.push('"');
+    text
+}
+
+/// Put `contents` in place of what `path` holds, unless it already holds them. A reader, or
+/// a Servo that dies here, finds one or the other whole.
+fn replace_if_changed(path: &Path, contents: &[u8]) -> Result<(), Refusal> {
+    let beside = path.with_extension(format!("servo-{}", std::process::id()));
+    if fs::read(path).is_ok_and(|existing| existing == contents) {
+        return Ok(());
+    }
+    fs::write(&beside, contents)
+        .and_then(|()| fs::rename(&beside, path))
+        .map_err(|error| {
+            let _ = fs::remove_file(&beside);
+            io_refusal("write", path, &error)
+        })
+}
+
+/// What `configure` last kept, or the defaults where it kept nothing.
 fn recorded_settings(repo: &Repo) -> Result<Settings, Refusal> {
     let mut settings = Settings::default();
     let max = repo.output(&["config", "--get", MAX_HISTORY_KEY], b"")?;
@@ -623,19 +704,13 @@ impl Shadow {
             plugin_dir.join("index"),
             git::user_excludes_file(&root, overrides)?,
         );
-        let settled = fs::read_to_string(git_dir.join("config"))
-            .is_ok_and(|config| config.contains("[servo]"));
-        if !settled {
-            for (key, value) in SETTINGS {
-                repo.run(&["config", key, value])?;
-            }
-            repo.run(&["config", CONFIGURED, "true"])?;
+        let lock = lock_for(fs::canonicalize(&git_dir).unwrap_or_else(|_| git_dir.clone()));
+        {
+            let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            configure(&repo, &git_dir, settings)?;
         }
         let settings = match settings {
-            Some(settings) => {
-                record_settings(&repo, settings)?;
-                settings.clone()
-            }
+            Some(settings) => settings.clone(),
             None => recorded_settings(&repo)?,
         };
 
@@ -652,7 +727,6 @@ impl Shadow {
         // not be what it recorded. `info/attributes` outranks every other source.
         write_if_changed(&info.join("attributes"), NEUTRAL_ATTRIBUTES.as_bytes())?;
 
-        let lock = lock_for(fs::canonicalize(&git_dir).unwrap_or(git_dir));
         let shadow = Self {
             repo,
             root,

@@ -4,20 +4,26 @@
 //! for is proof and is kept. An acceptance is not, because a gateway can accept a
 //! field and ignore it, so it is reported and forgotten.
 
-use std::fmt;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::{fmt, io};
 
 use futures::StreamExt as _;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    CancellationToken, Error, Media, Message, ModelRequest, Provider, ReasoningEffort, Result,
-    ToolDefinition, WireRequest,
+    CancellationToken, Error, Event, EventSink, Media, Message, ModelRef, ModelRequest, Provider,
+    ReasoningEffort, Result, ToolDefinition, WireRequest,
 };
+
+use servo_agent_sdk::kept::{KeptUsage, PROBE_PURPOSE};
 
 use super::{ConfiguredProviders, EFFORT_FIELDS, list, rejects_field};
 use crate::config::{
     Endpoint, FactSource, KnownFacts, Rejections, RequestParam, ResolvedModel, published,
+    servo_home,
 };
+use crate::metering::{Meter, Sending, side_id};
+use crate::store::{keep, requests_of, today};
 
 /// The most tokens one answer may hold. `responses` takes no lower limit.
 const OUTPUT_LIMIT: u64 = 16;
@@ -128,13 +134,19 @@ pub struct ProbeReport {
     pub answers: Vec<ProbeAnswer>,
     /// The failure that ended the probe before every request was sent.
     pub stopped: Option<Error>,
+    /// Why what the requests used could not be written down, when it could not.
+    pub unkept: Option<String>,
 }
 
 /// The requests that would settle what nothing states about a model, ready to be
 /// sent.
 pub struct Probe {
     config: Arc<crate::config::Config>,
+    /// The servo home, where what the requests used is kept.
+    home: Option<PathBuf>,
     endpoint: Endpoint,
+    /// The name the config gives the provider.
+    named: String,
     model: String,
     provider: Arc<dyn Provider>,
     plain: WireRequest,
@@ -212,7 +224,9 @@ impl ConfiguredProviders {
             .collect();
         Ok(Probe {
             config: Arc::clone(&self.config),
+            home: servo_home(&self.env),
             endpoint,
+            named: model.provider.clone(),
             model: model.id.clone(),
             provider,
             plain,
@@ -294,16 +308,27 @@ impl Probe {
     ///
     /// What was found could not be saved.
     pub async fn run(self) -> Result<ProbeReport> {
-        let mut report = ProbeReport::default();
         if self.asks.is_empty() {
-            return Ok(report);
+            return Ok(ProbeReport::default());
         }
-        if let Err(error) = self.ask(self.plain.clone()).await {
+        let used = Arc::new(Used::default());
+        let mut report = self.send_all(&Meter::alone(used.clone())).await;
+        report.unkept = self.keep_usage(&used).err().map(|error| error.to_string());
+        if !report.answers.is_empty() || report.stopped.is_none() {
+            self.keep(&report)?;
+        }
+        Ok(report)
+    }
+
+    /// Send every request, and record on `meter` what each used.
+    async fn send_all(&self, meter: &Meter) -> ProbeReport {
+        let mut report = ProbeReport::default();
+        if let Err(error) = self.ask(self.plain.clone(), meter).await {
             report.stopped = Some(error);
-            return Ok(report);
+            return report;
         }
         for (subject, wire) in &self.asks {
-            let outcome = match self.ask(wire.clone()).await {
+            let outcome = match self.ask(wire.clone(), meter).await {
                 Ok(()) => ProbeOutcome::Accepted,
                 Err(error) if rejects_field(&error, subject.fields()) => {
                     ProbeOutcome::Rejected(error.to_string())
@@ -323,18 +348,39 @@ impl Probe {
                 outcome,
             });
         }
-        self.keep(&report)?;
-        Ok(report)
+        report
+    }
+
+    /// Write down what the requests used, which no session has.
+    fn keep_usage(&self, used: &Used) -> io::Result<()> {
+        let requests = requests_of(&used.0.lock().unwrap_or_else(PoisonError::into_inner));
+        match &self.home {
+            Some(home) if !requests.is_empty() => keep(home, &KeptUsage::new(today(), requests)),
+            _ => Ok(()),
+        }
     }
 
     /// Send one request, and say whether the endpoint took it.
-    async fn ask(&self, wire: WireRequest) -> Result<()> {
+    async fn ask(&self, wire: WireRequest, meter: &Meter) -> Result<()> {
+        let tried = meter.follow(Sending {
+            req_id: side_id(),
+            purpose: Some(PROBE_PURPOSE.to_owned()),
+            model: ModelRef::new(&self.named, &self.model),
+            cache_ttl: None,
+            bytes: wire.body.len(),
+        });
         let sent = async {
             let mut reply = self.provider.send(wire, CancellationToken::new()).await?;
             // The first of the answer is enough, and hanging up can save the rest.
-            reply.next().await.transpose().map(|_| ())
+            let first = reply.next().await.transpose()?;
+            first.iter().for_each(|delta| tried.heard(delta));
+            Ok(())
         };
-        match sent.await {
+        let sent = sent.await;
+        if let Err(error) = &sent {
+            tried.failed(error);
+        }
+        match sent {
             Err(error) if ran_out_of_room(&error) => Ok(()),
             answered => answered,
         }
@@ -368,6 +414,20 @@ impl Probe {
             .map_err(|error| {
                 Error::Other(format!("what the probe found could not be saved: {error}"))
             })
+    }
+}
+
+/// What the requests of a probe used, as records.
+#[derive(Default)]
+struct Used(Mutex<Vec<Event>>);
+
+impl EventSink for Used {
+    fn write(&self, event: Event) -> io::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event);
+        Ok(())
     }
 }
 

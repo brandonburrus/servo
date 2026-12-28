@@ -25,7 +25,7 @@ number of the job, and it is woken when the job ends.
 | Is a command of the owner's, typed with `!` | Is killed |
 
 - **There is no setting of its own.** `bash.default_timeout_s: 60` hands a command over after a minute.
-- **Time that a question waits for the owner does not count**, as before. So a call that waits in `ask-user`, `agent run`, or a permission
+- **Time that a question waits for the owner does not count**, as before. So a call that waits in `ask-user` or a permission
   question is never handed over there.
 - **When it cannot be made a job**, because its files cannot be written or nobody listens for wakes, it is killed as a call with a `timeout` is.
 

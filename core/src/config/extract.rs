@@ -15,6 +15,7 @@ use servo_agent_sdk::{
     SystemRole, ThinkingVerbosity, TranscriptVerbosity, parse_size,
 };
 
+use crate::packages::PackagesConfig;
 use crate::provider::reserved_headers;
 
 use super::TRANSPORT_HEADERS;
@@ -49,6 +50,7 @@ pub(super) struct Settings {
     pub telemetry: TelemetryConfig,
     pub logging: LoggingConfig,
     pub update: UpdateConfig,
+    pub packages: PackagesConfig,
     pub session: SessionConfig,
     pub trust: TrustConfig,
     pub permissions: PermissionsConfig,
@@ -70,6 +72,7 @@ pub(super) fn extract(
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
         update: extract_update(merged, origins)?,
+        packages: extract_packages(merged, origins)?,
         session: extract_session(merged, origins)?,
         trust: extract_trust(merged, origins)?,
         permissions: extract_permissions(merged, origins, layers)?,
@@ -1904,6 +1907,22 @@ fn extract_update(merged: &Value, origins: &Origins) -> Result<UpdateConfig, Con
     };
     Ok(UpdateConfig {
         check: check.unwrap_or(true),
+    })
+}
+
+pub(super) fn extract_packages(
+    merged: &Value,
+    origins: &Origins,
+) -> Result<PackagesConfig, ConfigError> {
+    let Some(block) = merged.get("packages") else {
+        return Ok(PackagesConfig::default());
+    };
+    PackagesConfig::read(block).map_err(|(below, problem)| {
+        let mut path = key("packages");
+        path.extend(below);
+        let hint = "change it, or remove it";
+        let problem = format!("{} {problem}", super::keys::display(&path));
+        located(origins, &path, problem, hint)
     })
 }
 

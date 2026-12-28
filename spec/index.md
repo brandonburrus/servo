@@ -22,6 +22,7 @@ continuing.
 * [Servo PRD](PRD.md) - Vision, problem, users, success metrics, and scope for Servo, the personal AI coding agent harness. Start here for *what* and *why*.
 * [Servo roadmap](ROADMAP.md) - The delivery index: every open feature, the milestones, and the file under [roadmap/](roadmap/index.md) that holds each epic's features and slices. Start here for *when*.
 * [Servo architecture](ARCHITECTURE.md) - How Servo is built: constraints, system context, crate map, plugin summary, and the decision and risk registers. Start here for *how*, then follow a topic spec.
+* [Servo security](SECURITY.md) - What Servo protects, from whom, and how far, and when it may interrupt the owner. Start here before changing the sandbox, trust, permissions, or secrets.
 
 ## Product specs
 

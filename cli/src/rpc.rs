@@ -2,11 +2,13 @@
 //!
 //! The protocol is `spec/tech/rpc.md`. This process holds no session: each runs in its host,
 //! and what the app says to one is passed on unread (`passing.rs`). What this process answers
-//! itself is which sessions there are (`listing.rs`), and how one is opened (`opening.rs`).
+//! itself is which sessions there are (`listing.rs`), what a stored one says (`reading.rs`),
+//! and how one is opened (`opening.rs`).
 
 mod listing;
 mod opening;
 mod passing;
+mod reading;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,7 +27,7 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::protocol::rpc::{
     Bye, CloseSession, Hello, IN_SESSION, InSession, ListSessions, OpenSession, PROTOCOL,
-    StopSession, WatchSessions, Welcome,
+    ReadSession, StopSession, WatchSessions, Welcome,
 };
 use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -38,6 +40,7 @@ use crate::sessions::{self, stopping};
 use crate::version::VERSION as SERVO_VERSION;
 use listing::Listing;
 use passing::{Joint, Link};
+use reading::Reading;
 
 /// The most that one message from an app may hold, as for a host.
 const MESSAGE_MOST: usize = 64 * 1024 * 1024;
@@ -74,6 +77,7 @@ struct App {
     library: Library,
     projects: Projects,
     listing: Listing,
+    reading: Reading,
     greeting: Mutex<Greeting>,
     open: Mutex<Open>,
     asked: Mutex<Asked>,
@@ -112,6 +116,7 @@ impl App {
         Self {
             library: Library::new(Arc::clone(&hosts), projects.clone()),
             listing: Listing::new(home.clone()),
+            reading: Reading::new(&home),
             home,
             out: Outbound::new(),
             hosts,
@@ -207,6 +212,9 @@ impl App {
             }),
             WatchSessions::METHOD => self.run(id, params, |app, _: WatchSessions| async move {
                 app.listing.watch(&app.out).await.map_err(refusal)
+            }),
+            ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
+                app.reading.page(asked).await.map_err(refusal)
             }),
             OpenSession::METHOD => match read::<OpenSession>(params) {
                 Ok(asked) => drop(tokio::spawn(Arc::clone(self).open_session(id, asked))),

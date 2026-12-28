@@ -1195,7 +1195,27 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
         left.push(RightPiece::durable(vec![told]));
         boxed = false;
     }
-    draw_groups(frame, area, left, center, right, boxed);
+    let give = match which {
+        Which::Title => Give::LongLeft,
+        Which::Status if boxed => Give::LeftBeforeRight,
+        Which::Status => Give::RightBeforeLeft,
+    };
+    draw_groups(frame, area, left, center, right, give);
+}
+
+/// The cells that a folder and a branch keep while they are cut for the figures beside them.
+const PLACE_MIN: usize = 40;
+
+/// What gives way on a row once its center is gone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Give {
+    /// The right, from its first piece, and then the left, from its last.
+    RightBeforeLeft,
+    /// The left first, for the keys of a box.
+    LeftBeforeRight,
+    /// The last piece of the left is first cut to [`PLACE_MIN`], and then as
+    /// [`Self::RightBeforeLeft`].
+    LongLeft,
 }
 
 /// The keys that work now, each a piece.
@@ -1217,20 +1237,26 @@ fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
 ///
 /// What does not fit goes whole: the center from its last piece, then the right from its
 /// first, so that the key that leaves goes last, then the left from its last while one
-/// remains, which is cut. While `keys` of a box are in the row the left goes before them.
+/// remains, which is cut. `give` says where that differs.
 fn draw_groups(
     frame: &mut Frame<'_>,
     area: Rect,
     mut left: Vec<RightPiece>,
     mut center: Vec<RightPiece>,
     mut right: Vec<RightPiece>,
-    keys: bool,
+    give: Give,
 ) {
     let room = area.width as usize;
     let taken = |group: &[RightPiece]| right_pieces_width(group, GAP);
     let fits = |left: &[RightPiece], center: &[RightPiece], right: &[RightPiece]| {
         let between = |one: bool, gap| if one { gap } else { 0 };
-        taken(left)
+        let spare = match left.last() {
+            Some(last) if give == Give::LongLeft && center.is_empty() => {
+                right_pieces_width(std::slice::from_ref(last), GAP).saturating_sub(PLACE_MIN)
+            }
+            _ => 0,
+        };
+        taken(left) - spare
             + taken(right)
             + between(!left.is_empty() && !right.is_empty(), GAP)
             + taken(center)
@@ -1241,7 +1267,7 @@ fn draw_groups(
         if center.pop().is_some() {
         } else if let Some(at) = right.iter().position(|piece| !piece.durable) {
             right.remove(at);
-        } else if keys && !left.is_empty() {
+        } else if give == Give::LeftBeforeRight && !left.is_empty() {
             left.pop();
         } else if !right.is_empty() {
             right.remove(0);
@@ -1263,10 +1289,14 @@ fn draw_groups(
     };
     let (before, middle, after) = (taken(&left), taken(&center), taken(&right));
     let mut spans = line(left);
-    if before > room {
-        spans = cut_spans(spans, room);
+    let left_room = match after {
+        0 => room,
+        _ => room.saturating_sub(after + GAP),
+    };
+    if before > left_room {
+        spans = cut_spans(spans, left_room);
     }
-    let mut at = before.min(room);
+    let mut at = spans.iter().map(Span::width).sum::<usize>();
     if middle > 0 {
         let most = room - after - middle - GAP;
         let start = ((room - middle) / 2).max(before + GAP).min(most);
