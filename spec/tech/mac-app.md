@@ -304,7 +304,8 @@ opens the session there. The arrows and
   can be interrupted, and none is longer than 280 ms, except for the logo while the app starts and the
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
-**While the app starts**, the window shows Servo's logo in white, or in the text's color in light mode. It turns in soft pulses that slow to a
+**While the app starts**, the window shows Servo's logo in white, or in the text's color in light mode, fading to teal at
+the lower right. The fade stays where it is while the logo turns. It turns in soft pulses that slow to a
 stop, with `Loading` pulsing in the same rhythm below it, until the sessions are there. With
 `Reduce motion` both are still.
 

@@ -19,8 +19,9 @@ nonisolated enum Look {
     static let bad = color(dark: 0xe36764, light: 0xd5180e)
     static let failed = color(dark: 0xe36764, light: 0xd5180e, opacity: 0.11)
     static let ink = color(dark: 0xe6e4ea, light: 0x241f2e)
-    /// The logo while the app starts.
+    /// The logo while the app starts, from its upper left to its lower right.
     static let logo = color(dark: 0xffffff, light: 0x241f2e)
+    static let logoEnd = color(dark: 0x9ed3dc, light: 0x1b7f78)
     /// The lights around the message field: the light itself, and its tail while Servo works.
     static let lights = [
         color(dark: 0xa5ecf2, light: 0x48aaae), accent, blue,

@@ -34,17 +34,24 @@ private struct WheelView: NSViewRepresentable {
     func updateNSView(_ view: Wheel, context: Context) {}
 }
 
-/// Servo's mark, which turns. Core Animation turns it, so a busy app doesn't stop it.
+/// Servo's mark, which turns under a light that stays where it is. Core Animation turns it, so a busy app doesn't stop it.
 final class Wheel: NSView {
     /// How long one turn takes, and `Loading` to fade and come back.
     static let beat = 2.2
+    private let light = CAGradientLayer()
     private let mark = CAShapeLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.addSublayer(mark)
+        layer?.addSublayer(light)
+        light.mask = mark
+        // From the upper left to the lower right, a little steeper than the diagonal.
+        light.startPoint = CGPoint(x: 0.344, y: 0.947)
+        light.endPoint = CGPoint(x: 0.65, y: 0.053)
+        light.locations = [0.12, 1]
         mark.fillColor = nil
+        mark.strokeColor = .black
         mark.lineCap = .round
         setAccessibilityElement(false)
     }
@@ -78,11 +85,16 @@ final class Wheel: NSView {
 
     override func layout() {
         super.layout()
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        CATransaction.setDisableActions(true)
         let size = min(bounds.width, bounds.height)
+        light.frame = CGRect(
+            x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
         mark.path = Wheel.path(size: size)
         // Thinner than in the logo's file.
         mark.lineWidth = 46 * size / 720
-        mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        mark.position = CGPoint(x: size / 2, y: size / 2)
         turn()
     }
 
@@ -98,7 +110,7 @@ final class Wheel: NSView {
 
     private func turn() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            mark.strokeColor = Look.logo.cgColor
+            light.colors = [Look.logo.cgColor, Look.logoEnd.cgColor]
         }
         guard window != nil, mark.animation(forKey: "turn") == nil,
             !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
