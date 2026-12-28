@@ -16,7 +16,7 @@ fn workspace(memory: &serde_json::Value) -> Workspace {
     work.configure(&json!({
         "sandbox": {"mode": "none"},
         "session": {"auto_title": false},
-        "experimental": {"memory": memory},
+        "memory": memory,
     }));
     work
 }
